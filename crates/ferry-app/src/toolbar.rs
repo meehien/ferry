@@ -63,6 +63,7 @@ pub const ITEMS: &[Item] = &[
     item("delete", "Delete", "user-trash-symbolic", "Delete the selection (F8)", Kind::Action("delete"), false),
     item("info", "Get Info", "document-properties-symbolic", "Size, permissions and owner (Ctrl+I)", Kind::Action("get-info"), false),
     item("hidden", "Hidden Files", "view-reveal-symbolic", "Show hidden files (Ctrl+H)", Kind::Toggle("show-hidden"), false),
+    item("sync-browsing", "Sync Browsing", "insert-link-symbolic", "Sync Browsing: enter folders in both panes at once", Kind::Toggle("sync-browsing"), false),
     item("reload", "Reload", "view-refresh-symbolic", "Reload (Ctrl+R)", Kind::Action("reload"), false),
     item("new-tab", "New Tab", "tab-new-symbolic", "New tab (Ctrl+T)", Kind::Action("new-tab"), false),
     item("transfers", "Transfers", "ferry-activities-symbolic", "Transfers (Ctrl+Shift+T)", Kind::Toggle("show-transfers"), false),
