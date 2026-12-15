@@ -72,6 +72,16 @@ impl Ctx {
         }
     }
 
+    /// Show only items tagged `tag` in the active tab (None shows everything).
+    pub fn set_tag_filter(&self, tag: Option<String>) {
+        if let Some(t) = self.active_tab() {
+            *t.tag_filter.borrow_mut() = tag;
+            t.filter.changed(gtk::FilterChange::Different);
+            t.update_empty();
+            t.update_status();
+        }
+    }
+
     pub fn set_show_hidden(&self, v: bool) {
         self.show_hidden.set(v);
         for t in self.all_tabs() {
@@ -263,6 +273,7 @@ pub struct Tab {
     column_cache: RefCell<HashMap<String, Vec<FileEntry>>>,
     /// Parent listings being fetched (so each is fetched once).
     column_pending: RefCell<HashSet<String>>,
+    pub tag_filter: Rc<RefCell<Option<String>>>,
     current_column: gtk::ListView,
     /// Contents of the selected subfolder (column view's last column).
     preview_store: gio::ListStore,
@@ -278,7 +289,15 @@ impl Tab {
     fn new(pane: &Rc<Pane>, loc: Location) -> Rc<Tab> {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let ctx = pane.ctx.clone();
-        let filter = gtk::CustomFilter::new(move |o| ctx.upgrade().map(|c| c.show_hidden.get()).unwrap_or(false) || !entry(o).is_hidden());
+        // Show only items with this tag (sidebar Tags), per tab.
+        let tag_filter: Rc<RefCell<Option<String>>> = Rc::default();
+        let tf = tag_filter.clone();
+        let filter = gtk::CustomFilter::new(move |o| {
+            let e = entry(o);
+            let Some(c) = ctx.upgrade() else { return !e.is_hidden() };
+            let tag_ok = tf.borrow().as_ref().is_none_or(|t| e.tags.contains(t));
+            tag_ok && (c.show_hidden.get() || !e.is_hidden())
+        });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
 
         let cv = gtk::ColumnView::builder().show_column_separators(false).show_row_separators(false).reorderable(false).build();
@@ -351,6 +370,7 @@ impl Tab {
             columns,
             column_cache: RefCell::default(),
             column_pending: RefCell::default(),
+            tag_filter,
             current_column,
             preview_store,
             page: RefCell::default(),
@@ -1029,6 +1049,7 @@ fn name_column() -> gtk::ColumnViewColumn {
         let b = gtk::Box::builder().spacing(8).build();
         b.append(&gtk::Image::builder().pixel_size(22).build());
         b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
+        b.append(&gtk::Box::builder().spacing(3).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build());
         item.set_child(Some(&b));
     });
     factory.connect_bind(|_, item| {
@@ -1044,6 +1065,15 @@ fn name_column() -> gtk::ColumnViewColumn {
         image.set_icon_name(Some(&icon));
         label.set_label(&e.name);
         label.set_tooltip_text(if e.is_link { Some("Symbolic link") } else { None });
+        // Colour tags as dots after the name.
+        if let Some(dots) = label.next_sibling().and_downcast::<gtk::Box>() {
+            while let Some(c) = dots.first_child() {
+                dots.remove(&c);
+            }
+            for t in e.tags.iter().filter(|t| crate::tags::COLOURS.iter().any(|(id, _)| id == t)) {
+                dots.append(&gtk::Box::builder().css_classes(["tag-dot", t.as_str()]).build());
+            }
+        }
         if e.is_hidden() {
             b.add_css_class("hidden-file");
         } else {
@@ -1160,6 +1190,15 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
         section(&[("Copy to Other Pane", "win.copy-to-other"), ("Move to Other Pane", "win.move-to-other")]);
         section(&[("Rename…", "win.rename"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
         section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path")]);
+        if !remote {
+            let tags = gio::Menu::new();
+            for (id, label) in crate::tags::COLOURS {
+                tags.append(Some(label), Some(&format!("win.toggle-tag::{id}")));
+            }
+            let s = gio::Menu::new();
+            s.append_submenu(Some("Tags"), &tags);
+            menu.append_section(None, &s);
+        }
     } else {
         section(&[("New Folder…", "win.new-folder"), ("Reload", "win.reload")]);
         section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")]);
@@ -1348,9 +1387,8 @@ impl Tab {
             self.columns.append(&col);
             self.columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         }
-        if let Some(p) = self.current_column.parent() {
-            if let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() { s.set_child(None::<&gtk::Widget>) }
-        }
+        if let Some(p) = self.current_column.parent()
+            && let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() { s.set_child(None::<&gtk::Widget>) }
         self.columns.append(&gtk::ScrolledWindow::builder().child(&self.current_column).hscrollbar_policy(gtk::PolicyType::Never).width_request(260).build());
         self.columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         let (weak, dir) = (Rc::downgrade(self), loc);

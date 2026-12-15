@@ -346,6 +346,39 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         c.sync_browsing.set(v);
         c.toast(if v { "Sync Browsing on: entering a folder in one pane enters it in the other" } else { "Sync Browsing off" });
     }));
+    // Tags.
+    let toggle_tag = gio::SimpleAction::new("toggle-tag", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    toggle_tag.connect_activate(move |_, v| {
+        let (Some(tag), Some(t)) = (v.and_then(|v| v.str().map(String::from)), c.active_tab()) else { return };
+        let dir = t.loc.borrow().clone();
+        let Location::Local(base) = dir else {
+            c.toast("Tags are for local files (servers keep no tags over SFTP)");
+            return;
+        };
+        let paths: Vec<std::path::PathBuf> = t.selected_entries().iter().map(|e| base.join(&e.name)).collect();
+        match crate::tags::toggle(&paths, &tag) {
+            Ok(_) => t.reload(),
+            Err(e) => c.toast(&format!("Can't tag: {e}")),
+        }
+    });
+    window.add_action(&toggle_tag);
+    let filter_tag = gio::SimpleAction::new("filter-tag", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    filter_tag.connect_activate(move |_, v| {
+        let tag = v.and_then(|v| v.str().map(String::from));
+        let same = c.active_tab().is_some_and(|t| *t.tag_filter.borrow() == tag);
+        let label = tag.as_deref().and_then(|t| crate::tags::COLOURS.iter().find(|(id, _)| *id == t)).map(|(_, l)| *l).unwrap_or("");
+        if same || tag.is_none() {
+            c.set_tag_filter(None);
+            c.toast("Showing all items");
+        } else {
+            c.set_tag_filter(tag.clone());
+            c.toast(&format!("Showing only items tagged {label}. Click the tag again to show all."));
+        }
+    });
+    window.add_action(&filter_tag);
+
     // Preview, Quick Open, Quick Select, workspaces.
     add(window, ctx, "preview", crate::preview::preview);
     add(window, ctx, "quick-open", |c| crate::quickopen::open(c, ""));
