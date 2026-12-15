@@ -288,3 +288,17 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 .ferry-badge.neutral { background-color: var(--ferry-chip); color: var(--ferry-chip-fg); }
 .ferry-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
 .ferry-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--ferry-connecting); }
+
+/* ---- icon and column views ----------------------------------------------------- */
+gridview.ferry-grid { background-color: var(--view-bg-color); padding: 8px; }
+gridview.ferry-grid > child { padding: 8px 4px; border-radius: 8px; }
+gridview.ferry-grid > child:hover { background-color: var(--ferry-hover); }
+gridview.ferry-grid > child:selected { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.ferry-pane:not(.active) gridview.ferry-grid > child:selected { background-color: var(--ferry-inactive-selection); color: var(--ferry-inactive-selection-fg); }
+.ferry-icon-item label { font-size: 0.9em; }
+.ferry-columns { background-color: var(--view-bg-color); }
+listview.ferry-column { background-color: var(--view-bg-color); }
+listview.ferry-column > row { min-height: 26px; padding: 0 8px; }
+listview.ferry-column > row:selected { background-color: var(--ferry-inactive-selection); color: var(--ferry-inactive-selection-fg); }
+.ferry-pane.active listview.ferry-column > row:selected:focus-within, listview.ferry-column > row:selected:focus { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.ferry-columns > separator { background-color: var(--ferry-line); min-width: 1px; }

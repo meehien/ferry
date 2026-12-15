@@ -28,6 +28,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx::new(&toasts);
     let s = settings::get();
     ctx.show_hidden.set(s.show_hidden);
+    *ctx.view_mode.borrow_mut() = s.view_mode.clone();
     let left = Pane::new(&ctx, 0);
     let right = Pane::new(&ctx, 1);
     restore_session(&ctx, &s);
@@ -173,15 +174,13 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         settings::update(Change::Session, |s| s.show_hidden = v);
     }));
 
-    let view_mode = gio::SimpleAction::new_stateful("view-mode", Some(glib::VariantTy::STRING), &"list".to_variant());
+    let view_mode = gio::SimpleAction::new_stateful("view-mode", Some(glib::VariantTy::STRING), &ctx.view_mode.borrow().to_variant());
     let c = ctx.clone();
     view_mode.connect_change_state(move |a, v| {
-        if let Some(v) = v {
-            if v.str() != Some("list") {
-                c.toast("Icon and column views arrive in M5");
-                return;
-            }
-            a.set_state(v);
+        if let Some(mode) = v.and_then(|v| v.str().map(String::from)) {
+            a.set_state(&mode.to_variant());
+            c.set_view_mode(&mode);
+            settings::update(Change::Session, |s| s.view_mode = mode);
         }
     });
     window.add_action(&view_mode);

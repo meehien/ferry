@@ -3,7 +3,7 @@
 //! hidden files on demand, live reload (local folders) and error pages.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -19,13 +19,15 @@ pub struct Ctx {
     pub show_hidden: Cell<bool>,
     /// Sync Browsing: entering or leaving a folder in one pane does the same in the other.
     pub sync_browsing: Cell<bool>,
+    /// "list", "icons" or "columns", for every tab.
+    pub view_mode: RefCell<String>,
     active: Cell<usize>,
     panes: RefCell<Vec<Rc<Pane>>>,
 }
 
 impl Ctx {
     pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
-        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
+        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), view_mode: RefCell::new("list".into()), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
     }
 
     pub fn toast(&self, text: &str) {
@@ -61,6 +63,13 @@ impl Ctx {
 
     fn all_tabs(&self) -> Vec<Rc<Tab>> {
         self.panes.borrow().iter().flat_map(|p| p.tabs.borrow().clone()).collect()
+    }
+
+    pub fn set_view_mode(&self, mode: &str) {
+        *self.view_mode.borrow_mut() = mode.to_string();
+        for t in self.all_tabs() {
+            t.set_view(mode);
+        }
     }
 
     pub fn set_show_hidden(&self, v: bool) {
@@ -188,6 +197,10 @@ impl Pane {
         *tab.page.borrow_mut() = Some(page.clone());
         self.tabs.borrow_mut().push(tab.clone());
         self.view.set_selected_page(&page);
+        if let Some(c) = self.ctx.upgrade() {
+            let mode = c.view_mode.borrow().clone();
+            tab.set_view(&mode);
+        }
         tab.load(None);
         tab
     }
@@ -242,6 +255,17 @@ pub struct Tab {
     monitor: RefCell<Option<(std::path::PathBuf, gio::FileMonitor)>>,
     reload_pending: Cell<bool>,
     loading: Cell<bool>,
+    grid: gtk::GridView,
+    /// list / icons / columns.
+    views: gtk::Stack,
+    columns: gtk::Box,
+    /// Listings of parent folders shown in the column view.
+    column_cache: RefCell<HashMap<String, Vec<FileEntry>>>,
+    /// Parent listings being fetched (so each is fetched once).
+    column_pending: RefCell<HashSet<String>>,
+    current_column: gtk::ListView,
+    /// Contents of the selected subfolder (column view's last column).
+    preview_store: gio::ListStore,
     page: RefCell<Option<adw::TabPage>>,
     pane: Weak<Pane>,
 }
@@ -283,7 +307,16 @@ impl Tab {
 
         let pathbar = gtk::Box::builder().spacing(2).css_classes(["pathbar"]).build();
         let stack = gtk::Stack::builder().vexpand(true).transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
-        stack.add_named(&gtk::ScrolledWindow::builder().child(&cv).build(), Some("list"));
+        // The three views share one selection model: list, icons, columns.
+        let grid = gtk::GridView::builder().model(&selection).factory(&icon_factory()).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["ferry-grid"]).build();
+        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory()).css_classes(["ferry-column"]).width_request(260).build();
+        let preview_store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let columns = gtk::Box::builder().css_classes(["ferry-columns"]).build();
+        let views = gtk::Stack::builder().build();
+        views.add_named(&gtk::ScrolledWindow::builder().child(&cv).build(), Some("list"));
+        views.add_named(&gtk::ScrolledWindow::builder().child(&grid).build(), Some("icons"));
+        views.add_named(&gtk::ScrolledWindow::builder().child(&columns).vscrollbar_policy(gtk::PolicyType::Never).build(), Some("columns"));
+        stack.add_named(&views, Some("list"));
         let spinner = adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
         stack.add_named(&spinner, Some("loading"));
         let error = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").css_classes(["compact"]).build();
@@ -313,6 +346,13 @@ impl Tab {
             monitor: RefCell::default(),
             reload_pending: Cell::new(false),
             loading: Cell::new(false),
+            grid,
+            views,
+            columns,
+            column_cache: RefCell::default(),
+            column_pending: RefCell::default(),
+            current_column,
+            preview_store,
             page: RefCell::default(),
             pane: Rc::downgrade(pane),
         });
@@ -338,6 +378,13 @@ impl Tab {
             }
         });
 
+        self.wire_view(self.cv.clone().upcast());
+        self.wire_views();
+        self.wire_rest();
+    }
+
+    /// Keys, focus, drag and right-click for a file view (list, icons, columns).
+    fn wire_view(self: &Rc<Self>, view: gtk::Widget) {
         // Tab in the file list switches panes (Backspace is in window.rs).
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -360,7 +407,7 @@ impl Tab {
                 _ => glib::Propagation::Proceed,
             }
         });
-        self.cv.add_controller(keys);
+        view.add_controller(keys);
 
         // Focus in the list makes the pane active.
         let focus = gtk::EventControllerFocus::new();
@@ -371,15 +418,15 @@ impl Tab {
                     c.activate(p.index);
                 }
         });
-        self.cv.add_controller(focus);
+        view.add_controller(focus);
 
         // Drag files out: Ferry's own item list (to the other pane), plus the
         // local files themselves for other applications.
         let source = gtk::DragSource::builder().actions(gdk::DragAction::COPY | gdk::DragAction::MOVE).build();
         let weak = Rc::downgrade(self);
-        source.connect_prepare(move |_, x, y| {
+        source.connect_prepare(move |src, x, y| {
             let t = weak.upgrade()?;
-            let mut w = t.cv.pick(x, y, gtk::PickFlags::DEFAULT);
+            let mut w = src.widget().and_then(|v| v.pick(x, y, gtk::PickFlags::DEFAULT));
             let mut pos = None;
             while let Some(widget) = w {
                 // SAFETY: set in the column factories with this type.
@@ -407,7 +454,7 @@ impl Tab {
             }
             Some(gdk::ContentProvider::new_union(&providers))
         });
-        self.cv.add_controller(source);
+        view.add_controller(source);
 
         // Right-click: the row under the pointer joins (or becomes) the selection, then a menu.
         let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
@@ -418,7 +465,7 @@ impl Tab {
             if let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
                 c.activate(p.index);
             }
-            let mut w = t.cv.pick(x, y, gtk::PickFlags::DEFAULT);
+            let mut w = gesture.widget().and_then(|v| v.pick(x, y, gtk::PickFlags::DEFAULT));
             let mut on_item = false;
             while let Some(widget) = w {
                 // SAFETY: set in the column factories with this type.
@@ -436,7 +483,9 @@ impl Tab {
                 t.selection.unselect_all();
             }
             let popover = gtk::PopoverMenu::from_model(Some(&context_menu(on_item, t.loc.borrow().server().is_some())));
-            popover.set_parent(&t.cv);
+            if let Some(v) = gesture.widget() {
+                popover.set_parent(&v);
+            }
             popover.set_has_arrow(false);
             popover.set_halign(gtk::Align::Start);
             popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -446,7 +495,10 @@ impl Tab {
             });
             popover.popup();
         });
-        self.cv.add_controller(click);
+        view.add_controller(click);
+    }
+
+    fn wire_rest(self: &Rc<Self>) {
 
         // Drop into this tab's folder: copy, or move with Shift.
         let target = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY | gdk::DragAction::MOVE);
@@ -723,6 +775,9 @@ impl Tab {
             self.cv.scroll_to(0, None, gtk::ListScrollFlags::NONE, None);
         }
         self.watch();
+        if self.views.visible_child_name().as_deref() == Some("columns") {
+            self.render_columns();
+        }
         // Remember the folder for Quick Open.
         let enc = self.loc.borrow().encode();
         if settings::get().recent.first() != Some(&enc) {
@@ -1111,4 +1166,248 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
         section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path"), ("Add to Favorites", "win.add-favorite")]);
     }
     menu
+}
+
+// ---- icon and column views ----------------------------------------------------------------
+
+fn bind_entry(item: &gtk::ListItem, b: &gtk::Box, image: &gtk::Image, label: &gtk::Label) {
+    let obj = item.item().unwrap();
+    let e = entry(&obj);
+    // SAFETY: read back as u32 by the drag source and the context menu.
+    unsafe { b.set_data("ferry-pos", item.position()) };
+    let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(&e.name, false, e.executable()).to_string() };
+    image.set_icon_name(Some(&icon));
+    label.set_label(&e.name);
+    if e.is_hidden() {
+        b.add_css_class("hidden-file");
+    } else {
+        b.remove_css_class("hidden-file");
+    }
+}
+
+/// Big icon above the name (icon view).
+fn icon_factory() -> gtk::SignalListItemFactory {
+    let f = gtk::SignalListItemFactory::new();
+    f.connect_setup(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(104).css_classes(["ferry-icon-item"]).build();
+        b.append(&gtk::Image::builder().pixel_size(56).build());
+        b.append(&gtk::Label::builder().wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(2).ellipsize(gtk::pango::EllipsizeMode::Middle).justify(gtk::Justification::Center).max_width_chars(14).build());
+        item.set_child(Some(&b));
+    });
+    f.connect_bind(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let b = item.child().and_downcast::<gtk::Box>().unwrap();
+        let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
+        let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
+        bind_entry(item, &b, &image, &label);
+    });
+    f
+}
+
+/// Small icon, name, and a chevron for folders (column view).
+fn name_factory() -> gtk::SignalListItemFactory {
+    let f = gtk::SignalListItemFactory::new();
+    f.connect_setup(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let b = gtk::Box::builder().spacing(8).build();
+        b.append(&gtk::Image::builder().pixel_size(18).build());
+        b.append(&gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
+        b.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["dim-label"]).build());
+        item.set_child(Some(&b));
+    });
+    f.connect_bind(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let b = item.child().and_downcast::<gtk::Box>().unwrap();
+        let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
+        let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
+        let chevron = label.next_sibling().unwrap();
+        bind_entry(item, &b, &image, &label);
+        chevron.set_visible(entry(&item.item().unwrap()).is_dir);
+    });
+    f
+}
+
+fn sorted(mut v: Vec<FileEntry>, hidden: bool) -> Vec<FileEntry> {
+    v.retain(|e| hidden || !e.is_hidden());
+    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| fmt::natural(&a.name, &b.name)));
+    v
+}
+
+impl Tab {
+    /// "list", "icons" or "columns".
+    pub fn set_view(self: &Rc<Self>, mode: &str) {
+        self.views.set_visible_child_name(mode);
+        if mode == "columns" {
+            self.render_columns();
+        }
+    }
+
+    fn wire_views(self: &Rc<Self>) {
+        for v in [self.grid.clone().upcast::<gtk::Widget>(), self.current_column.clone().upcast()] {
+            self.wire_view(v);
+        }
+        let weak = Rc::downgrade(self);
+        self.grid.connect_activate(move |_, pos| {
+            if let Some(t) = weak.upgrade() {
+                t.activate_item(pos);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.current_column.connect_activate(move |_, pos| {
+            if let Some(t) = weak.upgrade() {
+                t.activate_item(pos);
+            }
+        });
+        // Column view: a selected folder shows its contents in the next column.
+        let weak = Rc::downgrade(self);
+        self.selection.connect_selection_changed(move |_, _, _| {
+            if let Some(t) = weak.upgrade()
+                && t.views.visible_child_name().as_deref() == Some("columns") {
+                    t.update_preview_column();
+                }
+        });
+    }
+
+    fn column(&self, store: &gio::ListStore, select: Option<&str>, on_pick: impl Fn(&FileEntry) + 'static) -> gtk::Widget {
+        let sel = gtk::SingleSelection::builder().model(store).autoselect(false).can_unselect(true).build();
+        sel.set_selected(gtk::INVALID_LIST_POSITION);
+        if let Some(name) = select {
+            for i in 0..store.n_items() {
+                if store.item(i).is_some_and(|o| entry(&o).name == name) {
+                    sel.set_selected(i);
+                }
+            }
+        }
+        let list = gtk::ListView::builder().model(&sel).factory(&name_factory()).single_click_activate(true).css_classes(["ferry-column"]).build();
+        list.connect_activate(move |l, pos| {
+            if let Some(o) = l.model().and_then(|m| m.item(pos)) {
+                on_pick(&entry(&o));
+            }
+        });
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).width_request(240).build();
+        if let Some(name) = select {
+            let n = (0..store.n_items()).find(|&i| store.item(i).is_some_and(|o| entry(&o).name == name));
+            if let Some(i) = n {
+                glib::idle_add_local_once(move || list.scroll_to(i, gtk::ListScrollFlags::NONE, None));
+            }
+        }
+        scroll.upcast()
+    }
+
+    /// Parent folders (up to three) as columns, then the current folder, then the selected subfolder.
+    fn render_columns(self: &Rc<Self>) {
+        while let Some(c) = self.columns.first_child() {
+            self.columns.remove(&c);
+        }
+        let loc = self.loc.borrow().clone();
+        let crumbs = loc.crumbs();
+        let start = crumbs.len().saturating_sub(4);
+        let hidden = self.ctx().is_some_and(|c| c.show_hidden.get());
+        for w in crumbs[start..].windows(2) {
+            let (parent, child) = (&w[0].1, &w[1].1);
+            let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+            let key = parent.encode();
+            let cached = self.column_cache.borrow().get(&key).cloned();
+            match cached {
+                Some(entries) => {
+                    for e in sorted(entries, hidden) {
+                        store.append(&glib::BoxedAnyObject::new(e));
+                    }
+                }
+                None => {
+                    // List it once in the background, then draw again.
+                    let first = self.column_pending.borrow_mut().insert(key.clone());
+                    if first {
+                        let (weak, p) = (Rc::downgrade(self), parent.clone());
+                        glib::spawn_future_local(async move {
+                            let listed = vfs::list(&p).await;
+                            let Some(t) = weak.upgrade() else { return };
+                            t.column_pending.borrow_mut().remove(&p.encode());
+                            if let Ok(entries) = listed {
+                                t.column_cache.borrow_mut().insert(p.encode(), entries);
+                                // Redraw once all parents are in.
+                                if t.column_pending.borrow().is_empty() && t.views.visible_child_name().as_deref() == Some("columns") {
+                                    t.render_columns();
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+            let (weak, dir) = (Rc::downgrade(self), parent.clone());
+            let col = self.column(&store, Some(&child.name()), move |e| {
+                if let Some(t) = weak.upgrade() {
+                    if e.is_dir {
+                        t.navigate(dir.join(&e.name));
+                    } else {
+                        t.navigate_selecting(dir.clone(), &e.name);
+                    }
+                }
+            });
+            self.columns.append(&col);
+            self.columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        }
+        if let Some(p) = self.current_column.parent() {
+            if let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() { s.set_child(None::<&gtk::Widget>) }
+        }
+        self.columns.append(&gtk::ScrolledWindow::builder().child(&self.current_column).hscrollbar_policy(gtk::PolicyType::Never).width_request(260).build());
+        self.columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        let (weak, dir) = (Rc::downgrade(self), loc);
+        let preview = self.column(&self.preview_store, None, move |e| {
+            if let Some(t) = weak.upgrade() {
+                let sel = t.selected_entries();
+                if let [folder] = sel.as_slice() {
+                    let inner = dir.join(&folder.name);
+                    if e.is_dir {
+                        t.navigate(inner.join(&e.name));
+                    } else {
+                        t.navigate_selecting(inner, &e.name);
+                    }
+                }
+            }
+        });
+        preview.set_hexpand(true);
+        self.columns.append(&preview);
+        self.update_preview_column();
+        // Scroll so the nearest parent column starts at the left edge (or as far
+        // as the width allows), keeping the current folder and its preview in view.
+        if let Some(s) = self.columns.parent().and_then(|v| v.parent()).and_downcast::<gtk::ScrolledWindow>() {
+            let (cols, current) = (self.columns.clone(), self.current_column.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                // A ListView sits directly in its ScrolledWindow.
+                let Some(cur) = current.parent() else { return };
+                // The column before the current one (skip its separator).
+                let target = cur.prev_sibling().and_then(|sep| sep.prev_sibling()).unwrap_or(cur);
+                if let Some(b) = target.compute_bounds(&cols) {
+                    let a = s.hadjustment();
+                    a.set_value((b.x() as f64).min(a.upper() - a.page_size()).max(0.0));
+                }
+            });
+        }
+    }
+
+    fn update_preview_column(self: &Rc<Self>) {
+        self.preview_store.remove_all();
+        let sel = self.selected_entries();
+        let [folder] = sel.as_slice() else { return };
+        if !folder.is_dir {
+            return;
+        }
+        let target = self.loc.borrow().join(&folder.name);
+        let (weak, name) = (Rc::downgrade(self), folder.name.clone());
+        glib::spawn_future_local(async move {
+            let Ok(entries) = vfs::list(&target).await else { return };
+            let Some(t) = weak.upgrade() else { return };
+            // Still the same selection?
+            if t.selected_entries().first().map(|e| e.name.as_str()) != Some(name.as_str()) {
+                return;
+            }
+            let hidden = t.ctx().is_some_and(|c| c.show_hidden.get());
+            t.preview_store.remove_all();
+            for e in sorted(entries, hidden) {
+                t.preview_store.append(&glib::BoxedAnyObject::new(e));
+            }
+        });
+    }
 }
