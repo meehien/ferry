@@ -13,7 +13,7 @@ fn fill(list: &gtk::ListBox) {
     }
     let section = |title: &str| {
         let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
-        list.append(&gtk::ListBoxRow::builder().child(&label).activatable(false).selectable(false).css_classes(["section"]).build());
+        list.append(&gtk::ListBoxRow::builder().child(&label).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
     let item = |icon: &str, name: &str, tooltip: &str, suffix: Option<gtk::Widget>, loc: Location| {
         let b = gtk::Box::builder().spacing(8).build();

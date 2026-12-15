@@ -18,6 +18,8 @@ use gtk::{gio, glib};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::keyring::Owner;
+
 const SOCKET_VAR: &str = "FERRY_ASKPASS_SOCKET";
 const HOST_VAR: &str = "FERRY_ASKPASS_HOST";
 
@@ -150,7 +152,8 @@ fn parent() -> Option<gtk::Window> {
 thread_local! {
     /// When the keyring last answered a prompt: asked again soon after means
     /// the saved secret was wrong, so ask the user instead.
-    static AUTO: RefCell<HashMap<(String, String), Instant>> = RefCell::new(HashMap::new());
+    /// Secrets answered from the keyring: (owner, server) → when.
+    static AUTO: RefCell<HashMap<(Owner, String), Instant>> = RefCell::new(HashMap::new());
 }
 
 #[derive(Debug, PartialEq)]
@@ -189,17 +192,31 @@ async fn answer(host: &str, prompt: &str, kind: &str) -> Option<String> {
         Kind::Confirm => confirm(host, text).await.then(String::new),
         Kind::HostKey => host_key(host, text).await.then(|| "yes".to_string()),
         Kind::Secret { remember } => {
-            let key = (host.to_string(), text.to_string());
-            let recently = AUTO.with(|a| a.borrow().get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(60)));
-            if remember && !recently
-                && let Some(saved) = crate::keyring::lookup(host, text).await {
-                    AUTO.with(|a| a.borrow_mut().insert(key, Instant::now()));
+            // A key's passphrase is saved for the key, whatever the server.
+            let legacy = Owner::Host { host: host.to_string(), prompt: text.to_string() };
+            let owner = key_file(text).map(Owner::Key).unwrap_or_else(|| legacy.clone());
+            // A saved secret the same server asks for again within a minute was
+            // wrong: ask the user. (Another server using the same key is fine.)
+            let auto_key = (owner.clone(), host.to_string());
+            let recently = AUTO.with(|a| a.borrow().get(&auto_key).is_some_and(|t| t.elapsed() < Duration::from_secs(60)));
+            if remember && !recently {
+                let mut saved = crate::keyring::lookup(&owner).await;
+                if saved.is_none() && owner != legacy {
+                    // Saved per server by an earlier version: move it to the key.
+                    saved = crate::keyring::lookup(&legacy).await;
+                    if let Some(s) = &saved {
+                        let _ = crate::keyring::store(&owner, s).await;
+                    }
+                }
+                if let Some(saved) = saved {
+                    AUTO.with(|a| a.borrow_mut().insert(auto_key, Instant::now()));
                     return Some(saved);
                 }
-            AUTO.with(|a| a.borrow_mut().remove(&key));
-            let (secret, keep) = secret(host, text, remember).await?;
+            }
+            AUTO.with(|a| a.borrow_mut().remove(&auto_key));
+            let (secret, keep) = secret(host, text, remember, matches!(owner, Owner::Key(_))).await?;
             if keep
-                && let Err(e) = crate::keyring::store(host, text, &secret).await {
+                && let Err(e) = crate::keyring::store(&owner, &secret).await {
                     eprintln!("ferry: keyring: {e}");
                 }
             Some(secret)
@@ -250,7 +267,24 @@ async fn host_key(host: &str, text: &str) -> bool {
 }
 
 /// Password, passphrase or one-time code. Returns the secret and whether to save it.
-async fn secret(host: &str, prompt: &str, can_remember: bool) -> Option<(String, bool)> {
+/// The private key file an ssh prompt asks about: "Enter passphrase for key
+/// '/home/u/.ssh/id_ed25519': ", "Enter passphrase for /home/u/.ssh/id_rsa: "
+/// or "Enter PIN for ED25519-SK key /home/u/.ssh/id_ed25519_sk: ".
+pub fn key_file(prompt: &str) -> Option<String> {
+    let p = prompt.trim().trim_end_matches(':').trim();
+    if let Some(i) = p.find(" key '") {
+        let rest = &p[i + 6..];
+        return rest.rfind('\'').map(|j| rest[..j].to_string()).filter(|s| !s.is_empty());
+    }
+    let lower = p.to_ascii_lowercase();
+    if !(lower.starts_with("enter passphrase for ") || lower.starts_with("enter pin for ")) {
+        return None;
+    }
+    // The path is the last word that looks like one.
+    p.split_whitespace().last().filter(|w| w.starts_with('/') || w.starts_with('~')).map(String::from)
+}
+
+async fn secret(host: &str, prompt: &str, can_remember: bool, for_key: bool) -> Option<(String, bool)> {
     let lower = prompt.to_ascii_lowercase();
     let heading = if lower.contains("passphrase") {
         "Unlock SSH Key".to_string()
@@ -261,7 +295,10 @@ async fn secret(host: &str, prompt: &str, can_remember: bool) -> Option<(String,
     };
     let d = adw::AlertDialog::builder().heading(heading).body(prompt.trim_end_matches(':').trim()).build();
     let entry = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).build();
-    let remember = gtk::CheckButton::builder().label("Remember in the keyring").active(false).build();
+    let remember = gtk::CheckButton::builder()
+        .label(if for_key { "Remember for this key in the keyring (all servers)" } else { "Remember in the keyring" })
+        .active(false)
+        .build();
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
     b.append(&entry);
     if can_remember && crate::keyring::available().await {
@@ -295,5 +332,15 @@ mod tests {
         assert_eq!(classify("Verification code: ", ""), Kind::Secret { remember: false });
         assert_eq!(classify("Allow use of key?", "confirm"), Kind::Confirm);
         assert_eq!(classify("Confirm user presence for key ED25519-SK", "none"), Kind::Notice);
+    }
+
+    #[test]
+    fn key_files() {
+        assert_eq!(key_file("Enter passphrase for key '/home/u/.ssh/id_ed25519': ").as_deref(), Some("/home/u/.ssh/id_ed25519"));
+        assert_eq!(key_file("Enter passphrase for key '/home/u/my keys/work key': ").as_deref(), Some("/home/u/my keys/work key"));
+        assert_eq!(key_file("Enter passphrase for /home/u/.ssh/id_rsa: ").as_deref(), Some("/home/u/.ssh/id_rsa"));
+        assert_eq!(key_file("Enter PIN for ED25519-SK key /home/u/.ssh/id_ed25519_sk: ").as_deref(), Some("/home/u/.ssh/id_ed25519_sk"));
+        assert_eq!(key_file("deploy@prod's password: "), None);
+        assert_eq!(key_file("Verification code: "), None);
     }
 }
