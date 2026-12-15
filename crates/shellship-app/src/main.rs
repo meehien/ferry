@@ -2,6 +2,7 @@
 
 mod filetype;
 mod sample;
+mod transfers;
 mod window;
 
 use adw::prelude::*;
