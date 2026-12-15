@@ -232,7 +232,7 @@ async fn host_key(host: &str, text: &str) -> bool {
     let details: String = text.lines().filter(|l| !l.contains("continue connecting")).collect::<Vec<_>>().join("\n");
     let d = adw::AlertDialog::builder()
         .heading(format!("Trust {host}?"))
-        .body("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in ~/.ssh/known_hosts.")
+        .body("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file.")
         .build();
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     if let Some(f) = fingerprint {

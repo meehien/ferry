@@ -599,7 +599,7 @@ impl Tab {
         };
         self.error.set_icon_name(Some(icon));
         self.error.set_title(&title);
-        self.error.set_description(Some(&glib::markup_escape_text(message.trim())));
+        self.error.set_description(Some(&glib::markup_escape_text(&describe_error(message))));
         let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
         let retry = gtk::Button::builder().label(if remote { "Reconnect" } else { "Try Again" }).css_classes(["pill", "suggested-action"]).build();
         let weak = Rc::downgrade(self);
@@ -618,6 +618,43 @@ impl Tab {
                 }
             });
             buttons.append(&back);
+        }
+        // The server's key changed: offer to forget the old one (after a warning).
+        if let (Some(server), true) = (loc.server().cloned(), message.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") || message.contains("Host key verification failed")) {
+            let forget = gtk::Button::builder().label("Forget Old Key…").css_classes(["pill", "destructive-action"]).build();
+            let weak = Rc::downgrade(self);
+            forget.connect_clicked(move |b| {
+                let (weak, server, parent) = (weak.clone(), server.clone(), b.root());
+                glib::spawn_future_local(async move {
+                    let d = adw::AlertDialog::builder()
+                        .heading(format!("Forget the old key of {}?", server.label()))
+                        .body("The server now shows a different key. That is expected after it was reinstalled or its keys were replaced. If you don't know why it changed, someone may be intercepting the connection: ask the server's administrator before you continue.")
+                        .build();
+                    d.add_responses(&[("cancel", "Cancel"), ("forget", "Forget and Reconnect")]);
+                    d.set_response_appearance("forget", adw::ResponseAppearance::Destructive);
+                    d.set_close_response("cancel");
+                    if d.choose_future(parent.as_ref()).await != "forget" {
+                        return;
+                    }
+                    let alias = server.host.clone();
+                    let Some(r) = crate::rt::run(crate::sshconfig::resolve(alias)).await else { return };
+                    let port = server.port.unwrap_or(r.port);
+                    let files = if r.known_hosts.is_empty() { vec![crate::keys::known_hosts_file()] } else { r.known_hosts.clone() };
+                    let host = r.hostname.clone();
+                    let result = crate::rt::blocking(move || crate::keys::forget_host(&host, port, &files)).await;
+                    if let Some(t) = weak.upgrade() {
+                        match result {
+                            Ok(()) => t.load(None),
+                            Err(e) => {
+                                if let Some(c) = t.ctx() {
+                                    c.toast(&e);
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+            buttons.append(&forget);
         }
         self.error.set_child(Some(&buttons));
         self.store.remove_all();
@@ -873,4 +910,36 @@ fn kind_of(e: &FileEntry) -> String {
         first.make_ascii_uppercase();
     }
     s
+}
+
+/// ssh's long "REMOTE HOST IDENTIFICATION HAS CHANGED" banner, in brief;
+/// other messages unchanged.
+fn describe_error(message: &str) -> String {
+    let m = message.trim();
+    if !m.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        return m.to_string();
+    }
+    let lines: Vec<&str> = m.lines().map(str::trim).collect();
+    let fingerprint = lines.iter().position(|l| l.contains("sent by the remote host is")).and_then(|i| lines.get(i + 1)).map(|f| f.trim_end_matches('.'));
+    let old = lines.iter().find_map(|l| l.strip_prefix("Offending ")).and_then(|l| l.split_once(" key in ")).map(|(_, at)| at);
+    let mut s = String::from("The server's key is not the one you trusted before. That is expected after the server was reinstalled; otherwise someone may be intercepting the connection.");
+    if let Some(f) = fingerprint {
+        s.push_str(&format!("\n\nIt now shows {f}"));
+    }
+    if let Some(at) = old {
+        s.push_str(&format!("\nThe old key is saved in {at}"));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn host_key_changed_in_brief() {
+        let m = "ssh: @@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nThe fingerprint for the ED25519 key sent by the remote host is\nSHA256:abc.\nOffending ED25519 key in /tmp/kh:1\nHost key verification failed.";
+        let d = super::describe_error(m);
+        assert!(d.contains("It now shows SHA256:abc\n"));
+        assert!(d.ends_with("saved in /tmp/kh:1"));
+        assert_eq!(super::describe_error("plain"), "plain");
+    }
 }

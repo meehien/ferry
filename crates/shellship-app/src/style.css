@@ -282,3 +282,9 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 /* ---- drag and drop ------------------------------------------------------------ */
 .shellship-pane stack:drop(active) { box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 .transfers row.stopped .status { color: var(--shellship-secondary); }
+
+/* ---- SSH keys ------------------------------------------------------------------ */
+.shellship-badge { font-size: 0.75em; font-weight: 600; padding: 2px 7px; border-radius: 99px; margin: 0 2px; }
+.shellship-badge.neutral { background-color: var(--shellship-chip); color: var(--shellship-chip-fg); }
+.shellship-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
+.shellship-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--shellship-connecting); }
