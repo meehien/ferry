@@ -105,6 +105,11 @@ headerbar .ferry-separator { margin: 8px 4px; min-width: 1px; background-color: 
 .tag-dot.red { background-color: #f0565b; }
 .tag-dot.blue { background-color: #4d8ff7; }
 .tag-dot.green { background-color: #3cc76b; }
+.tag-dot.orange { background-color: #f28c28; }
+.tag-dot.yellow { background-color: #e8c33a; }
+.tag-dot.purple { background-color: #a66ee0; }
+.tag-dot.grey { background-color: #8e8e93; }
+.ferry-tags .tag-dot { min-width: 8px; min-height: 8px; box-shadow: 0 0 0 1px var(--view-bg-color); }
 
 /* ---- panes ---------------------------------------------------------------- */
 paned.ferry-panes > separator { min-width: 1px; background-color: var(--ferry-line); }

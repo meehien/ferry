@@ -160,6 +160,8 @@ pub struct FileEntry {
     pub mtime: Option<i64>,
     pub mode: Option<u32>,
     pub owner: Option<String>,
+    /// Colour and other tags (local files only).
+    pub tags: Vec<String>,
 }
 
 impl FileEntry {
@@ -222,6 +224,7 @@ fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
             mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
             mode: Some(meta.permissions().mode() & 0o7777),
             owner: None,
+            tags: crate::tags::read(&entry.path()),
         });
     }
     Ok(out)
@@ -241,6 +244,7 @@ async fn list_remote(session: &ferry_core::sftp::Session, path: &str) -> Result<
         }
         out.push(FileEntry {
             owner: e.long_name.split_whitespace().nth(2).map(String::from),
+            tags: Vec::new(),
             name: e.name,
             is_dir: a.is_dir(),
             is_link: a.is_symlink(),

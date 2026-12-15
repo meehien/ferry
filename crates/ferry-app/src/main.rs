@@ -20,6 +20,7 @@ mod quickopen;
 mod rt;
 mod settings;
 mod sync;
+mod tags;
 mod sidebar;
 mod sshconfig;
 mod terminal;

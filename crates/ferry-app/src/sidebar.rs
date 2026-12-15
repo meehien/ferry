@@ -43,6 +43,16 @@ fn fill(list: &gtk::ListBox) {
         let detail = gtk::Label::builder().label(&d.detail).css_classes(["detail"]).build();
         item(d.icon, &d.name, &d.detail, Some(detail.upcast()), d.loc);
     }
+    section("TAGS");
+    for (id, label) in crate::tags::COLOURS {
+        let b = gtk::Box::builder().spacing(8).build();
+        b.append(&gtk::Box::builder().css_classes(["tag-dot", id]).valign(gtk::Align::Center).margin_start(4).margin_end(3).build());
+        b.append(&gtk::Label::builder().label(*label).xalign(0.0).hexpand(true).build());
+        let row = gtk::ListBoxRow::builder().child(&b).tooltip_text(format!("Show only items tagged {label}")).build();
+        // SAFETY: read back with the same type in row-activated.
+        unsafe { row.set_data("ferry-tag", id.to_string()) };
+        list.append(&row);
+    }
 }
 
 pub fn build() -> gtk::Box {
@@ -50,7 +60,10 @@ pub fn build() -> gtk::Box {
     fill(&list);
     list.connect_row_activated(|list, row| {
         // SAFETY: set in fill with this type.
-        if let Some(loc) = unsafe { row.data::<Location>("ferry-location") } {
+        if let Some(tag) = unsafe { row.data::<String>("ferry-tag") } {
+            let tag = unsafe { tag.as_ref() }.clone();
+            let _ = list.activate_action("win.filter-tag", Some(&tag.to_variant()));
+        } else if let Some(loc) = unsafe { row.data::<Location>("ferry-location") } {
             let loc = unsafe { loc.as_ref() }.clone();
             favorites::open_action(list, &loc);
         }
