@@ -496,7 +496,7 @@ impl Tab {
             }
             Location::Remote { .. } => {
                 if let Some(c) = self.ctx() {
-                    c.toast("Opening server files in your editor arrives in M3 (Edit)");
+                    crate::edit::edit(&c, &target);
                 }
             }
         }

@@ -16,6 +16,7 @@ pub fn dialog() -> adw::PreferencesDialog {
     let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
     d.add(&appearance_page());
     d.add(&transfers_page());
+    d.add(&editing_page());
     d.add(&toolbar_page());
     d
 }
@@ -449,5 +450,61 @@ fn transfers_page() -> adw::PreferencesPage {
     });
     delete.add(&confirm);
     page.add(&delete);
+    page
+}
+
+// ---- editing page --------------------------------------------------------------------
+
+fn editing_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Editing").icon_name("document-edit-symbolic").build();
+    let s = settings::get();
+
+    let term = adw::PreferencesGroup::builder().title("Terminal").description("On a server, the terminal opens over the tab's connection: already logged in, in the same folder.").build();
+    let mut ids = vec!["auto".to_string()];
+    let mut labels = vec!["Automatic".to_string()];
+    for (id, label) in crate::terminal::installed() {
+        ids.push(id.into());
+        labels.push(label.into());
+    }
+    ids.push("custom".into());
+    labels.push("Custom Command".into());
+    let which = adw::ComboRow::builder().title("Terminal").model(&gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>())).build();
+    which.set_selected(ids.iter().position(|i| *i == s.terminal).unwrap_or(0) as u32);
+    let custom = adw::EntryRow::builder().title("Command ({dir} = folder, {cmd} = command to run)").text(&s.terminal_custom).visible(s.terminal == "custom").build();
+    let c = custom.clone();
+    which.connect_selected_notify(move |r| {
+        let id = ids[r.selected() as usize].clone();
+        c.set_visible(id == "custom");
+        settings::update(Change::Editing, |s| s.terminal = id);
+    });
+    custom.connect_changed(|e| {
+        let v = e.text().to_string();
+        settings::update(Change::Editing, |s| s.terminal_custom = v);
+    });
+    term.add(&which);
+    term.add(&custom);
+    page.add(&term);
+
+    let editor = adw::PreferencesGroup::builder()
+        .title("Editor")
+        .description("Used by Edit and by double-clicking a file on a server. Leave empty for VS Code when it is installed, otherwise your default application. {file} is the file.")
+        .build();
+    let command = adw::EntryRow::builder().title("Editor command").text(if s.editor == "auto" { "" } else { s.editor.as_str() }).build();
+    command.connect_changed(|e| {
+        let v = e.text().trim().to_string();
+        settings::update(Change::Editing, |s| s.editor = if v.is_empty() { "auto".into() } else { v });
+    });
+    let upload = adw::SwitchRow::builder()
+        .title("Upload server files when saved")
+        .subtitle("ShellShip checks first that nobody else changed the server copy")
+        .active(s.upload_on_save)
+        .build();
+    upload.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Editing, |s| s.upload_on_save = v);
+    });
+    editor.add(&command);
+    editor.add(&upload);
+    page.add(&editor);
     page
 }

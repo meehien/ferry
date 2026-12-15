@@ -15,6 +15,7 @@ pub enum Change {
     Toolbar,
     Favorites,
     Transfers,
+    Editing,
     /// Open tabs and other window state, saved at close; nothing listens.
     Session,
 }
@@ -101,7 +102,7 @@ impl Default for ToolbarLayout {
         ToolbarLayout {
             start: v(&["sidebar", "back-forward", "views"]),
             center: v(&["search"]),
-            end: v(&["favorites", "connect", "terminal", "edit", "sync"]),
+            end: v(&["favorites", "connect", "terminal", "edit", "vscode", "sync"]),
             style: ToolbarStyle::default(),
         }
     }
@@ -176,6 +177,13 @@ pub struct Settings {
     /// Speed limits in KB/s; 0 = none.
     pub upload_limit: u32,
     pub download_limit: u32,
+    /// Terminal: "auto", an id from terminal::TERMINALS, or "custom".
+    pub terminal: String,
+    /// Custom terminal command; {dir}, {cmd} and {cmdline} are filled in.
+    pub terminal_custom: String,
+    /// Editor command ({file} is filled in), or "auto" (VS Code if installed).
+    pub editor: String,
+    pub upload_on_save: bool,
 }
 
 impl Default for Settings {
@@ -197,6 +205,10 @@ impl Default for Settings {
             confirm_delete: true,
             upload_limit: 0,
             download_limit: 0,
+            terminal: "auto".into(),
+            terminal_custom: String::new(),
+            editor: "auto".into(),
+            upload_on_save: true,
         }
     }
 }
@@ -296,6 +308,18 @@ impl Settings {
         if let Ok(v) = kf.integer("transfers", "download-limit") {
             s.download_limit = v.max(0) as u32;
         }
+        if let Some(v) = get("editing", "terminal") {
+            s.terminal = v;
+        }
+        if let Some(v) = get("editing", "terminal-command") {
+            s.terminal_custom = v;
+        }
+        if let Some(v) = get("editing", "editor") {
+            s.editor = v;
+        }
+        if let Ok(v) = kf.boolean("editing", "upload-on-save") {
+            s.upload_on_save = v;
+        }
         if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
             s.confirm_delete = v;
         }
@@ -344,6 +368,10 @@ impl Settings {
         kf.set_integer("transfers", "retries", self.transfer_retries as i32);
         kf.set_boolean("transfers", "tar-folders", self.tar_folders);
         kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
+        kf.set_string("editing", "terminal", &self.terminal);
+        kf.set_string("editing", "terminal-command", &self.terminal_custom);
+        kf.set_string("editing", "editor", &self.editor);
+        kf.set_boolean("editing", "upload-on-save", self.upload_on_save);
         kf.set_integer("transfers", "upload-limit", self.upload_limit as i32);
         kf.set_integer("transfers", "download-limit", self.download_limit as i32);
         let p = path();

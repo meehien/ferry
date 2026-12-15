@@ -282,11 +282,44 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "new-folder", crate::fileops::new_folder);
     add(window, ctx, "rename", crate::fileops::rename);
 
+
+    // Terminal and editor.
+    add(window, ctx, "terminal", |c| {
+        let Some(t) = c.active_tab() else { return };
+        let loc = t.loc.borrow().clone();
+        let c = c.clone();
+        glib::spawn_future_local(async move {
+            if let Some(s) = loc.server()
+                && let Err(e) = crate::conn::get(s).await {
+                    c.toast(&e);
+                    return;
+                }
+            if let Err(e) = crate::terminal::open(&loc) {
+                c.toast(&e);
+            }
+        });
+    });
+    add(window, ctx, "edit", |c| {
+        let Some(t) = c.active_tab() else { return };
+        let files: Vec<_> = t.selected_entries().into_iter().filter(|e| !e.is_dir).collect();
+        if files.is_empty() {
+            c.toast("Select a file to edit");
+            return;
+        }
+        let dir = t.loc.borrow().clone();
+        for f in files {
+            crate::edit::edit(c, &dir.join(&f.name));
+        }
+    });
+    add(window, ctx, "open-vscode", |c| {
+        if let Some(t) = c.active_tab() {
+            let loc = t.loc.borrow().clone();
+            crate::edit::open_folder_in_vscode(c, &loc);
+        }
+    });
     // Not built yet: say which milestone brings them.
     for (name, label, milestone) in [
         ("get-info", "Get info", "M5"),
-        ("terminal", "Terminal", "M3"),
-        ("edit", "Edit in editor", "M3"),
         ("sync", "Sync", "M5"),
     ] {
         let text = format!("{label} arrives in {milestone}");

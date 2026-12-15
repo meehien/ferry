@@ -49,6 +49,14 @@ pub fn status(server: &Server) -> Status {
     })
 }
 
+
+/// The server's connection if it is open now (no connecting).
+pub fn current(server: &Server) -> Option<Arc<Conn>> {
+    SLOTS.with(|m| match m.borrow().get(server) {
+        Some(Slot::Ready(c)) if !c.session.is_closed() => Some(c.clone()),
+        _ => None,
+    })
+}
 /// Call `f` on every status change; it returns false to stop.
 pub fn watch(f: impl Fn(&Server, Status) -> bool + 'static) {
     WATCHERS.with(|w| w.borrow_mut().push(Box::new(f)));

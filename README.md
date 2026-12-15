@@ -2,7 +2,7 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and libadwaita.
 
-**Status: M2 done.** ShellShip browses local folders and SFTP servers in two tabbed panes and copies, moves and deletes through a transfer queue. The terminal and editor buttons (M3) come next. See the roadmap below.
+**Status: M3 done.** Two tabbed panes for local folders and SFTP servers, a transfer queue, a terminal button and edit-in-VS-Code with upload on save. The key manager (M4) comes next. See the roadmap below.
 
 ## What it will be
 - **Layout:** dual pane with tabs, plus several remote sessions in parallel.
