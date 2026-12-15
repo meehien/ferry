@@ -174,6 +174,8 @@ pub struct Settings {
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
     pub show_hidden: bool,
+    /// "list", "icons" or "columns".
+    pub view_mode: String,
     /// Recently visited folders (encoded), newest first, for Quick Open.
     pub recent: Vec<String>,
     /// Saved sets of tabs.
@@ -211,6 +213,7 @@ impl Default for Settings {
             session: Vec::new(),
             active_pane: 0,
             show_hidden: false,
+            view_mode: "list".into(),
             recent: Vec::new(),
             workspaces: Vec::new(),
             transfers_at_once: 3,
@@ -296,6 +299,9 @@ impl Settings {
         }
         if let Ok(list) = kf.string_list("places", "favorites") {
             s.favorites = list.iter().map(|v| v.to_string()).collect();
+        }
+        if let Some(v) = get("places", "view").filter(|v| ["list", "icons", "columns"].contains(&v.as_str())) {
+            s.view_mode = v;
         }
         if let Ok(v) = kf.boolean("places", "show-hidden") {
             s.show_hidden = v;
@@ -386,6 +392,7 @@ impl Settings {
         kf.set_string("toolbar", "style", t.style.id());
         set_list(&kf, "places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_boolean("places", "show-hidden", self.show_hidden);
+        kf.set_string("places", "view", &self.view_mode);
         for (pane, (tabs, selected)) in self.session.iter().enumerate() {
             set_list(&kf, "session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);

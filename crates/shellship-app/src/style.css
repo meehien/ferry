@@ -288,3 +288,17 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 .shellship-badge.neutral { background-color: var(--shellship-chip); color: var(--shellship-chip-fg); }
 .shellship-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
 .shellship-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--shellship-connecting); }
+
+/* ---- icon and column views ----------------------------------------------------- */
+gridview.shellship-grid { background-color: var(--view-bg-color); padding: 8px; }
+gridview.shellship-grid > child { padding: 8px 4px; border-radius: 8px; }
+gridview.shellship-grid > child:hover { background-color: var(--shellship-hover); }
+gridview.shellship-grid > child:selected { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.shellship-pane:not(.active) gridview.shellship-grid > child:selected { background-color: var(--shellship-inactive-selection); color: var(--shellship-inactive-selection-fg); }
+.shellship-icon-item label { font-size: 0.9em; }
+.shellship-columns { background-color: var(--view-bg-color); }
+listview.shellship-column { background-color: var(--view-bg-color); }
+listview.shellship-column > row { min-height: 26px; padding: 0 8px; }
+listview.shellship-column > row:selected { background-color: var(--shellship-inactive-selection); color: var(--shellship-inactive-selection-fg); }
+.shellship-pane.active listview.shellship-column > row:selected:focus-within, listview.shellship-column > row:selected:focus { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.shellship-columns > separator { background-color: var(--shellship-line); min-width: 1px; }
