@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;application/octet-stream;
+Actions=openInShellShip;
+X-KDE-Priority=TopLevel
+
+[Desktop Action openInShellShip]
+Name=Open in ShellShip
+Icon=io.github.meehien.ShellShip
+Exec=shellship %U

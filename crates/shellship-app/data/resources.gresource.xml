@@ -5,6 +5,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-toolbar-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-code-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-key-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.meehien.ShellShip.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-activities-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-sync-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-download-symbolic.svg</file>

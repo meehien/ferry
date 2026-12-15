@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.meehien.ShellShip</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>ShellShip</name>
+  <summary>Dual-pane SFTP and SCP file manager over OpenSSH</summary>
+  <description>
+    <p>ShellShip browses local folders and servers side by side and moves files between them quickly. It uses your OpenSSH setup as it is: ~/.ssh/config, keys, agent, jump hosts and known_hosts.</p>
+    <ul>
+      <li>Two panes with tabs; list, icon and column views</li>
+      <li>Fast pipelined SFTP transfers with a queue you can pause, resume and retry</li>
+      <li>Compare and sync folders</li>
+      <li>Edit server files in VS Code or any editor, uploaded on save</li>
+      <li>A terminal on the server in one click</li>
+      <li>SSH key and known_hosts management</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.meehien.ShellShip.desktop</launchable>
+  <url type="homepage">https://github.com/meehien/shellship</url>
+  <developer id="io.github.meehien"><name>meehien</name></developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-15"/>
+  </releases>
+</component>

@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=ShellShip
+GenericName=SFTP File Manager
+Comment=Dual-pane SFTP and SCP file manager over OpenSSH
+Exec=shellship %U
+Icon=io.github.meehien.ShellShip
+Terminal=false
+Categories=Network;FileTransfer;System;FileManager;GTK;
+Keywords=sftp;scp;ssh;server;transfer;upload;download;sync;
+MimeType=x-scheme-handler/shellship;x-scheme-handler/sftp;inode/directory;
+StartupNotify=true
+StartupWMClass=io.github.meehien.ShellShip
+DBusActivatable=true
+Actions=connect;
+X-GNOME-UsesNotifications=true
+
+[Desktop Action connect]
+Name=Connect to Server…
+Exec=shellship --connect
