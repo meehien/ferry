@@ -267,6 +267,22 @@ impl Pane {
 
 // ---- tab -----------------------------------------------------------------------
 
+thread_local! {
+    // Settings > General > Files: folders before files (copied here, the sorters run often).
+    static FOLDERS_FIRST: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Folders before files when the setting is on; otherwise equal (the name decides).
+fn folder_order(a_dir: bool, b_dir: bool) -> std::cmp::Ordering {
+    if FOLDERS_FIRST.with(Cell::get) { b_dir.cmp(&a_dir) } else { std::cmp::Ordering::Equal }
+}
+
+/// Take the browsing settings (folders first, date and size formats).
+pub fn apply_browsing(s: &settings::Settings) {
+    FOLDERS_FIRST.with(|c| c.set(s.folders_first));
+    fmt::apply(s);
+}
+
 pub struct Tab {
     pub root: gtk::Box,
     pub loc: RefCell<Location>,
@@ -278,6 +294,8 @@ pub struct Tab {
     cv: gtk::ColumnView,
     /// List-view columns by id, see settings::ColumnLayout.
     cols: Vec<(&'static str, gtk::ColumnViewColumn)>,
+    /// Folders-first sorter, re-run when the setting changes.
+    folders_sorter: gtk::CustomSorter,
     /// Header menu actions ("cols.<id>" toggles, "cols.reset").
     col_actions: gio::SimpleActionGroup,
     /// apply_columns() is moving columns: not a user reorder.
@@ -351,9 +369,9 @@ impl Tab {
         }
 
         // Folders first, then the clicked column's order.
-        let folders_first = gtk::CustomSorter::new(|a, b| entry(b).is_dir.cmp(&entry(a).is_dir).into());
+        let folders_first = gtk::CustomSorter::new(|a, b| folder_order(entry(a).is_dir, entry(b).is_dir).into());
         let sorter = gtk::MultiSorter::new();
-        sorter.append(folders_first);
+        sorter.append(folders_first.clone());
         if let Some(s) = cv.sorter() {
             sorter.append(s);
         }
@@ -395,6 +413,7 @@ impl Tab {
             selection,
             cv,
             cols,
+            folders_sorter: folders_first,
             col_actions: gio::SimpleActionGroup::new(),
             applying_columns: Cell::new(false),
             columns_save_pending: Cell::new(false),
@@ -594,6 +613,17 @@ impl Tab {
                 *shown.borrow_mut() = crate::theme::folder_icon();
                 t.cv.set_model(None::<&gtk::SelectionModel>);
                 t.cv.set_model(Some(&t.selection));
+            }
+            if change == Change::Browsing {
+                // New order and new date/size texts in every view. Listeners run in
+                // registration order and tabs come first, so apply the settings here.
+                apply_browsing(&settings::get());
+                t.folders_sorter.changed(gtk::SorterChange::Different);
+                t.cv.set_model(None::<&gtk::SelectionModel>);
+                t.cv.set_model(Some(&t.selection));
+                if t.views.visible_child_name().as_deref() == Some("columns") {
+                    t.render_columns();
+                }
             }
             true
         });
@@ -1428,7 +1458,7 @@ fn name_factory() -> gtk::SignalListItemFactory {
 
 fn sorted(mut v: Vec<FileEntry>, hidden: bool) -> Vec<FileEntry> {
     v.retain(|e| hidden || !e.is_hidden());
-    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| fmt::natural(&a.name, &b.name)));
+    v.sort_by(|a, b| folder_order(a.is_dir, b.is_dir).then_with(|| fmt::natural(&a.name, &b.name)));
     v
 }
 

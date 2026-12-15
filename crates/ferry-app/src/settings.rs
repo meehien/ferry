@@ -16,6 +16,8 @@ pub enum Change {
     Favorites,
     Transfers,
     Editing,
+    /// Hidden files, folders first, date and size formats.
+    Browsing,
     /// The list view's column order, visibility and widths.
     Columns,
     /// Open tabs and other window state, saved at close; nothing listens.
@@ -284,6 +286,12 @@ pub struct Settings {
     pub restore_session: bool,
     /// Ask before quitting while transfers run or wait.
     pub confirm_quit: bool,
+    /// Files: folders before files in every view.
+    pub folders_first: bool,
+    /// Files: "Today 09:14" and "Yesterday" instead of full dates.
+    pub relative_dates: bool,
+    /// Files: sizes in KiB/MiB (1024) instead of KB/MB (1000).
+    pub binary_sizes: bool,
     /// Speed limits in KB/s; 0 = none.
     pub upload_limit: u32,
     pub download_limit: u32,
@@ -311,7 +319,7 @@ impl Default for Settings {
             favorite_names: BTreeMap::new(),
             session: Vec::new(),
             active_pane: 0,
-            show_hidden: false,
+            show_hidden: true,
             view_mode: "list".into(),
             columns: ColumnLayout::default(),
             recent: Vec::new(),
@@ -323,6 +331,9 @@ impl Default for Settings {
             confirm_delete: true,
             restore_session: true,
             confirm_quit: true,
+            folders_first: true,
+            relative_dates: true,
+            binary_sizes: false,
             upload_limit: 0,
             download_limit: 0,
             terminal: "auto".into(),
@@ -333,6 +344,9 @@ impl Default for Settings {
         }
     }
 }
+
+/// Bumped when a default changes for existing settings files (see load).
+const SETTINGS_VERSION: i32 = 2;
 
 fn path() -> PathBuf {
     if let Ok(p) = std::env::var("FERRY_SETTINGS") {
@@ -435,6 +449,11 @@ impl Settings {
         if let Ok(v) = kf.boolean("places", "show-hidden") {
             s.show_hidden = v;
         }
+        // Version 2 made "show hidden files" the default (user, 2026-12-15):
+        // files saved before then had it off by default, so turn it on once.
+        if kf.integer("general", "settings-version").unwrap_or(1) < 2 {
+            s.show_hidden = true;
+        }
         for pane in 0..2 {
             if let Ok(list) = kf.string_list("session", &format!("pane{pane}")) {
                 let selected = kf.integer("session", &format!("pane{pane}-selected")).unwrap_or(0).max(0) as u32;
@@ -477,6 +496,15 @@ impl Settings {
         }
         if let Ok(v) = kf.boolean("general", "confirm-quit") {
             s.confirm_quit = v;
+        }
+        if let Ok(v) = kf.boolean("files", "folders-first") {
+            s.folders_first = v;
+        }
+        if let Ok(v) = kf.boolean("files", "relative-dates") {
+            s.relative_dates = v;
+        }
+        if let Ok(v) = kf.boolean("files", "binary-sizes") {
+            s.binary_sizes = v;
         }
         if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
             s.confirm_delete = v;
@@ -569,6 +597,10 @@ impl Settings {
         kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
         kf.set_boolean("general", "restore-session", self.restore_session);
         kf.set_boolean("general", "confirm-quit", self.confirm_quit);
+        kf.set_boolean("files", "folders-first", self.folders_first);
+        kf.set_boolean("files", "relative-dates", self.relative_dates);
+        kf.set_boolean("files", "binary-sizes", self.binary_sizes);
+        kf.set_integer("general", "settings-version", SETTINGS_VERSION);
         kf.set_string("editing", "terminal", &self.terminal);
         kf.set_string("editing", "terminal-command", &self.terminal_custom);
         kf.set_string("editing", "editor", &self.editor);
@@ -698,6 +730,30 @@ mod tests {
         assert_eq!(t.active_pane, 1);
         assert_eq!(t.workspaces, s.workspaces);
         assert_eq!(t.recent, s.recent);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hidden_files_on_after_upgrade() {
+        let _env = TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("ferry-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.ini");
+        // SAFETY: tests that set this variable hold TEST_ENV.
+        unsafe { std::env::set_var("FERRY_SETTINGS", &file) };
+        // Saved by an older version: hidden files off, no settings-version.
+        std::fs::write(&file, "[places]\nshow-hidden=false\n").unwrap();
+        let s = Settings::load();
+        assert!(s.show_hidden, "turned on once by the upgrade");
+        assert!(s.folders_first && s.relative_dates && !s.binary_sizes);
+        // Turned off again by the user after the upgrade: stays off.
+        let mut s = s;
+        s.show_hidden = false;
+        s.binary_sizes = true;
+        s.save();
+        let t = Settings::load();
+        assert!(!t.show_hidden);
+        assert!(t.binary_sizes);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

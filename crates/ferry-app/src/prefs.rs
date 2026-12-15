@@ -566,6 +566,44 @@ fn general_page() -> adw::PreferencesPage {
     group.add(&quit);
     page.add(&group);
 
+    // How folders are shown, in every pane and view.
+    let files = adw::PreferencesGroup::builder().title("Files").build();
+    let switch = |title: &str, subtitle: &str, on: bool, set: fn(&mut settings::Settings, bool)| {
+        let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(on).build();
+        row.connect_active_notify(move |r| {
+            let v = r.is_active();
+            settings::update(Change::Browsing, |s| set(s, v));
+        });
+        files.add(&row);
+        row
+    };
+    let hidden = switch("Show hidden files", "Names starting with a dot. Also Ctrl+H and the main menu", s.show_hidden, |s, v| s.show_hidden = v);
+    switch("Folders first", "Otherwise folders and files are sorted together", s.folders_first, |s, v| s.folders_first = v);
+    switch("Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", s.relative_dates, |s, v| s.relative_dates = v);
+    let units = adw::ComboRow::builder()
+        .title("Size units")
+        .model(&gtk::StringList::new(&["KB, MB (1000)", "KiB, MiB (1024)"]))
+        .selected(if s.binary_sizes { 1 } else { 0 })
+        .build();
+    units.connect_selected_notify(|r| {
+        let v = r.selected() == 1;
+        settings::update(Change::Browsing, |s| s.binary_sizes = v);
+    });
+    files.add(&units);
+    page.add(&files);
+    // Ctrl+H or the menu while Settings is open.
+    let weak = hidden.downgrade();
+    settings::listen(move |change| {
+        let Some(row) = weak.upgrade() else { return false };
+        if change == Change::Browsing {
+            let v = settings::get().show_hidden;
+            if row.is_active() != v {
+                row.set_active(v);
+            }
+        }
+        true
+    });
+
     let about = adw::PreferencesGroup::builder()
         .title("Opening Ferry")
         .description("ferry PATH, ferry sftp://user@host:port/path or ferry ferry://alias/path opens a tab in the running window. Dolphin and Files offer “Open in Ferry”; scripts can use D-Bus: gapplication action io.github.meehien.Ferry open-location \"'sftp://host/path'\".")

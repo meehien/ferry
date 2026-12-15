@@ -216,6 +216,7 @@ fn main_menu() -> gtk::MenuButton {
     a.append(Some("Select by Pattern…"), Some("win.quick-select"));
     a.append(Some("Workspaces…"), Some("win.workspaces"));
     a.append(Some("Compare and Sync…"), Some("win.sync"));
+    a.append(Some("Show Hidden Files"), Some("win.show-hidden"));
     menu.append_section(None, &a);
     let b = gio::Menu::new();
     b.append(Some("SSH Keys"), Some("win.ssh-keys"));
