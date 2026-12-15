@@ -155,6 +155,17 @@ impl Pane {
         let view = adw::TabView::new();
         let bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(false).build();
         let status = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["panestatus"]).build();
+        // Tabs are created when pages are attached: align their titles once they exist.
+        let b = bar.downgrade();
+        view.connect_page_attached(move |_, _, _| {
+            let b = b.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(b) = b.upgrade() {
+                    left_align_titles(&b);
+                }
+            });
+        });
+        bar.connect_map(left_align_titles);
         root.append(&bar);
         root.append(&view);
         root.append(&status);
@@ -1466,4 +1477,33 @@ impl Tab {
             }
         });
     }
+}
+
+/// Left-align tab titles. AdwTab centres icon and title as a group whenever
+/// the title is narrower than the tab (and has no setting for it), so each
+/// title label reports a natural width above the largest tab (220 px when
+/// tabs don't expand) and draws its text from the start; AdwFadingLabel then
+/// clips it and fades long titles at the end.
+fn left_align_titles(bar: &adw::TabBar) {
+    fn walk(w: &gtk::Widget) {
+        if w.type_().name() == "AdwFadingLabel" {
+            if w.find_property("align").is_some() {
+                w.set_property("align", 0.0f32);
+            }
+            if let Some(label) = w.first_child().and_downcast::<gtk::Label>()
+                && !label.has_css_class("shellship-tab-title")
+            {
+                label.add_css_class("shellship-tab-title");
+                label.set_xalign(0.0);
+                label.set_size_request(260, -1);
+            }
+            return;
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            walk(&child);
+            c = child.next_sibling();
+        }
+    }
+    walk(bar.upcast_ref());
 }

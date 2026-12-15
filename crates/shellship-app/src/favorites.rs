@@ -70,17 +70,23 @@ pub fn places() -> Vec<Place> {
             }
         }
     }
-    for enc in settings::get().favorites {
-        if let Some(loc) = Location::decode(&enc) {
-            let name = match &loc {
-                Location::Remote { server, .. } => format!("{} · {}", server.label(), loc.name()),
-                l => l.name(),
-            };
+    let s = settings::get();
+    for enc in &s.favorites {
+        if let Some(loc) = Location::decode(enc) {
+            let name = s.favorite_names.get(enc).cloned().unwrap_or_else(|| default_name(&loc));
             let icon = if loc.server().is_some() { "folder-remote-symbolic" } else { "folder-symbolic" };
             add(name, icon, loc, true, &mut out);
         }
     }
     out
+}
+
+/// A favorite's name when it has not been given one.
+pub fn default_name(loc: &Location) -> String {
+    match loc {
+        Location::Remote { server, .. } => format!("{} · {}", server.label(), loc.name()),
+        l => l.name(),
+    }
 }
 
 /// Servers from ~/.ssh/config.
@@ -188,12 +194,24 @@ fn fill_popover(list: &gtk::ListBox) {
     heading("FOLDERS");
     for p in places() {
         let suffix = p.shellship.then(|| {
-            let b = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove from Favorites").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+            let buttons = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
             let enc = p.loc.encode();
-            b.connect_clicked(move |b| {
+            let edit = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Edit Favorite").css_classes(["flat", "circular"]).build();
+            let e = enc.clone();
+            edit.connect_clicked(move |b| {
+                // The dialog belongs to the window: close the popover first.
+                if let Some(p) = b.ancestor(gtk::Popover::static_type()) {
+                    p.downcast::<gtk::Popover>().unwrap().popdown();
+                }
+                let _ = b.activate_action("win.edit-favorite", Some(&e.to_variant()));
+            });
+            let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove from Favorites").css_classes(["flat", "circular"]).build();
+            remove.connect_clicked(move |b| {
                 let _ = b.activate_action("win.remove-favorite", Some(&enc.to_variant()));
             });
-            b.upcast()
+            buttons.append(&edit);
+            buttons.append(&remove);
+            buttons.upcast()
         });
         row(p.icon, &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.loc);
     }
@@ -249,6 +267,212 @@ pub fn set_favorite(loc: &Location, on: bool) {
         s.favorites.retain(|f| *f != enc);
         if on {
             s.favorites.push(enc);
+        } else {
+            s.favorite_names.remove(&enc);
         }
     });
+}
+
+/// Change a favorite's location and name in place (same position in the list).
+/// An empty name, or the default one, means "use the folder's name".
+pub fn replace_favorite(old: &Location, new: &Location, name: &str) {
+    let (old_enc, new_enc) = (old.encode(), new.encode());
+    let name = name.trim();
+    let custom = !(name.is_empty() || name == default_name(new) || name == default_name(old));
+    settings::update(Change::Favorites, |s| {
+        s.favorite_names.remove(&old_enc);
+        match s.favorites.iter().position(|f| *f == old_enc) {
+            Some(i) => s.favorites[i] = new_enc.clone(),
+            None => s.favorites.push(new_enc.clone()),
+        }
+        // Editing onto a location that was already a favorite: keep one entry.
+        let mut seen = false;
+        s.favorites.retain(|f| f != &new_enc || !std::mem::replace(&mut seen, true));
+        if custom {
+            s.favorite_names.insert(new_enc, name.to_string());
+        } else {
+            s.favorite_names.remove(&new_enc);
+        }
+    });
+}
+
+fn expand_home(p: &str) -> PathBuf {
+    match p.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => home().join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// Read the edit form into a location, or say what is wrong.
+pub fn location_from_form(on_server: bool, server: &str, port: &str, folder: &str) -> Result<Location, &'static str> {
+    let folder = folder.trim();
+    if !on_server {
+        let p = expand_home(folder);
+        if !p.is_absolute() {
+            return Err("Enter a full folder path, like /home/you/projects or ~/projects.");
+        }
+        return Ok(Location::Local(p));
+    }
+    let mut s = Server::parse(server).ok_or("Enter a server: an alias from ~/.ssh/config, a host name, or user@host.")?;
+    if !port.trim().is_empty() {
+        s.port = Some(port.trim().parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port must be a number from 1 to 65535.")?);
+    }
+    // Empty: the login folder.
+    let path = folder.trim_end_matches('/');
+    let path = if path.is_empty() && folder.starts_with('/') { "/" } else { path };
+    Ok(Location::Remote { server: s, path: path.to_string() })
+}
+
+/// The Edit Favorite dialog: name, computer or server, folder.
+pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
+    let dialog = adw::Dialog::builder().title("Edit Favorite").content_width(480).build();
+    let page = adw::PreferencesPage::new();
+
+    let names = settings::get().favorite_names;
+    let name = adw::EntryRow::builder().title("Name").text(names.get(&loc.encode()).cloned().unwrap_or_else(|| default_name(&loc))).build();
+    let g1 = adw::PreferencesGroup::new();
+    g1.add(&name);
+    page.add(&g1);
+
+    let g2 = adw::PreferencesGroup::builder().title("Location").build();
+    let kind = adw::ComboRow::builder().title("Where").model(&gtk::StringList::new(&["This computer", "Server"])).build();
+    let server = adw::EntryRow::builder().title("Server (alias, host or user@host)").build();
+    let port = adw::EntryRow::builder().title("Port (optional)").input_purpose(gtk::InputPurpose::Digits).build();
+    let folder = adw::EntryRow::builder().title("Folder").build();
+    match &loc {
+        Location::Local(p) => folder.set_text(&tilde(p)),
+        Location::Remote { server: s, path } => {
+            kind.set_selected(1);
+            server.set_text(&s.host);
+            if let Some(p) = s.port {
+                port.set_text(&p.to_string());
+            }
+            folder.set_text(path);
+        }
+    }
+    let choose = gtk::Button::builder().icon_name("folder-open-symbolic").tooltip_text("Choose Folder…").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    folder.add_suffix(&choose);
+    for r in [kind.upcast_ref::<gtk::Widget>(), server.upcast_ref(), port.upcast_ref(), folder.upcast_ref()] {
+        g2.add(r);
+    }
+    let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).wrap(true).visible(false).margin_top(6).build();
+    g2.add(&error);
+    page.add(&g2);
+
+    let sync_kind = {
+        let (kind, server, port, folder, choose) = (kind.clone(), server.clone(), port.clone(), folder.clone(), choose.clone());
+        move || {
+            let remote = kind.selected() == 1;
+            server.set_visible(remote);
+            port.set_visible(remote);
+            choose.set_visible(!remote);
+            folder.set_title(if remote { "Folder (empty: login folder)" } else { "Folder" });
+        }
+    };
+    sync_kind();
+    kind.connect_selected_notify(move |_| sync_kind());
+
+    let (d, f) = (dialog.clone(), folder.clone());
+    choose.connect_clicked(move |_| {
+        let fd = gtk::FileDialog::builder().title("Choose Folder").modal(true).build();
+        let start = expand_home(&f.text());
+        if start.is_dir() {
+            fd.set_initial_folder(Some(&gio::File::for_path(start)));
+        }
+        let f = f.clone();
+        let root = d.root().and_downcast::<gtk::Window>();
+        fd.select_folder(root.as_ref(), gio::Cancellable::NONE, move |r| {
+            if let Some(p) = r.ok().and_then(|file| file.path()) {
+                f.set_text(&tilde(&p));
+            }
+        });
+    });
+
+    let remove = gtk::Button::builder().label("Remove from Favorites").css_classes(["destructive-action"]).halign(gtk::Align::Center).margin_top(12).build();
+    let g3 = adw::PreferencesGroup::new();
+    g3.add(&remove);
+    page.add(&g3);
+    let (d, l) = (dialog.clone(), loc.clone());
+    remove.connect_clicked(move |_| {
+        set_favorite(&l, false);
+        d.close();
+    });
+
+    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).build();
+    let submit = {
+        let (dialog, name, kind, server, port, folder, error, loc) = (dialog.clone(), name.clone(), kind.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), loc.clone());
+        move || match location_from_form(kind.selected() == 1, &server.text(), &port.text(), &folder.text()) {
+            Ok(new) => {
+                replace_favorite(&loc, &new, &name.text());
+                dialog.close();
+            }
+            Err(e) => {
+                error.set_label(e);
+                error.set_visible(true);
+            }
+        }
+    };
+    let submit = std::rc::Rc::new(submit);
+    let s = submit.clone();
+    save.connect_clicked(move |_| s());
+    for row in [&name, &server, &port, &folder] {
+        let s = submit.clone();
+        row.connect_entry_activated(move |_| s());
+    }
+
+    let header = adw::HeaderBar::new();
+    header.pack_end(&save);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(&page));
+    dialog.set_child(Some(&view));
+    dialog.set_focus(Some(&name));
+    dialog.present(Some(parent));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form() {
+        let home = home();
+        assert_eq!(location_from_form(false, "", "", "~/p"), Ok(Location::Local(home.join("p"))));
+        assert_eq!(location_from_form(false, "", "", "/srv/x"), Ok(Location::Local("/srv/x".into())));
+        assert!(location_from_form(false, "", "", "rel/x").is_err());
+        let r = location_from_form(true, "deploy@ironbox", "2222", "/var/www/").unwrap();
+        assert_eq!(r, Location::Remote { server: Server { host: "deploy@ironbox".into(), port: Some(2222) }, path: "/var/www".into() });
+        assert_eq!(location_from_form(true, "ironbox", "", "/"), Ok(Location::Remote { server: Server::new("ironbox"), path: "/".into() }));
+        assert_eq!(location_from_form(true, "ironbox", "", ""), Ok(Location::Remote { server: Server::new("ironbox"), path: String::new() }));
+        assert!(location_from_form(true, "", "", "/x").is_err());
+        assert!(location_from_form(true, "h", "70000", "/x").is_err());
+        assert!(location_from_form(true, "h", "0", "/x").is_err());
+    }
+
+    #[test]
+    fn replace_keeps_position_and_name() {
+        let dir = std::env::temp_dir().join(format!("shellship-fav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _env = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: tests that set this variable hold TEST_ENV.
+        unsafe { std::env::set_var("SHELLSHIP_SETTINGS", dir.join("s.ini")) };
+        let (a, b, c) = (Location::Local("/a".into()), Location::Local("/b".into()), Location::Local("/c".into()));
+        for l in [&a, &b, &c] {
+            set_favorite(l, true);
+        }
+        let b2 = Location::Remote { server: Server::new("ironbox"), path: "/srv".into() };
+        replace_favorite(&b, &b2, "Server files");
+        let s = settings::get();
+        assert_eq!(s.favorites, [a.encode(), b2.encode(), c.encode()]);
+        assert_eq!(s.favorite_names.get(&b2.encode()).map(String::as_str), Some("Server files"));
+        // Back to the default name: nothing stored.
+        replace_favorite(&b2, &b2, &default_name(&b2));
+        assert!(settings::get().favorite_names.is_empty());
+        // Editing onto an existing favorite keeps a single entry.
+        replace_favorite(&b2, &a, "");
+        assert_eq!(settings::get().favorites, [a.encode(), c.encode()]);
+        set_favorite(&c, false);
+        assert_eq!(settings::get().favorites, [a.encode()]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

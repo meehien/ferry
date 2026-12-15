@@ -1,6 +1,7 @@
 //! The sidebar (hidden by default, F9): favorites, servers and devices.
 
 use adw::prelude::*;
+use gtk::{gio, glib};
 
 use crate::favorites::{self, Place};
 use crate::settings::{self, Change};
@@ -26,7 +27,14 @@ fn fill(list: &gtk::ListBox) {
         unsafe { row.set_data("shellship-location", loc) };
         list.append(&row);
     };
-    let place = |p: Place| item(p.icon, &p.name, &p.detail, None, p.loc);
+    let place = |p: Place| {
+        let shellship = p.shellship.then(|| p.loc.encode());
+        item(p.icon, &p.name, &p.detail, None, p.loc);
+        if let (Some(enc), Some(row)) = (shellship, list.last_child()) {
+            // SAFETY: read back with the same type in the right-click handler.
+            unsafe { row.set_data("shellship-favorite", enc) };
+        }
+    };
 
     section("FAVORITES");
     favorites::places().into_iter().for_each(place);
@@ -68,6 +76,27 @@ pub fn build() -> gtk::Box {
             favorites::open_action(list, &loc);
         }
     });
+    // Right-click on one of ShellShip's favorites: Edit, Remove.
+    let click = gtk::GestureClick::builder().button(3).build();
+    let l = list.clone();
+    click.connect_pressed(move |g, _, x, y| {
+        let Some(row) = l.row_at_y(y as i32) else { return };
+        // SAFETY: set in fill with this type.
+        let Some(enc) = (unsafe { row.data::<String>("shellship-favorite") }).map(|e| unsafe { e.as_ref() }.clone()) else { return };
+        g.set_state(gtk::EventSequenceState::Claimed);
+        let menu = gio::Menu::new();
+        menu.append(Some("Edit Favorite…"), Some(&gio::Action::print_detailed_name("win.edit-favorite", Some(&enc.to_variant()))));
+        menu.append(Some("Remove from Favorites"), Some(&gio::Action::print_detailed_name("win.remove-favorite", Some(&enc.to_variant()))));
+        let pop = gtk::PopoverMenu::builder().menu_model(&menu).has_arrow(false).halign(gtk::Align::Start).build();
+        pop.set_parent(&l);
+        pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        pop.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        pop.popup();
+    });
+    list.add_controller(click);
     let weak = list.downgrade();
     settings::listen(move |change| {
         let Some(list) = weak.upgrade() else { return false };
