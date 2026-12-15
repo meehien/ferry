@@ -44,7 +44,7 @@ Benchmark results are in `docs/bench/`.
 | M0 | Engine and benchmark (done) |
 | M1 | GTK app (done): dual pane with tabs, local and SFTP browsing, servers from `~/.ssh/config`, host-key, password and passphrase dialogs (ssh askpass), keyring (Secret Service), themes and colour editor, customisable toolbar |
 | M2 | Transfer queue (done): copy/move in every direction (F5/F6, drag and drop), delete (Trash locally), new folder, rename, conflict dialog (Replace/Keep Both/Skip), pause/resume/stop/retry, auto-retry, transfers at once, speed limits, tar mode for folders. SCP fallback moved to M6 |
-| M3 | Terminal button, edit in an external editor with sync back on save, VS Code Remote-SSH |
+| M3 | Done: terminal button (local, or ssh over the shared connection into the same folder; 11 terminals or a custom command), edit in VS Code or any editor with upload on save and a server-changed check, Open in VS Code (Remote-SSH) |
 | M4 | SSH key and known_hosts manager |
 | M5 | Compare and sync, Sync Browsing, workspaces, favorites, permissions, preview |
 | M6 | Settings, shortcuts, packaging |

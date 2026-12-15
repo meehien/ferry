@@ -90,11 +90,10 @@ pub async fn lookup(host: &str, prompt: &str) -> Option<String> {
         Ok(Some(String::from_utf8_lossy(value.fixed_array::<u8>().map_err(|e| e.to_string())?).into_owned()))
     }
     .await;
-    if let Err(e) = &r {
-        if std::env::var_os("FERRY_DEBUG").is_some() {
+    if let Err(e) = &r
+        && std::env::var_os("FERRY_DEBUG").is_some() {
             eprintln!("ferry: keyring lookup: {e}");
         }
-    }
     r.ok().flatten()
 }
 
