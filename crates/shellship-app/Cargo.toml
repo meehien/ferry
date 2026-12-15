@@ -1,0 +1,18 @@
+[package]
+name = "shellship-app"
+description = "ShellShip: dual-pane SFTP/SCP file manager (GTK4 + libadwaita)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "shellship"
+path = "src/main.rs"
+
+[dependencies]
+gtk = { version = "0.11", package = "gtk4", features = ["v4_20"] }
+adw = { version = "0.9", package = "libadwaita", features = ["v1_7", "gtk_v4_20"] }
+
+[build-dependencies]
+glib-build-tools = "0.21.0"

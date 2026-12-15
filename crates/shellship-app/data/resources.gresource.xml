@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/meehien/ShellShip">
+    <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-view-columns-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-activities-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-sync-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-archive.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-audio.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-code.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-config.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-database.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-diskimage.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-executable.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-file.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-folder.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-font.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-image.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-log.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-pdf.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-script.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-spreadsheet.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-text.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-video.svg</file>
+  </gresource>
+</gresources>

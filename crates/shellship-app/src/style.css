@@ -1,0 +1,164 @@
+/* ShellShip dark theme, on top of libadwaita's dark scheme.
+   Dense and quiet, with a blue accent for selection and the active pane.
+   Colours are variables so a light variant can override them later. */
+
+:root {
+    --window-bg-color: #1e1f22;
+    --window-fg-color: #e4e5e8;
+    --view-bg-color: #202124;
+    --view-fg-color: #e4e5e8;
+    --headerbar-bg-color: #17181a;
+    --headerbar-fg-color: #d9dadd;
+    --headerbar-border-color: #0d0e0f;
+    --headerbar-shade-color: rgb(0 0 0 / 40%);
+    --sidebar-bg-color: #18191b;
+    --sidebar-fg-color: #c9cbd0;
+    --popover-bg-color: #27282c;
+    --card-bg-color: #26272b;
+    --accent-bg-color: #2a6df4;
+    --accent-color: #6ea1ff;
+    --accent-fg-color: #ffffff;
+    --border-color: #2e2f34;
+
+    --shellship-zebra: #232428;
+    --shellship-secondary: #8d9097;
+    --shellship-faint: #5e6168;
+    --shellship-pane-header: #1a1b1e;
+    --shellship-row-hover: rgb(255 255 255 / 4%);
+    --shellship-online: #3cc76b;
+    --shellship-connecting: #e8b13a;
+}
+
+window, .background { background-color: var(--window-bg-color); }
+
+/* ---- header bar ---------------------------------------------------------- */
+headerbar {
+    min-height: 44px;
+    padding: 0 6px;
+    box-shadow: inset 0 -1px var(--headerbar-border-color);
+}
+headerbar button.flat, headerbar button.toggle { min-height: 28px; min-width: 30px; padding: 2px 7px; }
+headerbar .linked button { border-radius: 6px; }
+headerbar .linked > button:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+headerbar .linked > button:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.shellship-search {
+    min-width: 380px;
+    min-height: 28px;
+    border-radius: 7px;
+    background-color: rgb(255 255 255 / 6%);
+}
+.shellship-action { padding: 2px 10px; }
+.shellship-action label { font-size: 0.92em; }
+
+/* ---- sidebar ------------------------------------------------------------- */
+.shellship-sidebar {
+    background-color: var(--sidebar-bg-color);
+    border-right: 1px solid #0f1011;
+}
+.shellship-sidebar list { background: transparent; padding: 4px 6px 10px 6px; }
+.shellship-sidebar row {
+    min-height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    margin: 1px 0;
+}
+.shellship-sidebar row:hover { background-color: var(--shellship-row-hover); }
+.shellship-sidebar row:selected { background-color: rgb(42 109 244 / 28%); color: #ffffff; }
+.shellship-sidebar row.section { min-height: 22px; margin-top: 12px; }
+.shellship-sidebar row.section:hover { background: none; }
+.shellship-sidebar .section-title {
+    font-size: 0.74em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--shellship-faint);
+}
+.shellship-sidebar image.item-icon { color: #7aa7ff; }
+.shellship-sidebar .detail { color: var(--shellship-faint); font-size: 0.82em; }
+.status-dot { min-width: 7px; min-height: 7px; border-radius: 99px; margin: 0 2px; }
+.status-dot.online { background-color: var(--shellship-online); box-shadow: 0 0 6px rgb(60 199 107 / 60%); }
+.status-dot.connecting { background-color: var(--shellship-connecting); }
+.status-dot.offline { background-color: transparent; box-shadow: inset 0 0 0 1px var(--shellship-faint); }
+.tag-dot { min-width: 9px; min-height: 9px; border-radius: 99px; }
+.tag-dot.red { background-color: #f0565b; }
+.tag-dot.blue { background-color: #4d8ff7; }
+.tag-dot.green { background-color: #3cc76b; }
+
+/* ---- panes ---------------------------------------------------------------- */
+paned.shellship-panes > separator { min-width: 1px; background-color: #0f1011; }
+paned.shellship-main > separator { min-width: 1px; background-color: #0f1011; }
+.shellship-pane { background-color: var(--view-bg-color); }
+.shellship-pane tabbar .box {
+    background-color: var(--shellship-pane-header);
+    min-height: 32px;
+    box-shadow: none;
+    border-bottom: 1px solid #111214;
+}
+.shellship-pane tabbar tab { min-height: 26px; border-radius: 6px; margin: 3px 1px; }
+.shellship-pane tabbar tab:selected { background-color: #2a2b30; }
+.shellship-pane.active tabbar .box { box-shadow: inset 0 2px var(--accent-bg-color); }
+.shellship-pane:not(.active) columnview row:selected { background-color: rgb(255 255 255 / 9%); color: var(--view-fg-color); }
+
+.pathbar {
+    min-height: 30px;
+    padding: 0 8px;
+    background-color: #1c1d20;
+    border-bottom: 1px solid #141517;
+}
+.pathbar button { min-height: 22px; padding: 0 6px; border-radius: 5px; font-size: 0.92em; }
+.pathbar button:last-child { font-weight: 600; }
+.pathbar .crumb-sep { color: var(--shellship-faint); font-size: 0.8em; }
+.pathbar .host {
+    font-size: 0.82em;
+    font-weight: 600;
+    color: #9fc0ff;
+    background-color: rgb(42 109 244 / 18%);
+    border-radius: 5px;
+    padding: 1px 7px;
+    margin-right: 4px;
+}
+.pathbar .host.local { color: var(--shellship-secondary); background-color: rgb(255 255 255 / 6%); }
+
+columnview { background-color: var(--view-bg-color); font-size: 0.95em; }
+columnview > header > row > button {
+    min-height: 24px;
+    padding: 0 8px;
+    font-size: 0.82em;
+    font-weight: 600;
+    color: var(--shellship-secondary);
+    background-color: #1c1d20;
+    border-bottom: 1px solid #141517;
+    border-right: 1px solid #191a1d;
+    box-shadow: none;
+}
+columnview > listview > row { min-height: 27px; padding: 0; border-radius: 0; }
+columnview > listview > row:nth-child(even) { background-color: var(--shellship-zebra); }
+columnview > listview > row:hover { background-color: var(--shellship-row-hover); }
+columnview > listview > row:selected { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+columnview > listview > row > cell { padding: 0 8px; }
+columnview .meta { color: var(--shellship-secondary); font-feature-settings: "tnum"; }
+columnview row:selected .meta { color: rgb(255 255 255 / 85%); }
+columnview .hidden-file { opacity: 0.55; }
+columnview .mono { font-family: monospace; font-size: 0.9em; }
+
+.panestatus {
+    min-height: 22px;
+    padding: 0 10px;
+    font-size: 0.8em;
+    color: var(--shellship-secondary);
+    background-color: #1a1b1e;
+    border-top: 1px solid #141517;
+}
+
+/* ---- activity bar -------------------------------------------------------- */
+.activitybar {
+    min-height: 34px;
+    padding: 0 10px;
+    background-color: #17181a;
+    border-top: 1px solid #0d0e0f;
+    font-size: 0.88em;
+}
+.activitybar .what { font-weight: 600; }
+.activitybar .meta { color: var(--shellship-secondary); font-feature-settings: "tnum"; }
+.activitybar progressbar trough { min-height: 5px; border-radius: 99px; background-color: #2a2b30; }
+.activitybar progressbar progress { min-height: 5px; border-radius: 99px; background-color: var(--accent-bg-color); }
+.activitybar button { min-height: 24px; min-width: 24px; padding: 0 4px; }
