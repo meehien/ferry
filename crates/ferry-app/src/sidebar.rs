@@ -1,0 +1,70 @@
+//! The sidebar (hidden by default, F9): favorites, servers and devices.
+
+use adw::prelude::*;
+
+use crate::favorites::{self, Place};
+use crate::settings::{self, Change};
+use crate::vfs::Location;
+
+fn fill(list: &gtk::ListBox) {
+    while let Some(c) = list.first_child() {
+        list.remove(&c);
+    }
+    let section = |title: &str| {
+        let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
+        list.append(&gtk::ListBoxRow::builder().child(&label).activatable(false).selectable(false).css_classes(["section"]).build());
+    };
+    let item = |icon: &str, name: &str, tooltip: &str, suffix: Option<gtk::Widget>, loc: Location| {
+        let b = gtk::Box::builder().spacing(8).build();
+        b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
+        b.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+        if let Some(s) = suffix {
+            b.append(&s);
+        }
+        let row = gtk::ListBoxRow::builder().child(&b).tooltip_text(tooltip).build();
+        // SAFETY: read back with the same type in row-activated.
+        unsafe { row.set_data("ferry-location", loc) };
+        list.append(&row);
+    };
+    let place = |p: Place| item(p.icon, &p.name, &p.detail, None, p.loc);
+
+    section("FAVORITES");
+    favorites::places().into_iter().for_each(place);
+    let servers = favorites::servers();
+    if !servers.is_empty() {
+        section("SERVERS");
+        for s in servers {
+            let dot = favorites::status_dot(&s).upcast();
+            item("network-server-symbolic", &s.label(), &s.label(), Some(dot), Location::Remote { server: s, path: String::new() });
+        }
+    }
+    section("DEVICES");
+    for d in favorites::devices() {
+        let detail = gtk::Label::builder().label(&d.detail).css_classes(["detail"]).build();
+        item(d.icon, &d.name, &d.detail, Some(detail.upcast()), d.loc);
+    }
+}
+
+pub fn build() -> gtk::Box {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    fill(&list);
+    list.connect_row_activated(|list, row| {
+        // SAFETY: set in fill with this type.
+        if let Some(loc) = unsafe { row.data::<Location>("ferry-location") } {
+            let loc = unsafe { loc.as_ref() }.clone();
+            favorites::open_action(list, &loc);
+        }
+    });
+    let weak = list.downgrade();
+    settings::listen(move |change| {
+        let Some(list) = weak.upgrade() else { return false };
+        if change == Change::Favorites {
+            fill(&list);
+        }
+        true
+    });
+    let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(200).css_classes(["ferry-sidebar"]).build();
+    b.append(&scroll);
+    b
+}

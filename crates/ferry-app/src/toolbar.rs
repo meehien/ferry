@@ -233,10 +233,11 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView) {
         view.add_top_bar(&new);
         *st.current.borrow_mut() = Some(new.clone());
         if !st.compact.get() {
-            // Measure once styled, then move the breakpoint to this width.
+            // Measure once styled, then move the breakpoint to the labelled
+            // toolbar's minimum width (the search field shrinks first).
             let st = st.clone();
             glib::idle_add_local_once(move || {
-                let width = if labelled { new.measure(gtk::Orientation::Horizontal, -1).1 } else { 0 };
+                let width = if labelled { new.measure(gtk::Orientation::Horizontal, -1).0 } else { 0 };
                 st.breakpoint.set_condition(Some(&adw::BreakpointCondition::new_length(
                     adw::BreakpointConditionLengthType::MaxWidth,
                     (width - 1).max(1) as f64,

@@ -1,13 +1,22 @@
 //! Ferry: dual-pane SFTP/SCP file manager.
 
+mod askpass;
+mod conn;
+mod connect;
 mod favorites;
 mod filetype;
+mod fmt;
+mod keyring;
+mod pane;
 mod prefs;
-mod sample;
+mod rt;
 mod settings;
+mod sidebar;
+mod sshconfig;
 mod theme;
 mod toolbar;
 mod transfers;
+mod vfs;
 mod window;
 
 use adw::prelude::*;
@@ -16,6 +25,10 @@ use gtk::{gdk, gio, glib};
 const APP_ID: &str = "io.github.meehien.Ferry";
 
 fn main() -> glib::ExitCode {
+    // Started by ssh as its askpass program: answer and exit, no window.
+    if let Some(code) = askpass::client_main() {
+        std::process::exit(code);
+    }
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {
         gio::resources_register_include!("ferry.gresource").expect("bundled resources");
@@ -34,16 +47,18 @@ fn main() -> glib::ExitCode {
             }
             true
         });
+        askpass::start();
     });
     app.connect_activate(|app| {
         let window = window::build(app);
         window.present();
         // FERRY_OPEN=<action> opens e.g. "preferences" at start (screenshots, docs).
-        if let Ok(action) = std::env::var("FERRY_OPEN") {
-            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                let _ = WidgetExt::activate_action(&window, &format!("win.{action}"), None);
-            });
-        }
+        if let Ok(action) = std::env::var("FERRY_OPEN")
+            && !action.is_empty() {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    let _ = WidgetExt::activate_action(&window, &format!("win.{action}"), None);
+                });
+            }
     });
     app.run()
 }

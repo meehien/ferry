@@ -1,0 +1,787 @@
+//! The two panes. Each pane is a tab strip; each tab browses one folder,
+//! local or on a server, with back/forward history, sortable columns,
+//! hidden files on demand, live reload (local folders) and error pages.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::{Rc, Weak};
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+
+use crate::fmt;
+use crate::settings::{self, Change};
+use crate::vfs::{self, FileEntry, Location, Server};
+
+/// Window-wide state the panes share.
+pub struct Ctx {
+    pub toasts: adw::ToastOverlay,
+    pub show_hidden: Cell<bool>,
+    active: Cell<usize>,
+    panes: RefCell<Vec<Rc<Pane>>>,
+}
+
+impl Ctx {
+    pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
+        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(4).build());
+    }
+
+    pub fn pane(&self, i: usize) -> Rc<Pane> {
+        self.panes.borrow()[i].clone()
+    }
+
+    pub fn active_pane(&self) -> Rc<Pane> {
+        self.pane(self.active.get())
+    }
+
+    pub fn active_tab(&self) -> Option<Rc<Tab>> {
+        self.active_pane().current()
+    }
+
+    pub fn activate(&self, index: usize) {
+        self.active.set(index);
+        for (i, p) in self.panes.borrow().iter().enumerate() {
+            if i == index {
+                p.root.add_css_class("active");
+            } else {
+                p.root.remove_css_class("active");
+            }
+        }
+    }
+
+    pub fn other(&self) -> Rc<Pane> {
+        self.pane(1 - self.active.get())
+    }
+
+    fn all_tabs(&self) -> Vec<Rc<Tab>> {
+        self.panes.borrow().iter().flat_map(|p| p.tabs.borrow().clone()).collect()
+    }
+
+    pub fn set_show_hidden(&self, v: bool) {
+        self.show_hidden.set(v);
+        for t in self.all_tabs() {
+            t.filter.changed(gtk::FilterChange::Different);
+            t.update_empty();
+            t.update_status();
+        }
+    }
+
+    /// Close a server's connection; its tabs say so and offer to reconnect.
+    pub fn disconnect(&self, server: &Server) {
+        crate::conn::disconnect(server);
+        for t in self.all_tabs() {
+            if t.loc.borrow().server() == Some(server) {
+                t.show_error(&format!("Disconnected from {}.", server.label()), true);
+            }
+        }
+    }
+
+    /// Open locations per pane (for the next start).
+    pub fn session(&self) -> Vec<(Vec<String>, u32)> {
+        self.panes
+            .borrow()
+            .iter()
+            .map(|p| {
+                let tabs = p.tabs_in_order().iter().map(|t| t.loc.borrow().encode()).collect();
+                let selected = p.view.selected_page().map(|pg| p.view.page_position(&pg) as u32).unwrap_or(0);
+                (tabs, selected)
+            })
+            .collect()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active.get()
+    }
+}
+
+// ---- pane ------------------------------------------------------------------------
+
+pub struct Pane {
+    pub root: gtk::Box,
+    pub view: adw::TabView,
+    status: gtk::Label,
+    tabs: RefCell<Vec<Rc<Tab>>>,
+    index: usize,
+    ctx: Weak<Ctx>,
+}
+
+impl Pane {
+    pub fn new(ctx: &Rc<Ctx>, index: usize) -> Rc<Pane> {
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["ferry-pane"]).width_request(320).build();
+        let view = adw::TabView::new();
+        let bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(false).build();
+        let status = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["panestatus"]).build();
+        root.append(&bar);
+        root.append(&view);
+        root.append(&status);
+        let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), index, ctx: Rc::downgrade(ctx) });
+
+        // A click anywhere makes this the active pane.
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (c, i) = (Rc::downgrade(ctx), index);
+        click.connect_pressed(move |_, _, _, _| {
+            if let Some(c) = c.upgrade() {
+                c.activate(i);
+            }
+        });
+        pane.root.add_controller(click);
+
+        let weak = Rc::downgrade(&pane);
+        pane.view.connect_selected_page_notify(move |_| {
+            if let Some(p) = weak.upgrade()
+                && let Some(t) = p.current() {
+                    t.update_status();
+                }
+        });
+        let weak = Rc::downgrade(&pane);
+        pane.view.connect_close_page(move |view, page| {
+            // Keep at least one tab per pane.
+            let last = view.n_pages() <= 1;
+            view.close_page_finish(page, !last);
+            if !last
+                && let Some(p) = weak.upgrade() {
+                    p.tabs.borrow_mut().retain(|t| t.root.clone().upcast::<gtk::Widget>() != page.child());
+                }
+            glib::Propagation::Stop
+        });
+        ctx.panes.borrow_mut().push(pane.clone());
+        pane
+    }
+
+
+    /// The selected tab.
+    pub fn current(&self) -> Option<Rc<Tab>> {
+        let page = self.view.selected_page()?;
+        let child = page.child();
+        self.tabs.borrow().iter().find(|t| t.root.clone().upcast::<gtk::Widget>() == child).cloned()
+    }
+
+    fn tabs_in_order(&self) -> Vec<Rc<Tab>> {
+        (0..self.view.n_pages())
+            .filter_map(|i| {
+                let child = self.view.nth_page(i).child();
+                self.tabs.borrow().iter().find(|t| t.root.clone().upcast::<gtk::Widget>() == child).cloned()
+            })
+            .collect()
+    }
+
+    /// Open `loc` in a new tab (selected).
+    pub fn open_tab(self: &Rc<Self>, loc: Location) -> Rc<Tab> {
+        let tab = Tab::new(self, loc);
+        let page = self.view.append(&tab.root);
+        *tab.page.borrow_mut() = Some(page.clone());
+        self.tabs.borrow_mut().push(tab.clone());
+        self.view.set_selected_page(&page);
+        tab.load(None);
+        tab
+    }
+
+    pub fn close_current(&self) {
+        if let Some(page) = self.view.selected_page() {
+            self.view.close_page(&page);
+        }
+    }
+
+    pub fn focus(&self) {
+        if let Some(t) = self.current() {
+            t.cv.grab_focus();
+        }
+    }
+}
+
+// ---- tab -----------------------------------------------------------------------
+
+pub struct Tab {
+    pub root: gtk::Box,
+    pub loc: RefCell<Location>,
+    back: RefCell<Vec<Location>>,
+    forward: RefCell<Vec<Location>>,
+    store: gio::ListStore,
+    filter: gtk::CustomFilter,
+    selection: gtk::MultiSelection,
+    cv: gtk::ColumnView,
+    kind_col: gtk::ColumnViewColumn,
+    perms_col: gtk::ColumnViewColumn,
+    owner_col: gtk::ColumnViewColumn,
+    pathbar: gtk::Box,
+    stack: gtk::Stack,
+    error: adw::StatusPage,
+    generation: Cell<u64>,
+    monitor: RefCell<Option<(std::path::PathBuf, gio::FileMonitor)>>,
+    reload_pending: Cell<bool>,
+    loading: Cell<bool>,
+    page: RefCell<Option<adw::TabPage>>,
+    pane: Weak<Pane>,
+}
+
+fn entry(obj: &glib::Object) -> std::cell::Ref<'_, FileEntry> {
+    obj.downcast_ref::<glib::BoxedAnyObject>().expect("BoxedAnyObject").borrow::<FileEntry>()
+}
+
+impl Tab {
+    fn new(pane: &Rc<Pane>, loc: Location) -> Rc<Tab> {
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let ctx = pane.ctx.clone();
+        let filter = gtk::CustomFilter::new(move |o| ctx.upgrade().map(|c| c.show_hidden.get()).unwrap_or(false) || !entry(o).is_hidden());
+        let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
+
+        let cv = gtk::ColumnView::builder().show_column_separators(false).show_row_separators(false).reorderable(false).build();
+        let name_col = name_column();
+        cv.append_column(&name_col);
+        cv.append_column(&text_column("Size", 90, 1.0, |e| if e.is_dir { "—".into() } else { fmt::human_size(e.size) }, &["meta"], Some(|a, b| a.size.cmp(&b.size))));
+        cv.append_column(&text_column("Modified", 150, 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime))));
+        let kind_col = text_column("Kind", 130, 0.0, kind_of, &["meta"], Some(|a, b| kind_of(a).cmp(&kind_of(b))));
+        let perms_col = text_column("Permissions", 110, 0.0, FileEntry::perms, &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)));
+        let owner_col = text_column("Owner", 90, 0.0, |e| e.owner.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.owner.cmp(&b.owner)));
+        cv.append_column(&kind_col);
+        cv.append_column(&perms_col);
+        cv.append_column(&owner_col);
+
+        // Folders first, then the clicked column's order.
+        let folders_first = gtk::CustomSorter::new(|a, b| entry(b).is_dir.cmp(&entry(a).is_dir).into());
+        let sorter = gtk::MultiSorter::new();
+        sorter.append(folders_first);
+        if let Some(s) = cv.sorter() {
+            sorter.append(s);
+        }
+        let sorted = gtk::SortListModel::new(Some(filtered), Some(sorter));
+        let selection = gtk::MultiSelection::new(Some(sorted));
+        cv.set_model(Some(&selection));
+        cv.sort_by_column(Some(&name_col), gtk::SortType::Ascending);
+
+        let pathbar = gtk::Box::builder().spacing(2).css_classes(["pathbar"]).build();
+        let stack = gtk::Stack::builder().vexpand(true).transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
+        stack.add_named(&gtk::ScrolledWindow::builder().child(&cv).build(), Some("list"));
+        let spinner = adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+        stack.add_named(&spinner, Some("loading"));
+        let error = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").css_classes(["compact"]).build();
+        stack.add_named(&error, Some("error"));
+        stack.add_named(&adw::StatusPage::builder().icon_name("folder-symbolic").title("Empty Folder").css_classes(["compact", "dim-label"]).build(), Some("empty"));
+
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).vexpand(true).build();
+        root.append(&pathbar);
+        root.append(&stack);
+
+        let tab = Rc::new(Tab {
+            root,
+            loc: RefCell::new(loc),
+            back: RefCell::default(),
+            forward: RefCell::default(),
+            store,
+            filter,
+            selection,
+            cv,
+            kind_col,
+            perms_col,
+            owner_col,
+            pathbar,
+            stack,
+            error,
+            generation: Cell::new(0),
+            monitor: RefCell::default(),
+            reload_pending: Cell::new(false),
+            loading: Cell::new(false),
+            page: RefCell::default(),
+            pane: Rc::downgrade(pane),
+        });
+        tab.wire();
+        tab
+    }
+
+    fn ctx(&self) -> Option<Rc<Ctx>> {
+        self.pane.upgrade().and_then(|p| p.ctx.upgrade())
+    }
+
+    fn wire(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.cv.connect_activate(move |_, pos| {
+            if let Some(t) = weak.upgrade() {
+                t.activate_item(pos);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.selection.connect_selection_changed(move |_, _, _| {
+            if let Some(t) = weak.upgrade() {
+                t.update_status();
+            }
+        });
+
+        // Tab in the file list switches panes (Backspace is in window.rs).
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let Some(t) = weak.upgrade() else { return glib::Propagation::Proceed };
+            match key {
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab if mods.difference(gdk::ModifierType::SHIFT_MASK).is_empty() => {
+                    if let Some(c) = t.ctx() {
+                        let other = c.other();
+                        c.activate(1 - c.active_index());
+                        other.focus();
+                    }
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        self.cv.add_controller(keys);
+
+        // Focus in the list makes the pane active.
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(self);
+        focus.connect_enter(move |_| {
+            if let Some(t) = weak.upgrade()
+                && let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
+                    c.activate(p.index);
+                }
+        });
+        self.cv.add_controller(focus);
+
+        // A new folder colour needs the rows bound again.
+        let weak = Rc::downgrade(self);
+        let shown = RefCell::new(crate::theme::folder_icon());
+        settings::listen(move |change| {
+            let Some(t) = weak.upgrade() else { return false };
+            if change == Change::Theme && *shown.borrow() != crate::theme::folder_icon() {
+                *shown.borrow_mut() = crate::theme::folder_icon();
+                t.cv.set_model(None::<&gtk::SelectionModel>);
+                t.cv.set_model(Some(&t.selection));
+            }
+            true
+        });
+    }
+
+    // ---- navigation -------------------------------------------------------------
+
+    pub fn navigate(self: &Rc<Self>, to: Location) {
+        self.go_to(to, None);
+    }
+
+    fn go_to(self: &Rc<Self>, to: Location, select: Option<String>) {
+        let from = self.loc.replace(to);
+        if *self.loc.borrow() != from {
+            self.back.borrow_mut().push(from);
+            self.forward.borrow_mut().clear();
+        }
+        self.load(select);
+    }
+
+    pub fn go_back(self: &Rc<Self>) {
+        let Some(prev) = self.back.borrow_mut().pop() else { return };
+        let from = self.loc.replace(prev);
+        let select = Some(from.name());
+        self.forward.borrow_mut().push(from);
+        self.load(select);
+    }
+
+    pub fn go_forward(self: &Rc<Self>) {
+        let Some(next) = self.forward.borrow_mut().pop() else { return };
+        let from = self.loc.replace(next);
+        self.back.borrow_mut().push(from);
+        self.load(None);
+    }
+
+    pub fn go_up(self: &Rc<Self>) {
+        let (parent, name) = {
+            let loc = self.loc.borrow();
+            (loc.parent(), loc.name())
+        };
+        if let Some(parent) = parent {
+            // Select the folder we came from, as Finder and ForkLift do.
+            self.go_to(parent, Some(name));
+        }
+    }
+
+    pub fn reload(self: &Rc<Self>) {
+        self.load(Some(String::new()));
+    }
+
+    fn activate_item(self: &Rc<Self>, pos: u32) {
+        let Some(obj) = self.selection.item(pos) else { return };
+        let (name, is_dir) = {
+            let e = entry(&obj);
+            (e.name.clone(), e.is_dir)
+        };
+        let target = self.loc.borrow().join(&name);
+        if is_dir {
+            self.navigate(target);
+            return;
+        }
+        match target {
+            Location::Local(path) => {
+                let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)));
+                let window = self.root.root().and_downcast::<gtk::Window>();
+                let ctx = self.ctx();
+                glib::spawn_future_local(async move {
+                    if let Err(e) = launcher.launch_future(window.as_ref()).await
+                        && !e.matches(gtk::DialogError::Dismissed)
+                            && let Some(c) = ctx {
+                                c.toast(&format!("Can't open {}: {}", path.display(), e.message()));
+                            }
+                });
+            }
+            Location::Remote { .. } => {
+                if let Some(c) = self.ctx() {
+                    c.toast("Opening server files in your editor arrives in M3 (Edit)");
+                }
+            }
+        }
+    }
+
+    // ---- loading ----------------------------------------------------------------
+
+    /// Load the current location. `select`: None = keep nothing, Some("") =
+    /// keep the current selection (reload), Some(name) = select that entry.
+    fn load(self: &Rc<Self>, select: Option<String>) {
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        self.update_chrome();
+
+        let keep: HashSet<String> = match &select {
+            Some(n) if n.is_empty() => self.selected_names().into_iter().collect(),
+            Some(n) => HashSet::from([n.clone()]),
+            None => HashSet::new(),
+        };
+        // A spinner only if the listing takes a moment.
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            if let Some(t) = weak.upgrade()
+                && t.generation.get() == generation && t.loading.get() {
+                    t.stack.set_visible_child_name("loading");
+                }
+        });
+        self.loading.set(true);
+
+        let weak = Rc::downgrade(self);
+        let mut loc = self.loc.borrow().clone();
+        glib::spawn_future_local(async move {
+            // A server tab without a path starts in the login directory.
+            if let Location::Remote { server, path } = &mut loc
+                && path.is_empty() {
+                    match crate::conn::get(server).await {
+                        Ok(c) => {
+                            *path = c.home.clone();
+                            if let Some(t) = weak.upgrade()
+                                && t.generation.get() == generation {
+                                    *t.loc.borrow_mut() = loc.clone();
+                                    t.update_chrome();
+                                }
+                        }
+                        Err(e) => {
+                            if let Some(t) = weak.upgrade()
+                                && t.generation.get() == generation {
+                                    t.loading.set(false);
+                                    t.show_error(&e, true);
+                                }
+                            return;
+                        }
+                    }
+                }
+            let result = vfs::list(&loc).await;
+            let Some(t) = weak.upgrade() else { return };
+            if t.generation.get() != generation {
+                return;
+            }
+            t.loading.set(false);
+            match result {
+                Ok(entries) => t.show(entries, &keep),
+                Err(e) => t.show_error(&e, loc.server().is_some()),
+            }
+        });
+    }
+
+    fn show(self: &Rc<Self>, entries: Vec<FileEntry>, keep: &HashSet<String>) {
+        let objects: Vec<glib::BoxedAnyObject> = entries.into_iter().map(glib::BoxedAnyObject::new).collect();
+        self.store.splice(0, self.store.n_items(), &objects);
+        self.selection.unselect_all();
+        let mut first = None;
+        if !keep.is_empty() {
+            for i in 0..self.selection.n_items() {
+                if let Some(o) = self.selection.item(i)
+                    && keep.contains(&entry(&o).name) {
+                        self.selection.select_item(i, false);
+                        first.get_or_insert(i);
+                    }
+            }
+        }
+        self.stack.set_visible_child_name("list");
+        self.update_empty();
+        if let Some(i) = first {
+            self.cv.scroll_to(i, None, gtk::ListScrollFlags::FOCUS, None);
+        } else if self.selection.n_items() > 0 {
+            self.cv.scroll_to(0, None, gtk::ListScrollFlags::NONE, None);
+        }
+        self.watch();
+        self.update_status();
+    }
+
+    pub fn show_error(self: &Rc<Self>, message: &str, remote: bool) {
+        let loc = self.loc.borrow().clone();
+        let (icon, title) = match (&loc, remote) {
+            (Location::Remote { server, .. }, true) if crate::conn::status(server) != crate::conn::Status::Online => {
+                ("network-offline-symbolic", format!("Can't Connect to {}", server.label()))
+            }
+            _ => ("dialog-warning-symbolic", format!("Can't Open “{}”", loc.name())),
+        };
+        self.error.set_icon_name(Some(icon));
+        self.error.set_title(&title);
+        self.error.set_description(Some(&glib::markup_escape_text(message.trim())));
+        let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
+        let retry = gtk::Button::builder().label(if remote { "Reconnect" } else { "Try Again" }).css_classes(["pill", "suggested-action"]).build();
+        let weak = Rc::downgrade(self);
+        retry.connect_clicked(move |_| {
+            if let Some(t) = weak.upgrade() {
+                t.load(None);
+            }
+        });
+        buttons.append(&retry);
+        if !self.back.borrow().is_empty() {
+            let back = gtk::Button::builder().label("Go Back").css_classes(["pill"]).build();
+            let weak = Rc::downgrade(self);
+            back.connect_clicked(move |_| {
+                if let Some(t) = weak.upgrade() {
+                    t.go_back();
+                }
+            });
+            buttons.append(&back);
+        }
+        self.error.set_child(Some(&buttons));
+        self.store.remove_all();
+        self.stack.set_visible_child_name("error");
+        self.update_status();
+    }
+
+    /// Show the empty page when nothing is visible (an empty folder, or only hidden files).
+    fn update_empty(&self) {
+        let page = self.stack.visible_child_name();
+        if !matches!(page.as_deref(), Some("list") | Some("empty")) {
+            return;
+        }
+        let shown = self.selection.n_items();
+        let hidden = self.store.n_items() - shown;
+        if shown > 0 {
+            self.stack.set_visible_child_name("list");
+            return;
+        }
+        if let Some(status) = self.stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
+            status.set_description(if hidden > 0 { Some(format!("{hidden} hidden item{}. Ctrl+H shows them.", if hidden == 1 { "" } else { "s" })) } else { None }.as_deref());
+        }
+        self.stack.set_visible_child_name("empty");
+    }
+
+    /// Reload a local folder when it changes on disk.
+    fn watch(self: &Rc<Self>) {
+        let Location::Local(path) = self.loc.borrow().clone() else {
+            self.monitor.replace(None);
+            return;
+        };
+        if self.monitor.borrow().as_ref().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        let Ok(monitor) = gio::File::for_path(&path).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, None::<&gio::Cancellable>) else {
+            self.monitor.replace(None);
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, _, _, _| {
+            let Some(t) = weak.upgrade() else { return };
+            if t.reload_pending.replace(true) {
+                return;
+            }
+            let weak = Rc::downgrade(&t);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                if let Some(t) = weak.upgrade() {
+                    t.reload_pending.set(false);
+                    t.reload();
+                }
+            });
+        });
+        self.monitor.replace(Some((path, monitor)));
+    }
+
+    // ---- chrome -----------------------------------------------------------------
+
+    fn update_chrome(self: &Rc<Self>) {
+        let loc = self.loc.borrow().clone();
+        let remote = loc.server().is_some();
+        self.kind_col.set_visible(!remote);
+        self.perms_col.set_visible(remote);
+        self.owner_col.set_visible(remote);
+        if let Some(page) = self.page.borrow().as_ref() {
+            page.set_title(&loc.name());
+            page.set_tooltip(&glib::markup_escape_text(&loc.display()));
+            page.set_icon(Some(&gio::ThemedIcon::new(if remote { "network-server-symbolic" } else { "folder-symbolic" })));
+        }
+        self.build_pathbar(&loc);
+    }
+
+    fn build_pathbar(self: &Rc<Self>, loc: &Location) {
+        while let Some(c) = self.pathbar.first_child() {
+            self.pathbar.remove(&c);
+        }
+        let chip = gtk::Label::builder().label(loc.server().map(|s| s.label()).unwrap_or_else(|| "Local".into())).valign(gtk::Align::Center).css_classes(["host"]).build();
+        if loc.server().is_none() {
+            chip.add_css_class("local");
+        }
+        self.pathbar.append(&chip);
+        let crumbs = loc.crumbs();
+        let n = crumbs.len();
+        // Long paths: the root, an ellipsis, and the last five folders.
+        let skip = if n > 7 { 1..n - 5 } else { 0..0 };
+        for (i, (name, target)) in crumbs.into_iter().enumerate() {
+            if skip.contains(&i) {
+                if i == skip.start {
+                    self.pathbar.append(&gtk::Label::builder().label("›").css_classes(["crumb-sep"]).build());
+                    self.pathbar.append(&gtk::Label::builder().label("…").css_classes(["crumb-sep"]).build());
+                }
+                continue;
+            }
+            let b = if i == 0 {
+                gtk::Button::builder().icon_name(if loc.server().is_some() { "network-server-symbolic" } else { "drive-harddisk-symbolic" }).tooltip_text(target.display()).css_classes(["flat"]).build()
+            } else {
+                self.pathbar.append(&gtk::Label::builder().label("›").css_classes(["crumb-sep"]).build());
+                gtk::Button::builder().label(name).css_classes(["flat"]).build()
+            };
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(t) = weak.upgrade()
+                    && *t.loc.borrow() != target {
+                        t.navigate(target.clone());
+                    }
+            });
+            self.pathbar.append(&b);
+        }
+    }
+
+    fn selected_names(&self) -> Vec<String> {
+        let bits = self.selection.selection();
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).name.clone()).collect()
+    }
+
+    /// The pane's status line: counts, selection size, free space.
+    pub fn update_status(&self) {
+        let Some(pane) = self.pane.upgrade() else { return };
+        if pane.current().map(|t| std::ptr::eq(&*t, self)) != Some(true) {
+            return;
+        }
+        let shown = self.selection.n_items();
+        let hidden = self.store.n_items() - shown;
+        let bits = self.selection.selection();
+        let selected = bits.size();
+        let mut text = format!("{shown} item{}", if shown == 1 { "" } else { "s" });
+        if hidden > 0 {
+            text.push_str(&format!(" ({hidden} hidden)"));
+        }
+        if selected > 0 {
+            let bytes: u64 = (0..selected).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| {
+                let e = entry(&o);
+                if e.is_dir { 0 } else { e.size }
+            }).sum();
+            if bytes > 0 {
+                text.push_str(&format!(", {selected} selected ({})", fmt::human_size(bytes)));
+            } else {
+                text.push_str(&format!(", {selected} selected"));
+            }
+        }
+        if let Location::Local(p) = &*self.loc.borrow()
+            && let Ok(info) = gio::File::for_path(p).query_filesystem_info("filesystem::free", None::<&gio::Cancellable>) {
+                text.push_str(&format!(" — {} available", fmt::human_size(info.attribute_uint64("filesystem::free"))));
+            }
+        pane.status.set_label(&text);
+    }
+
+}
+
+// ---- columns ---------------------------------------------------------------------
+
+fn name_column() -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let b = gtk::Box::builder().spacing(8).build();
+        b.append(&gtk::Image::builder().pixel_size(22).build());
+        b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
+        item.set_child(Some(&b));
+    });
+    factory.connect_bind(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let obj = item.item().unwrap();
+        let e = entry(&obj);
+        let b = item.child().and_downcast::<gtk::Box>().unwrap();
+        let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
+        let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
+        let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(&e.name, false, e.executable()).to_string() };
+        image.set_icon_name(Some(&icon));
+        label.set_label(&e.name);
+        label.set_tooltip_text(if e.is_link { Some("Symbolic link") } else { None });
+        if e.is_hidden() {
+            b.add_css_class("hidden-file");
+        } else {
+            b.remove_css_class("hidden-file");
+        }
+    });
+    let sorter = gtk::CustomSorter::new(|a, b| fmt::natural(&entry(a).name, &entry(b).name).into());
+    gtk::ColumnViewColumn::builder().title("Name").factory(&factory).expand(true).resizable(true).sorter(&sorter).build()
+}
+
+fn text_column(
+    title: &str,
+    width: i32,
+    xalign: f32,
+    text: fn(&FileEntry) -> String,
+    classes: &'static [&'static str],
+    order: Option<fn(&FileEntry, &FileEntry) -> std::cmp::Ordering>,
+) -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let l = gtk::Label::builder().xalign(xalign).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        for c in classes {
+            l.add_css_class(c);
+        }
+        item.set_child(Some(&l));
+    });
+    factory.connect_bind(move |_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        let obj = item.item().unwrap();
+        let l = item.child().and_downcast::<gtk::Label>().unwrap();
+        l.set_label(&text(&entry(&obj)));
+    });
+    let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width).resizable(true).build();
+    if let Some(order) = order {
+        // Ties fall back to the name, so the order is stable.
+        col.set_sorter(Some(&gtk::CustomSorter::new(move |a, b| {
+            let (a, b) = (entry(a), entry(b));
+            order(&a, &b).then_with(|| fmt::natural(&a.name, &b.name)).into()
+        })));
+    }
+    col
+}
+
+fn kind_of(e: &FileEntry) -> String {
+    if e.is_dir {
+        return "Folder".into();
+    }
+    let (ct, _) = gio::content_type_guess(Some(e.name.as_str()), None);
+    if gio::content_type_is_unknown(&ct) {
+        return match crate::filetype::icon_for(&e.name, false, e.executable()) {
+            "ferry-config" => "Configuration file",
+            "ferry-code" => "Source code",
+            "ferry-text" => "Text document",
+            "ferry-log" => "Log file",
+            "ferry-executable" => "Program",
+            _ => "Document",
+        }
+        .into();
+    }
+    let mut s = gio::content_type_get_description(&ct).to_string();
+    if let Some(first) = s.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    s
+}
