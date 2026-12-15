@@ -840,6 +840,14 @@ impl Tab {
             }
         });
         buttons.append(&retry);
+        if remote {
+            // A shell still works where SFTP does not (or to look into the problem).
+            let term = gtk::Button::builder().label("Open Terminal").css_classes(["pill"]).build();
+            term.connect_clicked(|b| {
+                let _ = b.activate_action("win.terminal", None);
+            });
+            buttons.append(&term);
+        }
         if !self.back.borrow().is_empty() {
             let back = gtk::Button::builder().label("Go Back").css_classes(["pill"]).build();
             let weak = Rc::downgrade(self);

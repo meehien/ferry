@@ -26,6 +26,12 @@ struct Shared {
     stderr: Arc<Mutex<String>>,
 }
 
+/// Where distributions install OpenSSH's sftp-server (and BusyBox/Dropbear setups).
+const SFTP_SERVER_SEARCH: &str = "for p in /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/openssh/sftp-server \
+/usr/libexec/sftp-server /usr/libexec/ssh/sftp-server /usr/lib/sftp-server /usr/local/libexec/sftp-server \
+/usr/local/lib/sftp-server /usr/sbin/sftp-server /opt/libexec/sftp-server; do [ -x \"$p\" ] && exec \"$p\"; done; \
+command -v sftp-server >/dev/null && exec sftp-server; echo 'no sftp-server' >&2; exit 127";
+
 /// One SFTP session. Cheap to clone; all clones share the channel.
 #[derive(Clone)]
 pub struct Session {
@@ -58,7 +64,21 @@ pub struct Handle(pub Bytes);
 impl Session {
     /// Open an SFTP channel on `master` and negotiate the protocol.
     pub async fn open(master: &Master) -> Result<Self> {
-        let mut child = master.spawn_sftp()?;
+        match Self::open_on(master, master.spawn_sftp()?).await {
+            // Some servers switch the sftp subsystem off but still have the
+            // sftp-server program: run it over an ordinary command channel.
+            // The login worked (the shared connection is up) but SFTP did not.
+            Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {
+                Self::open_on(master, master.spawn_exec(SFTP_SERVER_SEARCH)?)
+                    .await
+                    .map_err(|e2| e2.context("the server has no SFTP subsystem, and no sftp-server program was found"))
+            }
+            r => r,
+        }
+    }
+
+    /// Speak SFTP over an already started ssh channel.
+    async fn open_on(master: &Master, mut child: Child) -> Result<Self> {
         let mut stdin = child.stdin.take().context("ssh stdin")?;
         let mut stdout = child.stdout.take().context("ssh stdout")?;
         let stderr_text = Arc::new(Mutex::new(String::new()));

@@ -153,6 +153,13 @@ impl Master {
         Ok(out.stdout)
     }
 
+    /// Is the shared connection up (`ssh -O check`)?
+    pub async fn is_connected(&self) -> bool {
+        let mut cmd = self.command();
+        cmd.arg("-O").arg("check").arg("--").arg(&self.target.host).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.status().await.map(|s| s.success()).unwrap_or(false)
+    }
+
     /// Close the shared connection (`ssh -O exit`).
     pub async fn close(&self) -> Result<()> {
         let mut cmd = self.command();
