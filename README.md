@@ -2,24 +2,46 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and libadwaita.
 
-**Status: M5 done.** Two tabbed panes for local folders and SFTP servers with list, icon and column views; a transfer queue; compare and sync; terminal and edit-in-VS-Code; SSH key management. Packaging and polish (M6) come next. See the roadmap below.
+**Status: M0–M6 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
 
-## What it will be
-- **Layout:** dual pane with tabs, plus several remote sessions in parallel.
-- **Look:** a dark, high-resolution UI. Window controls follow the desktop's configuration on KDE and GNOME.
-- **SFTP and SCP over the system's OpenSSH:**
+## What it does
+- **Layout:** two panes with tabs (list, icon and column views) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
+- **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour, a colour editor, and a customisable toolbar.
+- **SFTP over the system's OpenSSH:**
   - everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
-  - one login per host is shared by all tabs, transfers and the terminal button.
-- **Fast transfers:** deep request pipelining, large files split over several SSH channels, many small files in flight at once, and an optional tar-stream mode.
-- **SSH key and known_hosts management.**
-- **Terminal button** that opens at the current remote folder.
-- **Edit remote files in any editor** (e.g. VS Code), with automatic upload on save and conflict detection. Plus an "Open in VS Code Remote-SSH" button.
-- **Compare and sync folders,** using rsync when available.
+  - one login per server is shared by all tabs, transfers and the terminal;
+  - password, passphrase and host-key prompts appear as ShellShip dialogs, and passwords can be kept in the keyring;
+  - servers without the SFTP subsystem are reached through their `sftp-server` program.
+- **Fast transfers:** pipelined requests, large files split over several SSH channels, many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
+- **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
+- **Compare and sync** two folders: mirror in either direction or both ways.
+- **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. **Open in VS Code** uses Remote-SSH.
+- **SSH keys:** create keys, add them to the agent, change passphrases, install them on servers; manage known_hosts and forget changed host keys.
+- **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
+
+## Install
+Arch Linux (the repository is private, so makepkg clones it over SSH with your GitHub key):
+
+    mkdir shellship-pkg && cd shellship-pkg
+    curl -LO … or copy arch/PKGBUILD here
+    makepkg -si
+
+Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, then:
+
+    cargo build --release -p shellship-app
+    scripts/install.sh            # into ~/.local; or: sudo scripts/install.sh /usr
+
+Then:
+- `shellship [PATH | sftp://user@host:port/path | shellship://alias/path]` opens tabs; a running ShellShip takes them over D-Bus.
+- `shellship --connect` opens the Connect dialog.
+- Dolphin and Files (with python-nautilus) offer "Open in ShellShip".
 
 ## Layout
 | Path | What |
 |---|---|
 | `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
+| `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita application |
+| `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
 | `scripts/test-integration.sh` | Integration tests against a throwaway `sshd` |
@@ -47,7 +69,7 @@ Benchmark results are in `docs/bench/`.
 | M3 | Done: terminal button (local, or ssh over the shared connection into the same folder; 11 terminals or a custom command), edit in VS Code or any editor with upload on save and a server-changed check, Open in VS Code (Remote-SSH) |
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
-| M6 | Settings, shortcuts, packaging |
+| M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 
 ## License
 GPL-3.0-or-later

@@ -78,9 +78,11 @@ pub fn open(loc: &Location) -> Result<(), String> {
     let (dir, cmd): (String, Vec<String>) = match loc {
         Location::Local(p) => (p.display().to_string(), vec![shell, "-l".into()]),
         Location::Remote { server, path } => {
-            let conn = crate::conn::current(server).ok_or("Not connected to this server yet")?;
+            // The same ControlPath as the tab's connection: instant when it is up, a normal
+            // login in the terminal otherwise (also for servers without SFTP).
+            let master = shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?;
             let mut cmd = vec!["ssh".to_string()];
-            cmd.extend(conn.master.ssh_args());
+            cmd.extend(master.ssh_args());
             // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
             cmd.extend(["-t".into(), "--".into(), server.host.clone()]);
             let remote = if path.is_empty() {

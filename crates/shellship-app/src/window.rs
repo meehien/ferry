@@ -313,17 +313,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "terminal", |c| {
         let Some(t) = c.active_tab() else { return };
         let loc = t.loc.borrow().clone();
-        let c = c.clone();
-        glib::spawn_future_local(async move {
-            if let Some(s) = loc.server()
-                && let Err(e) = crate::conn::get(s).await {
-                    c.toast(&e);
-                    return;
-                }
-            if let Err(e) = crate::terminal::open(&loc) {
-                c.toast(&e);
-            }
-        });
+        if let Err(e) = crate::terminal::open(&loc) {
+            c.toast(&e);
+        }
     });
     add(window, ctx, "edit", |c| {
         let Some(t) = c.active_tab() else { return };
