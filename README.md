@@ -23,7 +23,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and
 Arch Linux (the repository is private, so makepkg clones it over SSH with your GitHub key):
 
     mkdir ferry-pkg && cd ferry-pkg
-    curl -LO … or copy arch/PKGBUILD here
+    cp /path/to/ferry/arch/PKGBUILD .     # from a clone of the repository
     makepkg -si
 
 Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, then:
