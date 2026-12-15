@@ -23,11 +23,13 @@ pub struct Target {
     /// Environment for every `ssh` process, e.g. `SSH_ASKPASS` so a GUI can
     /// answer password and host-key prompts.
     pub env: Vec<(String, String)>,
+    /// How the server encodes file names (None: UTF-8).
+    pub codec: Option<crate::codec::NameCodec>,
 }
 
 impl Target {
     pub fn new(host: impl Into<String>) -> Self {
-        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new() }
+        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new(), codec: None }
     }
 }
 

@@ -180,6 +180,8 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Saved sets of tabs.
     pub workspaces: Vec<Workspace>,
+    /// File-name encodings of servers that do not use UTF-8: server label → charset.
+    pub encodings: BTreeMap<String, String>,
     /// Jobs running at once; more wait in the queue.
     pub transfers_at_once: u32,
     /// Automatic retries after a dropped connection.
@@ -216,6 +218,7 @@ impl Default for Settings {
             view_mode: "list".into(),
             recent: Vec::new(),
             workspaces: Vec::new(),
+            encodings: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
             tar_folders: false,
@@ -343,6 +346,13 @@ impl Settings {
         if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
             s.confirm_delete = v;
         }
+        if let Ok(keys) = kf.keys("encodings") {
+            for k in keys.iter() {
+                if let Some(v) = get("encodings", k.as_str()) {
+                    s.encodings.insert(k.to_string(), v);
+                }
+            }
+        }
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
@@ -399,6 +409,9 @@ impl Settings {
         }
         kf.set_integer("session", "active", self.active_pane as i32);
         set_list(&kf, "places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
+        for (server, charset) in &self.encodings {
+            kf.set_string("encodings", server, charset);
+        }
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);
             for (pane, (tabs, selected)) in ws.panes.iter().enumerate() {

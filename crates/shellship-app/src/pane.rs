@@ -100,6 +100,16 @@ impl Ctx {
         }
     }
 
+    /// Close a server's connection and reload its tabs (they reconnect).
+    pub fn reconnect(&self, server: &Server) {
+        crate::conn::disconnect(server);
+        for t in self.all_tabs() {
+            if t.loc.borrow().server() == Some(server) {
+                t.reload();
+            }
+        }
+    }
+
     /// Close a server's connection; its tabs say so and offer to reconnect.
     pub fn disconnect(&self, server: &Server) {
         crate::conn::disconnect(server);

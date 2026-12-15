@@ -4,6 +4,7 @@ mod askpass;
 mod conn;
 mod edit;
 mod connect;
+mod encoding;
 mod favorites;
 mod fileops;
 mod filetype;

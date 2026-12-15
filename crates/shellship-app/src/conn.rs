@@ -77,6 +77,7 @@ fn target_for(server: &Server) -> Target {
     let mut t = Target::new(server.host.clone());
     t.port = server.port;
     t.env = crate::askpass::env(&server.label());
+    t.codec = crate::encoding::codec_for(&server.label());
     t
 }
 

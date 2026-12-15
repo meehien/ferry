@@ -180,6 +180,8 @@ impl Attrs {
 #[derive(Clone, Debug)]
 pub struct DirEntry {
     pub name: String,
+    /// The name as the server sent it (for servers that do not use UTF-8).
+    pub raw_name: Bytes,
     pub long_name: String,
     pub attrs: Attrs,
 }
@@ -209,10 +211,12 @@ impl Response {
                 let n = get_u32(&mut body)? as usize;
                 let mut entries = Vec::with_capacity(n.min(4096));
                 for _ in 0..n {
-                    let name = get_utf8(&mut body)?;
-                    let long_name = get_utf8(&mut body)?;
+                    let raw_name = get_string(&mut body)?;
+                    let name = String::from_utf8_lossy(&raw_name).into_owned();
+                    // Lossy: on legacy servers the long name holds non-UTF-8 bytes.
+                    let long_name = String::from_utf8_lossy(&get_string(&mut body)?).into_owned();
                     let attrs = Attrs::decode(&mut body)?;
-                    entries.push(DirEntry { name, long_name, attrs });
+                    entries.push(DirEntry { name, raw_name, long_name, attrs });
                 }
                 Self::Name(entries)
             }
