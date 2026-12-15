@@ -70,6 +70,15 @@ impl Ctx {
         }
     }
 
+    /// Reload every tab showing `loc` (after a job changed it).
+    pub fn refresh(&self, loc: &Location) {
+        for t in self.all_tabs() {
+            if *t.loc.borrow() == *loc {
+                t.reload();
+            }
+        }
+    }
+
     /// Close a server's connection; its tabs say so and offer to reconnect.
     pub fn disconnect(&self, server: &Server) {
         crate::conn::disconnect(server);
@@ -341,6 +350,66 @@ impl Tab {
                 }
         });
         self.cv.add_controller(focus);
+
+        // Drag files out: Ferry's own item list (to the other pane), plus the
+        // local files themselves for other applications.
+        let source = gtk::DragSource::builder().actions(gdk::DragAction::COPY | gdk::DragAction::MOVE).build();
+        let weak = Rc::downgrade(self);
+        source.connect_prepare(move |_, x, y| {
+            let t = weak.upgrade()?;
+            let mut w = t.cv.pick(x, y, gtk::PickFlags::DEFAULT);
+            let mut pos = None;
+            while let Some(widget) = w {
+                // SAFETY: set in the column factories with this type.
+                if let Some(p) = unsafe { widget.data::<u32>("ferry-pos") } {
+                    pos = Some(unsafe { *p.as_ref() });
+                    break;
+                }
+                w = widget.parent();
+            }
+            let pos = pos?;
+            if !t.selection.is_selected(pos) {
+                t.selection.select_item(pos, true);
+            }
+            let items = crate::fileops::items_of(&t, &t.selected_entries());
+            if items.is_empty() {
+                return None;
+            }
+            let mut providers = vec![gdk::ContentProvider::for_value(&crate::fileops::encode_drag(&items).to_value())];
+            let files: Vec<gio::File> = items.iter().filter_map(|i| match &i.src {
+                Location::Local(p) => Some(gio::File::for_path(p)),
+                _ => None,
+            }).collect();
+            if !files.is_empty() {
+                providers.push(gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value()));
+            }
+            Some(gdk::ContentProvider::new_union(&providers))
+        });
+        self.cv.add_controller(source);
+
+        // Drop into this tab's folder: copy, or move with Shift.
+        let target = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY | gdk::DragAction::MOVE);
+        target.set_types(&[glib::Type::STRING, gdk::FileList::static_type()]);
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |target, value, _, _| {
+            let Some(t) = weak.upgrade() else { return false };
+            let Some(ctx) = t.ctx() else { return false };
+            let items = if let Ok(s) = value.get::<String>() {
+                crate::fileops::decode_drag(&s).unwrap_or_default()
+            } else if let Ok(list) = value.get::<gdk::FileList>() {
+                crate::fileops::items_from_files(&list.files().iter().filter_map(|f| f.path()).collect::<Vec<_>>())
+            } else {
+                return false;
+            };
+            let dest = t.loc.borrow().clone();
+            if items.is_empty() || items.iter().all(|i| i.src.parent().as_ref() == Some(&dest)) {
+                return false;
+            }
+            let is_move = target.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+            crate::fileops::transfer(&ctx, items, dest, t.all_names(), is_move);
+            true
+        });
+        self.stack.add_controller(target);
 
         // A new folder colour needs the rows bound again.
         let weak = Rc::downgrade(self);
@@ -663,6 +732,22 @@ impl Tab {
         (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).name.clone()).collect()
     }
 
+
+    /// The selected entries, in list order.
+    pub fn selected_entries(&self) -> Vec<FileEntry> {
+        let bits = self.selection.selection();
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).clone()).collect()
+    }
+
+    /// Every name in the folder, hidden ones included.
+    pub fn all_names(&self) -> HashSet<String> {
+        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).map(|o| entry(&o).name.clone()).collect()
+    }
+
+    /// Reload and select `name` (after creating or renaming it).
+    pub fn reload_selecting(self: &Rc<Self>, name: &str) {
+        self.load(Some(name.to_string()));
+    }
     /// The pane's status line: counts, selection size, free space.
     pub fn update_status(&self) {
         let Some(pane) = self.pane.upgrade() else { return };
@@ -713,6 +798,8 @@ fn name_column() -> gtk::ColumnViewColumn {
         let obj = item.item().unwrap();
         let e = entry(&obj);
         let b = item.child().and_downcast::<gtk::Box>().unwrap();
+        // SAFETY: read back as u32 by the drag source.
+        unsafe { b.set_data("ferry-pos", item.position()) };
         let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
         let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
         let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(&e.name, false, e.executable()).to_string() };
@@ -750,6 +837,8 @@ fn text_column(
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
         let obj = item.item().unwrap();
         let l = item.child().and_downcast::<gtk::Label>().unwrap();
+        // SAFETY: read back as u32 by the drag source.
+        unsafe { l.set_data("ferry-pos", item.position()) };
         l.set_label(&text(&entry(&obj)));
     });
     let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width).resizable(true).build();

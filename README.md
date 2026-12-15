@@ -2,7 +2,7 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and libadwaita.
 
-**Status: M1 done.** Ferry browses local folders and SFTP servers in two tabbed panes. Copying (M2), the terminal and editor buttons (M3) come next. See the roadmap below.
+**Status: M2 done.** Ferry browses local folders and SFTP servers in two tabbed panes and copies, moves and deletes through a transfer queue. The terminal and editor buttons (M3) come next. See the roadmap below.
 
 ## What it will be
 - **Layout:** dual pane with tabs, plus several remote sessions in parallel.
@@ -43,7 +43,7 @@ Benchmark results are in `docs/bench/`.
 |---|---|
 | M0 | Engine and benchmark (done) |
 | M1 | GTK app (done): dual pane with tabs, local and SFTP browsing, servers from `~/.ssh/config`, host-key, password and passphrase dialogs (ssh askpass), keyring (Secret Service), themes and colour editor, customisable toolbar |
-| M2 | Transfer queue (pause/resume, parallel), drag and drop, SCP fallback |
+| M2 | Transfer queue (done): copy/move in every direction (F5/F6, drag and drop), delete (Trash locally), new folder, rename, conflict dialog (Replace/Keep Both/Skip), pause/resume/stop/retry, auto-retry, transfers at once, speed limits, tar mode for folders. SCP fallback moved to M6 |
 | M3 | Terminal button, edit in an external editor with sync back on save, VS Code Remote-SSH |
 | M4 | SSH key and known_hosts manager |
 | M5 | Compare and sync, Sync Browsing, workspaces, favorites, permissions, preview |

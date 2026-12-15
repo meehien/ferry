@@ -4,8 +4,10 @@ mod askpass;
 mod conn;
 mod connect;
 mod favorites;
+mod fileops;
 mod filetype;
 mod fmt;
+mod jobs;
 mod keyring;
 mod pane;
 mod prefs;
@@ -48,6 +50,7 @@ fn main() -> glib::ExitCode {
             true
         });
         askpass::start();
+        jobs::watch_settings();
     });
     app.connect_activate(|app| {
         let window = window::build(app);

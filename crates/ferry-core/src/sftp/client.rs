@@ -221,6 +221,10 @@ impl Session {
         self.send(SSH_FXP_CLOSE, |b| put_string(b, &h.0))
     }
 
+    pub fn send_remove(&self, path: &str) -> Result<Pending> {
+        self.send(SSH_FXP_REMOVE, |b| put_string(b, path.as_bytes()))
+    }
+
     pub fn send_mkdir(&self, path: &str, attrs: &Attrs) -> Result<Pending> {
         self.send(SSH_FXP_MKDIR, |b| {
             put_string(b, path.as_bytes());
