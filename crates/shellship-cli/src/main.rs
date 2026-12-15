@@ -1,0 +1,181 @@
+//! `shellship-cli`: ShellShip's engine from the command line (tests, scripting, benchmarks).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand};
+use shellship_core::ssh::{Master, Target};
+use shellship_core::transfer::{self, Options, Pool, Progress};
+use shellship_core::{sftp::Session, tarstream};
+
+#[derive(Parser)]
+#[command(name = "shellship-cli", version, about = "ShellShip's SFTP engine on the command line")]
+struct Cli {
+    /// Host as for ssh: an alias from ~/.ssh/config, host or user@host.
+    host: String,
+    #[arg(short, long)]
+    port: Option<u16>,
+    /// Extra ssh option (like ssh -o), may be repeated.
+    #[arg(short = 'o', long = "ssh-option")]
+    ssh_options: Vec<String>,
+    /// Print throughput when done.
+    #[arg(long)]
+    stats: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Clone)]
+struct Tune {
+    /// Requests in flight per file and channel.
+    #[arg(long, default_value_t = 64)]
+    requests: usize,
+    /// Bytes per request (default: the server's maximum).
+    #[arg(long)]
+    chunk: Option<u32>,
+    /// SSH channels for one large file.
+    #[arg(long, default_value_t = 4)]
+    channels: usize,
+    /// Files in flight for directory transfers.
+    #[arg(long, default_value_t = 32)]
+    files: usize,
+    /// Separate TCP connections to spread the channels over.
+    #[arg(long, default_value_t = 1)]
+    connections: usize,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List a remote directory.
+    Ls { path: String },
+    /// Download a file.
+    Get { remote: String, local: PathBuf, #[command(flatten)] tune: Tune },
+    /// Upload a file.
+    Put { local: PathBuf, remote: String, #[command(flatten)] tune: Tune },
+    /// Download a directory tree.
+    GetDir {
+        remote: String,
+        local: PathBuf,
+        /// Use one tar stream instead of SFTP.
+        #[arg(long)]
+        tar: bool,
+        #[command(flatten)]
+        tune: Tune,
+    },
+    /// Upload a directory tree.
+    PutDir {
+        local: PathBuf,
+        remote: String,
+        #[arg(long)]
+        tar: bool,
+        #[command(flatten)]
+        tune: Tune,
+    },
+    /// Show what the server supports.
+    Info,
+}
+
+impl Tune {
+    fn options(&self) -> Options {
+        Options { requests: self.requests, chunk: self.chunk, channels: self.channels, files: self.files, ..Default::default() }
+    }
+    fn sessions(&self) -> usize {
+        self.channels.max(1)
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let mut target = Target::new(&cli.host);
+    target.port = cli.port;
+    target.options = cli.ssh_options.clone();
+    let master = Master::new(target)?;
+    let progress = Arc::new(Progress::default());
+    let start = Instant::now();
+
+    let ticker = (cli.stats && std::io::IsTerminal::is_terminal(&std::io::stderr())).then(|| {
+        let p = progress.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let b = p.bytes.load(Ordering::Relaxed);
+                eprint!("\r{:>10.1} MiB  {:>8} files  {:>8.1} MiB/s ", mib(b), p.files.load(Ordering::Relaxed), mib(b) / start.elapsed().as_secs_f64());
+            }
+        })
+    });
+
+    match &cli.cmd {
+        Cmd::Info => {
+            let s = Session::open(&master).await?;
+            let l = s.limits();
+            println!("max read {}  max write {}  max packet {}  max handles {}", l.max_read, l.max_write, l.max_packet, l.max_handles);
+            println!("home {}", s.realpath(".").await?);
+        }
+        Cmd::Ls { path } => {
+            let s = Session::open(&master).await?;
+            let mut entries = s.read_dir(path).await?;
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            for e in entries {
+                println!("{}", e.long_name);
+            }
+        }
+        Cmd::Get { remote, local, tune } => {
+            let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+            transfer::get_file(&pool, remote, local, &tune.options(), &progress).await?;
+        }
+        Cmd::Put { local, remote, tune } => {
+            let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+            transfer::put_file(&pool, local, remote, &tune.options(), &progress).await?;
+        }
+        Cmd::GetDir { remote, local, tar, tune } => {
+            if *tar {
+                tarstream::get_tree(&master, remote, local, progress.clone()).await?;
+            } else {
+                let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+                let st = transfer::get_tree(&pool, remote, local, &tune.options(), &progress).await?;
+                report_tree(&st);
+            }
+        }
+        Cmd::PutDir { local, remote, tar, tune } => {
+            if *tar {
+                tarstream::put_tree(&master, local, remote, progress.clone()).await?;
+            } else {
+                let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+                let st = transfer::put_tree(&pool, local, remote, &tune.options(), &progress).await?;
+                report_tree(&st);
+            }
+        }
+    }
+
+    if let Some(t) = ticker {
+        t.abort();
+        eprintln!();
+    }
+    if cli.stats {
+        let secs = start.elapsed().as_secs_f64();
+        let b = progress.bytes.load(Ordering::Relaxed);
+        eprintln!("{:.1} MiB in {:.2} s = {:.1} MiB/s ({} files)", mib(b), secs, mib(b) / secs, progress.files.load(Ordering::Relaxed));
+    }
+    Ok(())
+}
+
+fn mib(b: u64) -> f64 {
+    b as f64 / (1024.0 * 1024.0)
+}
+
+fn report_tree(st: &transfer::TreeStats) {
+    if st.skipped_links > 0 {
+        eprintln!("skipped {} symlinks", st.skipped_links);
+    }
+    for e in st.errors.iter().take(20) {
+        eprintln!("error: {e}");
+    }
+    if !st.errors.is_empty() {
+        eprintln!("{} errors", st.errors.len());
+        std::process::exit(1);
+    }
+}
