@@ -305,8 +305,7 @@ fn name_column() -> gtk::ColumnViewColumn {
             b.remove_css_class("hidden-file");
         }
     });
-    let col = gtk::ColumnViewColumn::builder().title("Name").factory(&factory).expand(true).resizable(true).build();
-    col
+    gtk::ColumnViewColumn::builder().title("Name").factory(&factory).expand(true).resizable(true).build()
 }
 
 fn text_column(title: &str, width: i32, xalign: f32, text: fn(&Entry) -> String, classes: &'static [&'static str]) -> gtk::ColumnViewColumn {
