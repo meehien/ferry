@@ -192,6 +192,22 @@ impl Pane {
         tab
     }
 
+    /// Replace all tabs (opening a workspace).
+    pub fn replace_tabs(self: &Rc<Self>, locs: Vec<Location>, selected: u32) {
+        let old: Vec<adw::TabPage> = (0..self.view.n_pages()).map(|i| self.view.nth_page(i)).collect();
+        for l in locs {
+            self.open_tab(l);
+        }
+        if self.view.n_pages() as usize > old.len() {
+            for p in old {
+                self.view.close_page(&p);
+            }
+        }
+        if selected < self.view.n_pages() as u32 {
+            self.view.set_selected_page(&self.view.nth_page(selected as i32));
+        }
+    }
+
     pub fn close_current(&self) {
         if let Some(page) = self.view.selected_page() {
             self.view.close_page(&page);
@@ -329,6 +345,10 @@ impl Tab {
         keys.connect_key_pressed(move |_, key, _, mods| {
             let Some(t) = weak.upgrade() else { return glib::Propagation::Proceed };
             match key {
+                gdk::Key::space if mods.is_empty() => {
+                    let _ = t.cv.activate_action("win.preview", None);
+                    glib::Propagation::Stop
+                }
                 gdk::Key::Tab | gdk::Key::ISO_Left_Tab if mods.difference(gdk::ModifierType::SHIFT_MASK).is_empty() => {
                     if let Some(c) = t.ctx() {
                         let other = c.other();
@@ -549,6 +569,36 @@ impl Tab {
         self.load(Some(String::new()));
     }
 
+    /// Go to `loc` and select `name` there.
+    pub fn navigate_selecting(self: &Rc<Self>, loc: Location, name: &str) {
+        self.go_to(loc, Some(name.to_string()));
+    }
+
+    /// Change the selection: `mode` 0 = select only matches, 1 = add, 2 = remove.
+    pub fn select_where(&self, mode: u8, matches: impl Fn(&FileEntry) -> bool) -> u32 {
+        if mode == 0 {
+            self.selection.unselect_all();
+        }
+        let mut n = 0;
+        for i in 0..self.selection.n_items() {
+            let Some(o) = self.selection.item(i) else { continue };
+            if matches(&entry(&o)) {
+                n += 1;
+                if mode == 2 {
+                    self.selection.unselect_item(i);
+                } else {
+                    self.selection.select_item(i, false);
+                }
+            }
+        }
+        n
+    }
+
+    /// Every visible entry.
+    pub fn entries(&self) -> Vec<FileEntry> {
+        (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).collect()
+    }
+
     /// Open the first selected item (as a double-click would).
     pub fn open_selected(self: &Rc<Self>) {
         let bits = self.selection.selection();
@@ -673,6 +723,15 @@ impl Tab {
             self.cv.scroll_to(0, None, gtk::ListScrollFlags::NONE, None);
         }
         self.watch();
+        // Remember the folder for Quick Open.
+        let enc = self.loc.borrow().encode();
+        if settings::get().recent.first() != Some(&enc) {
+            settings::update(Change::Session, |s| {
+                s.recent.retain(|r| *r != enc);
+                s.recent.insert(0, enc);
+                s.recent.truncate(40);
+            });
+        }
         self.update_status();
     }
 

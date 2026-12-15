@@ -347,12 +347,16 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         c.sync_browsing.set(v);
         c.toast(if v { "Sync Browsing on: entering a folder in one pane enters it in the other" } else { "Sync Browsing off" });
     }));
-    // Not built yet: say which milestone brings them.
-    {
-        let (name, label, milestone) = ("preview", "Preview", "the next update");
-        let text = format!("{label} arrives in {milestone}");
-        add(window, ctx, name, move |c| c.toast(&text));
-    }
+    // Preview, Quick Open, Quick Select, workspaces.
+    add(window, ctx, "preview", crate::preview::preview);
+    add(window, ctx, "quick-open", |c| crate::quickopen::open(c, ""));
+    let qo = gio::SimpleAction::new("quick-open-with", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    qo.connect_activate(move |_, v| crate::quickopen::open(&c, v.and_then(|v| v.str()).unwrap_or("")));
+    window.add_action(&qo);
+    add(window, ctx, "quick-select", crate::quickopen::quick_select);
+    add(window, ctx, "workspaces", crate::workspaces::dialog);
+
 
     for (action, accels) in [
         ("win.show-sidebar", &["F9"][..]),
@@ -376,6 +380,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.rename", &["F2"]),
         ("win.get-info", &["<Control>i"]),
         ("win.sync", &["<Control><Shift>y"]),
+        ("win.quick-open", &["<Control>p"]),
+        ("win.quick-select", &["<Control><Shift>s"]),
+        ("win.workspaces", &["<Control><Alt>w"]),
         ("win.sync-browsing", &["<Control><Shift>b"]),
         ("win.copy-path", &["<Control><Shift>c"]),
         ("win.terminal", &["<Control><Alt>t"]),

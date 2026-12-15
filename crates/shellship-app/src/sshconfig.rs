@@ -99,7 +99,7 @@ fn expand(pattern: &str, ssh_dir: &Path, home: &Path) -> Vec<PathBuf> {
     matches
 }
 
-fn glob(pattern: &str, name: &str) -> bool {
+pub fn glob(pattern: &str, name: &str) -> bool {
     fn m(p: &[char], n: &[char]) -> bool {
         match (p.first(), n.first()) {
             (None, None) => true,
