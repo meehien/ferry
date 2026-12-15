@@ -152,6 +152,11 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
         Some(false) => row.add_suffix(&badge("No passphrase", "warning")),
         None => row.add_suffix(&badge("Public key only", "neutral")),
     }
+    // Shown once the keyring answers: the passphrase is saved for this key (all servers).
+    let saved = badge("Passphrase saved", "accent");
+    saved.set_visible(false);
+    saved.set_tooltip_text(Some("ShellShip answers this key's passphrase from the keyring, for every server"));
+    row.add_suffix(&saved);
 
     let actions = gio::SimpleActionGroup::new();
     let act = |name: &str, f: Box<dyn Fn()>| {
@@ -183,7 +188,31 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
     act("passphrase", Box::new(move || passphrase_dialog(&u, &key)));
     let (u, key) = (ui.clone(), k.clone());
     act("delete", Box::new(move || delete_dialog(&u, &key)));
+    let (u, key) = (ui.clone(), k.clone());
+    act("forget", Box::new(move || {
+        let (u, path) = (u.clone(), key.private.display().to_string());
+        glib::spawn_future_local(async move {
+            match crate::keyring::forget_key(&path).await {
+                Ok(_) => u.toast("Saved passphrase forgotten"),
+                Err(e) => u.toast(&format!("Keyring: {e}")),
+            }
+            refresh(&u);
+        });
+    }));
     row.insert_action_group("key", Some(&actions));
+    if let Some(a) = actions.lookup_action("forget").and_downcast::<gio::SimpleAction>() {
+        a.set_enabled(false);
+        if k.encrypted == Some(true) {
+            let (path, badge) = (k.private.display().to_string(), saved.downgrade());
+            glib::spawn_future_local(async move {
+                let has = crate::keyring::has_key(&path).await;
+                a.set_enabled(has);
+                if let Some(b) = badge.upgrade() {
+                    b.set_visible(has);
+                }
+            });
+        }
+    }
 
     let menu = gio::Menu::new();
     let a = gio::Menu::new();
@@ -194,6 +223,7 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
         let b = gio::Menu::new();
         b.append(Some(if loaded { "Remove from Agent" } else { "Add to Agent" }), Some("key.agent"));
         b.append(Some(if k.encrypted == Some(true) { "Change Passphrase…" } else { "Set Passphrase…" }), Some("key.passphrase"));
+        b.append(Some("Forget Saved Passphrase"), Some("key.forget"));
         menu.append_section(None, &b);
     }
     let c = gio::Menu::new();
@@ -314,7 +344,11 @@ fn passphrase_dialog(ui: &Rc<Ui>, key: &Key) {
         }
         let (p, o, n) = (key.private.clone(), old.text().to_string(), new.text().to_string());
         match crate::rt::blocking(move || keys::change_passphrase(&p, &o, &n)).await {
-            Ok(()) => ui.toast("Passphrase changed"),
+            Ok(()) => {
+                // A saved copy of the old passphrase would now be wrong.
+                let forgot = crate::keyring::forget_key(&key.private.display().to_string()).await.unwrap_or(0) > 0;
+                ui.toast(if forgot { "Passphrase changed; the saved one was forgotten" } else { "Passphrase changed" });
+            }
             Err(e) => ui.toast(&format!("Not changed: {e}")),
         }
         refresh(&ui);

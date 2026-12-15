@@ -171,7 +171,7 @@ fn fill_popover(list: &gtk::ListBox) {
     }
     let heading = |title: &str| {
         let l = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
-        list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).css_classes(["section"]).build());
+        list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
     let row = |icon: &str, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: Location| {
         let b = gtk::Box::builder().spacing(10).build();

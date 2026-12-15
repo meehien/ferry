@@ -381,7 +381,8 @@ impl Tab {
         stack.add_named(&adw::StatusPage::builder().icon_name("folder-symbolic").title("Empty Folder").css_classes(["compact", "dim-label"]).build(), Some("empty"));
 
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).vexpand(true).build();
-        root.append(&pathbar);
+        // Long paths scroll sideways instead of widening the pane.
+        root.append(&gtk::ScrolledWindow::builder().child(&pathbar).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).build());
         root.append(&stack);
 
         let tab = Rc::new(Tab {
@@ -1099,41 +1100,32 @@ impl Tab {
         let loc = self.loc.borrow().clone();
         let remote = loc.server().is_some();
         self.apply_columns();
+        // The tab names the device (this computer or the server); the path bar
+        // below shows where on it.
         if let Some(page) = self.page.borrow().as_ref() {
-            page.set_title(&loc.name());
+            page.set_title(&device_name(&loc));
             page.set_tooltip(&glib::markup_escape_text(&loc.display()));
-            page.set_icon(Some(&gio::ThemedIcon::new(if remote { "network-server-symbolic" } else { "folder-symbolic" })));
+            page.set_icon(Some(&gio::ThemedIcon::new(if remote { "network-server-symbolic" } else { "computer-symbolic" })));
         }
         self.build_pathbar(&loc);
     }
 
+    /// The full path, one button per folder: "/ var / www / site".
     fn build_pathbar(self: &Rc<Self>, loc: &Location) {
         while let Some(c) = self.pathbar.first_child() {
             self.pathbar.remove(&c);
         }
-        let chip = gtk::Label::builder().label(loc.server().map(|s| s.label()).unwrap_or_else(|| "Local".into())).valign(gtk::Align::Center).css_classes(["host"]).build();
-        if loc.server().is_none() {
-            chip.add_css_class("local");
-        }
-        self.pathbar.append(&chip);
-        let crumbs = loc.crumbs();
-        let n = crumbs.len();
-        // Long paths: the root, an ellipsis, and the last five folders.
-        let skip = if n > 7 { 1..n - 5 } else { 0..0 };
-        for (i, (name, target)) in crumbs.into_iter().enumerate() {
-            if skip.contains(&i) {
-                if i == skip.start {
-                    self.pathbar.append(&gtk::Label::builder().label("›").css_classes(["crumb-sep"]).build());
-                    self.pathbar.append(&gtk::Label::builder().label("…").css_classes(["crumb-sep"]).build());
-                }
-                continue;
-            }
-            let b = if i == 0 {
-                gtk::Button::builder().icon_name(if loc.server().is_some() { "network-server-symbolic" } else { "drive-harddisk-symbolic" }).tooltip_text(target.display()).css_classes(["flat"]).build()
+        for (i, (name, target)) in loc.crumbs().into_iter().enumerate() {
+            let label = if i == 0 {
+                // The root; a server tab still on its way to the login folder shows "~".
+                if target.path_string().is_empty() { "~".to_string() } else { "/".to_string() }
             } else {
-                self.pathbar.append(&gtk::Label::builder().label("›").css_classes(["crumb-sep"]).build());
-                gtk::Button::builder().label(name).css_classes(["flat"]).build()
+                if i > 1 {
+                    self.pathbar.append(&gtk::Label::builder().label("/").css_classes(["crumb-sep"]).build());
+                }
+                name
             };
+            let b = gtk::Button::builder().label(label).tooltip_text(target.display()).css_classes(["flat"]).build();
             let weak = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(t) = weak.upgrade()
@@ -1142,6 +1134,13 @@ impl Tab {
                     }
             });
             self.pathbar.append(&b);
+        }
+        // Long paths scroll: keep the current folder in view.
+        if let Some(scroll) = self.pathbar.parent().and_then(|v| v.parent()).and_downcast::<gtk::ScrolledWindow>() {
+            glib::idle_add_local_once(move || {
+                let adj = scroll.hadjustment();
+                adj.set_value(adj.upper());
+            });
         }
     }
 
@@ -1691,4 +1690,12 @@ fn columns_menu(id: &str) -> gio::Menu {
     more.append(Some("Reset Columns"), Some("cols.reset"));
     menu.append_section(None, &more);
     menu
+}
+
+/// A tab's title: this computer's name, or the server's.
+fn device_name(loc: &Location) -> String {
+    match loc.server() {
+        Some(s) => s.label(),
+        None => glib::host_name().to_string(),
+    }
 }
