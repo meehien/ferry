@@ -282,3 +282,9 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 /* ---- drag and drop ------------------------------------------------------------ */
 .ferry-pane stack:drop(active) { box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 .transfers row.stopped .status { color: var(--ferry-secondary); }
+
+/* ---- SSH keys ------------------------------------------------------------------ */
+.ferry-badge { font-size: 0.75em; font-weight: 600; padding: 2px 7px; border-radius: 99px; margin: 0 2px; }
+.ferry-badge.neutral { background-color: var(--ferry-chip); color: var(--ferry-chip-fg); }
+.ferry-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
+.ferry-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--ferry-connecting); }

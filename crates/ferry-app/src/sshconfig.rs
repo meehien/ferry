@@ -120,6 +120,8 @@ pub struct Resolved {
     pub user: String,
     pub port: u16,
     pub proxy_jump: Option<String>,
+    /// The known_hosts files ssh checks for this host.
+    pub known_hosts: Vec<std::path::PathBuf>,
 }
 
 impl Resolved {
@@ -154,6 +156,13 @@ fn parse_g(text: &str) -> Resolved {
             "user" => r.user = v.to_string(),
             "port" => r.port = v.parse().unwrap_or(22),
             "proxyjump" if v != "none" => r.proxy_jump = Some(v.to_string()),
+            "userknownhostsfile" => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                r.known_hosts = v.split_whitespace().map(|p| match p.strip_prefix("~/") {
+                    Some(rest) => std::path::Path::new(&home).join(rest),
+                    None => p.into(),
+                }).collect();
+            }
             _ => {}
         }
     }

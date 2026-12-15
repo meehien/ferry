@@ -10,6 +10,8 @@ mod filetype;
 mod fmt;
 mod jobs;
 mod keyring;
+mod keys;
+mod keysui;
 mod pane;
 mod prefs;
 mod rt;

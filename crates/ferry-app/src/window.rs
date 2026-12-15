@@ -317,6 +317,18 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             crate::edit::open_folder_in_vscode(c, &loc);
         }
     });
+
+    // SSH keys.
+    let w = window.clone();
+    add(window, ctx, "ssh-keys", move |_| crate::keysui::dialog(None).present(Some(&w)));
+    let w = window.clone();
+    add(window, ctx, "install-key", move |c| {
+        let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
+        if server.is_none() {
+            c.toast("Open a server tab first; then pick a key and choose Install on Server");
+        }
+        crate::keysui::dialog(server).present(Some(&w));
+    });
     // Not built yet: say which milestone brings them.
     for (name, label, milestone) in [
         ("get-info", "Get info", "M5"),
@@ -335,6 +347,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.new-tab", &["<Control>t"]),
         ("win.close-tab", &["<Control>w"]),
         ("win.connect", &["<Control>k"]),
+        ("win.ssh-keys", &["<Control><Shift>k"]),
         ("win.back", &["<Alt>Left"]),
         ("win.forward", &["<Alt>Right"]),
         ("win.go-up", &["<Alt>Up"]),

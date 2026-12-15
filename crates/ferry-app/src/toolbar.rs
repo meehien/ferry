@@ -66,6 +66,7 @@ pub const ITEMS: &[Item] = &[
     item("reload", "Reload", "view-refresh-symbolic", "Reload (Ctrl+R)", Kind::Action("reload"), false),
     item("new-tab", "New Tab", "tab-new-symbolic", "New tab (Ctrl+T)", Kind::Action("new-tab"), false),
     item("transfers", "Transfers", "ferry-activities-symbolic", "Transfers (Ctrl+Shift+T)", Kind::Toggle("show-transfers"), false),
+    item("keys", "SSH Keys", "ferry-key-symbolic", "SSH keys and known hosts (Ctrl+Shift+K)", Kind::Action("ssh-keys"), false),
     item("preferences", "Settings", "emblem-system-symbolic", "Settings (Ctrl+,)", Kind::Action("preferences"), false),
     item("space", "Space", "", "Fixed space", Kind::Space, false),
     item("separator", "Separator", "", "Separator line", Kind::Separator, false),
@@ -200,6 +201,8 @@ fn main_menu() -> gtk::MenuButton {
     a.append(Some("Connect to Server…"), Some("win.connect"));
     menu.append_section(None, &a);
     let b = gio::Menu::new();
+    b.append(Some("SSH Keys"), Some("win.ssh-keys"));
+    b.append(Some("Install SSH Key on This Server…"), Some("win.install-key"));
     b.append(Some("Settings"), Some("win.preferences"));
     b.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
     menu.append_section(None, &b);
