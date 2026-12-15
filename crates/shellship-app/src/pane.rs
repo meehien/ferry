@@ -276,9 +276,14 @@ pub struct Tab {
     filter: gtk::CustomFilter,
     selection: gtk::MultiSelection,
     cv: gtk::ColumnView,
-    kind_col: gtk::ColumnViewColumn,
-    perms_col: gtk::ColumnViewColumn,
-    owner_col: gtk::ColumnViewColumn,
+    /// List-view columns by id, see settings::ColumnLayout.
+    cols: Vec<(&'static str, gtk::ColumnViewColumn)>,
+    /// Header menu actions ("cols.<id>" toggles, "cols.reset").
+    col_actions: gio::SimpleActionGroup,
+    /// apply_columns() is moving columns: not a user reorder.
+    applying_columns: Cell<bool>,
+    /// A width or order save is already scheduled.
+    columns_save_pending: Cell<bool>,
     pathbar: gtk::Box,
     stack: gtk::Stack,
     error: adw::StatusPage,
@@ -321,17 +326,29 @@ impl Tab {
         });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
 
-        let cv = gtk::ColumnView::builder().show_column_separators(false).show_row_separators(false).reorderable(false).build();
+        let cv = gtk::ColumnView::builder().show_column_separators(false).show_row_separators(false).reorderable(true).build();
         let name_col = name_column();
-        cv.append_column(&name_col);
-        cv.append_column(&text_column("Size", 90, 1.0, |e| if e.is_dir { "—".into() } else { fmt::human_size(e.size) }, &["meta"], Some(|a, b| a.size.cmp(&b.size))));
-        cv.append_column(&text_column("Modified", 150, 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime))));
-        let kind_col = text_column("Kind", 130, 0.0, kind_of, &["meta"], Some(|a, b| kind_of(a).cmp(&kind_of(b))));
-        let perms_col = text_column("Permissions", 110, 0.0, FileEntry::perms, &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)));
-        let owner_col = text_column("Owner", 90, 0.0, |e| e.owner.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.owner.cmp(&b.owner)));
-        cv.append_column(&kind_col);
-        cv.append_column(&perms_col);
-        cv.append_column(&owner_col);
+        // Every column, by id (settings::ColumnLayout::ALL); their order,
+        // visibility and widths come from the settings (apply_columns).
+        let cols: Vec<(&'static str, gtk::ColumnViewColumn)> = vec![
+            ("name", name_col.clone()),
+            ("size", text_column("Size", 90, 1.0, |e| if e.is_dir { "—".into() } else { fmt::human_size(e.size) }, &["meta"], Some(|a, b| a.size.cmp(&b.size)))),
+            ("modified", text_column("Modified", 150, 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime)))),
+            ("created", text_column("Created", 150, 0.0, |e| fmt::time(e.created), &["meta"], Some(|a, b| a.created.cmp(&b.created)))),
+            ("accessed", text_column("Accessed", 150, 0.0, |e| fmt::time(e.accessed), &["meta"], Some(|a, b| a.accessed.cmp(&b.accessed)))),
+            ("kind", text_column("Kind", 130, 0.0, kind_of, &["meta"], Some(|a, b| kind_of(a).cmp(&kind_of(b))))),
+            ("extension", text_column("Extension", 80, 0.0, extension_of, &["meta"], Some(|a, b| extension_of(a).cmp(&extension_of(b))))),
+            ("tags", text_column("Tags", 100, 0.0, tags_of, &["meta"], Some(|a, b| tags_of(a).cmp(&tags_of(b))))),
+            ("permissions", text_column("Permissions", 110, 0.0, FileEntry::perms, &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
+            ("octal", text_column("Octal", 60, 0.0, |e| e.mode.map(|m| format!("{:03o}", m & 0o7777)).unwrap_or_default(), &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
+            ("owner", text_column("Owner", 90, 0.0, |e| e.owner.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.owner.cmp(&b.owner)))),
+            ("group", text_column("Group", 90, 0.0, |e| e.group.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.group.cmp(&b.group)))),
+            ("owner-group", text_column("Owner:Group", 140, 0.0, owner_group, &["meta"], Some(|a, b| owner_group(a).cmp(&owner_group(b))))),
+        ];
+        for (id, c) in &cols {
+            cv.append_column(c);
+            c.set_header_menu(Some(&columns_menu(id)));
+        }
 
         // Folders first, then the clicked column's order.
         let folders_first = gtk::CustomSorter::new(|a, b| entry(b).is_dir.cmp(&entry(a).is_dir).into());
@@ -376,9 +393,10 @@ impl Tab {
             filter,
             selection,
             cv,
-            kind_col,
-            perms_col,
-            owner_col,
+            cols,
+            col_actions: gio::SimpleActionGroup::new(),
+            applying_columns: Cell::new(false),
+            columns_save_pending: Cell::new(false),
             pathbar,
             stack,
             error,
@@ -406,6 +424,7 @@ impl Tab {
     }
 
     fn wire(self: &Rc<Self>) {
+        self.wire_columns();
         let weak = Rc::downgrade(self);
         self.cv.connect_activate(move |_, pos| {
             if let Some(t) = weak.upgrade() {
@@ -711,24 +730,11 @@ impl Tab {
             self.navigate(target);
             return;
         }
-        match target {
-            Location::Local(path) => {
-                let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)));
-                let window = self.root.root().and_downcast::<gtk::Window>();
-                let ctx = self.ctx();
-                glib::spawn_future_local(async move {
-                    if let Err(e) = launcher.launch_future(window.as_ref()).await
-                        && !e.matches(gtk::DialogError::Dismissed)
-                            && let Some(c) = ctx {
-                                c.toast(&format!("Can't open {}: {}", path.display(), e.message()));
-                            }
-                });
-            }
-            Location::Remote { .. } => {
-                if let Some(c) = self.ctx() {
-                    crate::edit::edit(&c, &target);
-                }
-            }
+        // Settings > Editing: the editor (default) or the default application.
+        // Server files open from a working copy whose saves are uploaded.
+        let with = if settings::get().double_click == "open" { crate::edit::With::DefaultApp } else { crate::edit::With::Editor };
+        if let Some(c) = self.ctx() {
+            crate::edit::open(&c, &target, with);
         }
     }
 
@@ -960,14 +966,139 @@ impl Tab {
         self.monitor.replace(Some((path, monitor)));
     }
 
+    // ---- list-view columns --------------------------------------------------------
+
+    /// Header drag (reorder), edge drag (width) and the header's right-click
+    /// menu (show or hide columns, reset) all go to the settings, which every
+    /// tab follows.
+    fn wire_columns(self: &Rc<Self>) {
+        for (id, _) in settings::ColumnLayout::ALL.iter().filter(|(id, _)| *id != "name") {
+            let action = gio::SimpleAction::new_stateful(id, None, &true.to_variant());
+            let (weak, id) = (Rc::downgrade(self), id.to_string());
+            action.connect_activate(move |a, _| {
+                let Some(t) = weak.upgrade() else { return };
+                let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
+                let remote = t.loc.borrow().server().is_some();
+                settings::update(Change::Columns, |s| s.columns.set_shown(&id, remote, on));
+            });
+            self.col_actions.add_action(&action);
+        }
+        // Move a column past its visible neighbour (hidden ones don't count).
+        for (name, step) in [("move-left", -1isize), ("move-right", 1)] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, v| {
+                let (Some(t), Some(id)) = (weak.upgrade(), v.and_then(|v| v.str().map(String::from))) else { return };
+                let remote = t.loc.borrow().server().is_some();
+                settings::update(Change::Columns, |s| s.columns.move_shown(&id, remote, step));
+            });
+            self.col_actions.add_action(&action);
+        }
+        let reset = gio::SimpleAction::new("reset", None);
+        reset.connect_activate(|_, _| settings::update(Change::Columns, |s| s.columns = settings::ColumnLayout::default()));
+        self.col_actions.add_action(&reset);
+        self.cv.insert_action_group("cols", Some(&self.col_actions));
+
+        // Reordering by drag: GTK removes and re-inserts the column, so read
+        // the order once it has settled.
+        let weak = Rc::downgrade(self);
+        self.cv.columns().connect_items_changed(move |_, _, _, _| {
+            if let Some(t) = weak.upgrade()
+                && !t.applying_columns.get()
+            {
+                t.save_columns_later();
+            }
+        });
+        for (_, col) in &self.cols {
+            let weak = Rc::downgrade(self);
+            col.connect_fixed_width_notify(move |_| {
+                if let Some(t) = weak.upgrade()
+                    && !t.applying_columns.get()
+                {
+                    t.save_columns_later();
+                }
+            });
+        }
+        let weak = Rc::downgrade(self);
+        settings::listen(move |change| {
+            let Some(t) = weak.upgrade() else { return false };
+            if change == Change::Columns {
+                t.apply_columns();
+            }
+            true
+        });
+    }
+
+    fn col(&self, id: &str) -> Option<&gtk::ColumnViewColumn> {
+        self.cols.iter().find(|(i, _)| *i == id).map(|(_, c)| c)
+    }
+
+    /// Put the columns in the saved order, show the ones chosen for local
+    /// folders or servers, and restore dragged widths.
+    fn apply_columns(&self) {
+        let layout = settings::get().columns;
+        let remote = self.loc.borrow().server().is_some();
+        self.applying_columns.set(true);
+        let columns = self.cv.columns();
+        for (pos, id) in layout.full_order().iter().enumerate() {
+            let Some(col) = self.col(id) else { continue };
+            if columns.item(pos as u32).as_ref() != Some(col.upcast_ref()) {
+                self.cv.insert_column(pos as u32, col);
+            }
+            col.set_visible(layout.shows(id, remote));
+            // Dragged widths, else the built-in ones (so Reset restores them).
+            if let Some(w) = layout.widths.get(id.as_str()).copied().or(default_width(id))
+                && col.fixed_width() != w
+            {
+                col.set_fixed_width(w);
+            }
+            if let Some(a) = self.col_actions.lookup_action(id).and_downcast::<gio::SimpleAction>() {
+                a.set_state(&layout.shows(id, remote).to_variant());
+            }
+        }
+        self.applying_columns.set(false);
+    }
+
+    /// Save the order and widths shortly after a drag ends (both fire many times).
+    fn save_columns_later(self: &Rc<Self>) {
+        if self.columns_save_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+            let Some(t) = weak.upgrade() else { return };
+            t.columns_save_pending.set(false);
+            let columns = t.cv.columns();
+            let order: Vec<String> = (0..columns.n_items())
+                .filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>())
+                .filter_map(|c| t.cols.iter().find(|(_, x)| *x == c).map(|(id, _)| id.to_string()))
+                .collect();
+            if order.len() != t.cols.len() {
+                return; // mid-move
+            }
+            let widths: std::collections::BTreeMap<String, i32> = t
+                .cols
+                .iter()
+                .filter(|(id, c)| *id != "name" && c.fixed_width() > 0 && Some(c.fixed_width()) != default_width(id))
+                .map(|(id, c)| (id.to_string(), c.fixed_width()))
+                .collect();
+            let current = settings::get().columns;
+            if current.full_order() == order && current.widths == widths {
+                return;
+            }
+            settings::update(Change::Columns, |s| {
+                s.columns.order = order;
+                s.columns.widths = widths;
+            });
+        });
+    }
+
     // ---- chrome -----------------------------------------------------------------
 
     fn update_chrome(self: &Rc<Self>) {
         let loc = self.loc.borrow().clone();
         let remote = loc.server().is_some();
-        self.kind_col.set_visible(!remote);
-        self.perms_col.set_visible(remote);
-        self.owner_col.set_visible(remote);
+        self.apply_columns();
         if let Some(page) = self.page.borrow().as_ref() {
             page.set_title(&loc.name());
             page.set_tooltip(&glib::markup_escape_text(&loc.display()));
@@ -1506,4 +1637,58 @@ fn left_align_titles(bar: &adw::TabBar) {
         }
     }
     walk(bar.upcast_ref());
+}
+
+/// Built-in list-view column widths (Name expands to fill).
+fn default_width(id: &str) -> Option<i32> {
+    match id {
+        "size" | "owner" | "group" => Some(90),
+        "modified" | "created" | "accessed" => Some(150),
+        "kind" => Some(130),
+        "extension" => Some(80),
+        "tags" => Some(100),
+        "permissions" => Some(110),
+        "octal" => Some(60),
+        "owner-group" => Some(140),
+        _ => None,
+    }
+}
+
+fn extension_of(e: &FileEntry) -> String {
+    if e.is_dir {
+        return String::new();
+    }
+    std::path::Path::new(&e.name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn tags_of(e: &FileEntry) -> String {
+    e.tags.iter().map(|t| crate::tags::COLOURS.iter().find(|(id, _)| id == t).map_or(t.as_str(), |(_, label)| label)).collect::<Vec<_>>().join(", ")
+}
+
+fn owner_group(e: &FileEntry) -> String {
+    match (&e.owner, &e.group) {
+        (Some(o), Some(g)) => format!("{o}:{g}"),
+        (Some(o), None) => o.clone(),
+        (None, Some(g)) => format!(":{g}"),
+        (None, None) => String::new(),
+    }
+}
+
+/// Right-click menu on a list-view column header: move this column, show or
+/// hide columns, reset.
+fn columns_menu(id: &str) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let order = gio::Menu::new();
+    order.append_item(&gio::MenuItem::new(Some("Move Left"), Some(&gio::Action::print_detailed_name("cols.move-left", Some(&id.to_variant())))));
+    order.append_item(&gio::MenuItem::new(Some("Move Right"), Some(&gio::Action::print_detailed_name("cols.move-right", Some(&id.to_variant())))));
+    menu.append_section(None, &order);
+    let shown = gio::Menu::new();
+    for (id, title) in settings::ColumnLayout::ALL.iter().filter(|(id, _)| *id != "name") {
+        shown.append(Some(title), Some(&format!("cols.{id}")));
+    }
+    menu.append_section(Some("Show Columns"), &shown);
+    let more = gio::Menu::new();
+    more.append(Some("Reset Columns"), Some("cols.reset"));
+    menu.append_section(None, &more);
+    menu
 }

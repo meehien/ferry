@@ -181,6 +181,11 @@ pub struct FileEntry {
     pub mtime: Option<i64>,
     pub mode: Option<u32>,
     pub owner: Option<String>,
+    pub group: Option<String>,
+    /// Creation time (local files on file systems that record it).
+    pub created: Option<i64>,
+    /// Last access.
+    pub accessed: Option<i64>,
     /// Colour and other tags (local files only).
     pub tags: Vec<String>,
 }
@@ -228,7 +233,7 @@ pub async fn list(loc: &Location) -> Result<Vec<FileEntry>, String> {
 }
 
 fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for entry in rd.flatten() {
@@ -244,7 +249,10 @@ fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
             size: meta.len(),
             mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
             mode: Some(meta.permissions().mode() & 0o7777),
-            owner: None,
+            owner: Some(local_names::user(meta.uid())),
+            group: Some(local_names::group(meta.gid())),
+            created: meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
+            accessed: Some(meta.atime()),
             tags: crate::tags::read(&entry.path()),
         });
     }
@@ -264,7 +272,11 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
             links.push((out.len(), tokio::spawn(async move { s.stat(&target).await })));
         }
         out.push(FileEntry {
-            owner: e.long_name.split_whitespace().nth(2).map(String::from),
+            // "drwxr-xr-x 2 user group 4096 …": names, else the numeric ids.
+            owner: e.long_name.split_whitespace().nth(2).map(String::from).or(a.uid.map(|u| u.to_string())),
+            group: e.long_name.split_whitespace().nth(3).map(String::from).or(a.gid.map(|g| g.to_string())),
+            created: None,
+            accessed: a.atime.map(i64::from),
             tags: Vec::new(),
             name: e.name,
             is_dir: a.is_dir(),
@@ -331,5 +343,50 @@ mod tests {
         assert_eq!(Server::parse("h:x"), None);
         let e = FileEntry { is_dir: true, mode: Some(0o755), ..Default::default() };
         assert_eq!(e.perms(), "drwxr-xr-x");
+    }
+}
+
+/// Local user and group names from /etc/passwd and /etc/group, read once.
+/// Ids without an entry there (LDAP, containers) show as numbers.
+mod local_names {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    /// "name:x:id:…" lines → id → name.
+    pub fn parse(text: &str) -> HashMap<u32, String> {
+        text.lines()
+            .filter_map(|l| {
+                let mut f = l.split(':');
+                let name = f.next()?;
+                let id = f.nth(1)?.parse().ok()?;
+                (!name.is_empty() && !name.starts_with('#')).then(|| (id, name.to_string()))
+            })
+            .collect()
+    }
+
+    fn table(cell: &'static OnceLock<HashMap<u32, String>>, file: &str) -> &'static HashMap<u32, String> {
+        cell.get_or_init(|| parse(&std::fs::read_to_string(file).unwrap_or_default()))
+    }
+
+    pub fn user(uid: u32) -> String {
+        static USERS: OnceLock<HashMap<u32, String>> = OnceLock::new();
+        table(&USERS, "/etc/passwd").get(&uid).cloned().unwrap_or_else(|| uid.to_string())
+    }
+
+    pub fn group(gid: u32) -> String {
+        static GROUPS: OnceLock<HashMap<u32, String>> = OnceLock::new();
+        table(&GROUPS, "/etc/group").get(&gid).cloned().unwrap_or_else(|| gid.to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn passwd_and_group() {
+            let t = super::parse("root:x:0:0:root:/root:/bin/bash\n# comment\nmeh:x:1000:1000::/home/meh:/bin/zsh\nwheel:x:998:meh\nbroken\n");
+            assert_eq!(t.get(&0).map(String::as_str), Some("root"));
+            assert_eq!(t.get(&1000).map(String::as_str), Some("meh"));
+            assert_eq!(t.get(&998).map(String::as_str), Some("wheel"));
+            assert_eq!(t.len(), 3);
+        }
     }
 }

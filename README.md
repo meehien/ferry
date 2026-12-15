@@ -6,6 +6,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
+- **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
 - **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour, a colour editor, and a customisable toolbar.
 - **SFTP over the system's OpenSSH:**
   - everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
@@ -15,7 +16,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and
 - **Fast transfers:** pipelined requests, large files split over several SSH channels, many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Compare and sync** two folders: mirror in either direction or both ways.
-- **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. **Open in VS Code** uses Remote-SSH.
+- **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editing, to open it with the default application). **Open in VS Code** uses Remote-SSH.
 - **SSH keys:** create keys, add them to the agent, change passphrases, install them on servers; manage known_hosts and forget changed host keys.
 - **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
