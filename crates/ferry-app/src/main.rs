@@ -2,6 +2,7 @@
 
 mod askpass;
 mod conn;
+mod edit;
 mod connect;
 mod favorites;
 mod fileops;
@@ -15,6 +16,7 @@ mod rt;
 mod settings;
 mod sidebar;
 mod sshconfig;
+mod terminal;
 mod theme;
 mod toolbar;
 mod transfers;

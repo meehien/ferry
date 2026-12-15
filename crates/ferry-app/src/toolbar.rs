@@ -55,6 +55,7 @@ pub const ITEMS: &[Item] = &[
     item("disconnect", "Disconnect", "media-eject-symbolic", "Disconnect this tab's server", Kind::Action("disconnect"), true),
     item("terminal", "Terminal", "utilities-terminal-symbolic", "Open a terminal here, already logged in (Ctrl+Alt+T)", Kind::Action("terminal"), true),
     item("edit", "Edit", "document-edit-symbolic", "Edit in your editor; saves are uploaded automatically", Kind::Action("edit"), true),
+    item("vscode", "VS Code", "ferry-code-symbolic", "Open this folder in VS Code (Remote-SSH on servers)", Kind::Action("open-vscode"), true),
     item("sync", "Sync", "ferry-sync-symbolic", "Compare and sync the two panes", Kind::Action("sync"), true),
     item("copy", "Copy", "edit-copy-symbolic", "Copy the selection to the other pane (F5)", Kind::Action("copy-to-other"), true),
     item("move", "Move", "edit-cut-symbolic", "Move the selection to the other pane (F6)", Kind::Action("move-to-other"), true),
@@ -608,11 +609,11 @@ mod tests {
 
     #[test]
     fn move_within_zone() {
-        let mut l = layout(); // end: favorites connect terminal edit sync
+        let mut l = layout(); // end: favorites connect terminal edit vscode sync
         apply_drop(&mut l, Payload::Placed(Zone::End, 0), Some((Zone::End, 3)));
-        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "sync"]);
+        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "vscode", "sync"]);
         apply_drop(&mut l, Payload::Placed(Zone::End, 4), Some((Zone::End, 0)));
-        assert_eq!(l.end, ["sync", "connect", "terminal", "favorites", "edit"]);
+        assert_eq!(l.end, ["vscode", "connect", "terminal", "favorites", "edit", "sync"]);
     }
 
     #[test]
