@@ -190,6 +190,10 @@ pub struct Settings {
     pub tar_folders: bool,
     /// Ask before deleting.
     pub confirm_delete: bool,
+    /// Reopen the last tabs at start (else the home folder in both panes).
+    pub restore_session: bool,
+    /// Ask before quitting while transfers run or wait.
+    pub confirm_quit: bool,
     /// Speed limits in KB/s; 0 = none.
     pub upload_limit: u32,
     pub download_limit: u32,
@@ -223,6 +227,8 @@ impl Default for Settings {
             transfer_retries: 3,
             tar_folders: false,
             confirm_delete: true,
+            restore_session: true,
+            confirm_quit: true,
             upload_limit: 0,
             download_limit: 0,
             terminal: "auto".into(),
@@ -343,6 +349,12 @@ impl Settings {
         if let Ok(v) = kf.boolean("editing", "upload-on-save") {
             s.upload_on_save = v;
         }
+        if let Ok(v) = kf.boolean("general", "restore-session") {
+            s.restore_session = v;
+        }
+        if let Ok(v) = kf.boolean("general", "confirm-quit") {
+            s.confirm_quit = v;
+        }
         if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
             s.confirm_delete = v;
         }
@@ -424,6 +436,8 @@ impl Settings {
         kf.set_integer("transfers", "retries", self.transfer_retries as i32);
         kf.set_boolean("transfers", "tar-folders", self.tar_folders);
         kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
+        kf.set_boolean("general", "restore-session", self.restore_session);
+        kf.set_boolean("general", "confirm-quit", self.confirm_quit);
         kf.set_string("editing", "terminal", &self.terminal);
         kf.set_string("editing", "terminal-command", &self.terminal_custom);
         kf.set_string("editing", "editor", &self.editor);

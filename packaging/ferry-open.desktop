@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;application/octet-stream;
+Actions=openInFerry;
+X-KDE-Priority=TopLevel
+
+[Desktop Action openInFerry]
+Name=Open in Ferry
+Icon=io.github.meehien.Ferry
+Exec=ferry %U

@@ -110,6 +110,27 @@ impl Location {
         out
     }
 
+    /// A location from a command-line argument or URI: a local path,
+    /// file://, or sftp:// ssh:// ferry:// [user@]host[:port][/path]
+    /// (no path: the login folder).
+    pub fn from_uri(s: &str) -> Option<Location> {
+        if s.starts_with('/') {
+            return Some(Location::Local(s.into()));
+        }
+        if s.starts_with("file://") {
+            return gtk::glib::filename_from_uri(s).ok().map(|(p, _)| Location::Local(p));
+        }
+        let rest = ["sftp://", "ssh://", "ferry://"].iter().find_map(|p| s.strip_prefix(p))?;
+        let (authority, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        let unescape = |x: &str| gtk::glib::Uri::unescape_string(x, None::<&str>).map(|g| g.to_string()).unwrap_or_else(|| x.to_string());
+        let server = Server::parse(&unescape(authority))?;
+        let path = if path.is_empty() || path == "/~" || path == "/~/" { String::new() } else { unescape(path) };
+        Some(Location::Remote { server, path })
+    }
+
     /// A one-line form for the settings file.
     pub fn encode(&self) -> String {
         match self {
@@ -292,6 +313,14 @@ mod tests {
         ] {
             assert_eq!(Location::decode(&l.encode()), Some(l));
         }
+    }
+
+    #[test]
+    fn uris() {
+        assert_eq!(Location::from_uri("/tmp"), Some(Location::Local("/tmp".into())));
+        assert_eq!(Location::from_uri("sftp://deploy@web:2222/var/www%20x"), Some(Location::Remote { server: Server { host: "deploy@web".into(), port: Some(2222) }, path: "/var/www x".into() }));
+        assert_eq!(Location::from_uri("ferry://prod"), Some(Location::Remote { server: Server::new("prod"), path: String::new() }));
+        assert_eq!(Location::from_uri("http://x"), None);
     }
 
     #[test]

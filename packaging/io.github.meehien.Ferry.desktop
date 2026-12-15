@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Ferry
+GenericName=SFTP File Manager
+Comment=Dual-pane SFTP and SCP file manager over OpenSSH
+Exec=ferry %U
+Icon=io.github.meehien.Ferry
+Terminal=false
+Categories=Network;FileTransfer;System;FileManager;GTK;
+Keywords=sftp;scp;ssh;server;transfer;upload;download;sync;
+MimeType=x-scheme-handler/ferry;x-scheme-handler/sftp;inode/directory;
+StartupNotify=true
+StartupWMClass=io.github.meehien.Ferry
+DBusActivatable=true
+Actions=connect;
+X-GNOME-UsesNotifications=true
+
+[Desktop Action connect]
+Name=Connect to Server…
+Exec=ferry --connect

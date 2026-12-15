@@ -20,6 +20,7 @@ mod preview;
 mod quickopen;
 mod rt;
 mod settings;
+mod shortcuts;
 mod sync;
 mod tags;
 mod sidebar;
@@ -42,7 +43,7 @@ fn main() -> glib::ExitCode {
     if let Some(code) = askpass::client_main() {
         std::process::exit(code);
     }
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_startup(|_| {
         gio::resources_register_include!("ferry.gresource").expect("bundled resources");
         let display = gdk::Display::default().expect("a display");
@@ -64,15 +65,67 @@ fn main() -> glib::ExitCode {
         jobs::watch_settings();
     });
     app.connect_activate(|app| {
-        let window = window::build(app);
-        window.present();
+        let window = main_window(app);
         // FERRY_OPEN=<action> opens e.g. "preferences" at start (screenshots, docs).
         if let Ok(action) = std::env::var("FERRY_OPEN")
-            && !action.is_empty() {
-                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                    let _ = WidgetExt::activate_action(&window, &format!("win.{action}"), None);
-                });
+            && !action.is_empty()
+        {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                let _ = WidgetExt::activate_action(&window, &format!("win.{action}"), None);
+            });
+        }
+    });
+    // `ferry PATH|URI…`, Open With, the D-Bus Open method: a tab for each.
+    app.connect_open(|app, files, _| {
+        let window = main_window(app);
+        for f in files {
+            let loc = f.path().filter(|_| f.uri_scheme().as_deref() == Some("file")).map(vfs::Location::Local).or_else(|| vfs::Location::from_uri(&f.uri()));
+            match loc {
+                Some(l) => window::open_location(&window, l),
+                None => eprintln!("ferry: can't open {}", f.uri()),
             }
+        }
+    });
+
+    // App actions, reachable over D-Bus (org.freedesktop.Application.ActivateAction),
+    // e.g.: gapplication action io.github.meehien.Ferry open-location "'sftp://host/srv'"
+    let connect = gio::SimpleAction::new("connect", None);
+    let a = app.clone();
+    connect.connect_activate(move |_, _| {
+        let w = main_window(&a);
+        let _ = WidgetExt::activate_action(&w, "win.connect", None);
+    });
+    app.add_action(&connect);
+    let open = gio::SimpleAction::new("open-location", Some(glib::VariantTy::STRING));
+    let a = app.clone();
+    open.connect_activate(move |_, v| {
+        let w = main_window(&a);
+        if let Some(l) = v.and_then(|v| v.str()).and_then(vfs::Location::from_uri) {
+            window::open_location(&w, l);
+        }
+    });
+    app.add_action(&open);
+
+    app.add_main_option("connect", glib::Char::from(b'k'), glib::OptionFlags::NONE, glib::OptionArg::None, "Open the Connect to Server dialog", None);
+    app.connect_handle_local_options(|app, opts| {
+        if opts.contains("connect") {
+            if app.register(None::<&gio::Cancellable>).is_ok() {
+                app.activate_action("connect", None);
+            }
+            return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+        }
+        std::ops::ControlFlow::Continue(())
     });
     app.run()
+}
+
+/// The window, created on first use.
+fn main_window(app: &adw::Application) -> adw::ApplicationWindow {
+    if let Some(w) = app.active_window().and_downcast::<adw::ApplicationWindow>() {
+        w.present();
+        return w;
+    }
+    let w = window::build(app);
+    w.present();
+    w
 }

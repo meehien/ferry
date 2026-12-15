@@ -225,6 +225,7 @@ fn main_menu() -> gtk::MenuButton {
     b.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
     menu.append_section(None, &b);
     let c = gio::Menu::new();
+    c.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     c.append(Some("About Ferry"), Some("win.about"));
     menu.append_section(None, &c);
     gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).css_classes(["flat"]).primary(true).build()

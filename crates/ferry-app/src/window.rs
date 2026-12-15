@@ -69,6 +69,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     window.set_content(Some(&toolbar));
 
     install_actions(app, &window, &ctx, sidebar.upcast_ref(), &transfers);
+    // SAFETY: read back with the same type in open_location.
+    unsafe { window.set_data("ferry-ctx", ctx.clone()) };
+    window.set_icon_name(Some("io.github.meehien.Ferry"));
 
     // Backspace goes up a folder; Delete deletes (Shift: permanently). Bubble
     // phase: text fields get these keys first, and they still work when the
@@ -100,7 +103,31 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     });
 
     let c = ctx.clone();
-    window.connect_close_request(move |_| {
+    // Quitting: ask while transfers run (if wanted), then save the tabs and
+    // close the server connections.
+    let confirmed = Rc::new(std::cell::Cell::new(false));
+    window.connect_close_request(move |w| {
+        let busy = crate::jobs::jobs().iter().filter(|j| !j.state.borrow().finished() && *j.state.borrow() != crate::jobs::State::Stopped).count();
+        if busy > 0 && settings::get().confirm_quit && !confirmed.get() {
+            let (w, confirmed) = (w.clone(), confirmed.clone());
+            glib::spawn_future_local(async move {
+                let d = adw::AlertDialog::builder()
+                    .heading(format!("Stop {busy} Transfer{} and Quit?", if busy == 1 { "" } else { "s" }))
+                    .body("Unfinished files are left partly copied.")
+                    .build();
+                d.add_responses(&[("cancel", "Keep Running"), ("quit", "Stop and Quit")]);
+                d.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
+                d.set_close_response("cancel");
+                if d.choose_future(Some(&w)).await == "quit" {
+                    for j in crate::jobs::jobs() {
+                        crate::jobs::stop(&j);
+                    }
+                    confirmed.set(true);
+                    w.close();
+                }
+            });
+            return glib::Propagation::Stop;
+        }
         let session = c.session();
         let active = c.active_index() as u32;
         settings::update(Change::Session, |s| {
@@ -120,7 +147,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 fn restore_session(ctx: &Rc<Ctx>, s: &settings::Settings) {
     for i in 0..2 {
         let pane = ctx.pane(i);
-        let (tabs, selected) = s.session.get(i).cloned().unwrap_or_default();
+        let (tabs, selected) = if s.restore_session { s.session.get(i).cloned().unwrap_or_default() } else { Default::default() };
         let locations: Vec<Location> = tabs.iter().filter_map(|t| Location::decode(t)).collect();
         if locations.is_empty() {
             pane.open_tab(Location::home());
@@ -266,7 +293,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "about", move |_| {
         adw::AboutDialog::builder()
             .application_name("Ferry")
-            .application_icon("network-server-symbolic")
+            .application_icon("io.github.meehien.Ferry")
             .version(env!("CARGO_PKG_VERSION"))
             .comments("Dual-pane SFTP and SCP file manager over OpenSSH")
             .license_type(gtk::License::Gpl30)
@@ -389,6 +416,8 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
     add(window, ctx, "workspaces", crate::workspaces::dialog);
     add(window, ctx, "server-encoding", crate::encoding::dialog);
+    let (w, a) = (window.clone(), app.clone());
+    add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog(&a).present(Some(&w)));
 
 
     for (action, accels) in [
@@ -413,6 +442,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.rename", &["F2"]),
         ("win.get-info", &["<Control>i"]),
         ("win.sync", &["<Control><Shift>y"]),
+        ("win.shortcuts", &["<Control>question"]),
         ("win.quick-open", &["<Control>p"]),
         ("win.quick-select", &["<Control><Shift>s"]),
         ("win.workspaces", &["<Control><Alt>w"]),
@@ -448,3 +478,12 @@ fn equal_split(split: &gtk::Paned) {
     split.add_controller(click);
 }
 
+
+/// Open `loc` in a new tab of the active pane (command line, D-Bus, Open With).
+pub fn open_location(window: &adw::ApplicationWindow, loc: Location) {
+    // SAFETY: set in build() with this type.
+    if let Some(ctx) = unsafe { window.data::<Rc<Ctx>>("ferry-ctx") } {
+        let ctx = unsafe { ctx.as_ref() }.clone();
+        ctx.active_pane().open_tab(loc);
+    }
+}

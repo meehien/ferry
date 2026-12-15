@@ -14,6 +14,7 @@ use crate::theme::{self, Rgb};
 
 pub fn dialog() -> adw::PreferencesDialog {
     let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
+    d.add(&general_page());
     d.add(&appearance_page());
     d.add(&transfers_page());
     d.add(&editing_page());
@@ -506,5 +507,33 @@ fn editing_page() -> adw::PreferencesPage {
     editor.add(&command);
     editor.add(&upload);
     page.add(&editor);
+    page
+}
+
+// ---- general page ------------------------------------------------------------------------
+
+fn general_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("General").icon_name("preferences-system-symbolic").build();
+    let s = settings::get();
+    let group = adw::PreferencesGroup::builder().title("Start and Quit").build();
+    let restore = adw::SwitchRow::builder().title("Reopen the last tabs").subtitle("Otherwise both panes start in your home folder").active(s.restore_session).build();
+    restore.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Session, |s| s.restore_session = v);
+    });
+    let quit = adw::SwitchRow::builder().title("Ask before quitting during transfers").active(s.confirm_quit).build();
+    quit.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Session, |s| s.confirm_quit = v);
+    });
+    group.add(&restore);
+    group.add(&quit);
+    page.add(&group);
+
+    let about = adw::PreferencesGroup::builder()
+        .title("Opening Ferry")
+        .description("ferry PATH, ferry sftp://user@host:port/path or ferry ferry://alias/path opens a tab in the running window. Dolphin and Files offer “Open in Ferry”; scripts can use D-Bus: gapplication action io.github.meehien.Ferry open-location \"'sftp://host/path'\".")
+        .build();
+    page.add(&about);
     page
 }

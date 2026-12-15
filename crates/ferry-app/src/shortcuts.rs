@@ -1,0 +1,72 @@
+//! Keyboard Shortcuts (Ctrl+?): every shortcut, read from the application's
+//! accelerators so the list is always what Ferry actually does.
+
+use adw::prelude::*;
+
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    ("Navigation", &[
+        ("win.back", "Back"),
+        ("win.forward", "Forward"),
+        ("win.go-up", "Enclosing folder (also Backspace)"),
+        ("win.go-home", "Home folder"),
+        ("win.reload", "Reload"),
+        ("win.quick-open", "Quick Open"),
+        ("win.sync-browsing", "Sync Browsing"),
+    ]),
+    ("Tabs and Panes", &[
+        ("win.new-tab", "New tab"),
+        ("win.close-tab", "Close tab"),
+        ("win.show-sidebar", "Sidebar"),
+        ("win.show-transfers", "Transfers"),
+        ("win.show-hidden", "Hidden files"),
+        ("win.view-mode::list", "List view"),
+        ("win.view-mode::icons", "Icon view"),
+        ("win.view-mode::columns", "Column view"),
+    ]),
+    ("Files", &[
+        ("win.copy-to-other", "Copy to the other pane"),
+        ("win.move-to-other", "Move to the other pane"),
+        ("win.new-folder", "New folder"),
+        ("win.rename", "Rename"),
+        ("win.delete", "Delete (also Delete; Shift+Delete permanently)"),
+        ("win.get-info", "Get Info"),
+        ("win.copy-path", "Copy path"),
+        ("win.quick-select", "Select by pattern"),
+        ("win.add-favorite", "Add folder to Favorites"),
+    ]),
+    ("Servers and Tools", &[
+        ("win.connect", "Connect to server"),
+        ("win.terminal", "Terminal here"),
+        ("win.sync", "Compare and sync"),
+        ("win.ssh-keys", "SSH keys"),
+        ("win.workspaces", "Workspaces"),
+        ("win.preferences", "Settings"),
+        ("win.shortcuts", "Keyboard shortcuts"),
+    ]),
+];
+
+pub fn dialog(app: &adw::Application) -> adw::Dialog {
+    let page = adw::PreferencesPage::new();
+    for (title, items) in GROUPS {
+        let group = adw::PreferencesGroup::builder().title(*title).build();
+        for (action, label) in *items {
+            let accels = app.accels_for_action(action);
+            let Some(first) = accels.first() else { continue };
+            let keys = accels.iter().filter_map(|a| gtk::accelerator_parse(a.as_str()).map(|(k, m)| gtk::accelerator_get_label(k, m).to_string())).collect::<Vec<_>>().join(", ");
+            let row = adw::ActionRow::builder().title(*label).build();
+            row.add_suffix(&gtk::Label::builder().label(if keys.is_empty() { first.to_string() } else { keys }).css_classes(["dim-label", "monospace"]).build());
+            group.add(&row);
+        }
+
+        if *title == "Files" {
+            let space = adw::ActionRow::builder().title("Preview").build();
+            space.add_suffix(&gtk::Label::builder().label("Space").css_classes(["dim-label", "monospace"]).build());
+            group.add(&space);
+        }
+        page.add(&group);
+    }
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&page));
+    adw::Dialog::builder().title("Keyboard Shortcuts").content_width(560).content_height(680).child(&view).build()
+}
