@@ -50,7 +50,7 @@ pub const ITEMS: &[Item] = &[
     item("up", "Enclosing Folder", "go-up-symbolic", "Go to the enclosing folder (Alt+Up)", Kind::Action("go-up"), false),
     item("views", "View", "view-list-symbolic", "List, icons or columns", Kind::Views, false),
     item("search", "Search", "system-search-symbolic", "Search or jump to (Ctrl+P)", Kind::Search, false),
-    item("favorites", "Favorites", "starred-symbolic", "Favorites", Kind::Favorites, false),
+    item("favorites", "Favorites", "starred-symbolic", "Favorites", Kind::Favorites, true),
     item("connect", "Connect", "network-server-symbolic", "Connect to a server (Ctrl+K)", Kind::Action("connect"), true),
     item("disconnect", "Disconnect", "media-eject-symbolic", "Disconnect this tab's server", Kind::Action("disconnect"), true),
     item("terminal", "Terminal", "utilities-terminal-symbolic", "Open a terminal here, already logged in (Ctrl+Alt+T)", Kind::Action("terminal"), true),

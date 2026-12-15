@@ -86,12 +86,20 @@ impl Master {
             args.push("-o".into());
             args.push(opt.clone());
         }
-        args.extend::<[String; 12]>([
+        args.extend::<[String; 18]>([
             "-o".into(), "ControlMaster=auto".into(),
             "-o".into(), format!("ControlPath={}", control_path.display()),
             "-o".into(), "ControlPersist=300".into(),
             "-o".into(), "ForwardX11=no".into(),
             "-o".into(), "ForwardAgent=no".into(),
+            // Settings in ~/.ssh/config meant for interactive logins that break
+            // a file connection: a RemoteCommand (tmux attach…) makes ssh refuse
+            // `-s sftp`; a LocalCommand's output would corrupt the SFTP stream;
+            // forwards would make the shared connection fail when a terminal
+            // already holds the ports (ExitOnForwardFailure).
+            "-o".into(), "RemoteCommand=none".into(),
+            "-o".into(), "PermitLocalCommand=no".into(),
+            "-o".into(), "ClearAllForwardings=yes".into(),
             "-e".into(), "none".into(),
         ]);
         if let Some(port) = self.target.port {
@@ -126,7 +134,8 @@ impl Master {
     /// Start an SFTP subsystem channel. The caller speaks SFTP over stdin/stdout.
     pub fn spawn_sftp(&self) -> Result<Child> {
         let mut cmd = self.command();
-        cmd.arg("-s").arg("--").arg(&self.target.host).arg("sftp")
+        // -T: no tty even if the config says RequestTTY yes (it would mangle the stream).
+        cmd.arg("-T").arg("-s").arg("--").arg(&self.target.host).arg("sftp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

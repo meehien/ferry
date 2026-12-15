@@ -283,6 +283,14 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&remove);
+    let edit = gio::SimpleAction::new("edit-favorite", Some(glib::VariantTy::STRING));
+    let w = window.clone();
+    edit.connect_activate(move |_, v| {
+        if let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) {
+            crate::favorites::edit_dialog(&w, loc);
+        }
+    });
+    window.add_action(&edit);
 
     // Dialogs.
     let w = window.clone();

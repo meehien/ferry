@@ -170,6 +170,8 @@ pub struct Settings {
     pub toolbar: ToolbarLayout,
     /// Favorite folders (local or on servers), as `Location::encode` strings.
     pub favorites: Vec<String>,
+    /// Names given to favorites in Edit Favorite (encoded location → name).
+    pub favorite_names: BTreeMap<String, String>,
     /// Tabs per pane (encoded locations) and the selected tab, from the last run.
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
@@ -216,6 +218,7 @@ impl Default for Settings {
             list_text: 95,
             toolbar: ToolbarLayout::default(),
             favorites: Vec::new(),
+            favorite_names: BTreeMap::new(),
             session: Vec::new(),
             active_pane: 0,
             show_hidden: false,
@@ -308,6 +311,14 @@ impl Settings {
         }
         if let Ok(list) = kf.string_list("places", "favorites") {
             s.favorites = list.iter().map(|v| v.to_string()).collect();
+        }
+        // Names are kept in step with the favorites list ("" = the folder's own name).
+        if let Ok(names) = kf.string_list("places", "favorite-names") {
+            for (loc, name) in s.favorites.iter().zip(names.iter()) {
+                if !name.is_empty() {
+                    s.favorite_names.insert(loc.clone(), name.to_string());
+                }
+            }
         }
         if let Some(v) = get("places", "view").filter(|v| ["list", "icons", "columns"].contains(&v.as_str())) {
             s.view_mode = v;
@@ -413,6 +424,8 @@ impl Settings {
         kf.set_string("toolbar", "end", &t.end.join(";"));
         kf.set_string("toolbar", "style", t.style.id());
         set_list(&kf, "places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
+        let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
+        set_list(&kf, "places", "favorite-names", &names);
         kf.set_boolean("places", "show-hidden", self.show_hidden);
         kf.set_string("places", "view", &self.view_mode);
         for (pane, (tabs, selected)) in self.session.iter().enumerate() {
@@ -455,6 +468,10 @@ impl Settings {
 }
 
 type Listener = Box<dyn Fn(Change) -> bool>;
+
+/// Held by tests that point FERRY_SETTINGS at their own file (tests run in parallel).
+#[cfg(test)]
+pub static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 thread_local! {
     static CURRENT: RefCell<Option<Settings>> = const { RefCell::new(None) };
@@ -501,7 +518,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ferry-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.ini");
-        // SAFETY: tests in this module run in one thread and only read this variable here.
+        let _env = TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: tests that set this variable hold TEST_ENV.
         unsafe { std::env::set_var("FERRY_SETTINGS", &file) };
         let mut s = Settings::default();
         s.theme = "midnight".into();
@@ -511,6 +529,7 @@ mod tests {
         s.toolbar.end = vec!["terminal".into(), "space".into(), "terminal".into()];
         s.toolbar.style = ToolbarStyle::IconsOnly;
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
+        s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
         s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
         s.active_pane = 1;
         s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];
@@ -525,6 +544,7 @@ mod tests {
         assert_eq!(t.toolbar.start, s.toolbar.start);
         assert_eq!(t.toolbar.style, ToolbarStyle::IconsOnly);
         assert_eq!(t.favorites, s.favorites);
+        assert_eq!(t.favorite_names, s.favorite_names);
         assert_eq!(t.session, s.session);
         assert_eq!(t.active_pane, 1);
         assert_eq!(t.workspaces, s.workspaces);
