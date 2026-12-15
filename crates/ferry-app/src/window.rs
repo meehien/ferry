@@ -136,7 +136,6 @@ fn header_bar() -> (adw::HeaderBar, gtk::ToggleButton) {
 
     let sidebar_toggle = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show sidebar (F9)").active(false).css_classes(["flat"]).build();
     header.pack_start(&sidebar_toggle);
-    header.pack_start(&favorites_button());
 
     let nav = gtk::Box::builder().css_classes(["linked"]).build();
     nav.append(&icon_button("go-previous-symbolic", "Back"));
@@ -161,6 +160,7 @@ fn header_bar() -> (adw::HeaderBar, gtk::ToggleButton) {
     header.pack_end(&action_button("document-edit-symbolic", "Edit", "Edit in VS Code; saves are uploaded automatically"));
     header.pack_end(&action_button("utilities-terminal-symbolic", "Terminal", "Open a terminal here (already logged in)"));
     header.pack_end(&action_button("network-server-symbolic", "Connect", "Connect to a server"));
+    header.pack_end(&favorites_button());
     (header, sidebar_toggle)
 }
 
