@@ -18,6 +18,7 @@ pub fn dialog() -> adw::PreferencesDialog {
     d.add(&appearance_page());
     d.add(&transfers_page());
     d.add(&editing_page());
+    d.add(&columns_page());
     d.add(&toolbar_page());
     d
 }
@@ -488,9 +489,42 @@ fn editing_page() -> adw::PreferencesPage {
 
     let editor = adw::PreferencesGroup::builder()
         .title("Editor")
-        .description("Used by Edit and by double-clicking a file on a server. Leave empty for VS Code when it is installed, otherwise your default application. {file} is the file.")
+        .description("Used by Edit and, if chosen below, by double-clicking a file, on this computer and on servers.")
         .build();
-    let command = adw::EntryRow::builder().title("Editor command").text(if s.editor == "auto" { "" } else { s.editor.as_str() }).build();
+    let command = adw::EntryRow::builder()
+        .title("Editor command (empty: VS Code if installed)")
+        .text(if s.editor == "auto" { "" } else { s.editor.as_str() })
+        .build();
+
+    // How to fill in the command, with examples that can be copied.
+    let help = adw::ExpanderRow::builder()
+        .title("How to set the editor")
+        .subtitle("Placeholders, examples, and what happens with server files")
+        .build();
+    for (title, text) in [
+        ("Empty", "VS Code (code, codium or code-oss) when installed, otherwise the default application for the file's type."),
+        ("A program", "Its name or path, with options, split like a shell command; quote words with spaces. The file is added at the end."),
+        ("{file}", "Put {file} where the file belongs, e.g. code --goto {file}. Without it, the file comes last."),
+        ("Graphical editors", "code -r  ·  zeditor  ·  kate  ·  gnome-text-editor  ·  subl  ·  gvim"),
+        ("Terminal editors", "Run them in a terminal: konsole -e nvim {file}  ·  kitty nvim {file}  ·  ptyxis -- micro {file}"),
+        ("Don't wait", "Ferry starts the editor and carries on, so options such as code --wait are not needed."),
+        ("Server files", "Ferry downloads a working copy to ~/.cache/ferry/edit, opens it, and uploads every save (see below)."),
+    ] {
+        let row = adw::ActionRow::builder().title(title).subtitle(gtk::glib::markup_escape_text(text)).subtitle_selectable(true).build();
+        row.add_css_class("property");
+        help.add_row(&row);
+    }
+
+    let double = adw::ComboRow::builder()
+        .title("Double-click on a file")
+        .subtitle("Folders always open in the pane")
+        .model(&gtk::StringList::new(&["Edit in the editor", "Open with the default application"]))
+        .selected(if s.double_click == "open" { 1 } else { 0 })
+        .build();
+    double.connect_selected_notify(|r| {
+        let v = if r.selected() == 1 { "open" } else { "edit" };
+        settings::update(Change::Editing, |s| s.double_click = v.into());
+    });
     command.connect_changed(|e| {
         let v = e.text().trim().to_string();
         settings::update(Change::Editing, |s| s.editor = if v.is_empty() { "auto".into() } else { v });
@@ -505,6 +539,8 @@ fn editing_page() -> adw::PreferencesPage {
         settings::update(Change::Editing, |s| s.upload_on_save = v);
     });
     editor.add(&command);
+    editor.add(&help);
+    editor.add(&double);
     editor.add(&upload);
     page.add(&editor);
     page
@@ -535,5 +571,81 @@ fn general_page() -> adw::PreferencesPage {
         .description("ferry PATH, ferry sftp://user@host:port/path or ferry ferry://alias/path opens a tab in the running window. Dolphin and Files offer “Open in Ferry”; scripts can use D-Bus: gapplication action io.github.meehien.Ferry open-location \"'sftp://host/path'\".")
         .build();
     page.add(&about);
+    page
+}
+
+// ---- list columns ---------------------------------------------------------------------------
+
+/// The list view's columns: order (up/down), and which show in local folders
+/// and on servers. The same as dragging headers or right-clicking them.
+fn columns_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Columns").icon_name("view-list-symbolic").build();
+    let group = adw::PreferencesGroup::builder()
+        .title("List View Columns")
+        .description("Top to bottom is left to right. Local folders and servers each have their own set. In the list you can also drag a header to move it, drag its edge to resize it, or right-click it.")
+        .build();
+    let reset = gtk::Button::builder().label("Reset").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    reset.connect_clicked(|_| settings::update(Change::Columns, |s| s.columns = settings::ColumnLayout::default()));
+    group.set_header_suffix(Some(&reset));
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    group.add(&list);
+    page.add(&group);
+
+    fn fill(list: &gtk::ListBox) {
+        while let Some(c) = list.first_child() {
+            list.remove(&c);
+        }
+        let layout = settings::get().columns;
+        let order = layout.full_order();
+        let n = order.len();
+        for (i, id) in order.iter().enumerate() {
+            let title = settings::ColumnLayout::ALL.iter().find(|(k, _)| k == id).map_or(id.as_str(), |(_, t)| t);
+            let row = adw::ActionRow::builder().title(title).build();
+            for (label, remote) in [("Local", false), ("Servers", true)] {
+                let check = gtk::CheckButton::builder()
+                    .label(label)
+                    .active(layout.shows(id, remote))
+                    .sensitive(id != "name")
+                    .valign(gtk::Align::Center)
+                    .build();
+                let id = id.clone();
+                check.connect_toggled(move |c| {
+                    let on = c.is_active();
+                    settings::update(Change::Columns, |s| s.columns.set_shown(&id, remote, on));
+                });
+                row.add_suffix(&check);
+            }
+            for (icon, tip, step) in [("go-up-symbolic", "Move left", -1isize), ("go-down-symbolic", "Move right", 1)] {
+                let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+                let target = i.checked_add_signed(step).filter(|&j| j < n);
+                b.set_sensitive(target.is_some());
+                let id = id.clone();
+                b.connect_clicked(move |_| {
+                    settings::update(Change::Columns, |s| {
+                        let mut order = s.columns.full_order();
+                        if let (Some(from), Some(to)) = (order.iter().position(|c| *c == id), target) {
+                            let item = order.remove(from);
+                            order.insert(to, item);
+                            s.columns.order = order;
+                        }
+                    });
+                });
+                row.add_suffix(&b);
+            }
+            list.append(&row);
+        }
+    }
+    fill(&list);
+    // Follow changes made in the list itself (drag, header menu) and here.
+    let weak = list.downgrade();
+    settings::listen(move |change| {
+        let Some(list) = weak.upgrade() else { return false };
+        if change == Change::Columns {
+            // Rebuild after the click that caused it has finished.
+            let list = list.clone();
+            gtk::glib::idle_add_local_once(move || fill(&list));
+        }
+        true
+    });
     page
 }

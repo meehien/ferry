@@ -16,6 +16,8 @@ pub enum Change {
     Favorites,
     Transfers,
     Editing,
+    /// The list view's column order, visibility and widths.
+    Columns,
     /// Open tabs and other window state, saved at close; nothing listens.
     Session,
 }
@@ -149,6 +151,91 @@ impl Zone {
     }
 }
 
+/// The list view's columns: left-to-right order, which show in local folders
+/// and which on servers, and widths the user dragged. Ids are those of
+/// `ColumnLayout::ALL`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnLayout {
+    pub order: Vec<String>,
+    pub local: Vec<String>,
+    pub remote: Vec<String>,
+    pub widths: BTreeMap<String, i32>,
+}
+
+impl ColumnLayout {
+    /// Every column id with its title. Name is always shown.
+    pub const ALL: &'static [(&'static str, &'static str)] = &[
+        ("name", "Name"),
+        ("size", "Size"),
+        ("modified", "Modified"),
+        ("created", "Created"),
+        ("accessed", "Accessed"),
+        ("kind", "Kind"),
+        ("extension", "Extension"),
+        ("tags", "Tags"),
+        ("permissions", "Permissions"),
+        ("octal", "Octal"),
+        ("owner", "Owner"),
+        ("group", "Group"),
+        ("owner-group", "Owner:Group"),
+    ];
+
+    /// Shown in local folders, or on servers.
+    pub fn shows(&self, id: &str, remote: bool) -> bool {
+        id == "name" || if remote { &self.remote } else { &self.local }.iter().any(|c| c == id)
+    }
+
+    pub fn set_shown(&mut self, id: &str, remote: bool, on: bool) {
+        let list = if remote { &mut self.remote } else { &mut self.local };
+        list.retain(|c| c != id);
+        if on {
+            list.push(id.to_string());
+        }
+    }
+
+    /// Move a column one place left (-1) or right (+1) past the next column
+    /// shown in this mode; hidden columns keep their places around it.
+    pub fn move_shown(&mut self, id: &str, remote: bool, step: isize) {
+        let mut order = self.full_order();
+        let shown: Vec<usize> = (0..order.len()).filter(|&i| self.shows(&order[i], remote)).collect();
+        let Some(k) = shown.iter().position(|&i| order[i] == id) else { return };
+        let Some(&other) = k.checked_add_signed(step).and_then(|j| shown.get(j)) else { return };
+        let item = order.remove(shown[k]);
+        order.insert(other, item);
+        self.order = order;
+    }
+
+    /// The saved order, completed with any column it misses (new in a later
+    /// version) and without unknown ids.
+    pub fn full_order(&self) -> Vec<String> {
+        let known = |id: &str| Self::ALL.iter().any(|(k, _)| *k == id);
+        let mut out: Vec<String> = Vec::new();
+        for id in self.order.iter().filter(|id| known(id)) {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        for (id, _) in Self::ALL {
+            if !out.iter().any(|c| c == id) {
+                out.push(id.to_string());
+            }
+        }
+        out
+    }
+}
+
+impl Default for ColumnLayout {
+    fn default() -> Self {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        ColumnLayout {
+            order: Self::ALL.iter().map(|(id, _)| id.to_string()).collect(),
+            local: v(&["size", "modified", "kind"]),
+            remote: v(&["size", "modified", "permissions", "owner"]),
+            widths: BTreeMap::new(),
+        }
+    }
+}
+
 /// A saved set of tabs for both panes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
@@ -178,6 +265,7 @@ pub struct Settings {
     pub show_hidden: bool,
     /// "list", "icons" or "columns".
     pub view_mode: String,
+    pub columns: ColumnLayout,
     /// Recently visited folders (encoded), newest first, for Quick Open.
     pub recent: Vec<String>,
     /// Saved sets of tabs.
@@ -206,6 +294,8 @@ pub struct Settings {
     /// Editor command ({file} is filled in), or "auto" (VS Code if installed).
     pub editor: String,
     pub upload_on_save: bool,
+    /// Double-click on a file: "edit" (the editor above) or "open" (the default application).
+    pub double_click: String,
 }
 
 impl Default for Settings {
@@ -223,6 +313,7 @@ impl Default for Settings {
             active_pane: 0,
             show_hidden: false,
             view_mode: "list".into(),
+            columns: ColumnLayout::default(),
             recent: Vec::new(),
             workspaces: Vec::new(),
             encodings: BTreeMap::new(),
@@ -238,6 +329,7 @@ impl Default for Settings {
             terminal_custom: String::new(),
             editor: "auto".into(),
             upload_on_save: true,
+            double_click: "edit".into(),
         }
     }
 }
@@ -323,6 +415,23 @@ impl Settings {
         if let Some(v) = get("places", "view").filter(|v| ["list", "icons", "columns"].contains(&v.as_str())) {
             s.view_mode = v;
         }
+        let strings = |key: &str| kf.string_list("columns", key).ok().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+        if let Some(order) = strings("order") {
+            s.columns.order = order;
+        }
+        if let Some(local) = strings("local") {
+            s.columns.local = local;
+        }
+        if let Some(remote) = strings("remote") {
+            s.columns.remote = remote;
+        }
+        for w in strings("widths").unwrap_or_default() {
+            if let Some((id, px)) = w.split_once(':')
+                && let Ok(px) = px.parse::<i32>()
+            {
+                s.columns.widths.insert(id.to_string(), px.clamp(30, 2000));
+            }
+        }
         if let Ok(v) = kf.boolean("places", "show-hidden") {
             s.show_hidden = v;
         }
@@ -356,6 +465,9 @@ impl Settings {
         }
         if let Some(v) = get("editing", "editor") {
             s.editor = v;
+        }
+        if let Some(v) = get("editing", "double-click").filter(|v| v == "edit" || v == "open") {
+            s.double_click = v;
         }
         if let Ok(v) = kf.boolean("editing", "upload-on-save") {
             s.upload_on_save = v;
@@ -428,6 +540,12 @@ impl Settings {
         set_list(&kf, "places", "favorite-names", &names);
         kf.set_boolean("places", "show-hidden", self.show_hidden);
         kf.set_string("places", "view", &self.view_mode);
+        let c = &self.columns;
+        set_list(&kf, "columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
+        set_list(&kf, "columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
+        set_list(&kf, "columns", "remote", &c.remote.iter().map(String::as_str).collect::<Vec<_>>());
+        let widths: Vec<String> = c.widths.iter().map(|(id, px)| format!("{id}:{px}")).collect();
+        set_list(&kf, "columns", "widths", &widths.iter().map(String::as_str).collect::<Vec<_>>());
         for (pane, (tabs, selected)) in self.session.iter().enumerate() {
             set_list(&kf, "session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
@@ -455,6 +573,7 @@ impl Settings {
         kf.set_string("editing", "terminal-command", &self.terminal_custom);
         kf.set_string("editing", "editor", &self.editor);
         kf.set_boolean("editing", "upload-on-save", self.upload_on_save);
+        kf.set_string("editing", "double-click", &self.double_click);
         kf.set_integer("transfers", "upload-limit", self.upload_limit as i32);
         kf.set_integer("transfers", "download-limit", self.download_limit as i32);
         let p = path();
@@ -530,6 +649,10 @@ mod tests {
         s.toolbar.style = ToolbarStyle::IconsOnly;
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
+        s.columns.order = vec!["size".into(), "name".into(), "owner".into()];
+        s.columns.local = vec![];
+        s.columns.set_shown("owner", true, false);
+        s.columns.widths.insert("size".into(), 120);
         s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
         s.active_pane = 1;
         s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];
@@ -545,6 +668,32 @@ mod tests {
         assert_eq!(t.toolbar.style, ToolbarStyle::IconsOnly);
         assert_eq!(t.favorites, s.favorites);
         assert_eq!(t.favorite_names, s.favorite_names);
+        assert_eq!(t.columns, s.columns);
+        assert!(!t.columns.shows("owner", true) && t.columns.shows("permissions", true) && t.columns.shows("name", false));
+        // Columns missing from a saved order (added in a later version) are appended.
+        let full = t.columns.full_order();
+        assert_eq!(&full[..4], ["size", "name", "owner", "modified"]);
+        assert_eq!(full.len(), ColumnLayout::ALL.len());
+
+        // Moving skips columns hidden in this mode: locally (size, modified,
+        // kind shown) "kind" goes left past "modified", not past the hidden
+        // created/accessed.
+        let shown = |c: &ColumnLayout, remote: bool| c.full_order().into_iter().filter(|id| c.shows(id, remote)).collect::<Vec<_>>();
+        let mut c = ColumnLayout::default();
+        assert_eq!(shown(&c, false), ["name", "size", "modified", "kind"]);
+        assert_eq!(shown(&c, true), ["name", "size", "modified", "permissions", "owner"]);
+        c.move_shown("kind", false, -1);
+        assert_eq!(shown(&c, false), ["name", "size", "kind", "modified"]);
+        c.move_shown("size", false, 1);
+        assert_eq!(shown(&c, false), ["name", "kind", "size", "modified"]);
+        // On servers kind is hidden: owner moves left past permissions.
+        c.move_shown("owner", true, -1);
+        assert_eq!(shown(&c, true), ["name", "size", "modified", "owner", "permissions"]);
+        // Edges and hidden columns: no change.
+        let before = c.order.clone();
+        c.move_shown("name", false, -1);
+        c.move_shown("owner", false, 1);
+        assert_eq!(c.order, before);
         assert_eq!(t.session, s.session);
         assert_eq!(t.active_pane, 1);
         assert_eq!(t.workspaces, s.workspaces);

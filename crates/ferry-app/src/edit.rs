@@ -38,9 +38,17 @@ fn editor_template() -> Option<Vec<String>> {
     if argv.iter().any(|a| a.contains("{file}")) { Some(argv) } else { Some(argv.into_iter().chain(["{file}".to_string()]).collect()) }
 }
 
-/// Open a local file in the editor.
-pub fn open_in_editor(ctx: &Rc<Ctx>, path: &Path) {
-    match editor_template() {
+/// What opens a file: the editor from Settings > Editing, or the desktop's
+/// default application for its type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum With {
+    Editor,
+    DefaultApp,
+}
+
+fn launch(ctx: &Rc<Ctx>, path: &Path, with: With) {
+    let template = if with == With::Editor { editor_template() } else { None };
+    match template {
         Some(t) => {
             let argv: Vec<String> = t.iter().map(|a| a.replace("{file}", &path.display().to_string())).collect();
             if let Err(e) = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
@@ -61,11 +69,17 @@ pub fn open_in_editor(ctx: &Rc<Ctx>, path: &Path) {
     }
 }
 
-/// The Edit button / double-click on a server file.
+/// The Edit button: the editor, for local and server files.
 pub fn edit(ctx: &Rc<Ctx>, loc: &Location) {
+    open(ctx, loc, With::Editor);
+}
+
+/// Open a file with the editor or the default application. A server file is
+/// downloaded to a working copy first, and saves are uploaded either way.
+pub fn open(ctx: &Rc<Ctx>, loc: &Location, with: With) {
     match loc {
-        Location::Local(p) => open_in_editor(ctx, p),
-        Location::Remote { server, path } => edit_remote(ctx, server.clone(), path.clone()),
+        Location::Local(p) => launch(ctx, p, with),
+        Location::Remote { server, path } => edit_remote(ctx, server.clone(), path.clone(), with),
     }
 }
 
@@ -100,11 +114,11 @@ fn hash_file(p: &Path) -> Option<u64> {
     Some(h.finish())
 }
 
-fn edit_remote(ctx: &Rc<Ctx>, server: Server, remote: String) {
+fn edit_remote(ctx: &Rc<Ctx>, server: Server, remote: String, with: With) {
     let key = (server.clone(), remote.clone());
     if let Some(s) = SESSIONS.with(|m| m.borrow().get(&key).cloned()) {
         // Already being edited: just bring the editor back.
-        open_in_editor(ctx, &s.local);
+        launch(ctx, &s.local, with);
         return;
     }
     let ctx = ctx.clone();
@@ -146,7 +160,7 @@ fn edit_remote(ctx: &Rc<Ctx>, server: Server, remote: String) {
         });
         watch(&ctx, &session);
         SESSIONS.with(|m| m.borrow_mut().insert((server.clone(), remote), session));
-        open_in_editor(&ctx, &local);
+        launch(&ctx, &local, with);
         ctx.toast(&format!("Editing “{name}”: saves are uploaded to {}", server.label()));
     });
 }
