@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
   <defs>
-    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d7fe0"/><stop offset="1" stop-color="#2a63c4"/></linearGradient>
-    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7db3ff"/><stop offset="1" stop-color="#4d8cf2"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa6ec"/><stop offset="1" stop-color="#3f8bd8"/></linearGradient>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fd0fb"/><stop offset="1" stop-color="#6bb3f2"/></linearGradient>
   </defs>
   <path d="M3 7.5A2 2 0 0 1 5 5.5h7.2l2.6 2.5H27a2 2 0 0 1 2 2V25a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="url(#b)"/>
   <path d="M3 11.5a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2V25a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="url(#f)"/>
-  <path d="M3.6 10.4h24.8" stroke="#a9ceff" stroke-width="1" opacity=".7"/>
+  <path d="M3.6 10.4h24.8" stroke="#cfe8fd" stroke-width="1" opacity=".7"/>
 </svg>

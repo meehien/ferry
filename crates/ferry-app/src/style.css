@@ -3,28 +3,34 @@
    Colours are variables so a light variant can override them later. */
 
 :root {
-    --window-bg-color: #1e1f22;
-    --window-fg-color: #e4e5e8;
-    --view-bg-color: #202124;
-    --view-fg-color: #e4e5e8;
-    --headerbar-bg-color: #17181a;
-    --headerbar-fg-color: #d9dadd;
-    --headerbar-border-color: #0d0e0f;
-    --headerbar-shade-color: rgb(0 0 0 / 40%);
-    --sidebar-bg-color: #18191b;
-    --sidebar-fg-color: #c9cbd0;
-    --popover-bg-color: #27282c;
-    --card-bg-color: #26272b;
-    --accent-bg-color: #2a6df4;
-    --accent-color: #6ea1ff;
+    /* Neutral greys after macOS dark mode, as ForkLift uses them: no blue
+       tint in the chrome; blue only for the selection in the active pane. */
+    --window-bg-color: #282828;
+    --window-fg-color: #dedede;
+    --view-bg-color: #1e1e1e;
+    --view-fg-color: #dedede;
+    --headerbar-bg-color: #323232;
+    --headerbar-fg-color: #dcdcdc;
+    --headerbar-border-color: #141414;
+    --headerbar-shade-color: rgb(0 0 0 / 45%);
+    --sidebar-bg-color: #2a2a2a;
+    --sidebar-fg-color: #d2d2d2;
+    --popover-bg-color: #2c2c2c;
+    --card-bg-color: #2c2c2c;
+    --accent-bg-color: #0058d0;
+    --accent-color: #4a9bff;
     --accent-fg-color: #ffffff;
-    --border-color: #2e2f34;
+    --border-color: #3a3a3a;
 
-    --ferry-zebra: #232428;
-    --ferry-secondary: #8d9097;
-    --ferry-faint: #5e6168;
-    --ferry-pane-header: #1a1b1e;
+    --ferry-zebra: #262626;
+    --ferry-secondary: #9b9b9b;
+    --ferry-faint: #6e6e6e;
+    --ferry-pane-header: #2b2b2b;
+    --ferry-bar: #262626;
+    --ferry-line: #141414;
     --ferry-row-hover: rgb(255 255 255 / 4%);
+    --ferry-inactive-selection: #464646;
+    --ferry-icon: #a8a8a8;
     --ferry-online: #3cc76b;
     --ferry-connecting: #e8b13a;
 }
@@ -53,7 +59,7 @@ headerbar .linked > button:not(:last-child) { border-top-right-radius: 0; border
 /* ---- sidebar ------------------------------------------------------------- */
 .ferry-sidebar {
     background-color: var(--sidebar-bg-color);
-    border-right: 1px solid #0f1011;
+    border-right: 1px solid var(--ferry-line);
 }
 .ferry-sidebar list { background: transparent; padding: 4px 6px 10px 6px; }
 .ferry-sidebar row {
@@ -63,7 +69,7 @@ headerbar .linked > button:not(:last-child) { border-top-right-radius: 0; border
     margin: 1px 0;
 }
 .ferry-sidebar row:hover { background-color: var(--ferry-row-hover); }
-.ferry-sidebar row:selected { background-color: rgb(42 109 244 / 28%); color: #ffffff; }
+.ferry-sidebar row:selected { background-color: rgb(255 255 255 / 10%); color: #ffffff; }
 .ferry-sidebar row.section { min-height: 22px; margin-top: 12px; }
 .ferry-sidebar row.section:hover { background: none; }
 .ferry-sidebar .section-title {
@@ -72,7 +78,7 @@ headerbar .linked > button:not(:last-child) { border-top-right-radius: 0; border
     letter-spacing: 0.06em;
     color: var(--ferry-faint);
 }
-.ferry-sidebar image.item-icon { color: #7aa7ff; }
+.ferry-sidebar image.item-icon { color: var(--ferry-icon); }
 .ferry-sidebar .detail { color: var(--ferry-faint); font-size: 0.82em; }
 .status-dot { min-width: 7px; min-height: 7px; border-radius: 99px; margin: 0 2px; }
 .status-dot.online { background-color: var(--ferry-online); box-shadow: 0 0 6px rgb(60 199 107 / 60%); }
@@ -84,25 +90,25 @@ headerbar .linked > button:not(:last-child) { border-top-right-radius: 0; border
 .tag-dot.green { background-color: #3cc76b; }
 
 /* ---- panes ---------------------------------------------------------------- */
-paned.ferry-panes > separator { min-width: 1px; background-color: #0f1011; }
-paned.ferry-main > separator { min-width: 1px; background-color: #0f1011; }
+paned.ferry-panes > separator { min-width: 1px; background-color: var(--ferry-line); }
+paned.ferry-main > separator { min-width: 1px; background-color: var(--ferry-line); }
 .ferry-pane { background-color: var(--view-bg-color); }
 .ferry-pane tabbar .box {
     background-color: var(--ferry-pane-header);
     min-height: 32px;
     box-shadow: none;
-    border-bottom: 1px solid #111214;
+    border-bottom: 1px solid var(--ferry-line);
 }
 .ferry-pane tabbar tab { min-height: 26px; border-radius: 6px; margin: 3px 1px; }
-.ferry-pane tabbar tab:selected { background-color: #2a2b30; }
-.ferry-pane.active tabbar .box { box-shadow: inset 0 2px var(--accent-bg-color); }
-.ferry-pane:not(.active) columnview row:selected { background-color: rgb(255 255 255 / 9%); color: var(--view-fg-color); }
+.ferry-pane tabbar tab:selected { background-color: #3a3a3a; }
+.ferry-pane:not(.active) .pathbar button { color: var(--ferry-secondary); }
+.ferry-pane:not(.active) columnview > listview > row:selected { background-color: var(--ferry-inactive-selection); color: var(--view-fg-color); }
 
 .pathbar {
     min-height: 30px;
     padding: 0 8px;
-    background-color: #1c1d20;
-    border-bottom: 1px solid #141517;
+    background-color: var(--ferry-bar);
+    border-bottom: 1px solid var(--ferry-line);
 }
 .pathbar button { min-height: 22px; padding: 0 6px; border-radius: 5px; font-size: 0.92em; }
 .pathbar button:last-child { font-weight: 600; }
@@ -110,8 +116,8 @@ paned.ferry-main > separator { min-width: 1px; background-color: #0f1011; }
 .pathbar .host {
     font-size: 0.82em;
     font-weight: 600;
-    color: #9fc0ff;
-    background-color: rgb(42 109 244 / 18%);
+    color: #d0d0d0;
+    background-color: #3c3c3c;
     border-radius: 5px;
     padding: 1px 7px;
     margin-right: 4px;
@@ -125,9 +131,9 @@ columnview > header > row > button {
     font-size: 0.82em;
     font-weight: 600;
     color: var(--ferry-secondary);
-    background-color: #1c1d20;
-    border-bottom: 1px solid #141517;
-    border-right: 1px solid #191a1d;
+    background-color: var(--ferry-bar);
+    border-bottom: 1px solid var(--ferry-line);
+    border-right: 1px solid #1a1a1a;
     box-shadow: none;
 }
 columnview > listview > row { min-height: 27px; padding: 0; border-radius: 0; }
@@ -145,20 +151,53 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
     padding: 0 10px;
     font-size: 0.8em;
     color: var(--ferry-secondary);
-    background-color: #1a1b1e;
-    border-top: 1px solid #141517;
+    background-color: var(--ferry-bar);
+    border-top: 1px solid var(--ferry-line);
 }
 
 /* ---- activity bar -------------------------------------------------------- */
 .activitybar {
     min-height: 34px;
     padding: 0 10px;
-    background-color: #17181a;
-    border-top: 1px solid #0d0e0f;
+    background-color: #2b2b2b;
+    border-top: 1px solid var(--ferry-line);
     font-size: 0.88em;
 }
 .activitybar .what { font-weight: 600; }
 .activitybar .meta { color: var(--ferry-secondary); font-feature-settings: "tnum"; }
-.activitybar progressbar trough { min-height: 5px; border-radius: 99px; background-color: #2a2b30; }
+.activitybar progressbar trough { min-height: 5px; border-radius: 99px; background-color: #3a3a3a; }
 .activitybar progressbar progress { min-height: 5px; border-radius: 99px; background-color: var(--accent-bg-color); }
 .activitybar button { min-height: 24px; min-width: 24px; padding: 0 4px; }
+
+/* ---- favorites popover --------------------------------------------------- */
+.ferry-favorites { padding: 4px 2px; }
+.ferry-favorites list { background: transparent; }
+.ferry-favorites row { min-height: 34px; padding: 2px 8px; border-radius: 6px; }
+.ferry-favorites row:hover { background-color: var(--ferry-row-hover); }
+.ferry-favorites row.section { min-height: 20px; margin-top: 6px; }
+.ferry-favorites row.section:hover { background: none; }
+.ferry-favorites .section-title { font-size: 0.74em; font-weight: 700; letter-spacing: 0.06em; color: var(--ferry-faint); }
+.ferry-favorites image.item-icon { color: var(--ferry-icon); }
+.ferry-favorites .detail { color: var(--ferry-faint); font-size: 0.82em; }
+.ferry-favorites .ferry-favadd image { color: #f2c14e; }
+
+/* ---- transfers panel ----------------------------------------------------- */
+.ferry-transfers { padding: 4px 6px 2px 6px; background-color: #252525; border-top: 1px solid var(--ferry-line); }
+.ferry-transfers .meta { color: var(--ferry-secondary); font-size: 0.86em; font-feature-settings: "tnum"; }
+.transfers-head { padding: 6px 8px 10px 10px; border-bottom: 1px solid var(--border-color); }
+.transfers-head .title { font-weight: 700; font-size: 1.05em; }
+.transfers { background: transparent; }
+.transfers row { padding: 9px 8px 9px 10px; border-bottom: 1px solid rgb(255 255 255 / 5%); }
+.transfers row:last-child { border-bottom: none; }
+.transfers row .name { font-weight: 600; }
+.transfers row .state-icon { color: var(--ferry-secondary); }
+.transfers row.running .state-icon { color: var(--accent-color); }
+.transfers row.done .state-icon { color: var(--ferry-online); }
+.transfers row.failed .state-icon { color: #f0565b; }
+.transfers row.failed .status { color: #f28b8f; }
+.transfers row.done .name, .transfers row.done .meta { opacity: 0.7; }
+.transfers row progressbar trough { min-height: 4px; border-radius: 99px; background-color: #3a3a3a; }
+.transfers row progressbar progress { min-height: 4px; border-radius: 99px; background-color: var(--accent-bg-color); }
+.transfers row.paused progressbar progress { background-color: #8a8a8a; }
+.transfers row button.circular { min-width: 28px; min-height: 28px; }
+.transfers-foot { padding: 8px 10px 4px 10px; border-top: 1px solid var(--border-color); }

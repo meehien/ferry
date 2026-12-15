@@ -4,6 +4,10 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-view-columns-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-activities-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-sync-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-download-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-upload-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-failed-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-done-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-archive.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-audio.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-code.svg</file>
