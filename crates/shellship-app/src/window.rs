@@ -28,6 +28,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx::new(&toasts);
     let s = settings::get();
     ctx.show_hidden.set(s.show_hidden);
+    crate::pane::apply_browsing(&s);
     *ctx.view_mode.borrow_mut() = s.view_mode.clone();
     let left = Pane::new(&ctx, 0);
     let right = Pane::new(&ctx, 1);
@@ -196,10 +197,27 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let t = transfers.clone();
     window.add_action(&toggle_action("show-transfers", false, move |v| t.set_reveal_child(v)));
     let c = ctx.clone();
-    window.add_action(&toggle_action("show-hidden", ctx.show_hidden.get(), move |v| {
+    let hidden = toggle_action("show-hidden", ctx.show_hidden.get(), move |v| {
         c.set_show_hidden(v);
-        settings::update(Change::Session, |s| s.show_hidden = v);
-    }));
+        if settings::get().show_hidden != v {
+            settings::update(Change::Browsing, |s| s.show_hidden = v);
+        }
+    });
+    window.add_action(&hidden);
+    // Settings > General > Files: hidden files (kept in step with Ctrl+H and the
+    // menu), folders first, date and size formats.
+    let weak = hidden.downgrade();
+    settings::listen(move |change| {
+        let Some(hidden) = weak.upgrade() else { return false };
+        if change == Change::Browsing {
+            let s = settings::get();
+            crate::pane::apply_browsing(&s);
+            if hidden.state().and_then(|v| v.get::<bool>()) != Some(s.show_hidden) {
+                hidden.change_state(&s.show_hidden.to_variant());
+            }
+        }
+        true
+    });
 
     let view_mode = gio::SimpleAction::new_stateful("view-mode", Some(glib::VariantTy::STRING), &ctx.view_mode.borrow().to_variant());
     let c = ctx.clone();
