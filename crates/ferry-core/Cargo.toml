@@ -1,0 +1,13 @@
+[package]
+name = "ferry-core"
+description = "Ferry's engine: OpenSSH-backed SFTP/SCP client and transfer engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+tar.workspace = true

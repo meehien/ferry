@@ -1,0 +1,17 @@
+[package]
+name = "ferry-cli"
+description = "Command-line front end to Ferry's engine (tests, scripting, benchmarks)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ferry-cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+clap.workspace = true
+ferry-core = { path = "../ferry-core" }
