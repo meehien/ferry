@@ -134,7 +134,19 @@ fn build_item(item: &Item, style: ToolbarStyle) -> gtk::Widget {
             views.upcast()
         }
         Kind::Favorites => crate::favorites::button(labelled).upcast(),
-        Kind::Search => gtk::SearchEntry::builder().placeholder_text("Search or jump to…  (Ctrl+P)").max_width_chars(48).css_classes(["ferry-search"]).build().upcast(),
+        Kind::Search => {
+            let e = gtk::SearchEntry::builder().placeholder_text("Search or jump to…  (Ctrl+P)").max_width_chars(48).css_classes(["ferry-search"]).build();
+            // Typing here opens Quick Open with what was typed.
+            e.connect_search_changed(|e| {
+                let text = e.text().to_string();
+                if !text.is_empty() {
+                    e.set_text("");
+                    let _ = e.activate_action("win.quick-open-with", Some(&text.to_variant()));
+                }
+            });
+            e.set_search_delay(0);
+            e.upcast()
+        }
         Kind::Space => gtk::Box::builder().css_classes(["ferry-space"]).build().upcast(),
         Kind::Separator => gtk::Separator::builder().orientation(gtk::Orientation::Vertical).css_classes(["ferry-separator"]).build().upcast(),
     }
@@ -200,6 +212,10 @@ fn main_menu() -> gtk::MenuButton {
     let a = gio::Menu::new();
     a.append(Some("New Tab"), Some("win.new-tab"));
     a.append(Some("Connect to Server…"), Some("win.connect"));
+    a.append(Some("Quick Open…"), Some("win.quick-open"));
+    a.append(Some("Select by Pattern…"), Some("win.quick-select"));
+    a.append(Some("Workspaces…"), Some("win.workspaces"));
+    a.append(Some("Compare and Sync…"), Some("win.sync"));
     menu.append_section(None, &a);
     let b = gio::Menu::new();
     b.append(Some("SSH Keys"), Some("win.ssh-keys"));

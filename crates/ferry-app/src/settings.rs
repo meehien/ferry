@@ -149,6 +149,14 @@ impl Zone {
     }
 }
 
+/// A saved set of tabs for both panes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    pub name: String,
+    pub panes: Vec<(Vec<String>, u32)>,
+    pub active: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// Theme id, see `theme::PRESETS`, or "system" (Ferry Dark or Light).
@@ -166,6 +174,10 @@ pub struct Settings {
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
     pub show_hidden: bool,
+    /// Recently visited folders (encoded), newest first, for Quick Open.
+    pub recent: Vec<String>,
+    /// Saved sets of tabs.
+    pub workspaces: Vec<Workspace>,
     /// Jobs running at once; more wait in the queue.
     pub transfers_at_once: u32,
     /// Automatic retries after a dropped connection.
@@ -199,6 +211,8 @@ impl Default for Settings {
             session: Vec::new(),
             active_pane: 0,
             show_hidden: false,
+            recent: Vec::new(),
+            workspaces: Vec::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
             tar_folders: false,
@@ -323,6 +337,19 @@ impl Settings {
         if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
             s.confirm_delete = v;
         }
+        if let Ok(list) = kf.string_list("places", "recent") {
+            s.recent = list.iter().map(|v| v.to_string()).collect();
+        }
+        for group in kf.groups().iter() {
+            let Some(name) = group.as_str().strip_prefix("workspace:") else { continue };
+            let mut ws = Workspace { name: name.to_string(), panes: Vec::new(), active: kf.integer(group, "active").unwrap_or(0).clamp(0, 1) as u32 };
+            for pane in 0..2 {
+                let tabs = kf.string_list(group, &format!("pane{pane}")).map(|l| l.iter().map(|v| v.to_string()).collect()).unwrap_or_default();
+                let selected = kf.integer(group, &format!("pane{pane}-selected")).unwrap_or(0).max(0) as u32;
+                ws.panes.push((tabs, selected));
+            }
+            s.workspaces.push(ws);
+        }
         if kf.has_group("toolbar") {
             let t = &mut s.toolbar;
             if let Some(v) = get("toolbar", "start") {
@@ -364,6 +391,15 @@ impl Settings {
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
         }
         kf.set_integer("session", "active", self.active_pane as i32);
+        set_list(&kf, "places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
+        for ws in &self.workspaces {
+            let group = format!("workspace:{}", ws.name);
+            for (pane, (tabs, selected)) in ws.panes.iter().enumerate() {
+                set_list(&kf, &group, &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
+                kf.set_integer(&group, &format!("pane{pane}-selected"), *selected as i32);
+            }
+            kf.set_integer(&group, "active", ws.active as i32);
+        }
         kf.set_integer("transfers", "at-once", self.transfers_at_once as i32);
         kf.set_integer("transfers", "retries", self.transfer_retries as i32);
         kf.set_boolean("transfers", "tar-folders", self.tar_folders);
@@ -443,6 +479,8 @@ mod tests {
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
         s.active_pane = 1;
+        s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];
+        s.recent = vec!["local|/a".into()];
         s.save();
         let t = Settings::load();
         assert_eq!(t.theme, "midnight");
@@ -455,6 +493,8 @@ mod tests {
         assert_eq!(t.favorites, s.favorites);
         assert_eq!(t.session, s.session);
         assert_eq!(t.active_pane, 1);
+        assert_eq!(t.workspaces, s.workspaces);
+        assert_eq!(t.recent, s.recent);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

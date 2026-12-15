@@ -15,6 +15,8 @@ mod keys;
 mod keysui;
 mod pane;
 mod prefs;
+mod preview;
+mod quickopen;
 mod rt;
 mod settings;
 mod sync;
@@ -26,6 +28,7 @@ mod toolbar;
 mod transfers;
 mod vfs;
 mod window;
+mod workspaces;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
