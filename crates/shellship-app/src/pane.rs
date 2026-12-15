@@ -17,13 +17,15 @@ use crate::vfs::{self, FileEntry, Location, Server};
 pub struct Ctx {
     pub toasts: adw::ToastOverlay,
     pub show_hidden: Cell<bool>,
+    /// Sync Browsing: entering or leaving a folder in one pane does the same in the other.
+    pub sync_browsing: Cell<bool>,
     active: Cell<usize>,
     panes: RefCell<Vec<Rc<Pane>>>,
 }
 
 impl Ctx {
     pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
-        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
+        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
     }
 
     pub fn toast(&self, text: &str) {
@@ -387,6 +389,45 @@ impl Tab {
         });
         self.cv.add_controller(source);
 
+        // Right-click: the row under the pointer joins (or becomes) the selection, then a menu.
+        let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |gesture, _, x, y| {
+            let Some(t) = weak.upgrade() else { return };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
+                c.activate(p.index);
+            }
+            let mut w = t.cv.pick(x, y, gtk::PickFlags::DEFAULT);
+            let mut on_item = false;
+            while let Some(widget) = w {
+                // SAFETY: set in the column factories with this type.
+                if let Some(p) = unsafe { widget.data::<u32>("shellship-pos") } {
+                    let pos = unsafe { *p.as_ref() };
+                    if !t.selection.is_selected(pos) {
+                        t.selection.select_item(pos, true);
+                    }
+                    on_item = true;
+                    break;
+                }
+                w = widget.parent();
+            }
+            if !on_item {
+                t.selection.unselect_all();
+            }
+            let popover = gtk::PopoverMenu::from_model(Some(&context_menu(on_item, t.loc.borrow().server().is_some())));
+            popover.set_parent(&t.cv);
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            popover.connect_closed(|p| {
+                let p = p.clone();
+                glib::idle_add_local_once(move || p.unparent());
+            });
+            popover.popup();
+        });
+        self.cv.add_controller(click);
+
         // Drop into this tab's folder: copy, or move with Shift.
         let target = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY | gdk::DragAction::MOVE);
         target.set_types(&[glib::Type::STRING, gdk::FileList::static_type()]);
@@ -434,6 +475,44 @@ impl Tab {
     fn go_to(self: &Rc<Self>, to: Location, select: Option<String>) {
         let from = self.loc.replace(to);
         if *self.loc.borrow() != from {
+            self.back.borrow_mut().push(from.clone());
+            self.forward.borrow_mut().clear();
+        }
+        self.load(select);
+        self.mirror(&from);
+    }
+
+    /// Sync Browsing: repeat a step into a subfolder, or up, in the other pane.
+    fn mirror(self: &Rc<Self>, from: &Location) {
+        let (Some(ctx), Some(pane)) = (self.ctx(), self.pane.upgrade()) else { return };
+        if !ctx.sync_browsing.get() || ctx.active_index() != pane.index {
+            return;
+        }
+        let Some(other) = ctx.other().current() else { return };
+        let to = self.loc.borrow().clone();
+        if to.parent().as_ref() == Some(from) {
+            let name = to.name();
+            if other.all_names().contains(&name) {
+                let target = other.loc.borrow().join(&name);
+                other.go_to_quiet(target, None);
+            } else {
+                ctx.toast(&format!("Sync Browsing: no “{name}” in the other pane"));
+            }
+        } else if from.parent().as_ref() == Some(&to) {
+            let (parent, name) = {
+                let l = other.loc.borrow();
+                (l.parent(), l.name())
+            };
+            if let Some(p) = parent {
+                other.go_to_quiet(p, Some(name));
+            }
+        }
+    }
+
+    /// Navigate without mirroring back.
+    fn go_to_quiet(self: &Rc<Self>, to: Location, select: Option<String>) {
+        let from = self.loc.replace(to);
+        if *self.loc.borrow() != from {
             self.back.borrow_mut().push(from);
             self.forward.borrow_mut().clear();
         }
@@ -468,6 +547,14 @@ impl Tab {
 
     pub fn reload(self: &Rc<Self>) {
         self.load(Some(String::new()));
+    }
+
+    /// Open the first selected item (as a double-click would).
+    pub fn open_selected(self: &Rc<Self>) {
+        let bits = self.selection.selection();
+        if bits.size() > 0 {
+            self.activate_item(bits.nth(0));
+        }
     }
 
     fn activate_item(self: &Rc<Self>, pos: u32) {
@@ -942,4 +1029,27 @@ mod tests {
         assert!(d.ends_with("saved in /tmp/kh:1"));
         assert_eq!(super::describe_error("plain"), "plain");
     }
+}
+
+/// The file list's right-click menu (all entries are window actions).
+fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let section = |items: &[(&str, &str)]| {
+        let s = gio::Menu::new();
+        for (label, action) in items {
+            s.append(Some(label), Some(action));
+        }
+        menu.append_section(None, &s);
+    };
+    if on_item {
+        section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")]);
+        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Move to Other Pane", "win.move-to-other")]);
+        section(&[("Rename…", "win.rename"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
+        section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path")]);
+    } else {
+        section(&[("New Folder…", "win.new-folder"), ("Reload", "win.reload")]);
+        section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")]);
+        section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path"), ("Add to Favorites", "win.add-favorite")]);
+    }
+    menu
 }

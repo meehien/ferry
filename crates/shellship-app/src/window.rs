@@ -329,11 +329,27 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
         crate::keysui::dialog(server).present(Some(&w));
     });
+
+    // M5: compare and sync, info, and helpers for the context menu.
+    add(window, ctx, "sync", crate::sync::dialog);
+    add(window, ctx, "get-info", crate::info::dialog);
+    add(window, ctx, "open-selected", with_tab(|t| t.open_selected()));
+    add(window, ctx, "copy-path", |c| {
+        let Some(t) = c.active_tab() else { return };
+        let dir = t.loc.borrow().clone();
+        let sel = t.selected_entries();
+        let text = if sel.is_empty() { dir.display() } else { sel.iter().map(|e| dir.join(&e.name).display()).collect::<Vec<_>>().join("\n") };
+        gtk::gdk::Display::default().expect("display").clipboard().set_text(&text);
+        c.toast(if sel.len() > 1 { "Paths copied" } else { "Path copied" });
+    });
+    let c = ctx.clone();
+    window.add_action(&toggle_action("sync-browsing", false, move |v| {
+        c.sync_browsing.set(v);
+        c.toast(if v { "Sync Browsing on: entering a folder in one pane enters it in the other" } else { "Sync Browsing off" });
+    }));
     // Not built yet: say which milestone brings them.
-    for (name, label, milestone) in [
-        ("get-info", "Get info", "M5"),
-        ("sync", "Sync", "M5"),
-    ] {
+    {
+        let (name, label, milestone) = ("preview", "Preview", "the next update");
         let text = format!("{label} arrives in {milestone}");
         add(window, ctx, name, move |c| c.toast(&text));
     }
@@ -359,6 +375,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.delete", &["F8"]),
         ("win.rename", &["F2"]),
         ("win.get-info", &["<Control>i"]),
+        ("win.sync", &["<Control><Shift>y"]),
+        ("win.sync-browsing", &["<Control><Shift>b"]),
+        ("win.copy-path", &["<Control><Shift>c"]),
         ("win.terminal", &["<Control><Alt>t"]),
         ("win.view-mode::list", &["<Control>1"]),
         ("win.view-mode::icons", &["<Control>2"]),
