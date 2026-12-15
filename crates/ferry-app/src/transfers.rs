@@ -37,20 +37,13 @@ fn samples() -> Vec<Item> {
 }
 
 /// The transfers panel, docked above the activity bar across the full window
-/// width, and the activity-bar toggle that slides it in and out.
-pub fn dock() -> (gtk::Revealer, gtk::ToggleButton) {
-    let revealer = gtk::Revealer::builder()
+/// width; win.show-transfers slides it in and out.
+pub fn dock() -> gtk::Revealer {
+    gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::SlideUp)
         .transition_duration(180)
         .child(&panel())
-        .build();
-    let toggle = gtk::ToggleButton::builder()
-        .icon_name("ferry-activities-symbolic")
-        .tooltip_text("Transfers (Ctrl+Shift+T)")
-        .css_classes(["flat"])
-        .build();
-    toggle.bind_property("active", &revealer, "reveal-child").sync_create().build();
-    (revealer, toggle)
+        .build()
 }
 
 fn panel() -> gtk::Box {
