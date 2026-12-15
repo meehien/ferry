@@ -14,6 +14,7 @@ pub enum Change {
     Theme,
     Toolbar,
     Favorites,
+    Transfers,
     /// Open tabs and other window state, saved at close; nothing listens.
     Session,
 }
@@ -164,6 +165,17 @@ pub struct Settings {
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
     pub show_hidden: bool,
+    /// Jobs running at once; more wait in the queue.
+    pub transfers_at_once: u32,
+    /// Automatic retries after a dropped connection.
+    pub transfer_retries: u32,
+    /// Send folders as one tar stream (fastest for many small files; needs tar on the server).
+    pub tar_folders: bool,
+    /// Ask before deleting.
+    pub confirm_delete: bool,
+    /// Speed limits in KB/s; 0 = none.
+    pub upload_limit: u32,
+    pub download_limit: u32,
 }
 
 impl Default for Settings {
@@ -179,6 +191,12 @@ impl Default for Settings {
             session: Vec::new(),
             active_pane: 0,
             show_hidden: false,
+            transfers_at_once: 3,
+            transfer_retries: 3,
+            tar_folders: false,
+            confirm_delete: true,
+            upload_limit: 0,
+            download_limit: 0,
         }
     }
 }
@@ -263,6 +281,24 @@ impl Settings {
             }
         }
         s.active_pane = kf.integer("session", "active").unwrap_or(0).clamp(0, 1) as u32;
+        if let Ok(v) = kf.integer("transfers", "at-once") {
+            s.transfers_at_once = v.clamp(1, 16) as u32;
+        }
+        if let Ok(v) = kf.integer("transfers", "retries") {
+            s.transfer_retries = v.clamp(0, 10) as u32;
+        }
+        if let Ok(v) = kf.boolean("transfers", "tar-folders") {
+            s.tar_folders = v;
+        }
+        if let Ok(v) = kf.integer("transfers", "upload-limit") {
+            s.upload_limit = v.max(0) as u32;
+        }
+        if let Ok(v) = kf.integer("transfers", "download-limit") {
+            s.download_limit = v.max(0) as u32;
+        }
+        if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
+            s.confirm_delete = v;
+        }
         if kf.has_group("toolbar") {
             let t = &mut s.toolbar;
             if let Some(v) = get("toolbar", "start") {
@@ -304,6 +340,12 @@ impl Settings {
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
         }
         kf.set_integer("session", "active", self.active_pane as i32);
+        kf.set_integer("transfers", "at-once", self.transfers_at_once as i32);
+        kf.set_integer("transfers", "retries", self.transfer_retries as i32);
+        kf.set_boolean("transfers", "tar-folders", self.tar_folders);
+        kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
+        kf.set_integer("transfers", "upload-limit", self.upload_limit as i32);
+        kf.set_integer("transfers", "download-limit", self.download_limit as i32);
         let p = path();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);

@@ -15,6 +15,7 @@ use crate::theme::{self, Rgb};
 pub fn dialog() -> adw::PreferencesDialog {
     let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
     d.add(&appearance_page());
+    d.add(&transfers_page());
     d.add(&toolbar_page());
     d
 }
@@ -378,5 +379,75 @@ fn toolbar_page() -> adw::PreferencesPage {
         }
         true
     });
+    page
+}
+
+// ---- transfers page ---------------------------------------------------------------
+
+fn transfers_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Transfers").icon_name("shellship-activities-symbolic").build();
+    let s = settings::get();
+
+    let queue = adw::PreferencesGroup::builder().title("Queue").build();
+    let at_once = adw::SpinRow::builder()
+        .title("Transfers at once")
+        .subtitle("More wait in the queue; Start Now runs one anyway")
+        .adjustment(&gtk::Adjustment::new(s.transfers_at_once as f64, 1.0, 8.0, 1.0, 1.0, 0.0))
+        .build();
+    at_once.connect_value_notify(|r| {
+        let v = r.value() as u32;
+        settings::update(Change::Transfers, |s| s.transfers_at_once = v);
+    });
+    let retries = adw::SpinRow::builder()
+        .title("Retries after a dropped connection")
+        .adjustment(&gtk::Adjustment::new(s.transfer_retries as f64, 0.0, 10.0, 1.0, 1.0, 0.0))
+        .build();
+    retries.connect_value_notify(|r| {
+        let v = r.value() as u32;
+        settings::update(Change::Transfers, |s| s.transfer_retries = v);
+    });
+    queue.add(&at_once);
+    queue.add(&retries);
+    page.add(&queue);
+
+    let speed = adw::PreferencesGroup::builder().title("Speed limits").description("In MB/s; 0 means no limit. Changes apply to running transfers too.").build();
+    for (title, current, set) in [
+        ("Uploads", s.upload_limit, (|s: &mut settings::Settings, v| s.upload_limit = v) as fn(&mut settings::Settings, u32)),
+        ("Downloads", s.download_limit, |s: &mut settings::Settings, v| s.download_limit = v),
+    ] {
+        let row = adw::SpinRow::builder().title(title).digits(1).adjustment(&gtk::Adjustment::new(current as f64 / 1000.0, 0.0, 10_000.0, 0.5, 10.0, 0.0)).build();
+        row.connect_value_notify(move |r| {
+            let kb = (r.value() * 1000.0).round() as u32;
+            settings::update(Change::Transfers, |s| set(s, kb));
+        });
+        speed.add(&row);
+    }
+    page.add(&speed);
+
+    let method = adw::PreferencesGroup::builder().title("Folders").build();
+    let tar = adw::SwitchRow::builder()
+        .title("Send folders as a tar stream")
+        .subtitle("Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream.")
+        .active(s.tar_folders)
+        .build();
+    tar.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Transfers, |s| s.tar_folders = v);
+    });
+    method.add(&tar);
+    page.add(&method);
+
+    let delete = adw::PreferencesGroup::builder().title("Deleting").build();
+    let confirm = adw::SwitchRow::builder()
+        .title("Ask before moving to the Trash")
+        .subtitle("Permanent deletes, and deletes on servers, always ask")
+        .active(s.confirm_delete)
+        .build();
+    confirm.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Transfers, |s| s.confirm_delete = v);
+    });
+    delete.add(&confirm);
+    page.add(&delete);
     page
 }

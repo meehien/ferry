@@ -64,24 +64,39 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     body.append(&transfers);
     toasts.set_child(Some(&body));
     toolbar.set_content(Some(&toasts));
-    toolbar.add_bottom_bar(&activity_bar());
+    toolbar.add_bottom_bar(&crate::transfers::activity_bar());
     window.set_content(Some(&toolbar));
 
     install_actions(app, &window, &ctx, sidebar.upcast_ref(), &transfers);
 
-    // Backspace goes up a folder. Bubble phase: text fields get the key first,
-    // and it still works when the list is hidden (empty folder, error page).
+    // Backspace goes up a folder; Delete deletes (Shift: permanently). Bubble
+    // phase: text fields get these keys first, and they still work when the
+    // list is hidden (empty folder, error page).
     let keys = gtk::EventControllerKey::new();
     let c = ctx.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
-        if key == gtk::gdk::Key::BackSpace && mods.is_empty()
-            && let Some(t) = c.active_tab() {
-                t.go_up();
-                return glib::Propagation::Stop;
+        use gtk::gdk::{Key, ModifierType};
+        let plain = mods.difference(ModifierType::SHIFT_MASK).is_empty();
+        match key {
+            Key::BackSpace if mods.is_empty() => {
+                if let Some(t) = c.active_tab() {
+                    t.go_up();
+                }
             }
-        glib::Propagation::Proceed
+            Key::Delete | Key::KP_Delete if plain => crate::fileops::delete(&c, mods.contains(ModifierType::SHIFT_MASK)),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
     });
     window.add_controller(keys);
+
+    // Reload folders a finished job changed.
+    let c = Rc::downgrade(&ctx);
+    crate::jobs::on_refresh(move |loc| {
+        if let Some(c) = c.upgrade() {
+            c.refresh(loc);
+        }
+    });
 
     let c = ctx.clone();
     window.connect_close_request(move |_| {
@@ -260,13 +275,16 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             .present(Some(&w));
     });
 
+    // File operations.
+    add(window, ctx, "copy-to-other", |c| crate::fileops::copy_to_other(c, false));
+    add(window, ctx, "move-to-other", |c| crate::fileops::copy_to_other(c, true));
+    add(window, ctx, "delete", |c| crate::fileops::delete(c, false));
+    add(window, ctx, "new-folder", crate::fileops::new_folder);
+    add(window, ctx, "rename", crate::fileops::rename);
+
     // Not built yet: say which milestone brings them.
     for (name, label, milestone) in [
-        ("new-folder", "New folder", "M2"),
-        ("delete", "Delete", "M2"),
-        ("get-info", "Get info", "M2"),
-        ("copy-to-other", "Copy", "M2"),
-        ("move-to-other", "Move", "M2"),
+        ("get-info", "Get info", "M5"),
         ("terminal", "Terminal", "M3"),
         ("edit", "Edit in editor", "M3"),
         ("sync", "Sync", "M5"),
@@ -293,6 +311,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.move-to-other", &["F6"]),
         ("win.new-folder", &["F7"]),
         ("win.delete", &["F8"]),
+        ("win.rename", &["F2"]),
         ("win.get-info", &["<Control>i"]),
         ("win.terminal", &["<Control><Alt>t"]),
         ("win.view-mode::list", &["<Control>1"]),
@@ -324,23 +343,3 @@ fn equal_split(split: &gtk::Paned) {
     split.add_controller(click);
 }
 
-// ---- activity bar ----------------------------------------------------------
-
-fn activity_bar() -> gtk::Box {
-    let b = gtk::Box::builder().spacing(10).css_classes(["activitybar"]).build();
-    if crate::transfers::demo() {
-        b.append(&adw::Spinner::builder().width_request(16).height_request(16).build());
-        b.append(&gtk::Label::builder().label("Uploading release-2026-12-14.tar.gz to prod-web").css_classes(["what"]).build());
-        b.append(&gtk::ProgressBar::builder().fraction(0.62).valign(gtk::Align::Center).width_request(260).build());
-        b.append(&gtk::Label::builder().label("30.2 of 48.8 MB  ·  112 MB/s  ·  4 connections  ·  0:00 left").css_classes(["meta"]).build());
-        b.append(&gtk::Box::builder().hexpand(true).build());
-        b.append(&gtk::Label::builder().label("2 queued").css_classes(["meta"]).build());
-        b.append(&gtk::Button::builder().icon_name("media-playback-pause-symbolic").tooltip_text("Pause all transfers").css_classes(["flat"]).build());
-    } else {
-        b.append(&gtk::Image::builder().icon_name("shellship-done-symbolic").css_classes(["dim-label"]).build());
-        b.append(&gtk::Label::builder().label("No transfers").css_classes(["meta"]).build());
-        b.append(&gtk::Box::builder().hexpand(true).build());
-    }
-    b.append(&gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").tooltip_text("Transfers (Ctrl+Shift+T)").action_name("win.show-transfers").css_classes(["flat"]).build());
-    b
-}

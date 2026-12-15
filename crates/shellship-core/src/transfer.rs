@@ -11,7 +11,7 @@ use std::fs::File;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -43,17 +43,112 @@ impl Default for Options {
     }
 }
 
-/// Live counters, readable from another task/thread.
+/// Live counters, readable from another task/thread, and the controls a
+/// queue needs: pause/resume (requests stop being issued; the connection
+/// stays open) and cancel (the transfer fails with [`Cancelled`]).
 #[derive(Debug, Default)]
 pub struct Progress {
     pub bytes: AtomicU64,
     pub files: AtomicU64,
+    paused: AtomicBool,
+    cancelled: AtomicBool,
+    wake: tokio::sync::Notify,
+    /// Bytes per second; 0 = unlimited.
+    limit: AtomicU64,
+    /// Start of the current rate window: (time, bytes at that time).
+    window: std::sync::Mutex<Option<(std::time::Instant, u64)>>,
 }
+
+/// The error a cancelled transfer ends with.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped")
+    }
+}
+
+impl std::error::Error for Cancelled {}
 
 impl Progress {
     fn add(&self, n: u64) {
         self.bytes.fetch_add(n, Ordering::Relaxed);
     }
+
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+        // Time spent paused must not count as unused speed allowance.
+        *self.window.lock().unwrap() = None;
+        self.wake.notify_waiters();
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.wake.notify_waiters();
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Cap the average speed (bytes per second; 0 = unlimited).
+    pub fn set_limit(&self, bytes_per_second: u64) {
+        self.limit.store(bytes_per_second, Ordering::SeqCst);
+        *self.window.lock().unwrap() = None;
+    }
+
+    /// How long to wait to stay under the limit.
+    fn throttle(&self) -> Option<Duration> {
+        let limit = self.limit.load(Ordering::Relaxed);
+        if limit == 0 {
+            return None;
+        }
+        let now = std::time::Instant::now();
+        let bytes = self.bytes.load(Ordering::Relaxed);
+        let mut w = self.window.lock().unwrap();
+        let (start, base) = *w.get_or_insert((now, bytes));
+        let allowed = (now.duration_since(start).as_secs_f64() * limit as f64) as u64;
+        let done = bytes.saturating_sub(base);
+        (done > allowed).then(|| Duration::from_secs_f64((done - allowed) as f64 / limit as f64))
+    }
+
+    /// Wait here while paused; fail once cancelled. Transfers call it before
+    /// each batch of requests.
+    pub async fn gate(&self) -> Result<()> {
+        loop {
+            if self.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            if !self.is_paused() {
+                match self.throttle() {
+                    // Over the speed limit: wait a little, then check again.
+                    Some(d) => {
+                        tokio::time::sleep(d.min(Duration::from_millis(500))).await;
+                        continue;
+                    }
+                    None => return Ok(()),
+                }
+            }
+            let woken = self.wake.notified();
+            if self.is_paused() && !self.is_cancelled() {
+                woken.await;
+            }
+        }
+    }
+}
+
+/// True if `e` is (or wraps) [`Cancelled`].
+pub fn is_cancelled(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<Cancelled>())
 }
 
 /// Several SFTP sessions to one host, sharing its ControlMaster connection.
@@ -186,6 +281,7 @@ async fn read_range(s: &Session, h: &Handle, file: &File, start: u64, mut end: u
     let mut next = start;
     let mut reached = start;
     loop {
+        progress.gate().await?;
         while inflight.len() < window && next < end {
             let len = chunk.min(end - next);
             inflight.push_back((next, len, s.send_read(h, next, len as u32)?));
@@ -263,6 +359,7 @@ async fn write_range(s: &Session, h: &Handle, file: &File, start: u64, end: u64,
     let mut next = start;
     let mut buf = vec![0u8; chunk as usize];
     loop {
+        progress.gate().await?;
         while inflight.len() < window && next < end {
             let len = chunk.min(end - next) as usize;
             file.read_exact_at(&mut buf[..len], next)?;
@@ -340,6 +437,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     let mut tasks = JoinSet::new();
     for f in files {
         let s = pool.any().clone();
+        progress.gate().await?;
         let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &f.rel);
         let local = local_dir.join(&f.rel);
@@ -357,6 +455,9 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     while let Some(r) = tasks.join_next().await {
         tally(&mut stats, r?);
     }
+    if progress.is_cancelled() {
+        return Err(Cancelled.into());
+    }
     Ok(stats)
 }
 
@@ -372,6 +473,7 @@ fn tally(stats: &mut TreeStats, r: Result<u64, String>) {
 
 /// One file of a tree: OPEN, then all READs and the CLOSE sent together.
 async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Progress) -> Result<u64> {
+    progress.gate().await?;
     let size = attrs.size.unwrap_or(0);
     let h = expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?;
     let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
@@ -469,6 +571,7 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     let mut tasks = JoinSet::new();
     for rel in files {
         let s = pool.any().clone();
+        progress.gate().await?;
         let permit = slots.clone().acquire_owned().await?;
         let local = local_dir.join(&rel);
         let remote = join_remote(remote_dir, &rel);
@@ -484,11 +587,15 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     while let Some(r) = tasks.join_next().await {
         tally(&mut stats, r?);
     }
+    if progress.is_cancelled() {
+        return Err(Cancelled.into());
+    }
     Ok(stats)
 }
 
 /// One file of a tree: OPEN, then all WRITEs, CLOSE and SETSTAT sent together.
 async fn put_one(s: &Session, local: &Path, remote: &str, o: &Options, progress: &Progress) -> Result<u64> {
+    progress.gate().await?;
     let file = File::open(local)?;
     let meta = file.metadata()?;
     let size = meta.len();
