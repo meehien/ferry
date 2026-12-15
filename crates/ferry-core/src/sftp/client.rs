@@ -35,6 +35,7 @@ pub struct Session {
     _child: Arc<tokio::sync::Mutex<Child>>,
     extensions: Arc<Vec<String>>,
     limits: Limits,
+    codec: Option<crate::codec::NameCodec>,
 }
 
 /// A request that has been sent; await its reply with [`Pending::wait`].
@@ -135,6 +136,7 @@ impl Session {
             _child: Arc::new(tokio::sync::Mutex::new(child)),
             extensions: Arc::new(extensions),
             limits: Limits::default(),
+            codec: master.target().codec.clone(),
         };
         if session.has_extension("limits@openssh.com") {
             let p = session.send(SSH_FXP_EXTENDED, |b| put_string(b, b"limits@openssh.com"))?;
@@ -143,6 +145,22 @@ impl Session {
             }
         }
         Ok(session)
+    }
+
+    /// A path as the server expects it (its file-name encoding).
+    fn enc<'a>(&self, path: &'a str) -> std::borrow::Cow<'a, [u8]> {
+        match &self.codec {
+            Some(c) => std::borrow::Cow::Owned(c.0.encode(path)),
+            None => std::borrow::Cow::Borrowed(path.as_bytes()),
+        }
+    }
+
+    /// A name from the server, decoded with its file-name encoding.
+    fn dec(&self, mut e: DirEntry) -> DirEntry {
+        if let Some(c) = &self.codec {
+            e.name = c.0.decode(&e.raw_name);
+        }
+        e
     }
 
     pub fn has_extension(&self, name: &str) -> bool {
@@ -194,7 +212,7 @@ impl Session {
 
     pub fn send_open(&self, path: &str, flags: u32, attrs: &Attrs) -> Result<Pending> {
         self.send(SSH_FXP_OPEN, |b| {
-            put_string(b, path.as_bytes());
+            put_string(b, &self.enc(path));
             b.put_u32(flags);
             attrs.encode(b);
         })
@@ -222,19 +240,19 @@ impl Session {
     }
 
     pub fn send_remove(&self, path: &str) -> Result<Pending> {
-        self.send(SSH_FXP_REMOVE, |b| put_string(b, path.as_bytes()))
+        self.send(SSH_FXP_REMOVE, |b| put_string(b, &self.enc(path)))
     }
 
     pub fn send_mkdir(&self, path: &str, attrs: &Attrs) -> Result<Pending> {
         self.send(SSH_FXP_MKDIR, |b| {
-            put_string(b, path.as_bytes());
+            put_string(b, &self.enc(path));
             attrs.encode(b);
         })
     }
 
     pub fn send_setstat(&self, path: &str, attrs: &Attrs) -> Result<Pending> {
         self.send(SSH_FXP_SETSTAT, |b| {
-            put_string(b, path.as_bytes());
+            put_string(b, &self.enc(path));
             attrs.encode(b);
         })
     }
@@ -250,12 +268,12 @@ impl Session {
     }
 
     pub async fn stat(&self, path: &str) -> Result<Attrs> {
-        let p = self.send(SSH_FXP_STAT, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_STAT, |b| put_string(b, &self.enc(path)))?;
         expect_attrs(p.wait().await?).with_context(|| format!("stat {path}"))
     }
 
     pub async fn lstat(&self, path: &str) -> Result<Attrs> {
-        let p = self.send(SSH_FXP_LSTAT, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_LSTAT, |b| put_string(b, &self.enc(path)))?;
         expect_attrs(p.wait().await?).with_context(|| format!("lstat {path}"))
     }
 
@@ -265,22 +283,22 @@ impl Session {
     }
 
     pub async fn realpath(&self, path: &str) -> Result<String> {
-        let p = self.send(SSH_FXP_REALPATH, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_REALPATH, |b| put_string(b, &self.enc(path)))?;
         match p.wait().await? {
-            Response::Name(mut v) if !v.is_empty() => Ok(v.swap_remove(0).name),
+            Response::Name(mut v) if !v.is_empty() => Ok(self.dec(v.swap_remove(0)).name),
             r => Err(unexpected(r)),
         }
     }
 
     /// Full directory listing (without `.` and `..`).
     pub async fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
-        let p = self.send(SSH_FXP_OPENDIR, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_OPENDIR, |b| put_string(b, &self.enc(path)))?;
         let h = expect_handle(p.wait().await?).with_context(|| format!("listing {path}"))?;
         let mut out = Vec::new();
         loop {
             let p = self.send(SSH_FXP_READDIR, |b| put_string(b, &h.0))?;
             match p.wait().await? {
-                Response::Name(entries) => out.extend(entries.into_iter().filter(|e| e.name != "." && e.name != "..")),
+                Response::Name(entries) => out.extend(entries.into_iter().map(|e| self.dec(e)).filter(|e| e.name != "." && e.name != "..")),
                 Response::Status { code: StatusCode::Eof, .. } => break,
                 r => {
                     let _ = self.close(&h).await;
@@ -297,12 +315,12 @@ impl Session {
     }
 
     pub async fn rmdir(&self, path: &str) -> Result<()> {
-        let p = self.send(SSH_FXP_RMDIR, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_RMDIR, |b| put_string(b, &self.enc(path)))?;
         expect_ok(p.wait().await?).with_context(|| format!("rmdir {path}"))
     }
 
     pub async fn remove(&self, path: &str) -> Result<()> {
-        let p = self.send(SSH_FXP_REMOVE, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_REMOVE, |b| put_string(b, &self.enc(path)))?;
         expect_ok(p.wait().await?).with_context(|| format!("remove {path}"))
     }
 
@@ -312,22 +330,22 @@ impl Session {
         let p = if self.has_extension("posix-rename@openssh.com") {
             self.send(SSH_FXP_EXTENDED, |b| {
                 put_string(b, b"posix-rename@openssh.com");
-                put_string(b, from.as_bytes());
-                put_string(b, to.as_bytes());
+                put_string(b, &self.enc(from));
+                put_string(b, &self.enc(to));
             })?
         } else {
             self.send(SSH_FXP_RENAME, |b| {
-                put_string(b, from.as_bytes());
-                put_string(b, to.as_bytes());
+                put_string(b, &self.enc(from));
+                put_string(b, &self.enc(to));
             })?
         };
         expect_ok(p.wait().await?).with_context(|| format!("rename {from} -> {to}"))
     }
 
     pub async fn readlink(&self, path: &str) -> Result<String> {
-        let p = self.send(SSH_FXP_READLINK, |b| put_string(b, path.as_bytes()))?;
+        let p = self.send(SSH_FXP_READLINK, |b| put_string(b, &self.enc(path)))?;
         match p.wait().await? {
-            Response::Name(mut v) if !v.is_empty() => Ok(v.swap_remove(0).name),
+            Response::Name(mut v) if !v.is_empty() => Ok(self.dec(v.swap_remove(0)).name),
             r => Err(unexpected(r)),
         }
     }

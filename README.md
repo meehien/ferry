@@ -2,7 +2,7 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and libadwaita.
 
-**Status: M4 done.** Two tabbed panes for local folders and SFTP servers, a transfer queue, a terminal button, edit-in-VS-Code with upload on save, and an SSH key and known_hosts manager. Compare and sync (M5) comes next. See the roadmap below.
+**Status: M5 done.** Two tabbed panes for local folders and SFTP servers with list, icon and column views; a transfer queue; compare and sync; terminal and edit-in-VS-Code; SSH key management. Packaging and polish (M6) come next. See the roadmap below.
 
 ## What it will be
 - **Layout:** dual pane with tabs, plus several remote sessions in parallel.
@@ -46,7 +46,7 @@ Benchmark results are in `docs/bench/`.
 | M2 | Transfer queue (done): copy/move in every direction (F5/F6, drag and drop), delete (Trash locally), new folder, rename, conflict dialog (Replace/Keep Both/Skip), pause/resume/stop/retry, auto-retry, transfers at once, speed limits, tar mode for folders. SCP fallback moved to M6 |
 | M3 | Done: terminal button (local, or ssh over the shared connection into the same folder; 11 terminals or a custom command), edit in VS Code or any editor with upload on save and a server-changed check, Open in VS Code (Remote-SSH) |
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
-| M5 | Compare and sync, Sync Browsing, workspaces, favorites, permissions, preview |
+| M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Settings, shortcuts, packaging |
 
 ## License

@@ -388,6 +388,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     window.add_action(&qo);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
     add(window, ctx, "workspaces", crate::workspaces::dialog);
+    add(window, ctx, "server-encoding", crate::encoding::dialog);
 
 
     for (action, accels) in [

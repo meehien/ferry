@@ -7,6 +7,7 @@
 //! * [`ops`]: recursive delete and size scans
 
 pub mod sftp;
+pub mod codec;
 pub mod ops;
 pub mod ssh;
 pub mod tarstream;
