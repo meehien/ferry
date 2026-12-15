@@ -20,11 +20,14 @@ pub struct Target {
     pub user: Option<String>,
     /// Extra `-o Key=Value` options (without the `-o`).
     pub options: Vec<String>,
+    /// Environment for every `ssh` process, e.g. `SSH_ASKPASS` so a GUI can
+    /// answer password and host-key prompts.
+    pub env: Vec<(String, String)>,
 }
 
 impl Target {
     pub fn new(host: impl Into<String>) -> Self {
-        Self { host: host.into(), port: None, user: None, options: Vec::new() }
+        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new() }
     }
 }
 
@@ -104,6 +107,7 @@ impl Master {
     /// ready for a final command or `-s subsystem`.
     pub fn command(&self) -> Command {
         let mut cmd = Command::new("ssh");
+        cmd.envs(self.target.env.iter().map(|(k, v)| (k, v)));
         cmd.args(self.ssh_args());
         cmd.kill_on_drop(true);
         cmd
@@ -112,6 +116,7 @@ impl Master {
     /// Blocking variant of [`Master::command`], for use on worker threads.
     pub fn std_command(&self) -> std::process::Command {
         let mut cmd = std::process::Command::new("ssh");
+        cmd.envs(self.target.env.iter().map(|(k, v)| (k, v)));
         cmd.args(self.ssh_args());
         cmd
     }

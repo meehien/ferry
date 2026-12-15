@@ -1,0 +1,302 @@
+//! Locations (local or on a server) and directory listings for the panes.
+
+use std::path::{Path, PathBuf};
+
+/// An SSH destination: an alias from ~/.ssh/config, `host` or `user@host`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Server {
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl Server {
+    pub fn new(host: &str) -> Server {
+        Server { host: host.to_string(), port: None }
+    }
+
+    /// "alias", "user@host" or "user@host:2222".
+    pub fn parse(s: &str) -> Option<Server> {
+        let s = s.trim().trim_start_matches("sftp://").trim_start_matches("ssh://").trim_end_matches('/');
+        if s.is_empty() || s.contains(char::is_whitespace) {
+            return None;
+        }
+        match s.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() && !h.contains(':') => Some(Server { host: h.into(), port: Some(p.parse().ok()?) }),
+            Some(_) => None,
+            None => Some(Server { host: s.into(), port: None }),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self.port {
+            Some(p) => format!("{}:{p}", self.host),
+            None => self.host.clone(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Location {
+    Local(PathBuf),
+    Remote { server: Server, path: String },
+}
+
+impl Location {
+    pub fn home() -> Location {
+        Location::Local(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()))
+    }
+
+    pub fn server(&self) -> Option<&Server> {
+        match self {
+            Location::Remote { server, .. } => Some(server),
+            Location::Local(_) => None,
+        }
+    }
+
+    pub fn path_string(&self) -> String {
+        match self {
+            Location::Local(p) => p.to_string_lossy().into_owned(),
+            Location::Remote { path, .. } => path.clone(),
+        }
+    }
+
+    pub fn parent(&self) -> Option<Location> {
+        match self {
+            Location::Local(p) => p.parent().map(|p| Location::Local(p.to_path_buf())),
+            Location::Remote { server, path } => remote_parent(path).map(|p| Location::Remote { server: server.clone(), path: p }),
+        }
+    }
+
+    pub fn join(&self, name: &str) -> Location {
+        match self {
+            Location::Local(p) => Location::Local(p.join(name)),
+            Location::Remote { server, path } => Location::Remote { server: server.clone(), path: remote_join(path, name) },
+        }
+    }
+
+    /// The folder's own name, for tab titles (the server's name while a
+    /// server tab has not reached its login folder yet).
+    pub fn name(&self) -> String {
+        if let Location::Remote { server, path } = self
+            && path.is_empty() {
+                return server.label();
+            }
+        let p = self.path_string();
+        let trimmed = p.trim_end_matches('/');
+        match trimmed.rsplit_once('/') {
+            Some((_, n)) if !n.is_empty() => n.to_string(),
+            _ if trimmed.is_empty() => "/".into(),
+            _ => trimmed.to_string(),
+        }
+    }
+
+    /// "server:/path" or "/path".
+    pub fn display(&self) -> String {
+        match self {
+            Location::Local(p) => p.display().to_string(),
+            Location::Remote { server, path } => format!("{}:{path}", server.label()),
+        }
+    }
+
+    /// Path components from the root down, each with its location.
+    pub fn crumbs(&self) -> Vec<(String, Location)> {
+        let mut out = Vec::new();
+        let mut cur = Some(self.clone());
+        while let Some(l) = cur {
+            cur = l.parent();
+            out.push((l.name(), l));
+        }
+        out.reverse();
+        out
+    }
+
+    /// A one-line form for the settings file.
+    pub fn encode(&self) -> String {
+        match self {
+            Location::Local(p) => format!("local|{}", p.display()),
+            Location::Remote { server, path } => format!("sftp|{}|{}|{path}", server.host, server.port.map(|p| p.to_string()).unwrap_or_default()),
+        }
+    }
+
+    pub fn decode(s: &str) -> Option<Location> {
+        let (kind, rest) = s.split_once('|')?;
+        match kind {
+            "local" => Some(Location::Local(PathBuf::from(rest))),
+            "sftp" => {
+                let mut parts = rest.splitn(3, '|');
+                let host = parts.next()?.to_string();
+                let port = parts.next()?;
+                let path = parts.next()?.to_string();
+                Some(Location::Remote { server: Server { host, port: if port.is_empty() { None } else { Some(port.parse().ok()?) } }, path })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn remote_parent(path: &str) -> Option<String> {
+    let t = path.trim_end_matches('/');
+    if t.is_empty() {
+        return None;
+    }
+    match t.rsplit_once('/') {
+        Some(("", _)) => Some("/".into()),
+        Some((p, _)) => Some(p.into()),
+        None => None,
+    }
+}
+
+fn remote_join(path: &str, name: &str) -> String {
+    if path.ends_with('/') { format!("{path}{name}") } else { format!("{path}/{name}") }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub is_link: bool,
+    pub size: u64,
+    /// Seconds since the epoch.
+    pub mtime: Option<i64>,
+    pub mode: Option<u32>,
+    pub owner: Option<String>,
+}
+
+impl FileEntry {
+    pub fn is_hidden(&self) -> bool {
+        self.name.starts_with('.')
+    }
+    pub fn executable(&self) -> bool {
+        self.mode.is_some_and(|m| m & 0o111 != 0)
+    }
+    /// "drwxr-xr-x".
+    pub fn perms(&self) -> String {
+        let Some(m) = self.mode else { return String::new() };
+        let kind = if self.is_link { 'l' } else if self.is_dir { 'd' } else { '-' };
+        let mut s = String::with_capacity(10);
+        s.push(kind);
+        for shift in [6, 3, 0] {
+            let b = (m >> shift) & 7;
+            s.push(if b & 4 != 0 { 'r' } else { '-' });
+            s.push(if b & 2 != 0 { 'w' } else { '-' });
+            s.push(if b & 1 != 0 { 'x' } else { '-' });
+        }
+        s
+    }
+}
+
+/// List a folder. Remote listings use the server's shared connection.
+pub async fn list(loc: &Location) -> Result<Vec<FileEntry>, String> {
+    match loc {
+        Location::Local(p) => {
+            let p = p.clone();
+            crate::rt::blocking(move || list_local(&p)).await
+        }
+        Location::Remote { server, path } => {
+            let conn = crate::conn::get(server).await?;
+            let path = path.clone();
+            let result = crate::rt::run(async move { list_remote(&conn.session, &path).await }).await;
+            if result.is_err() {
+                crate::conn::check(server);
+            }
+            result
+        }
+    }
+}
+
+fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(lmeta) = entry.path().symlink_metadata() else { continue };
+        let is_link = lmeta.file_type().is_symlink();
+        // Links show their target's kind and size; broken links stay links.
+        let meta = if is_link { std::fs::metadata(entry.path()).unwrap_or(lmeta) } else { lmeta };
+        out.push(FileEntry {
+            name,
+            is_dir: meta.is_dir(),
+            is_link,
+            size: meta.len(),
+            mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
+            mode: Some(meta.permissions().mode() & 0o7777),
+            owner: None,
+        });
+    }
+    Ok(out)
+}
+
+async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Result<Vec<FileEntry>, String> {
+    let entries = session.read_dir(path).await.map_err(|e| format!("{e:#}"))?;
+    let mut out: Vec<FileEntry> = Vec::with_capacity(entries.len());
+    let mut links = Vec::new();
+    for e in entries {
+        let a = &e.attrs;
+        if a.is_symlink() {
+            // Follow links concurrently (pipelined on the one channel).
+            let s = session.clone();
+            let target = remote_join(path, &e.name);
+            links.push((out.len(), tokio::spawn(async move { s.stat(&target).await })));
+        }
+        out.push(FileEntry {
+            owner: e.long_name.split_whitespace().nth(2).map(String::from),
+            name: e.name,
+            is_dir: a.is_dir(),
+            is_link: a.is_symlink(),
+            size: a.size.unwrap_or(0),
+            mtime: a.mtime.map(i64::from),
+            mode: a.permissions.map(|p| p & 0o7777),
+        });
+    }
+    for (i, task) in links {
+        if let Ok(Ok(t)) = task.await {
+            out[i].is_dir = t.is_dir();
+            if !t.is_dir() {
+                out[i].size = t.size.unwrap_or(0);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_paths() {
+        let l = Location::Remote { server: Server::new("h"), path: "/var/www/app".into() };
+        assert_eq!(l.name(), "app");
+        assert_eq!(l.parent().unwrap().path_string(), "/var/www");
+        assert_eq!(l.join("x").path_string(), "/var/www/app/x");
+        let root = Location::Remote { server: Server::new("h"), path: "/".into() };
+        assert!(root.parent().is_none());
+        assert_eq!(root.name(), "/");
+        assert_eq!(root.join("etc").path_string(), "/etc");
+        let crumbs: Vec<String> = l.crumbs().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(crumbs, ["/", "var", "www", "app"]);
+        assert_eq!(Location::Remote { server: Server::new("h"), path: "/a".into() }.parent().unwrap().path_string(), "/");
+    }
+
+    #[test]
+    fn encode_decode() {
+        for l in [
+            Location::Local("/home/u/a|b".into()),
+            Location::Remote { server: Server { host: "u@h".into(), port: Some(2222) }, path: "/x|y".into() },
+            Location::Remote { server: Server::new("alias"), path: "/".into() },
+        ] {
+            assert_eq!(Location::decode(&l.encode()), Some(l));
+        }
+    }
+
+    #[test]
+    fn servers_and_perms() {
+        assert_eq!(Server::parse("deploy@host:2222"), Some(Server { host: "deploy@host".into(), port: Some(2222) }));
+        assert_eq!(Server::parse(" sftp://prod-web/ "), Some(Server::new("prod-web")));
+        assert_eq!(Server::parse("a b"), None);
+        assert_eq!(Server::parse("h:x"), None);
+        let e = FileEntry { is_dir: true, mode: Some(0o755), ..Default::default() };
+        assert_eq!(e.perms(), "drwxr-xr-x");
+    }
+}

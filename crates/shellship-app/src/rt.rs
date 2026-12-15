@@ -1,0 +1,52 @@
+//! The bridge between GTK's main loop and tokio: network and disk work runs on
+//! a small tokio runtime; the UI awaits the results from GLib futures.
+
+use std::future::Future;
+use std::sync::OnceLock;
+
+use tokio::runtime::Runtime;
+
+fn rt() -> &'static Runtime {
+    static RT: OnceLock<Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("shellship-io")
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
+}
+
+/// Start `f` on the runtime without waiting for it.
+pub fn spawn<F>(f: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    rt().spawn(f)
+}
+
+/// Run `f` on the runtime and await its result from the GTK side.
+pub async fn run<F, T>(f: F) -> T
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    match rt().spawn(f).await {
+        Ok(v) => v,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
+/// Run blocking work (local file system) off the main thread.
+pub async fn blocking<F, T>(f: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match rt().spawn_blocking(f).await {
+        Ok(v) => v,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}

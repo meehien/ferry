@@ -101,6 +101,10 @@ impl Session {
                 if msg.is_empty() {
                     return Err(e.context("SFTP handshake failed"));
                 }
+                // ssh's own messages usually start with "ssh:" already.
+                if msg.starts_with("ssh:") {
+                    bail!("{msg}");
+                }
                 bail!("ssh: {msg}");
             }
         };
@@ -322,6 +326,11 @@ impl Session {
             Response::Name(mut v) if !v.is_empty() => Ok(v.swap_remove(0).name),
             r => Err(unexpected(r)),
         }
+    }
+
+    /// True once the channel has failed or closed; every request would fail.
+    pub fn is_closed(&self) -> bool {
+        self.shared.dead.lock().unwrap().is_some()
     }
 
     /// Text the ssh process wrote to stderr (connection errors, banners).

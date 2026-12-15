@@ -1,0 +1,181 @@
+//! One shared connection per server: an OpenSSH ControlMaster plus an SFTP
+//! channel for browsing. Tabs on the same server share it; a second tab that
+//! asks while the first is still connecting waits for the same attempt (one
+//! password prompt, not two).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use shellship_core::sftp::Session;
+use shellship_core::ssh::{Master, Target};
+use tokio::sync::oneshot;
+
+use crate::vfs::Server;
+
+pub struct Conn {
+    pub master: Master,
+    pub session: Session,
+    /// The login directory, from `realpath(".")`.
+    pub home: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Offline,
+    Connecting,
+    Online,
+}
+
+type Outcome = Result<Arc<Conn>, String>;
+
+enum Slot {
+    Ready(Arc<Conn>),
+    Pending(Vec<oneshot::Sender<Outcome>>),
+}
+
+type Watcher = Box<dyn Fn(&Server, Status) -> bool>;
+
+thread_local! {
+    static SLOTS: RefCell<HashMap<Server, Slot>> = RefCell::new(HashMap::new());
+    static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn status(server: &Server) -> Status {
+    SLOTS.with(|m| match m.borrow().get(server) {
+        Some(Slot::Ready(c)) if !c.session.is_closed() => Status::Online,
+        Some(Slot::Pending(_)) => Status::Connecting,
+        _ => Status::Offline,
+    })
+}
+
+/// Call `f` on every status change; it returns false to stop.
+pub fn watch(f: impl Fn(&Server, Status) -> bool + 'static) {
+    WATCHERS.with(|w| w.borrow_mut().push(Box::new(f)));
+}
+
+fn notify(server: &Server, status: Status) {
+    let watchers = WATCHERS.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    let kept: Vec<Watcher> = watchers.into_iter().filter(|w| w(server, status)).collect();
+    WATCHERS.with(|w| {
+        let mut w = w.borrow_mut();
+        let added = std::mem::take(&mut *w);
+        *w = kept;
+        w.extend(added);
+    });
+}
+
+fn target_for(server: &Server) -> Target {
+    let mut t = Target::new(server.host.clone());
+    t.port = server.port;
+    t.env = crate::askpass::env(&server.label());
+    t
+}
+
+/// The server's connection, connecting (and prompting) if needed.
+pub async fn get(server: &Server) -> Outcome {
+    enum Next {
+        Have(Arc<Conn>),
+        Wait(oneshot::Receiver<Outcome>),
+        Connect,
+    }
+    let next = SLOTS.with(|m| {
+        let mut m = m.borrow_mut();
+        match m.get_mut(server) {
+            Some(Slot::Ready(c)) if !c.session.is_closed() => Next::Have(c.clone()),
+            Some(Slot::Pending(waiters)) => {
+                let (tx, rx) = oneshot::channel();
+                waiters.push(tx);
+                Next::Wait(rx)
+            }
+            _ => {
+                m.insert(server.clone(), Slot::Pending(Vec::new()));
+                Next::Connect
+            }
+        }
+    });
+    match next {
+        Next::Have(c) => Ok(c),
+        Next::Wait(rx) => rx.await.unwrap_or_else(|_| Err("connection attempt was cancelled".into())),
+        Next::Connect => {
+            notify(server, Status::Connecting);
+            let target = target_for(server);
+            let result = crate::rt::run(async move {
+                let master = Master::new(target)?;
+                let session = Session::open(&master).await?;
+                let home = session.realpath(".").await?;
+                anyhow::Ok(Arc::new(Conn { master, session, home }))
+            })
+            .await
+            .map_err(|e| format!("{e:#}"));
+            let waiters = SLOTS.with(|m| {
+                let mut m = m.borrow_mut();
+                let waiters = match m.remove(server) {
+                    Some(Slot::Pending(w)) => w,
+                    _ => Vec::new(),
+                };
+                if let Ok(c) = &result {
+                    m.insert(server.clone(), Slot::Ready(c.clone()));
+                }
+                waiters
+            });
+            for w in waiters {
+                let _ = w.send(result.clone());
+            }
+            notify(server, if result.is_ok() { Status::Online } else { Status::Offline });
+            result
+        }
+    }
+}
+
+/// After a failed request: forget the connection if its channel died, so the
+/// next request reconnects.
+pub fn check(server: &Server) {
+    let dead = SLOTS.with(|m| {
+        let mut m = m.borrow_mut();
+        let dead = matches!(m.get(server), Some(Slot::Ready(c)) if c.session.is_closed());
+        if dead {
+            m.remove(server);
+        }
+        dead
+    });
+    if dead {
+        notify(server, Status::Offline);
+    }
+}
+
+/// Close the server's connection (`ssh -O exit`).
+pub fn disconnect(server: &Server) {
+    let slot = SLOTS.with(|m| m.borrow_mut().remove(server));
+    if let Some(Slot::Ready(c)) = slot {
+        crate::rt::spawn(async move {
+            let _ = c.master.close().await;
+        });
+    }
+    notify(server, Status::Offline);
+}
+
+/// Close every connection, waiting up to two seconds (at quit).
+pub fn close_all() {
+    let all: Vec<Arc<Conn>> = SLOTS.with(|m| {
+        m.borrow_mut()
+            .drain()
+            .filter_map(|(_, s)| match s {
+                Slot::Ready(c) => Some(c),
+                Slot::Pending(_) => None,
+            })
+            .collect()
+    });
+    if all.is_empty() {
+        return;
+    }
+    let done = crate::rt::spawn(async move {
+        for c in all {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), c.master.close()).await;
+        }
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !done.is_finished() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

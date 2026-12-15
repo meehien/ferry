@@ -1,0 +1,129 @@
+//! Saved passwords and passphrases in the desktop keyring, through the
+//! freedesktop Secret Service D-Bus API (GNOME Keyring, KWallet, KeePassXC…).
+//! GIO's D-Bus client does the work, so there is no extra dependency.
+//! Items carry the attributes {application: shellship, host, prompt}.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gtk::gio;
+use gtk::glib::{Variant, VariantTy, prelude::*, variant::ObjectPath};
+
+const BUS: &str = "org.freedesktop.secrets";
+const SERVICE: &str = "/org/freedesktop/secrets";
+const DEFAULT: &str = "/org/freedesktop/secrets/aliases/default";
+
+type Res<T> = Result<T, String>;
+
+async fn call(conn: &gio::DBusConnection, path: &str, iface: &str, method: &str, args: Variant, reply: &str) -> Res<Variant> {
+    let ty = VariantTy::new(reply).map_err(|e| e.to_string())?;
+    conn.call_future(Some(BUS), path, iface, method, Some(&args), Some(ty), gio::DBusCallFlags::NONE, 30_000)
+        .await
+        .map_err(|e| e.message().to_string())
+}
+
+fn path(s: &str) -> Res<ObjectPath> {
+    ObjectPath::try_from(s.to_string()).map_err(|e| e.to_string())
+}
+
+fn attributes(host: &str, prompt: &str) -> HashMap<String, String> {
+    HashMap::from([
+        ("application".to_string(), "shellship".to_string()),
+        ("host".to_string(), host.to_string()),
+        ("prompt".to_string(), prompt.to_string()),
+    ])
+}
+
+/// A bus connection and a "plain" session (secrets travel over the private
+/// session bus, as with libsecret's default).
+async fn open() -> Res<(gio::DBusConnection, String)> {
+    let conn = gio::bus_get_future(gio::BusType::Session).await.map_err(|e| e.message().to_string())?;
+    let r = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "OpenSession", ("plain", "".to_variant()).to_variant(), "(vo)").await?;
+    let session = r.child_value(1).str().unwrap_or("/").to_string();
+    Ok((conn, session))
+}
+
+pub async fn available() -> bool {
+    open().await.is_ok()
+}
+
+/// Run a Secret Service prompt (unlocking a collection) and wait for it.
+async fn run_prompt(conn: &gio::DBusConnection, prompt: &str) -> Res<()> {
+    if prompt == "/" {
+        return Ok(());
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+    let tx = std::cell::RefCell::new(Some(tx));
+    #[allow(deprecated)]
+    let sub = conn.signal_subscribe(Some(BUS), Some("org.freedesktop.Secret.Prompt"), Some("Completed"), Some(prompt), None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, params| {
+        let dismissed = params.child_value(0).get::<bool>().unwrap_or(true);
+        if let Some(tx) = tx.borrow_mut().take() {
+            let _ = tx.send(!dismissed);
+        }
+    });
+    let started = call(conn, prompt, "org.freedesktop.Secret.Prompt", "Prompt", ("",).to_variant(), "()").await;
+    let ok = match started {
+        Ok(_) => matches!(tokio::time::timeout(Duration::from_secs(120), rx).await, Ok(Ok(true))),
+        Err(_) => false,
+    };
+    #[allow(deprecated)]
+    conn.signal_unsubscribe(sub);
+    if ok { Ok(()) } else { Err("keyring prompt dismissed".into()) }
+}
+
+/// The saved secret for a host and prompt, if any.
+pub async fn lookup(host: &str, prompt: &str) -> Option<String> {
+    let r: Res<Option<String>> = async {
+        let (conn, session) = open().await?;
+        let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (attributes(host, prompt),).to_variant(), "(aoao)").await?;
+        let list = |i: usize| -> Vec<String> { found.child_value(i).iter().filter_map(|v| v.str().map(String::from)).collect() };
+        let (mut unlocked, locked) = (list(0), list(1));
+        if unlocked.is_empty() && !locked.is_empty() {
+            let objects: Vec<ObjectPath> = locked.iter().filter_map(|p| path(p).ok()).collect();
+            let r = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "Unlock", (objects,).to_variant(), "(aoo)").await?;
+            run_prompt(&conn, r.child_value(1).str().unwrap_or("/")).await?;
+            unlocked = locked;
+        }
+        let Some(item) = unlocked.first() else { return Ok(None) };
+        let r = call(&conn, item, "org.freedesktop.Secret.Item", "GetSecret", (path(&session)?,).to_variant(), "((oayays))").await?;
+        let value = r.child_value(0).child_value(2);
+        Ok(Some(String::from_utf8_lossy(value.fixed_array::<u8>().map_err(|e| e.to_string())?).into_owned()))
+    }
+    .await;
+    r.ok().flatten()
+}
+
+/// Save (or replace) the secret for a host and prompt in the default collection.
+pub async fn store(host: &str, prompt: &str, secret: &str) -> Res<()> {
+    let (conn, session) = open().await?;
+    let props: HashMap<String, Variant> = HashMap::from([
+        ("org.freedesktop.Secret.Item.Label".to_string(), format!("ShellShip: {host}").to_variant()),
+        ("org.freedesktop.Secret.Item.Attributes".to_string(), attributes(host, prompt).to_variant()),
+    ]);
+    let value = (path(&session)?, Vec::<u8>::new(), secret.as_bytes().to_vec(), "text/plain".to_string());
+    let args = (props, value, true).to_variant();
+    let r = call(&conn, DEFAULT, "org.freedesktop.Secret.Collection", "CreateItem", args.clone(), "(oo)").await?;
+    let prompt_path = r.child_value(1).str().unwrap_or("/").to_string();
+    if prompt_path != "/" {
+        // The collection was locked: unlock it, then create the item.
+        run_prompt(&conn, &prompt_path).await?;
+        call(&conn, DEFAULT, "org.freedesktop.Secret.Collection", "CreateItem", args, "(oo)").await?;
+    }
+    Ok(())
+}
+
+/// Forget every saved secret for a host.
+#[allow(dead_code)] // used by the key manager (M4)
+pub async fn forget(host: &str) -> Res<()> {
+    let (conn, _) = open().await?;
+    let attrs = HashMap::from([("application".to_string(), "shellship".to_string()), ("host".to_string(), host.to_string())]);
+    let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (attrs,).to_variant(), "(aoao)").await?;
+    for i in 0..2 {
+        for item in found.child_value(i).iter().filter_map(|v| v.str().map(String::from)) {
+            let r = call(&conn, &item, "org.freedesktop.Secret.Item", "Delete", ().to_variant(), "(o)").await?;
+            run_prompt(&conn, r.child_value(0).str().unwrap_or("/")).await?;
+        }
+    }
+    Ok(())
+}
+

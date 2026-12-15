@@ -13,6 +13,9 @@ use gtk::glib;
 pub enum Change {
     Theme,
     Toolbar,
+    Favorites,
+    /// Open tabs and other window state, saved at close; nothing listens.
+    Session,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -155,6 +158,12 @@ pub struct Settings {
     /// File-list text size, percent of the UI font.
     pub list_text: u32,
     pub toolbar: ToolbarLayout,
+    /// Favorite folders (local or on servers), as `Location::encode` strings.
+    pub favorites: Vec<String>,
+    /// Tabs per pane (encoded locations) and the selected tab, from the last run.
+    pub session: Vec<(Vec<String>, u32)>,
+    pub active_pane: u32,
+    pub show_hidden: bool,
 }
 
 impl Default for Settings {
@@ -166,6 +175,10 @@ impl Default for Settings {
             zebra: true,
             list_text: 95,
             toolbar: ToolbarLayout::default(),
+            favorites: Vec::new(),
+            session: Vec::new(),
+            active_pane: 0,
+            show_hidden: false,
         }
     }
 }
@@ -175,6 +188,28 @@ fn path() -> PathBuf {
         return p.into();
     }
     glib::user_config_dir().join("shellship").join("settings.ini")
+}
+
+/// Write a string list that `KeyFile::string_list` reads back (glib's Rust
+/// bindings have no setter): escape backslash, separator and control
+/// characters, as GKeyFile does.
+fn set_list(kf: &glib::KeyFile, group: &str, key: &str, items: &[&str]) {
+    let mut raw = String::new();
+    for item in items {
+        for (i, c) in item.chars().enumerate() {
+            match c {
+                '\\' => raw.push_str("\\\\"),
+                ';' => raw.push_str(r"\;"),
+                '\n' => raw.push_str("\\n"),
+                '\t' => raw.push_str("\\t"),
+                '\r' => raw.push_str("\\r"),
+                ' ' if i == 0 => raw.push_str("\\s"),
+                c => raw.push(c),
+            }
+        }
+        raw.push(';');
+    }
+    kf.set_value(group, key, &raw);
 }
 
 fn split_list(s: &str) -> Vec<String> {
@@ -215,6 +250,19 @@ impl Settings {
                 s.colors.insert(theme.to_string(), map);
             }
         }
+        if let Ok(list) = kf.string_list("places", "favorites") {
+            s.favorites = list.iter().map(|v| v.to_string()).collect();
+        }
+        if let Ok(v) = kf.boolean("places", "show-hidden") {
+            s.show_hidden = v;
+        }
+        for pane in 0..2 {
+            if let Ok(list) = kf.string_list("session", &format!("pane{pane}")) {
+                let selected = kf.integer("session", &format!("pane{pane}-selected")).unwrap_or(0).max(0) as u32;
+                s.session.push((list.iter().map(|v| v.to_string()).collect(), selected));
+            }
+        }
+        s.active_pane = kf.integer("session", "active").unwrap_or(0).clamp(0, 1) as u32;
         if kf.has_group("toolbar") {
             let t = &mut s.toolbar;
             if let Some(v) = get("toolbar", "start") {
@@ -249,6 +297,13 @@ impl Settings {
         kf.set_string("toolbar", "center", &t.center.join(";"));
         kf.set_string("toolbar", "end", &t.end.join(";"));
         kf.set_string("toolbar", "style", t.style.id());
+        set_list(&kf, "places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_boolean("places", "show-hidden", self.show_hidden);
+        for (pane, (tabs, selected)) in self.session.iter().enumerate() {
+            set_list(&kf, "session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
+            kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
+        }
+        kf.set_integer("session", "active", self.active_pane as i32);
         let p = path();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -315,6 +370,9 @@ mod tests {
         s.colors.entry("midnight".into()).or_default().insert("folder".into(), "#e0761b".into());
         s.toolbar.end = vec!["terminal".into(), "space".into(), "terminal".into()];
         s.toolbar.style = ToolbarStyle::IconsOnly;
+        s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
+        s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
+        s.active_pane = 1;
         s.save();
         let t = Settings::load();
         assert_eq!(t.theme, "midnight");
@@ -324,6 +382,9 @@ mod tests {
         assert_eq!(t.toolbar.end, s.toolbar.end);
         assert_eq!(t.toolbar.start, s.toolbar.start);
         assert_eq!(t.toolbar.style, ToolbarStyle::IconsOnly);
+        assert_eq!(t.favorites, s.favorites);
+        assert_eq!(t.session, s.session);
+        assert_eq!(t.active_pane, 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

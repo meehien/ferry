@@ -25,7 +25,15 @@ struct Item {
     status: &'static str,
 }
 
+/// Demo items (SHELLSHIP_DEMO=1) for screenshots until M2 brings real transfers.
+pub fn demo() -> bool {
+    std::env::var_os("SHELLSHIP_DEMO").is_some()
+}
+
 fn samples() -> Vec<Item> {
+    if !demo() {
+        return Vec::new();
+    }
     vec![
         Item { upload: true, name: "release-2026-12-14.tar.gz", route: "to prod-web:/var/www/app/releases", state: State::Running, fraction: 0.62, status: "30.2 of 48.8 MB · 112 MB/s · 4 connections · 0:00 left" },
         Item { upload: false, name: "db-dump-2026-12-15.sql.gz", route: "from staging:/srv/backups", state: State::Paused, fraction: 0.35, status: "Paused · 257 of 734 MB" },
@@ -49,13 +57,13 @@ pub fn dock() -> gtk::Revealer {
 fn panel() -> gtk::Box {
     let items = samples();
     let count = |f: fn(State) -> bool| items.iter().filter(|i| f(i.state)).count();
-    let summary = format!(
+    let summary = if items.is_empty() { "Nothing running".to_string() } else { format!(
         "{} running · {} paused · {} waiting · {} failed",
         count(|s| matches!(s, State::Running)),
         count(|s| matches!(s, State::Paused)),
         count(|s| matches!(s, State::Queued)),
         count(|s| matches!(s, State::Failed)),
-    );
+    ) };
 
     let head = gtk::Box::builder().spacing(8).css_classes(["transfers-head"]).build();
     let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
@@ -66,6 +74,16 @@ fn panel() -> gtk::Box {
     head.append(&text_button("edit-clear-all-symbolic", "Clear Finished"));
 
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["transfers"]).build();
+    if items.is_empty() {
+        let empty = gtk::Label::builder()
+            .label("No transfers. Copies and moves between the panes (F5, F6) will be listed here; they arrive in M2.")
+            .wrap(true)
+            .css_classes(["meta"])
+            .margin_top(18)
+            .margin_bottom(18)
+            .build();
+        list.append(&gtk::ListBoxRow::builder().child(&empty).activatable(false).build());
+    }
     for item in &items {
         list.append(&row(item));
     }
