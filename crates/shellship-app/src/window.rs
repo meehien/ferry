@@ -45,9 +45,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .end_child(&right)
         .resize_start_child(true)
         .resize_end_child(true)
-        .position(590)
         .css_classes(["shellship-panes"])
         .build();
+    equal_split(&split);
 
     let main = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -63,6 +63,27 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     toolbar.add_bottom_bar(&activity_bar());
     window.set_content(Some(&toolbar));
     window
+}
+
+/// Two equal panes are the default view: split 50/50 once the window has its
+/// size, and re-centre on a double-click on the divider.
+fn equal_split(split: &gtk::Paned) {
+    let done = Rc::new(std::cell::Cell::new(false));
+    split.connect_notify_local(Some("max-position"), move |p, _| {
+        if !done.get() && p.max_position() > 0 {
+            done.set(true);
+            p.set_position(p.max_position() / 2);
+        }
+    });
+    let click = gtk::GestureClick::new();
+    click.connect_pressed(|gesture, n, x, _| {
+        let Some(p) = gesture.widget().and_downcast::<gtk::Paned>() else { return };
+        // Only the handle area: within a few pixels of the current position.
+        if n == 2 && (x - p.position() as f64).abs() <= 6.0 {
+            p.set_position(p.max_position() / 2);
+        }
+    });
+    split.add_controller(click);
 }
 
 // ---- header bar --------------------------------------------------------------
