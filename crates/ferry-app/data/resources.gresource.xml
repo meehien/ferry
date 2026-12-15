@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/meehien/Ferry">
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-view-columns-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-activities-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/ferry-sync-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-archive.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-audio.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-code.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-config.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-database.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-diskimage.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-executable.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-file.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-folder.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-font.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-image.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-log.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-pdf.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-script.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-spreadsheet.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-text.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/mimetypes/ferry-video.svg</file>
+  </gresource>
+</gresources>
