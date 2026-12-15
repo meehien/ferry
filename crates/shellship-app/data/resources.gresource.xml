@@ -2,6 +2,7 @@
 <gresources>
   <gresource prefix="/io/github/meehien/ShellShip">
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-view-columns-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-toolbar-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-activities-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-sync-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-download-symbolic.svg</file>

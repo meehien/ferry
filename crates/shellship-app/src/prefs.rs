@@ -1,0 +1,382 @@
+//! Settings window. Appearance: theme, accent colour, a colour editor for
+//! every theme colour, list density; Toolbar: label style and Customize
+//! Toolbar…. Every change applies live and is saved at once.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::cairo;
+
+use crate::settings::{self, Change, Density, ToolbarStyle};
+use crate::theme::{self, Rgb};
+
+pub fn dialog() -> adw::PreferencesDialog {
+    let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
+    d.add(&appearance_page());
+    d.add(&toolbar_page());
+    d
+}
+
+// ---- theme previews ---------------------------------------------------------
+
+fn rounded(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    use std::f64::consts::PI;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -PI / 2.0, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, PI / 2.0);
+    cr.arc(x + r, y + h - r, r, PI / 2.0, PI);
+    cr.arc(x + r, y + r, r, PI, 1.5 * PI);
+    cr.close_path();
+}
+
+fn set(cr: &cairo::Context, c: Rgb) {
+    cr.set_source_rgb(c.0 as f64, c.1 as f64, c.2 as f64);
+}
+
+/// A miniature ShellShip window in a theme's colours.
+fn draw_mini(cr: &cairo::Context, w: f64, h: f64, c: &BTreeMap<&str, Rgb>) {
+    rounded(cr, 0.5, 0.5, w - 1.0, h - 1.0, 7.0);
+    cr.save().ok();
+    cr.clip_preserve();
+    set(cr, c["window"]);
+    let _ = cr.fill();
+    // Toolbar with a few buttons.
+    set(cr, c["toolbar"]);
+    cr.rectangle(0.0, 0.0, w, 15.0);
+    let _ = cr.fill();
+    set(cr, c["secondary"]);
+    for i in 0..3 {
+        rounded(cr, 8.0 + i as f64 * 11.0, 5.0, 7.0, 5.0, 1.5);
+    }
+    let _ = cr.fill();
+    set(cr, c["accent"]);
+    rounded(cr, w - 22.0, 5.0, 14.0, 5.0, 1.5);
+    let _ = cr.fill();
+    // Two panes.
+    let top = 15.0;
+    let half = w / 2.0;
+    for pane in 0..2 {
+        let x0 = pane as f64 * half;
+        set(cr, c["list"]);
+        cr.rectangle(x0, top, half, h - top);
+        let _ = cr.fill();
+        set(cr, c["bars"]);
+        cr.rectangle(x0, top, half, 7.0);
+        let _ = cr.fill();
+        let row_h = 7.0;
+        let mut y = top + 7.0;
+        let mut i = 0;
+        while y < h {
+            let selected = (pane == 0 && i == 2) || (pane == 1 && i == 1);
+            let bg = if selected {
+                if pane == 0 { c["accent"] } else { c["inactive-selection"] }
+            } else if i % 2 == 1 {
+                c["alternate"]
+            } else {
+                c["list"]
+            };
+            set(cr, bg);
+            cr.rectangle(x0, y, half, row_h);
+            let _ = cr.fill();
+            // Icon, then a name.
+            set(cr, if i < 3 { c["folder"] } else { c["secondary"] });
+            rounded(cr, x0 + 5.0, y + 1.5, 5.0, 4.0, 1.0);
+            let _ = cr.fill();
+            set(cr, if selected && pane == 0 { Rgb(1.0, 1.0, 1.0) } else { c["text"] });
+            rounded(cr, x0 + 13.0, y + 2.5, 18.0 + ((i * 7) % 13) as f64, 2.0, 1.0);
+            let _ = cr.fill();
+            y += row_h;
+            i += 1;
+        }
+    }
+    set(cr, c["lines"]);
+    cr.rectangle(half - 0.5, top, 1.0, h - top);
+    cr.rectangle(0.0, top - 0.5, w, 1.0);
+    let _ = cr.fill();
+    cr.restore().ok();
+    rounded(cr, 0.5, 0.5, w - 1.0, h - 1.0, 7.0);
+    cr.set_source_rgba(0.5, 0.5, 0.5, 0.45);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+fn theme_card(id: &'static str, name: &str) -> (gtk::ToggleButton, gtk::DrawingArea) {
+    let area = gtk::DrawingArea::builder().content_width(104).content_height(68).build();
+    area.set_draw_func(move |_, cr, w, h| {
+        let s = settings::get();
+        let (w, h) = (w as f64, h as f64);
+        if id == "system" {
+            // Half dark, half light.
+            for (preset, x0) in [("shellship-dark", 0.0), ("light", w / 2.0)] {
+                cr.save().ok();
+                cr.rectangle(x0, 0.0, w / 2.0, h);
+                cr.clip();
+                draw_mini(cr, w, h, &theme::colors_of(&s, theme::preset(preset)));
+                cr.restore().ok();
+            }
+        } else {
+            draw_mini(cr, w, h, &theme::colors_of(&s, theme::preset(id)));
+        }
+    });
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(4).margin_start(6).margin_end(6).build();
+    b.append(&area);
+    b.append(&gtk::Label::builder().label(name).build());
+    let button = gtk::ToggleButton::builder().child(&b).css_classes(["flat", "shellship-theme-card"]).tooltip_text(name).build();
+    (button, area)
+}
+
+fn swatch(colour: Rgb, name: &str) -> gtk::ToggleButton {
+    let dot = gtk::DrawingArea::builder().content_width(22).content_height(22).build();
+    dot.set_draw_func(move |_, cr, w, h| {
+        cr.arc(w as f64 / 2.0, h as f64 / 2.0, (w.min(h) as f64) / 2.0, 0.0, std::f64::consts::TAU);
+        set(cr, colour);
+        let _ = cr.fill();
+    });
+    gtk::ToggleButton::builder().child(&dot).tooltip_text(name).valign(gtk::Align::Center).css_classes(["flat", "shellship-swatch"]).build()
+}
+
+// ---- appearance page -------------------------------------------------------------
+
+struct ColourRow {
+    key: &'static str,
+    button: gtk::ColorDialogButton,
+    reset: gtk::Button,
+}
+
+fn set_colour(key: &'static str, value: Rgb) {
+    settings::update(Change::Theme, |s| {
+        let p = theme::active_preset(s);
+        let edits = s.colors.entry(p.id.to_string()).or_default();
+        if value.hex() == theme::preset_color(p, key).hex() {
+            edits.remove(key);
+        } else {
+            edits.insert(key.to_string(), value.hex());
+        }
+        if edits.is_empty() {
+            s.colors.remove(p.id);
+        }
+    });
+}
+
+fn appearance_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Appearance").icon_name("applications-graphics-symbolic").build();
+    // True while widgets are being set from the settings, so their change
+    // handlers do not write the same values back.
+    let syncing = Rc::new(Cell::new(false));
+
+    // Theme cards.
+    let themes = adw::PreferencesGroup::builder().title("Theme").build();
+    let cards_box = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+    let mut cards: Vec<(&'static str, gtk::ToggleButton, gtk::DrawingArea)> = Vec::new();
+    let mut entries: Vec<(&'static str, &'static str)> = theme::PRESETS.iter().map(|p| (p.id, p.name)).collect();
+    entries.push(("system", "Automatic"));
+    for (id, name) in entries {
+        let (button, area) = theme_card(id, name);
+        if let Some((_, first, _)) = cards.first() {
+            button.set_group(Some(first));
+        }
+        let sync = syncing.clone();
+        button.connect_toggled(move |b| {
+            if b.is_active() && !sync.get() && settings::get().theme != id {
+                settings::update(Change::Theme, |s| s.theme = id.to_string());
+            }
+        });
+        cards_box.append(&button);
+        cards.push((id, button, area));
+    }
+    themes.add(&cards_box);
+    let automatic_note = gtk::Label::builder()
+        .label("Automatic follows the desktop: ShellShip Dark in dark mode, Light in light mode.")
+        .css_classes(["dim-label", "caption"])
+        .margin_top(8)
+        .build();
+    themes.add(&automatic_note);
+    page.add(&themes);
+
+    // Accent: swatches plus a custom colour.
+    let accent_group = adw::PreferencesGroup::new();
+    let accent_row = adw::ActionRow::builder().title("Accent colour").subtitle("Selection, progress and focus").build();
+    let swatches_box = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+    let mut swatches: Vec<(Rgb, gtk::ToggleButton)> = Vec::new();
+    for (name, hex) in theme::ACCENTS {
+        let c = Rgb::parse(hex).unwrap();
+        let b = swatch(c, name);
+        let sync = syncing.clone();
+        b.connect_clicked(move |b| {
+            if !sync.get() {
+                set_colour("accent", c);
+                b.set_active(true);
+            }
+        });
+        swatches_box.append(&b);
+        swatches.push((c, b));
+    }
+    let accent_custom = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).title("Accent colour").build()).valign(gtk::Align::Center).tooltip_text("Custom colour").build();
+    let sync = syncing.clone();
+    accent_custom.connect_rgba_notify(move |b| {
+        if !sync.get() {
+            set_colour("accent", Rgb::from_rgba(&b.rgba()));
+        }
+    });
+    swatches_box.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(4).margin_end(4).build());
+    swatches_box.append(&accent_custom);
+    accent_row.add_suffix(&swatches_box);
+    accent_group.add(&accent_row);
+    page.add(&accent_group);
+
+    // Colour editor, one row per colour, grouped as in theme::KEYS.
+    let mut rows: Vec<ColourRow> = Vec::new();
+    let mut groups: Vec<adw::PreferencesGroup> = Vec::new();
+    for (key, label, group_name) in theme::KEYS.iter().filter(|(k, _, _)| *k != "accent") {
+        if groups.last().map(|g| g.title().as_str() != format!("{group_name} colours")).unwrap_or(true) {
+            let g = adw::PreferencesGroup::builder().title(format!("{group_name} colours")).build();
+            page.add(&g);
+            groups.push(g);
+        }
+        let row = adw::ActionRow::builder().title(*label).build();
+        let button = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).title(*label).build()).valign(gtk::Align::Center).build();
+        let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the theme's colour").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+        let key: &'static str = key;
+        let sync = syncing.clone();
+        button.connect_rgba_notify(move |b| {
+            if !sync.get() {
+                set_colour(key, Rgb::from_rgba(&b.rgba()));
+            }
+        });
+        reset.connect_clicked(move |_| {
+            let p = theme::active_preset(&settings::get());
+            set_colour(key, theme::preset_color(p, key));
+        });
+        row.add_suffix(&reset);
+        row.add_suffix(&button);
+        groups.last().unwrap().add(&row);
+        rows.push(ColourRow { key, button, reset });
+    }
+    let reset_all = gtk::Button::builder().label("Reset All").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    reset_all.connect_clicked(|_| {
+        settings::update(Change::Theme, |s| {
+            let id = theme::active_preset(s).id;
+            s.colors.remove(id);
+        })
+    });
+    groups[0].set_header_suffix(Some(&reset_all));
+
+    // File list options.
+    let lists = adw::PreferencesGroup::builder().title("File lists").build();
+    let density = adw::ComboRow::builder().title("Row height").model(&gtk::StringList::new(&Density::ALL.map(|d| d.label()))).build();
+    let sync = syncing.clone();
+    density.connect_selected_notify(move |r| {
+        if !sync.get() {
+            let d = Density::ALL[r.selected() as usize];
+            settings::update(Change::Theme, |s| s.density = d);
+        }
+    });
+    let zebra = adw::SwitchRow::builder().title("Alternating row colours").build();
+    let sync = syncing.clone();
+    zebra.connect_active_notify(move |r| {
+        if !sync.get() {
+            let v = r.is_active();
+            settings::update(Change::Theme, |s| s.zebra = v);
+        }
+    });
+    const SIZES: [u32; 7] = [85, 90, 95, 100, 105, 110, 120];
+    let text_size = adw::ComboRow::builder().title("Text size").model(&gtk::StringList::new(&SIZES.map(|p| format!("{p} %")).iter().map(String::as_str).collect::<Vec<_>>())).build();
+    let sync = syncing.clone();
+    text_size.connect_selected_notify(move |r| {
+        if !sync.get() {
+            let v = SIZES[r.selected() as usize];
+            settings::update(Change::Theme, |s| s.list_text = v);
+        }
+    });
+    lists.add(&density);
+    lists.add(&zebra);
+    lists.add(&text_size);
+    page.add(&lists);
+
+    // Show the settings in the widgets, now and after every change.
+    let refresh = {
+        let (groups, syncing) = (groups.clone(), syncing.clone());
+        move || {
+            syncing.set(true);
+            let s = settings::get();
+            let preset = theme::active_preset(&s);
+            let colours = theme::colors_of(&s, preset);
+            for (id, button, area) in &cards {
+                button.set_active(*id == s.theme);
+                area.queue_draw();
+            }
+            let accent = colours["accent"];
+            let mut matched = false;
+            for (c, b) in &swatches {
+                let on = c.hex() == accent.hex();
+                matched |= on;
+                b.set_active(on);
+            }
+            accent_custom.set_rgba(&accent.to_rgba());
+            accent_custom.set_tooltip_text(Some(if matched { "Custom colour" } else { "Custom colour (in use)" }));
+            let edits = s.colors.get(preset.id);
+            for r in &rows {
+                r.button.set_rgba(&colours[r.key].to_rgba());
+                r.reset.set_opacity(if edits.is_some_and(|e| e.contains_key(r.key)) { 1.0 } else { 0.0 });
+                r.reset.set_sensitive(edits.is_some_and(|e| e.contains_key(r.key)));
+            }
+            let which = if s.theme == "system" { format!("“{}” (Automatic, currently)", preset.name) } else { format!("“{}”", preset.name) };
+            groups[0].set_description(Some(&format!("Changes apply to the {which} theme. Every other colour in the window is derived from these.")));
+            density.set_selected(Density::ALL.iter().position(|d| *d == s.density).unwrap_or(1) as u32);
+            zebra.set_active(s.zebra);
+            text_size.set_selected(SIZES.iter().position(|p| *p == s.list_text).unwrap_or(2) as u32);
+            syncing.set(false);
+        }
+    };
+    refresh();
+    let weak = page.downgrade();
+    settings::listen(move |change| {
+        if weak.upgrade().is_none() {
+            return false;
+        }
+        if change == Change::Theme {
+            refresh();
+        }
+        true
+    });
+    page
+}
+
+// ---- toolbar page ------------------------------------------------------------------
+
+fn toolbar_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Toolbar").icon_name("shellship-toolbar-symbolic").build();
+    let group = adw::PreferencesGroup::builder()
+        .title("Toolbar")
+        .description("Right-click the toolbar for the same options.")
+        .build();
+    let style = adw::ComboRow::builder().title("Show").model(&gtk::StringList::new(&ToolbarStyle::ALL.map(|s| s.label()))).build();
+    style.set_selected(ToolbarStyle::ALL.iter().position(|s| *s == settings::get().toolbar.style).unwrap_or(0) as u32);
+    style.connect_selected_notify(|r| {
+        let want = ToolbarStyle::ALL[r.selected() as usize];
+        if settings::get().toolbar.style != want {
+            settings::update(Change::Toolbar, |s| s.toolbar.style = want);
+        }
+    });
+    let customize = adw::ActionRow::builder().title("Customize Toolbar…").subtitle("Add, remove and arrange toolbar items").activatable(true).build();
+    customize.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    customize.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
+    group.add(&style);
+    group.add(&customize);
+    page.add(&group);
+
+    let weak = style.downgrade();
+    settings::listen(move |change| {
+        let Some(style) = weak.upgrade() else { return false };
+        if change == Change::Toolbar {
+            let want = ToolbarStyle::ALL.iter().position(|s| *s == settings::get().toolbar.style).unwrap_or(0) as u32;
+            if style.selected() != want {
+                style.set_selected(want);
+            }
+        }
+        true
+    });
+    page
+}

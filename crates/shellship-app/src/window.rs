@@ -1,4 +1,4 @@
-//! Main window: header bar, sidebar, two tabbed panes, activity bar.
+//! Main window: toolbar, sidebar, two tabbed panes, transfers, activity bar.
 //! M1 prototype: real widgets with sample listings, for the look approval.
 
 use std::cell::RefCell;
@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::sample::{self, Entry};
+use crate::settings::{self, Change, ToolbarStyle};
 
 pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let window = adw::ApplicationWindow::builder()
@@ -15,11 +16,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .title("ShellShip")
         .default_width(1440)
         .default_height(860)
+        // Minimum size, required with breakpoints (see toolbar::install).
+        .width_request(760)
+        .height_request(480)
         .build();
 
     let toolbar = adw::ToolbarView::new();
-    let (header, sidebar_toggle) = header_bar();
-    toolbar.add_top_bar(&header);
+    crate::toolbar::install(&window, &toolbar);
 
     let panes = PaneSet::default();
     let left = pane(
@@ -51,9 +54,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     equal_split(&split);
 
     // The sidebar (favorites, servers, devices, tags) is hidden by default: the
-    // window is the two panes. The header's sidebar button shows it.
+    // window is the two panes. win.show-sidebar (F9) shows it.
     let sidebar_widget = sidebar();
-    sidebar_toggle.bind_property("active", &sidebar_widget, "visible").sync_create().build();
+    sidebar_widget.set_visible(false);
     let main = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
         .start_child(&sidebar_widget)
@@ -65,36 +68,146 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .build();
 
     // Panes on top, the transfers panel (hidden until toggled) above the activity bar.
-    let (transfers_dock, transfers_toggle) = crate::transfers::dock();
+    let transfers_dock = crate::transfers::dock();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     main.set_vexpand(true);
     body.append(&main);
     body.append(&transfers_dock);
-    toolbar.set_content(Some(&body));
-    toolbar.add_bottom_bar(&activity_bar(&transfers_toggle));
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&body));
+    toolbar.set_content(Some(&toasts));
+    toolbar.add_bottom_bar(&activity_bar());
     window.set_content(Some(&toolbar));
 
-    // F9 toggles the sidebar, as in Dolphin.
-    let shortcuts = gtk::ShortcutController::new();
-    shortcuts.set_scope(gtk::ShortcutScope::Global);
-    let toggle = sidebar_toggle.clone();
-    shortcuts.add_shortcut(gtk::Shortcut::new(
-        gtk::ShortcutTrigger::parse_string("F9"),
-        Some(gtk::CallbackAction::new(move |_, _| {
-            toggle.set_active(!toggle.is_active());
-            glib::Propagation::Stop
-        })),
-    ));
-    let toggle = transfers_toggle.clone();
-    shortcuts.add_shortcut(gtk::Shortcut::new(
-        gtk::ShortcutTrigger::parse_string("<Control><Shift>t"),
-        Some(gtk::CallbackAction::new(move |_, _| {
-            toggle.set_active(!toggle.is_active());
-            glib::Propagation::Stop
-        })),
-    ));
-    window.add_controller(shortcuts);
+    install_actions(app, &window, &toasts, &sidebar_widget, &transfers_dock);
     window
+}
+
+fn toggle_action(name: &str, initial: bool, on_change: impl Fn(bool) + 'static) -> gio::SimpleAction {
+    let a = gio::SimpleAction::new_stateful(name, None, &initial.to_variant());
+    a.connect_change_state(move |a, v| {
+        if let Some(v) = v.and_then(|v| v.get::<bool>()) {
+            a.set_state(&v.to_variant());
+            on_change(v);
+        }
+    });
+    a
+}
+
+fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, toasts: &adw::ToastOverlay, sidebar: &gtk::Widget, transfers: &gtk::Revealer) {
+    let s = sidebar.clone();
+    window.add_action(&toggle_action("show-sidebar", false, move |v| s.set_visible(v)));
+    let t = transfers.clone();
+    window.add_action(&toggle_action("show-transfers", false, move |v| t.set_reveal_child(v)));
+
+    let view_mode = gio::SimpleAction::new_stateful("view-mode", Some(glib::VariantTy::STRING), &"list".to_variant());
+    let t = toasts.clone();
+    view_mode.connect_change_state(move |a, v| {
+        if let Some(v) = v {
+            a.set_state(v);
+            if v.str() != Some("list") {
+                t.add_toast(adw::Toast::new("Icon and column views arrive in M5"));
+            }
+        }
+    });
+    window.add_action(&view_mode);
+
+    // Toolbar label style, shared by the right-click menu and the settings.
+    let style = gio::SimpleAction::new_stateful("toolbar-style", Some(glib::VariantTy::STRING), &settings::get().toolbar.style.id().to_variant());
+    style.connect_change_state(|a, v| {
+        if let Some(id) = v.and_then(|v| v.str().map(String::from)) {
+            a.set_state(&id.to_variant());
+            let want = ToolbarStyle::parse(&id);
+            if settings::get().toolbar.style != want {
+                settings::update(Change::Toolbar, |s| s.toolbar.style = want);
+            }
+        }
+    });
+    let weak = style.downgrade();
+    settings::listen(move |change| {
+        let Some(a) = weak.upgrade() else { return false };
+        if change == Change::Toolbar {
+            a.set_state(&settings::get().toolbar.style.id().to_variant());
+        }
+        true
+    });
+    window.add_action(&style);
+
+    let w = window.clone();
+    let prefs = gio::SimpleAction::new("preferences", None);
+    prefs.connect_activate(move |_, _| crate::prefs::dialog().present(Some(&w)));
+    window.add_action(&prefs);
+    let w = window.clone();
+    let customize = gio::SimpleAction::new("customize-toolbar", None);
+    customize.connect_activate(move |_, _| crate::toolbar::customize_dialog().present(Some(&w)));
+    window.add_action(&customize);
+    let w = window.clone();
+    let about = gio::SimpleAction::new("about", None);
+    about.connect_activate(move |_, _| {
+        adw::AboutDialog::builder()
+            .application_name("ShellShip")
+            .application_icon("network-server-symbolic")
+            .version(env!("CARGO_PKG_VERSION"))
+            .comments("Dual-pane SFTP and SCP file manager over OpenSSH")
+            .license_type(gtk::License::Gpl30)
+            .build()
+            .present(Some(&w));
+    });
+    window.add_action(&about);
+
+    // Not built yet: say which milestone brings them.
+    let pending: &[(&str, &str, &str)] = &[
+        ("back", "Back", "M1"),
+        ("forward", "Forward", "M1"),
+        ("go-up", "Enclosing folder", "M1"),
+        ("reload", "Reload", "M1"),
+        ("new-tab", "New tab", "M1"),
+        ("connect", "Connect", "M1"),
+        ("disconnect", "Disconnect", "M1"),
+        ("new-folder", "New folder", "M2"),
+        ("delete", "Delete", "M2"),
+        ("get-info", "Get info", "M2"),
+        ("copy-to-other", "Copy", "M2"),
+        ("move-to-other", "Move", "M2"),
+        ("terminal", "Terminal", "M3"),
+        ("edit", "Edit in editor", "M3"),
+        ("sync", "Sync", "M5"),
+    ];
+    for (name, label, milestone) in pending {
+        let a = gio::SimpleAction::new(name, None);
+        let t = toasts.clone();
+        let text = format!("{label} arrives in {milestone}");
+        a.connect_activate(move |_, _| t.add_toast(adw::Toast::new(&text)));
+        window.add_action(&a);
+    }
+    let t = toasts.clone();
+    window.add_action(&toggle_action("show-hidden", true, move |v| {
+        t.add_toast(adw::Toast::new(if v { "Showing hidden files" } else { "Hiding hidden files (real listings in M1)" }))
+    }));
+
+    for (action, accels) in [
+        ("win.show-sidebar", &["F9"][..]),
+        ("win.show-transfers", &["<Control><Shift>t"]),
+        ("win.preferences", &["<Control>comma"]),
+        ("win.show-hidden", &["<Control>h"]),
+        ("win.reload", &["<Control>r"]),
+        ("win.new-tab", &["<Control>t"]),
+        ("win.connect", &["<Control>k"]),
+        ("win.back", &["<Alt>Left"]),
+        ("win.forward", &["<Alt>Right"]),
+        ("win.go-up", &["<Alt>Up"]),
+        ("win.copy-to-other", &["F5"]),
+        ("win.move-to-other", &["F6"]),
+        ("win.new-folder", &["F7"]),
+        ("win.delete", &["F8"]),
+        ("win.get-info", &["<Control>i"]),
+        ("win.terminal", &["<Control><Alt>t"]),
+        ("win.view-mode::list", &["<Control>1"]),
+        ("win.view-mode::icons", &["<Control>2"]),
+        ("win.view-mode::columns", &["<Control>3"]),
+    ] {
+        app.set_accels_for_action(action, accels);
+    }
 }
 
 /// Two equal panes are the default view: split 50/50 once the window has its
@@ -118,98 +231,8 @@ fn equal_split(split: &gtk::Paned) {
     split.add_controller(click);
 }
 
-// ---- header bar --------------------------------------------------------------
-
 fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).css_classes(["flat"]).build()
-}
-
-fn action_button(icon: &str, label: &str, tooltip: &str) -> gtk::Button {
-    let content = adw::ButtonContent::builder().icon_name(icon).label(label).build();
-    gtk::Button::builder().child(&content).tooltip_text(tooltip).css_classes(["flat", "shellship-action"]).build()
-}
-
-fn header_bar() -> (adw::HeaderBar, gtk::ToggleButton) {
-    // Window controls are not touched: their side and order come from the
-    // desktop's gtk-decoration-layout (KDE / GNOME button layout).
-    let header = adw::HeaderBar::new();
-
-    let sidebar_toggle = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show sidebar (F9)").active(false).css_classes(["flat"]).build();
-    header.pack_start(&sidebar_toggle);
-
-    let nav = gtk::Box::builder().css_classes(["linked"]).build();
-    nav.append(&icon_button("go-previous-symbolic", "Back"));
-    nav.append(&icon_button("go-next-symbolic", "Forward"));
-    header.pack_start(&nav);
-
-    let views = gtk::Box::builder().css_classes(["linked"]).margin_start(6).build();
-    let list = gtk::ToggleButton::builder().icon_name("view-list-symbolic").tooltip_text("List").active(true).build();
-    let icons = gtk::ToggleButton::builder().icon_name("view-grid-symbolic").tooltip_text("Icons").group(&list).build();
-    let columns = gtk::ToggleButton::builder().icon_name("shellship-view-columns-symbolic").tooltip_text("Columns").group(&list).build();
-    for b in [&list, &icons, &columns] {
-        views.append(b);
-    }
-    header.pack_start(&views);
-
-    let search = gtk::SearchEntry::builder().placeholder_text("Search or jump to…  (Ctrl+P)").css_classes(["shellship-search"]).build();
-    header.set_title_widget(Some(&search));
-
-    let menu = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").css_classes(["flat"]).build();
-    header.pack_end(&menu);
-    header.pack_end(&action_button("shellship-sync-symbolic", "Sync", "Compare and sync the two panes"));
-    header.pack_end(&action_button("document-edit-symbolic", "Edit", "Edit in VS Code; saves are uploaded automatically"));
-    header.pack_end(&action_button("utilities-terminal-symbolic", "Terminal", "Open a terminal here (already logged in)"));
-    header.pack_end(&action_button("network-server-symbolic", "Connect", "Connect to a server"));
-    header.pack_end(&favorites_button());
-    (header, sidebar_toggle)
-}
-
-/// Star button: favorite folders and servers in a popover, plus adding the
-/// current folder. Keeps favorites one click away while the sidebar is hidden.
-fn favorites_button() -> gtk::MenuButton {
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["shellship-favlist"]).build();
-    let heading = |title: &str| {
-        let l = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
-        list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).css_classes(["section"]).build());
-    };
-    let row = |icon: &str, name: &str, detail: &str, status: Option<&str>| {
-        let b = gtk::Box::builder().spacing(10).build();
-        b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
-        text.append(&gtk::Label::builder().label(name).xalign(0.0).build());
-        text.append(&gtk::Label::builder().label(detail).xalign(0.0).css_classes(["detail"]).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
-        b.append(&text);
-        if let Some(s) = status {
-            b.append(&gtk::Box::builder().css_classes(["status-dot", s]).valign(gtk::Align::Center).build());
-        }
-        list.append(&gtk::ListBoxRow::builder().child(&b).build());
-    };
-    heading("FOLDERS");
-    row("folder-symbolic", "webapp", "~/Projects/webapp", None);
-    row("folder-download-symbolic", "Downloads", "~/Downloads", None);
-    row("folder-symbolic", "prod-web · app", "prod-web:/var/www/app", None);
-    heading("SERVERS");
-    row("network-server-symbolic", "prod-web", "deploy@203.0.113.10", Some("online"));
-    row("network-server-symbolic", "staging", "deploy@staging.internal", Some("online"));
-    row("network-server-symbolic", "build-01", "ci@build-01 via bastion", Some("connecting"));
-    row("network-server-symbolic", "nas.local", "admin@nas.local", Some("offline"));
-
-    let add = gtk::Button::builder().css_classes(["flat", "shellship-favadd"]).build();
-    add.set_child(Some(&adw::ButtonContent::builder().icon_name("starred-symbolic").label("Add “app” to Favorites").build()));
-    let manage = gtk::Button::builder().label("Edit Favorites…").css_classes(["flat"]).build();
-
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(300).css_classes(["shellship-favorites"]).build();
-    content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(460).build());
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&add);
-    content.append(&manage);
-
-    gtk::MenuButton::builder()
-        .icon_name("starred-symbolic")
-        .tooltip_text("Favorites")
-        .popover(&gtk::Popover::builder().child(&content).build())
-        .css_classes(["flat"])
-        .build()
 }
 
 // ---- sidebar -----------------------------------------------------------------
@@ -356,6 +379,18 @@ fn tab_content(t: &Tab) -> gtk::Box {
     } else {
         cv.append_column(&text_column("Kind", 120, 0.0, kind_of, &["meta"]));
     }
+    // A new folder colour needs the rows bound again; the selection is kept.
+    let (weak, model) = (cv.downgrade(), selection.clone());
+    let shown = RefCell::new(crate::theme::folder_icon());
+    settings::listen(move |change| {
+        let Some(cv) = weak.upgrade() else { return false };
+        if change == Change::Theme && *shown.borrow() != crate::theme::folder_icon() {
+            *shown.borrow_mut() = crate::theme::folder_icon();
+            cv.set_model(None::<&gtk::SelectionModel>);
+            cv.set_model(Some(&model));
+        }
+        true
+    });
     let scroll = gtk::ScrolledWindow::builder().child(&cv).vexpand(true).build();
     b.append(&scroll);
     b
@@ -399,7 +434,8 @@ fn name_column() -> gtk::ColumnViewColumn {
         let b = item.child().and_downcast::<gtk::Box>().unwrap();
         let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
         let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
-        image.set_icon_name(Some(crate::filetype::icon_for(e.name, e.is_dir, e.perms.contains('x'))));
+        let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(e.name, false, e.perms.contains('x')).to_string() };
+        image.set_icon_name(Some(&icon));
         label.set_label(e.name);
         if e.name.starts_with('.') {
             b.add_css_class("hidden-file");
@@ -455,7 +491,7 @@ fn kind_of(e: &Entry) -> String {
 
 // ---- activity bar ----------------------------------------------------------
 
-fn activity_bar(transfers_toggle: &gtk::ToggleButton) -> gtk::Box {
+fn activity_bar() -> gtk::Box {
     let b = gtk::Box::builder().spacing(10).css_classes(["activitybar"]).build();
     let spinner = adw::Spinner::builder().width_request(16).height_request(16).build();
     b.append(&spinner);
@@ -466,6 +502,6 @@ fn activity_bar(transfers_toggle: &gtk::ToggleButton) -> gtk::Box {
     b.append(&gtk::Box::builder().hexpand(true).build());
     b.append(&gtk::Label::builder().label("2 queued").css_classes(["meta"]).build());
     b.append(&icon_button("media-playback-pause-symbolic", "Pause all transfers"));
-    b.append(transfers_toggle);
+    b.append(&gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").tooltip_text("Transfers (Ctrl+Shift+T)").action_name("win.show-transfers").css_classes(["flat"]).build());
     b
 }
