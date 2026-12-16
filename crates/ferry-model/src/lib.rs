@@ -8,6 +8,7 @@
 //! Model state lives on that UI thread; network and disk work runs on [`rt`].
 
 pub mod askpass;
+pub mod browser;
 pub mod conn;
 pub mod edit;
 pub mod encoding;

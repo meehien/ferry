@@ -1,0 +1,190 @@
+#include "pane.h"
+
+#include <QEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QStackedWidget>
+#include <QTabBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include "bridge.h"
+#include "tabview.h"
+
+Pane::Pane(QWidget *parent) : QWidget(parent) {
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto *row = new QWidget(this);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(2, 2, 2, 0);
+    rowLayout->setSpacing(2);
+    m_tabs = new QTabBar(row);
+    m_tabs->setDocumentMode(true);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setMovable(true);
+    m_tabs->setExpanding(false);
+    m_tabs->setElideMode(Qt::ElideMiddle);
+    m_tabs->setUsesScrollButtons(true);
+    m_tabs->installEventFilter(this);
+    rowLayout->addWidget(m_tabs, 1);
+    m_add = new QToolButton(row);
+    m_add->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
+    m_add->setToolTip(tr("Open in New Tab"));
+    m_add->setAutoRaise(true);
+    m_add->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(m_add);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+        emit activated(this);
+        fillPlacesMenu(menu);
+    });
+    m_add->setMenu(menu);
+    rowLayout->addWidget(m_add);
+    layout->addWidget(row);
+
+    m_stack = new QStackedWidget(this);
+    layout->addWidget(m_stack, 1);
+
+    m_status = new QLabel(this);
+    m_status->setContentsMargins(8, 2, 8, 2);
+    m_status->setEnabled(false);
+    layout->addWidget(m_status);
+
+    connect(m_tabs, &QTabBar::currentChanged, this, [this](int i) {
+        if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>())) {
+            m_stack->setCurrentWidget(v);
+            v->setActive(m_active);
+        }
+        updateStatus();
+    });
+    connect(m_tabs, &QTabBar::tabCloseRequested, this, &Pane::closeTab);
+    connect(m_tabs, &QTabBar::tabMoved, this, [] {});
+    connect(m_tabs, &QTabBar::tabBarDoubleClicked, this, [this](int i) {
+        if (i < 0)
+            popupPlaces(QCursor::pos());
+    });
+}
+
+TabView *Pane::current() const { return qobject_cast<TabView *>(m_stack->currentWidget()); }
+
+TabView *Pane::openTab(const QString &encoded) {
+    auto *v = new TabView(encoded, m_stack);
+    m_stack->addWidget(v);
+    const int i = m_tabs->addTab(QString());
+    m_tabs->setTabData(i, QVariant::fromValue<QObject *>(v));
+    connect(v, &TabView::changed, this, [this, v] {
+        updateTab(v);
+        if (v == current())
+            updateStatus();
+    });
+    connect(v, &TabView::activated, this, [this] { emit activated(this); });
+    connect(v, &TabView::fileOpened, this, &Pane::fileOpened);
+    updateTab(v);
+    m_tabs->setCurrentIndex(i);
+    m_stack->setCurrentWidget(v);
+    v->setActive(m_active);
+    return v;
+}
+
+void Pane::closeTab(int index) {
+    // Keep at least one tab.
+    if (m_tabs->count() <= 1)
+        return;
+    auto *v = qobject_cast<TabView *>(m_tabs->tabData(index).value<QObject *>());
+    m_tabs->removeTab(index);
+    if (v) {
+        m_stack->removeWidget(v);
+        v->deleteLater();
+    }
+}
+
+void Pane::updateTab(TabView *view) {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (m_tabs->tabData(i).value<QObject *>() != view)
+            continue;
+        m_tabs->setTabText(i, view->device());
+        m_tabs->setTabToolTip(i, view->display());
+        m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
+    }
+}
+
+void Pane::updateStatus() {
+    if (TabView *v = current())
+        m_status->setText(v->status());
+}
+
+void Pane::setActive(bool active) {
+    m_active = active;
+    if (TabView *v = current())
+        v->setActive(active);
+}
+
+void Pane::openLocation(const QString &encoded) {
+    TabView *v = current();
+    // The device is the part before the path: "local" or "sftp|host|port".
+    auto device = [](const QString &enc) { return enc.section(QLatin1Char('|'), 0, enc.startsWith(QLatin1String("local|")) ? 0 : 2); };
+    if (v && device(v->encoded()) == device(encoded))
+        v->navigate(encoded);
+    else
+        openTab(encoded);
+}
+
+void Pane::setShowHidden(bool show) {
+    for (int i = 0; i < m_stack->count(); ++i)
+        if (auto *v = qobject_cast<TabView *>(m_stack->widget(i)))
+            v->setShowHidden(show);
+}
+
+QStringList Pane::tabLocations() const {
+    QStringList out;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>()))
+            out << v->encoded();
+    return out;
+}
+
+// Favorites and servers; each opens in a new tab of this pane.
+void Pane::fillPlacesMenu(QMenu *menu) {
+    menu->clear();
+    const QStringList lines = take(ferry_places()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    bool servers = false;
+    menu->addSection(tr("Places"));
+    for (const QString &line : lines) {
+        const QStringList f = line.split(QLatin1Char('\t'));
+        if (f.size() < 5)
+            continue;
+        if (f[4] == QLatin1String("server") && !servers) {
+            servers = true;
+            menu->addSection(tr("Servers"));
+        }
+        // Freedesktop names; Breeze has the -symbolic ones too, but plain ones fit menus.
+        QString icon = f[2];
+        icon.remove(QLatin1String("-symbolic"));
+        QAction *a = menu->addAction(QIcon::fromTheme(icon), f[0]);
+        a->setToolTip(f[1]);
+        const QString enc = f[3];
+        connect(a, &QAction::triggered, this, [this, enc] { openTab(enc); });
+    }
+    menu->addSeparator();
+    QAction *c = menu->addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("New Connection…"));
+    connect(c, &QAction::triggered, this, [this] { emit connectRequested(this); });
+}
+
+void Pane::popupPlaces(const QPoint &globalPos) {
+    emit activated(this);
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    fillPlacesMenu(menu);
+    menu->popup(globalPos);
+}
+
+bool Pane::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_tabs && event->type() == QEvent::MouseButtonPress)
+        emit activated(this);
+    return QWidget::eventFilter(watched, event);
+}
+
+void Pane::closeCurrent() { closeTab(m_tabs->currentIndex()); }

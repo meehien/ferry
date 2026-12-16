@@ -1,0 +1,475 @@
+//! The C interface (see cpp/bridge.h for the same declarations in C).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use ferry_model::askpass::Prompts;
+use ferry_model::browser::{Browser, Event};
+use ferry_model::secrets::{LocalFuture, Owner, SecretStore};
+use ferry_model::settings::{self, Change};
+use ferry_model::vfs::{FileEntry, Location};
+use tokio::sync::oneshot;
+
+/// What the Qt application provides, as C function pointers.
+#[repr(C)]
+pub struct FerryHost {
+    /// Any thread: arrange for `ferry_poll` to be called on the UI thread.
+    pub wake: extern "C" fn(),
+    /// UI thread: call `ferry_timer_fired(id)` after `ms` milliseconds.
+    pub timer: extern "C" fn(id: u64, ms: u32),
+    /// Any thread: move a local path to the trash. Returns null, or an error
+    /// message allocated with malloc (Rust frees it).
+    pub trash: extern "C" fn(path: *const c_char) -> *mut c_char,
+    /// UI thread: show an ssh prompt; answer with `ferry_prompt_reply(req, …)`
+    /// (not for PROMPT_NOTICE). `kind` is one of the PROMPT_ values.
+    pub prompt: extern "C" fn(req: u64, kind: i32, host: *const c_char, text: *const c_char, can_remember: bool, for_key: bool),
+    /// UI thread: something happened to browser `id`; `kind` is one of the
+    /// EVENT_ values, `text` the selection (LOADED) or the error (FAILED).
+    pub event: extern "C" fn(id: u64, kind: i32, text: *const c_char),
+}
+
+static HOST: OnceLock<FerryHost> = OnceLock::new();
+
+pub(crate) fn host() -> &'static FerryHost {
+    HOST.get().expect("ferry_init was not called")
+}
+
+// ---- strings ----------------------------------------------------------------------------
+
+fn out(s: impl Into<Vec<u8>>) -> *mut c_char {
+    let mut v: Vec<u8> = s.into();
+    v.retain(|&b| b != 0);
+    CString::new(v).expect("no NUL bytes").into_raw()
+}
+
+/// A C string argument (null reads as empty).
+unsafe fn arg(p: *const c_char) -> String {
+    if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
+}
+
+/// Free a string Rust returned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+// ---- start and stop ------------------------------------------------------------------------
+
+struct QtPlatform;
+
+impl ferry_model::platform::Platform for QtPlatform {
+    fn trash(&self, path: &Path) -> Result<(), String> {
+        let p = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let err = (host().trash)(p.as_ptr());
+        if err.is_null() {
+            return Ok(());
+        }
+        let msg = unsafe { CStr::from_ptr(err) }.to_string_lossy().into_owned();
+        unsafe { libc::free(err.cast()) };
+        Err(msg)
+    }
+}
+
+/// Started by ssh as its askpass program: answer and return the exit code;
+/// -1 for a normal start. Call first, before Qt.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_askpass_main() -> i32 {
+    ferry_model::askpass::client_main().unwrap_or(-1)
+}
+
+/// Install the host, the executor and the platform; start the askpass listener.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_init(h: *const FerryHost) {
+    let h = unsafe { &*h };
+    let _ = HOST.set(FerryHost { wake: h.wake, timer: h.timer, trash: h.trash, prompt: h.prompt, event: h.event });
+    ferry_model::exec::install(crate::exec::QtLoop);
+    ferry_model::platform::install(QtPlatform);
+    ferry_model::askpass::start(QtPrompts, NoKeyring);
+}
+
+/// At quit: close server connections, remove the askpass socket.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_shutdown() {
+    ferry_model::conn::close_all();
+    ferry_model::askpass::remove_socket();
+}
+
+// ---- ssh prompts ----------------------------------------------------------------------------
+
+pub const PROMPT_NOTICE: i32 = 0;
+pub const PROMPT_CONFIRM: i32 = 1;
+pub const PROMPT_HOST_KEY: i32 = 2;
+pub const PROMPT_SECRET: i32 = 3;
+
+type Reply = (bool, String, bool);
+
+thread_local! {
+    static PENDING: RefCell<HashMap<u64, oneshot::Sender<Reply>>> = RefCell::new(HashMap::new());
+    static NEXT_REQ: Cell<u64> = const { Cell::new(1) };
+}
+
+fn ask(kind: i32, host_name: &str, text: &str, can_remember: bool, for_key: bool) -> oneshot::Receiver<Reply> {
+    let (tx, rx) = oneshot::channel();
+    let req = NEXT_REQ.with(|n| {
+        let r = n.get();
+        n.set(r + 1);
+        r
+    });
+    PENDING.with(|p| p.borrow_mut().insert(req, tx));
+    let (h, t) = (CString::new(host_name).unwrap_or_default(), CString::new(text).unwrap_or_default());
+    (host().prompt)(req, kind, h.as_ptr(), t.as_ptr(), can_remember, for_key);
+    rx
+}
+
+/// The answer to prompt `req`: accepted or not, the text typed, and whether
+/// to remember it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_prompt_reply(req: u64, ok: bool, text: *const c_char, remember: bool) {
+    let text = unsafe { arg(text) };
+    if let Some(tx) = PENDING.with(|p| p.borrow_mut().remove(&req)) {
+        let _ = tx.send((ok, text, remember));
+    }
+}
+
+struct QtPrompts;
+
+impl Prompts for QtPrompts {
+    fn notice(&self, host_name: &str, text: &str) {
+        let (h, t) = (CString::new(host_name).unwrap_or_default(), CString::new(text).unwrap_or_default());
+        (host().prompt)(0, PROMPT_NOTICE, h.as_ptr(), t.as_ptr(), false, false);
+    }
+    fn confirm(&self, host_name: String, text: String) -> LocalFuture<bool> {
+        let rx = ask(PROMPT_CONFIRM, &host_name, &text, false, false);
+        Box::pin(async move { rx.await.is_ok_and(|r| r.0) })
+    }
+    fn host_key(&self, host_name: String, text: String) -> LocalFuture<bool> {
+        let rx = ask(PROMPT_HOST_KEY, &host_name, &text, false, false);
+        Box::pin(async move { rx.await.is_ok_and(|r| r.0) })
+    }
+    fn secret(&self, host_name: String, prompt: String, _can_remember: bool, for_key: bool) -> LocalFuture<Option<(String, bool)>> {
+        // No keyring in the Qt front end yet: never offer to remember.
+        let rx = ask(PROMPT_SECRET, &host_name, &prompt, false, for_key);
+        Box::pin(async move { rx.await.ok().filter(|r| r.0).map(|r| (r.1, r.2)) })
+    }
+}
+
+/// Until the Qt front end talks to the Secret Service: nothing saved.
+struct NoKeyring;
+
+impl SecretStore for NoKeyring {
+    fn lookup(&self, _owner: Owner) -> LocalFuture<Option<String>> {
+        Box::pin(async { None })
+    }
+    fn store(&self, _owner: Owner, _secret: String) -> LocalFuture<Result<(), String>> {
+        Box::pin(async { Err("no keyring in the Qt front end yet".to_string()) })
+    }
+}
+
+// ---- browsers (one per tab) -----------------------------------------------------------------
+
+pub const EVENT_MOVED: i32 = 0;
+pub const EVENT_LOADING: i32 = 1;
+pub const EVENT_LOADED: i32 = 2;
+pub const EVENT_FAILED: i32 = 3;
+
+thread_local! {
+    static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());
+    static NEXT_BROWSER: Cell<u64> = const { Cell::new(1) };
+}
+
+fn browser(id: u64) -> Option<Rc<Browser>> {
+    BROWSERS.with(|b| b.borrow().get(&id).cloned())
+}
+
+/// A location from its encoded form (null or invalid: the home folder).
+unsafe fn location(enc: *const c_char) -> Location {
+    Location::decode(&unsafe { arg(enc) }).unwrap_or_else(Location::home)
+}
+
+/// A browser at `encoded` (null: home). Nothing loads until `ferry_browser_reload`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_browser_new(encoded: *const c_char) -> u64 {
+    let id = NEXT_BROWSER.with(|n| {
+        let i = n.get();
+        n.set(i + 1);
+        i
+    });
+    let b = Browser::new(unsafe { location(encoded) });
+    b.listen(move |e| {
+        let (kind, text) = match e {
+            Event::Moved => (EVENT_MOVED, None),
+            Event::Loading => (EVENT_LOADING, None),
+            Event::Loaded { select } => (EVENT_LOADED, select),
+            Event::Failed { message, .. } => (EVENT_FAILED, Some(message)),
+        };
+        let text = text.map(|t| CString::new(t.replace('\0', "")).unwrap_or_default());
+        (host().event)(id, kind, text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
+    });
+    BROWSERS.with(|m| m.borrow_mut().insert(id, b));
+    id
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_free(id: u64) {
+    BROWSERS.with(|m| m.borrow_mut().remove(&id));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_browser_navigate(id: u64, encoded: *const c_char) {
+    if let Some(b) = browser(id) {
+        b.navigate(unsafe { location(encoded) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_back(id: u64) {
+    if let Some(b) = browser(id) {
+        b.back();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_forward(id: u64) {
+    if let Some(b) = browser(id) {
+        b.forward();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_up(id: u64) {
+    if let Some(b) = browser(id) {
+        b.up();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_reload(id: u64) {
+    if let Some(b) = browser(id) {
+        b.reload();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_can_go_back(id: u64) -> bool {
+    browser(id).is_some_and(|b| b.can_go_back())
+}
+
+/// Open listing entry `i`: a folder is entered (returns null); a file's
+/// encoded location is returned.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_open(id: u64, i: u32) -> *mut c_char {
+    match browser(id).and_then(|b| b.open(i as usize)) {
+        Some(file) => out(file.encode()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// The location, encoded (for navigate and new tabs).
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_encoded(id: u64) -> *mut c_char {
+    out(browser(id).map(|b| b.location().encode()).unwrap_or_default())
+}
+
+/// The location as shown: "/home/u" or "server:/path".
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_display(id: u64) -> *mut c_char {
+    out(browser(id).map(|b| b.location().display()).unwrap_or_default())
+}
+
+/// The device the tab names: this computer's host name, or the server.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_device(id: u64) -> *mut c_char {
+    out(browser(id).map(|b| ferry_model::browser::device_name(&b.location())).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_remote(id: u64) -> bool {
+    browser(id).is_some_and(|b| b.location().server().is_some())
+}
+
+/// The path bar: crumbs from the root down. Returns their number.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_crumb_count(id: u64) -> u32 {
+    browser(id).map_or(0, |b| b.location().crumbs().len() as u32)
+}
+
+/// Crumb `i`: its label ("/" for the root, "~" while a server tab finds its
+/// login folder) and its encoded location. Both must be freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_browser_crumb(id: u64, i: u32, label: *mut *mut c_char, encoded: *mut *mut c_char) -> bool {
+    let Some(b) = browser(id) else { return false };
+    let crumbs = b.location().crumbs();
+    let Some((name, target)) = crumbs.get(i as usize) else { return false };
+    let text = if i == 0 {
+        if target.path_string().is_empty() { "~".to_string() } else { "/".to_string() }
+    } else {
+        name.clone()
+    };
+    unsafe {
+        *label = out(text);
+        *encoded = out(target.encode());
+    }
+    true
+}
+
+/// One listing entry. Strings are owned: free them with `ferry_entry_clear`.
+#[repr(C)]
+pub struct FerryEntry {
+    pub name: *mut c_char,
+    pub owner: *mut c_char,
+    pub group: *mut c_char,
+    pub size: u64,
+    /// Unix time, valid when `has_mtime`.
+    pub mtime: i64,
+    pub mode: u32,
+    pub has_mtime: bool,
+    pub has_mode: bool,
+    pub is_dir: bool,
+    pub is_link: bool,
+    pub hidden: bool,
+    pub executable: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_browser_entry_count(id: u64) -> u32 {
+    browser(id).map_or(0, |b| b.entries().len() as u32)
+}
+
+fn fill(e: &FileEntry) -> FerryEntry {
+    FerryEntry {
+        name: out(e.name.clone()),
+        owner: out(e.owner.clone().unwrap_or_default()),
+        group: out(e.group.clone().unwrap_or_default()),
+        size: e.size,
+        mtime: e.mtime.unwrap_or(0),
+        mode: e.mode.unwrap_or(0),
+        has_mtime: e.mtime.is_some(),
+        has_mode: e.mode.is_some(),
+        is_dir: e.is_dir,
+        is_link: e.is_link,
+        hidden: e.is_hidden(),
+        executable: e.executable(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_browser_entry(id: u64, i: u32, e: *mut FerryEntry) -> bool {
+    let Some(b) = browser(id) else { return false };
+    let entries = b.entries();
+    let Some(entry) = entries.get(i as usize) else { return false };
+    unsafe { *e = fill(entry) };
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_entry_clear(e: *mut FerryEntry) {
+    let e = unsafe { &mut *e };
+    for s in [&mut e.name, &mut e.owner, &mut e.group] {
+        unsafe { ferry_free(*s) };
+        *s = std::ptr::null_mut();
+    }
+}
+
+// ---- formatting, settings, servers ------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_format_size(bytes: u64) -> *mut c_char {
+    out(ferry_model::fmt::human_size(bytes))
+}
+
+/// "Today 09:14", "Yesterday 21:06" or "12 Dec 2026 11:05".
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_format_time(secs: i64) -> *mut c_char {
+    out(ferry_model::fmt::time(Some(secs)))
+}
+
+/// "drwxr-xr-x".
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_format_mode(mode: u32, is_dir: bool, is_link: bool) -> *mut c_char {
+    out(FileEntry { mode: Some(mode), is_dir, is_link, ..Default::default() }.perms())
+}
+
+/// Name order: case-insensitive, numbers by value (file2 < file10).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_natural_cmp(a: *const c_char, b: *const c_char) -> i32 {
+    ferry_model::fmt::natural(&unsafe { arg(a) }, &unsafe { arg(b) }) as i32
+}
+
+/// A boolean setting by its settings-file name ("show-hidden", "folders-first").
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_setting_bool(name: *const c_char) -> bool {
+    let s = settings::get();
+    match unsafe { arg(name) }.as_str() {
+        "show-hidden" => s.show_hidden,
+        "folders-first" => s.folders_first,
+        "relative-dates" => s.relative_dates,
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_set_setting_bool(name: *const c_char, value: bool) {
+    let name = unsafe { arg(name) };
+    match name.as_str() {
+        "show-hidden" => settings::update(Change::Browsing, |s| s.show_hidden = value),
+        "folders-first" => settings::update(Change::Browsing, |s| s.folders_first = value),
+        _ => {}
+    }
+}
+
+/// Apply the date and size formats from the settings (call once at start).
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_apply_settings() {
+    ferry_model::fmt::apply(&settings::get());
+}
+
+/// Servers from ~/.ssh/config, one per line.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_servers() -> *mut c_char {
+    out(ferry_model::places::servers().iter().map(|s| s.label()).collect::<Vec<_>>().join("\n"))
+}
+
+/// The location for the Connect dialog's fields (port and folder may be
+/// empty), encoded; or null with `*error` set (both freed by the caller).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_server_location(server: *const c_char, port: *const c_char, folder: *const c_char, error: *mut *mut c_char) -> *mut c_char {
+    let (s, p, f) = unsafe { (arg(server), arg(port), arg(folder)) };
+    match ferry_model::places::location_from_form(true, &s, &p, &f) {
+        Ok(loc) => out(loc.encode()),
+        Err(e) => {
+            unsafe { *error = out(e) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// A location from a command-line argument (path, file://, sftp://…), encoded; null if not one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_location_from_uri(uri: *const c_char) -> *mut c_char {
+    match Location::from_uri(&unsafe { arg(uri) }) {
+        Some(l) => out(l.encode()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Favorite places, then servers from ~/.ssh/config: one per line,
+/// "name\tdetail\ticon name\tencoded location\tkind" (kind: place or server).
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_places() -> *mut c_char {
+    let clean = |s: &str| s.replace(['\t', '\n'], " ");
+    let mut lines: Vec<String> = ferry_model::places::places()
+        .into_iter()
+        .map(|p| format!("{}\t{}\t{}\t{}\tplace", clean(&p.name), clean(&p.detail), p.icon, clean(&p.loc.encode())))
+        .collect();
+    for s in ferry_model::places::servers() {
+        let loc = Location::Remote { server: s.clone(), path: String::new() };
+        lines.push(format!("{}\t{}\tnetwork-server-symbolic\t{}\tserver", clean(&s.label()), "Server", clean(&loc.encode())));
+    }
+    out(lines.join("\n"))
+}

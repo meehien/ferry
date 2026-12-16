@@ -43,6 +43,7 @@ Then:
 | `crates/ferry-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
 | `crates/ferry-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/ferry-app` | `ferry`, the GTK 4 / libadwaita front end on `ferry-model` |
+| `crates/ferry-qt` | `ferry-qt`, the Qt 6 Widgets front end for Plasma (first step: panes, tabs, local and server browsing, ssh prompts). `src/`: the Rust half, ferry-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/ferry-cli` | `ferry-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
@@ -52,6 +53,11 @@ Then:
 ## Build
     cargo build --release
     target/release/ferry-cli <host> get /remote/file ./file --stats
+
+The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
+
+    cmake -S crates/ferry-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
+    build-qt/ferry-qt
 
 `<host>` is anything `ssh` accepts. Run `ferry-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
 
@@ -72,7 +78,7 @@ Benchmark results are in `docs/bench/`.
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `ferry PATH|sftp://|ferry://`, Open in Ferry (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
-| M7 | Started: one model, a front end per desktop. `ferry-model` done (everything but widgets); next, a Qt Widgets front end for Plasma beside the GTK one, chosen by the desktop |
+| M7 | Started: one model, a front end per desktop. `ferry-model` done (everything but widgets). `ferry-qt` first step done: two panes with tabs, local and server browsing, path bar, Connect, favorites on "+", ssh prompts. Next: transfers, file operations, editing, keyring, settings, then the launcher choosing the front end by desktop |
 
 ## License
 GPL-3.0-or-later
