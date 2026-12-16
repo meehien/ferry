@@ -266,9 +266,11 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let c = ctx.clone();
     open.connect_activate(move |_, v| {
         let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) else { return };
+        // Same device: go there in the current tab. Another server (or this
+        // computer from a server tab) opens a tab, so the open connections stay.
         match c.active_tab() {
-            Some(t) => t.navigate(loc),
-            None => {
+            Some(t) if t.loc.borrow().server() == loc.server() => t.navigate(loc),
+            _ => {
                 c.active_pane().open_tab(loc);
             }
         }
