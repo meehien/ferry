@@ -14,6 +14,7 @@ mod jobs;
 mod keyring;
 mod keys;
 mod keysui;
+mod menus;
 mod pane;
 mod prefs;
 mod preview;
@@ -55,6 +56,8 @@ fn main() -> glib::ExitCode {
         // The user's theme (ShellShip Dark by default) on top, applied live on changes.
         theme::apply();
         theme::watch_system();
+        // Popovers without the pointing arrow, always as large as their content.
+        menus::install_popover_fixes();
         settings::listen(|change| {
             if change == settings::Change::Theme {
                 theme::apply();

@@ -1,7 +1,7 @@
 //! The sidebar (hidden by default, F9): favorites, servers and devices.
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::gio;
 
 use crate::favorites::{self, Place};
 use crate::settings::{self, Change};
@@ -87,14 +87,7 @@ pub fn build() -> gtk::Box {
         let menu = gio::Menu::new();
         menu.append(Some("Edit Favorite…"), Some(&gio::Action::print_detailed_name("win.edit-favorite", Some(&enc.to_variant()))));
         menu.append(Some("Remove from Favorites"), Some(&gio::Action::print_detailed_name("win.remove-favorite", Some(&enc.to_variant()))));
-        let pop = gtk::PopoverMenu::builder().menu_model(&menu).has_arrow(false).halign(gtk::Align::Start).build();
-        pop.set_parent(&l);
-        pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        pop.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        pop.popup();
+        crate::menus::popup_at(&l, &menu, x, y);
     });
     list.add_controller(click);
     let weak = list.downgrade();

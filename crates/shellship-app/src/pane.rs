@@ -562,18 +562,9 @@ impl Tab {
             if !on_item {
                 t.selection.unselect_all();
             }
-            let popover = gtk::PopoverMenu::from_model(Some(&context_menu(on_item, t.loc.borrow().server().is_some())));
             if let Some(v) = gesture.widget() {
-                popover.set_parent(&v);
+                crate::menus::popup_at(&v, &context_menu(on_item, t.loc.borrow().server().is_some()), x, y);
             }
-            popover.set_has_arrow(false);
-            popover.set_halign(gtk::Align::Start);
-            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            popover.connect_closed(|p| {
-                let p = p.clone();
-                glib::idle_add_local_once(move || p.unparent());
-            });
-            popover.popup();
         });
         view.add_controller(click);
     }
