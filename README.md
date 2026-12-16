@@ -85,4 +85,6 @@ Benchmark results are in `docs/bench/`.
 | M7 | Done: one model (`ferry-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `ferry` choosing by desktop, one package with both |
 
 ## License
-GPL-3.0-or-later
+GPL-3.0-or-later (see `LICENSE`).
+
+The window-button glyphs in `crates/ferry-app/data/window-controls/` come from KDE's [breeze-gtk](https://invent.kde.org/plasma/breeze-gtk) (`src/assets`), which is licensed under BSD-3-Clause and CC0-1.0.
