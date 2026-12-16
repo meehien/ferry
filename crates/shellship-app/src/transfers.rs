@@ -8,8 +8,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use crate::fmt;
-use crate::jobs::{self, Job, Op, State};
+use crate::jobs::{self, Job, Op, State, fraction, status};
 
 /// The transfers panel, docked above the activity bar across the full window
 /// width; win.show-transfers slides it in and out.
@@ -27,58 +26,6 @@ fn small_button(icon: &str, tooltip: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).valign(gtk::Align::Center).css_classes(["flat", "circular"]).build()
 }
 
-fn duration(secs: f64) -> String {
-    let s = secs.max(0.0).round() as u64;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
-}
-
-/// The status line of a job.
-pub fn status(job: &Job) -> String {
-    let bytes = job.bytes();
-    let files = job.files();
-    let amount = match job.total.get() {
-        Some(t) if t > 0 => format!("{} of {}", fmt::human_size(bytes.min(t)), fmt::human_size(t)),
-        _ if job.op == Op::Delete => format!("{files} deleted"),
-        _ => fmt::human_size(bytes),
-    };
-    match &*job.state.borrow() {
-        State::Queued if job.attempts.get() > 0 => format!("Waiting to retry (attempt {} failed)", job.attempts.get()),
-        State::Queued => "Waiting".into(),
-        State::Running => {
-            if job.total.get().is_none() && bytes == 0 && job.op != Op::Delete {
-                return "Preparing…".into();
-            }
-            let mut s = amount;
-            let speed = job.speed.get();
-            if speed > 1.0 && job.op != Op::Delete {
-                s.push_str(&format!(" · {}/s", fmt::human_size(speed as u64)));
-                if let Some(t) = job.total.get() {
-                    s.push_str(&format!(" · {} left", duration(t.saturating_sub(bytes) as f64 / speed)));
-                }
-            }
-            if files > 1 {
-                s.push_str(&format!(" · {files} files"));
-            }
-            s
-        }
-        State::Paused => format!("Paused · {amount}"),
-        State::Done => {
-            let took = match (job.started.get(), job.finished.get()) {
-                (Some(a), Some(b)) => format!(" in {}", duration(b.duration_since(a).as_secs_f64())),
-                _ => String::new(),
-            };
-            let what = if job.op == Op::Delete { format!("{files} deleted") } else { fmt::human_size(bytes) };
-            format!("Done · {what}{took}")
-        }
-        State::Failed(e) => format!("Failed: {e}"),
-        State::Stopped => "Stopped".into(),
-    }
-}
-
-fn fraction(job: &Job) -> Option<f64> {
-    let t = job.total.get()?;
-    (t > 0).then(|| (job.bytes() as f64 / t as f64).min(1.0))
-}
 
 struct Row {
     row: gtk::ListBoxRow,

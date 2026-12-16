@@ -302,7 +302,7 @@ thread_local! {
 
 /// Folders before files when the setting is on; otherwise equal (the name decides).
 fn folder_order(a_dir: bool, b_dir: bool) -> std::cmp::Ordering {
-    if FOLDERS_FIRST.with(Cell::get) { b_dir.cmp(&a_dir) } else { std::cmp::Ordering::Equal }
+    shellship_model::history::folder_order(a_dir, b_dir, FOLDERS_FIRST.with(Cell::get))
 }
 
 /// Take the browsing settings (folders first, date and size formats).
@@ -314,8 +314,7 @@ pub fn apply_browsing(s: &settings::Settings) {
 pub struct Tab {
     pub root: gtk::Box,
     pub loc: RefCell<Location>,
-    back: RefCell<Vec<Location>>,
-    forward: RefCell<Vec<Location>>,
+    history: RefCell<shellship_model::history::History>,
     store: gio::ListStore,
     filter: gtk::CustomFilter,
     selection: gtk::MultiSelection,
@@ -367,8 +366,7 @@ impl Tab {
         let filter = gtk::CustomFilter::new(move |o| {
             let e = entry(o);
             let Some(c) = ctx.upgrade() else { return !e.is_hidden() };
-            let tag_ok = tf.borrow().as_ref().is_none_or(|t| e.tags.contains(t));
-            tag_ok && (c.show_hidden.get() || !e.is_hidden())
+            shellship_model::history::visible(&e, c.show_hidden.get(), tf.borrow().as_deref())
         });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
 
@@ -434,8 +432,7 @@ impl Tab {
         let tab = Rc::new(Tab {
             root,
             loc: RefCell::new(loc),
-            back: RefCell::default(),
-            forward: RefCell::default(),
+            history: RefCell::default(),
             store,
             filter,
             selection,
@@ -656,63 +653,60 @@ impl Tab {
 
     fn go_to(self: &Rc<Self>, to: Location, select: Option<String>) {
         let from = self.loc.replace(to);
-        if *self.loc.borrow() != from {
-            self.back.borrow_mut().push(from.clone());
-            self.forward.borrow_mut().clear();
-        }
+        self.history.borrow_mut().visit(from.clone(), &self.loc.borrow());
         self.load(select);
         self.mirror(&from);
     }
 
     /// Sync Browsing: repeat a step into a subfolder, or up, in the other pane.
     fn mirror(self: &Rc<Self>, from: &Location) {
+        use shellship_model::history::{Mirror, mirror_step};
         let (Some(ctx), Some(pane)) = (self.ctx(), self.pane.upgrade()) else { return };
         if !ctx.sync_browsing.get() || ctx.active_index() != pane.index {
             return;
         }
         let Some(other) = ctx.other().current() else { return };
         let to = self.loc.borrow().clone();
-        if to.parent().as_ref() == Some(from) {
-            let name = to.name();
-            if other.all_names().contains(&name) {
-                let target = other.loc.borrow().join(&name);
-                other.go_to_quiet(target, None);
-            } else {
-                ctx.toast(&format!("Sync Browsing: no “{name}” in the other pane"));
+        match mirror_step(from, &to) {
+            Some(Mirror::Into(name)) => {
+                if other.all_names().contains(&name) {
+                    let target = other.loc.borrow().join(&name);
+                    other.go_to_quiet(target, None);
+                } else {
+                    ctx.toast(&format!("Sync Browsing: no “{name}” in the other pane"));
+                }
             }
-        } else if from.parent().as_ref() == Some(&to) {
-            let (parent, name) = {
-                let l = other.loc.borrow();
-                (l.parent(), l.name())
-            };
-            if let Some(p) = parent {
-                other.go_to_quiet(p, Some(name));
+            Some(Mirror::Up) => {
+                let (parent, name) = {
+                    let l = other.loc.borrow();
+                    (l.parent(), l.name())
+                };
+                if let Some(p) = parent {
+                    other.go_to_quiet(p, Some(name));
+                }
             }
+            None => {}
         }
     }
 
     /// Navigate without mirroring back.
     fn go_to_quiet(self: &Rc<Self>, to: Location, select: Option<String>) {
         let from = self.loc.replace(to);
-        if *self.loc.borrow() != from {
-            self.back.borrow_mut().push(from);
-            self.forward.borrow_mut().clear();
-        }
+        self.history.borrow_mut().visit(from, &self.loc.borrow());
         self.load(select);
     }
 
     pub fn go_back(self: &Rc<Self>) {
-        let Some(prev) = self.back.borrow_mut().pop() else { return };
+        let current = self.loc.borrow().clone();
+        let Some(prev) = self.history.borrow_mut().back(current) else { return };
         let from = self.loc.replace(prev);
-        let select = Some(from.name());
-        self.forward.borrow_mut().push(from);
-        self.load(select);
+        self.load(Some(from.name()));
     }
 
     pub fn go_forward(self: &Rc<Self>) {
-        let Some(next) = self.forward.borrow_mut().pop() else { return };
-        let from = self.loc.replace(next);
-        self.back.borrow_mut().push(from);
+        let current = self.loc.borrow().clone();
+        let Some(next) = self.history.borrow_mut().forward(current) else { return };
+        self.loc.replace(next);
         self.load(None);
     }
 
@@ -915,7 +909,7 @@ impl Tab {
             });
             buttons.append(&term);
         }
-        if !self.back.borrow().is_empty() {
+        if self.history.borrow().can_go_back() {
             let back = gtk::Button::builder().label("Go Back").css_classes(["pill"]).build();
             let weak = Rc::downgrade(self);
             back.connect_clicked(move |_| {

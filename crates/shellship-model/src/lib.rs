@@ -9,14 +9,19 @@
 
 pub mod askpass;
 pub mod conn;
+pub mod edit;
 pub mod encoding;
 pub mod exec;
+pub mod fileops;
 pub mod fmt;
+pub mod history;
 pub mod jobs;
 pub mod keyfile;
 pub mod keys;
 pub mod places;
 pub mod platform;
+pub mod preview;
+pub mod quickopen;
 pub mod rt;
 pub mod secrets;
 pub mod settings;

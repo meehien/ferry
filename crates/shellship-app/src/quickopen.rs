@@ -9,85 +9,17 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::pane::Ctx;
-use crate::settings;
+pub use shellship_model::quickopen::*;
 use crate::vfs::Location;
 
-#[derive(Clone)]
-enum Target {
-    Folder(Location),
-    File(Location, String),
-}
-
-#[derive(Clone)]
-struct Cand {
-    title: String,
-    detail: String,
-    icon: String,
-    target: Target,
-}
-
-/// Subsequence match with bonuses for word starts and runs; None if no match.
-pub fn score(query: &str, text: &str) -> Option<i32> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut s = 0;
-    let mut ti = 0;
-    let mut last: Option<usize> = None;
-    for qc in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
-        let pos = (ti..t.len()).find(|&i| t[i] == qc)?;
-        s += 10;
-        if pos == 0 || matches!(t[pos - 1], '/' | '-' | '_' | '.' | ' ' | ':') {
-            s += 15;
-        }
-        if last == Some(pos.wrapping_sub(1)) {
-            s += 8;
-        }
-        s -= (pos - ti).min(10) as i32;
-        last = Some(pos);
-        ti = pos + 1;
-    }
-    // Shorter names first among equals.
-    Some(s * 4 - t.len() as i32 / 4)
-}
-
+/// Quick Open's candidates, from both panes (active first).
 fn candidates(ctx: &Ctx) -> Vec<Cand> {
-    let mut out: Vec<Cand> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut push = |c: Cand, out: &mut Vec<Cand>| {
-        let key = match &c.target {
-            Target::Folder(l) => l.encode(),
-            Target::File(l, n) => l.join(n).encode(),
-        };
-        if seen.insert(key) {
-            out.push(c);
-        }
-    };
-    for i in [ctx.active_index(), 1 - ctx.active_index()] {
-        let Some(t) = ctx.pane(i).current() else { continue };
-        let dir = t.loc.borrow().clone();
-        for e in t.entries() {
-            let c = if e.is_dir {
-                Cand { title: e.name.clone(), detail: dir.display(), icon: "folder-symbolic".into(), target: Target::Folder(dir.join(&e.name)) }
-            } else {
-                Cand { title: e.name.clone(), detail: dir.display(), icon: crate::filetype::icon_for(&e.name, false, e.executable()).into(), target: Target::File(dir.clone(), e.name.clone()) }
-            };
-            push(c, &mut out);
-        }
-    }
-    for p in crate::favorites::places() {
-        push(Cand { title: p.name, detail: p.detail, icon: "starred-symbolic".into(), target: Target::Folder(p.loc) }, &mut out);
-    }
-    for s in crate::favorites::servers() {
-        push(Cand { title: s.label(), detail: "Server".into(), icon: "network-server-symbolic".into(), target: Target::Folder(Location::Remote { server: s, path: String::new() }) }, &mut out);
-    }
-    for r in settings::get().recent {
-        if let Some(l) = Location::decode(&r) {
-            push(Cand { title: l.name(), detail: l.display(), icon: "document-open-recent-symbolic".into(), target: Target::Folder(l) }, &mut out);
-        }
-    }
-    out
+    let panes: Vec<(Location, Vec<crate::vfs::FileEntry>)> = [ctx.active_index(), 1 - ctx.active_index()]
+        .into_iter()
+        .filter_map(|i| ctx.pane(i).current())
+        .map(|t| (t.loc.borrow().clone(), t.entries()))
+        .collect();
+    shellship_model::quickopen::candidates(&panes, |e| crate::filetype::icon_for(&e.name, false, e.executable()).into())
 }
 
 fn go(ctx: &Rc<Ctx>, target: &Target) {
@@ -119,14 +51,13 @@ pub fn open(ctx: &Rc<Ctx>, initial: &str) {
     let refill = {
         let (all, list, shown) = (all.clone(), list.clone(), shown.clone());
         move |q: &str| {
-            let mut scored: Vec<(i32, &Cand)> = all.iter().filter_map(|c| score(q, &c.title).map(|s| (s, c)).or_else(|| score(q, &c.detail).map(|s| (s / 3, c)))).collect();
-            scored.sort_by_key(|(s, _)| -s);
+            let scored = rank(q, &all, 60);
             while let Some(c) = list.first_child() {
                 list.remove(&c);
             }
             let mut sh = shown.borrow_mut();
             sh.clear();
-            for (_, c) in scored.into_iter().take(60) {
+            for c in scored {
                 let row = gtk::Box::builder().spacing(10).margin_top(3).margin_bottom(3).build();
                 row.append(&gtk::Image::builder().icon_name(c.icon.as_str()).pixel_size(18).build());
                 let t = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
@@ -193,12 +124,6 @@ pub fn open(ctx: &Rc<Ctx>, initial: &str) {
 
 // ---- Quick Select -------------------------------------------------------------------------
 
-/// "*.php *.js, README*": case-insensitive globs.
-pub fn matches(patterns: &str, name: &str) -> bool {
-    let name = name.to_lowercase();
-    patterns.split([' ', ',', ';']).filter(|p| !p.is_empty()).any(|p| crate::sshconfig::glob(&p.to_lowercase(), &name))
-}
-
 pub fn quick_select(ctx: &Rc<Ctx>) {
     let Some(tab) = ctx.active_tab() else { return };
     let d = adw::AlertDialog::builder().heading("Select by Pattern").body("Patterns like *.php or img-??.jpg; several separated by spaces.").build();
@@ -234,24 +159,3 @@ pub fn quick_select(ctx: &Rc<Ctx>) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fuzzy() {
-        assert!(score("cfg", "config").is_some());
-        assert!(score("xyz", "config").is_none());
-        // Word starts and runs beat scattered letters.
-        assert!(score("dep", "deploy.log").unwrap() > score("dep", "index.php.bak").unwrap_or(i32::MIN));
-        assert!(score("rel", "releases").unwrap() > score("rel", "maintenance.html").unwrap_or(i32::MIN));
-    }
-
-    #[test]
-    fn patterns() {
-        assert!(matches("*.php *.js", "Index.PHP"));
-        assert!(matches("img-??.jpg", "img-12.jpg"));
-        assert!(!matches("*.php", "index.html"));
-        assert!(matches("a*, b*", "beta"));
-    }
-}

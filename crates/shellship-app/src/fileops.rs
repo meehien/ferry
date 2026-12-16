@@ -10,6 +10,9 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::jobs::{self, Item, Op};
+use shellship_model::fileops::{Plan, Resolve};
+
+pub use shellship_model::fileops::{decode_drag, encode_drag, items_from_files};
 use crate::pane::{Ctx, Tab};
 use crate::settings;
 use crate::vfs::{FileEntry, Location};
@@ -19,14 +22,7 @@ fn window(ctx: &Ctx) -> Option<gtk::Widget> {
 }
 
 pub fn items_of(tab: &Tab, entries: &[FileEntry]) -> Vec<Item> {
-    let dir = tab.loc.borrow().clone();
-    entries.iter().map(|e| Item { src: dir.join(&e.name), is_dir: e.is_dir, size: e.size, target_name: e.name.clone() }).collect()
-}
-
-/// Is `inner` the same as or inside `outer` (same machine)?
-fn inside(inner: &Location, outer: &Location) -> bool {
-    let (a, b) = (inner.path_string(), outer.path_string());
-    inner.server() == outer.server() && (a == b || a.starts_with(&format!("{}/", b.trim_end_matches('/'))))
+    shellship_model::fileops::items_in(&tab.loc.borrow(), entries)
 }
 
 /// F5/F6: the active tab's selection into the other pane's folder.
@@ -43,32 +39,16 @@ pub fn copy_to_other(ctx: &Rc<Ctx>, is_move: bool) {
 }
 
 /// Copy or move `items` into `dest`, asking first about names already there.
-pub fn transfer(ctx: &Rc<Ctx>, mut items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool) {
-    if dest.server().is_some_and(|_| matches!(&dest, Location::Remote { path, .. } if path.is_empty())) {
-        ctx.toast("Wait until the server's folder has opened");
-        return;
-    }
-    if let Some(i) = items.iter().find(|i| i.is_dir && inside(&dest, &i.src)) {
-        ctx.toast(&format!("Can't copy “{}” into itself", i.target_name));
-        return;
-    }
-    items.retain(|i| i.src.parent().as_ref() != Some(&dest) || !is_move);
-    if items.is_empty() {
-        return;
-    }
-    let same_folder = items.iter().all(|i| i.src.parent().as_ref() == Some(&dest));
-    let clashes: Vec<String> = items.iter().filter(|i| taken.contains(&i.target_name)).map(|i| i.target_name.clone()).collect();
-    let op = if is_move { Op::Move } else { Op::Copy };
-    if clashes.is_empty() {
-        jobs::add(op, items, Some(dest), false);
-        return;
-    }
-    if same_folder {
-        // Duplicating in place: always "Keep Both".
-        keep_both(&mut items, &taken);
-        jobs::add(op, items, Some(dest), false);
-        return;
-    }
+pub fn transfer(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool) {
+    let (op, items, clashes) = match shellship_model::fileops::plan_transfer(items, &dest, &taken, is_move) {
+        Plan::Refuse(why) => return ctx.toast(&why),
+        Plan::Nothing => return,
+        Plan::Go(op, items) => {
+            jobs::add(op, items, Some(dest), false);
+            return;
+        }
+        Plan::Ask { op, items, clashes } => (op, items, clashes),
+    };
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
         let heading = match clashes.as_slice() {
@@ -85,27 +65,17 @@ pub fn transfer(ctx: &Rc<Ctx>, mut items: Vec<Item>, dest: Location, taken: Hash
         d.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
         d.set_default_response(Some("keep"));
         d.set_close_response("cancel");
-        let answer = d.choose_future(window(&ctx).as_ref()).await;
-        match answer.as_str() {
-            "skip" => items.retain(|i| !taken.contains(&i.target_name)),
-            "keep" => keep_both(&mut items, &taken),
-            "replace" => {}
+        let how = match d.choose_future(window(&ctx).as_ref()).await.as_str() {
+            "skip" => Resolve::Skip,
+            "keep" => Resolve::KeepBoth,
+            "replace" => Resolve::Replace,
             _ => return,
-        }
+        };
+        let items: Vec<Item> = shellship_model::fileops::resolve(items, &taken, how);
         if !items.is_empty() {
             jobs::add(op, items, Some(dest), false);
         }
     });
-}
-
-fn keep_both(items: &mut [Item], taken: &HashSet<String>) {
-    let mut used = taken.clone();
-    for i in items.iter_mut() {
-        if used.contains(&i.target_name) {
-            i.target_name = jobs::keep_both_name(&i.target_name, &used);
-        }
-        used.insert(i.target_name.clone());
-    }
 }
 
 /// Delete the selection: local files to the trash (Shift: permanently),
@@ -249,70 +219,3 @@ pub fn rename(ctx: &Rc<Ctx>) {
     });
 }
 
-// ---- drag and drop ---------------------------------------------------------------------
-
-/// ShellShip's own drag payload: one line per item, "D|size|location" or "F|size|location".
-pub fn encode_drag(items: &[Item]) -> String {
-    let mut s = String::from("shellship-items\n");
-    for i in items {
-        s.push_str(&format!("{}|{}|{}\n", if i.is_dir { 'D' } else { 'F' }, i.size, i.src.encode()));
-    }
-    s
-}
-
-pub fn decode_drag(s: &str) -> Option<Vec<Item>> {
-    let mut lines = s.lines();
-    if lines.next()? != "shellship-items" {
-        return None;
-    }
-    lines
-        .map(|l| {
-            let (kind, rest) = l.split_once('|')?;
-            let (size, loc) = rest.split_once('|')?;
-            let src = Location::decode(loc)?;
-            Some(Item { target_name: src.name(), is_dir: kind == "D", size: size.parse().ok()?, src })
-        })
-        .collect()
-}
-
-/// Items for local files dropped from another application.
-pub fn items_from_files(files: &[std::path::PathBuf]) -> Vec<Item> {
-    files
-        .iter()
-        .filter_map(|p| {
-            let m = std::fs::metadata(p).ok()?;
-            let src = Location::Local(p.clone());
-            Some(Item { target_name: src.name(), is_dir: m.is_dir(), size: m.len(), src })
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vfs::Server;
-
-    #[test]
-    fn drag_round_trip() {
-        let items = vec![
-            Item { src: Location::Local("/tmp/a b".into()), is_dir: false, size: 12, target_name: "a b".into() },
-            Item { src: Location::Remote { server: Server::new("h"), path: "/srv/x".into() }, is_dir: true, size: 0, target_name: "x".into() },
-        ];
-        let back = decode_drag(&encode_drag(&items)).unwrap();
-        assert_eq!(back.len(), 2);
-        assert_eq!(back[0].src, items[0].src);
-        assert!(back[1].is_dir);
-        assert_eq!(back[1].target_name, "x");
-        assert!(decode_drag("something else").is_none());
-    }
-
-    #[test]
-    fn nesting() {
-        let a = Location::Local("/home/u/a".into());
-        assert!(inside(&Location::Local("/home/u/a/b".into()), &a));
-        assert!(inside(&a, &a));
-        assert!(!inside(&Location::Local("/home/u/ab".into()), &a));
-        let r = Location::Remote { server: Server::new("h"), path: "/home/u/a/b".into() };
-        assert!(!inside(&r, &a));
-    }
-}
