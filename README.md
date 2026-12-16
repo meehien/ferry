@@ -24,10 +24,10 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
 ## Install
-Arch Linux (the repository is private, so makepkg clones it over SSH with your GitHub key):
+Arch Linux:
 
     mkdir shellship-pkg && cd shellship-pkg
-    cp /path/to/shellship/arch/PKGBUILD .     # from a clone of the repository
+    curl -LO https://raw.githubusercontent.com/meehien/shellship/main/arch/PKGBUILD
     makepkg -si
 
 Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5), CMake and Ninja, then:

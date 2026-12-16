@@ -1,6 +1,5 @@
 # Arch Linux package, built from the latest commit on main.
-# The repository is private: makepkg clones it over SSH with your GitHub key.
-#   mkdir shellship && cd shellship && cp /path/to/shellship/arch/PKGBUILD . && makepkg -si
+#   mkdir shellship && cd shellship && curl -LO https://raw.githubusercontent.com/meehien/shellship/main/arch/PKGBUILD && makepkg -si
 # Run `makepkg -si` again in the same directory to update to the newest commit.
 pkgname=shellship-git
 pkgver=0.1.0.r0.g0000000
@@ -19,7 +18,7 @@ optdepends=(
 )
 provides=(shellship)
 conflicts=(shellship)
-source=("shellship::git+ssh://git@github.com/meehien/shellship.git")
+source=("shellship::git+https://github.com/meehien/shellship.git")
 sha256sums=('SKIP')
 
 pkgver() {
