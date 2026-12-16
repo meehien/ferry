@@ -1,6 +1,8 @@
 #include "filemodel.h"
 
+#include <QMimeData>
 #include <QMimeDatabase>
+#include <QUrl>
 
 #include "bridge.h"
 
@@ -19,6 +21,7 @@ void FileModel::load(quint64 id, bool remote, const QString &dir) {
     static QMimeDatabase mimes;
     beginResetModel();
     m_remote = remote;
+    m_dir = dir;
     m_items.clear();
     const quint32 n = ferry_browser_entry_count(id);
     m_items.reserve(n);
@@ -152,4 +155,31 @@ bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {
         break;
     }
     return m_collator.compare(x.name, y.name) < 0;
+}
+
+Qt::ItemFlags FileModel::flags(const QModelIndex &index) const {
+    Qt::ItemFlags f = QAbstractTableModel::flags(index);
+    if (index.isValid())
+        f |= Qt::ItemIsDragEnabled;
+    return f;
+}
+
+QStringList FileModel::mimeTypes() const { return {QStringLiteral("application/x-ferry-items"), QStringLiteral("text/uri-list")}; }
+
+QMimeData *FileModel::mimeData(const QModelIndexList &indexes) const {
+    QVector<quint32> idx;
+    QList<QUrl> urls;
+    for (const QModelIndex &i : indexes) {
+        if (i.column() != 0)
+            continue;
+        const FileItem &it = m_items[i.row()];
+        idx << it.index;
+        if (!m_remote)
+            urls << QUrl::fromLocalFile(m_dir + QLatin1Char('/') + it.name);
+    }
+    auto *data = new QMimeData();
+    data->setData(QStringLiteral("application/x-ferry-items"), take(ferry_drag_payload(m_browser, idx.constData(), idx.size())).toUtf8());
+    if (!urls.isEmpty())
+        data->setUrls(urls);
+    return data;
 }

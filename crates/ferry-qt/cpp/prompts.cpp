@@ -102,11 +102,28 @@ static void notice(const QString &host, const QString &text) {
     QTimer::singleShot(20000, box, &QWidget::close);
 }
 
+// An edited server file changed on the server since it was opened.
+static void changed(quint64 req, const QString &server, const QString &name) {
+    auto *box = new QMessageBox(QMessageBox::Warning, QObject::tr("File Changed on Server"),
+                                QStringLiteral("<b>%1</b>").arg(QObject::tr("“%1” Changed on %2").arg(name, server).toHtmlEscaped()), QMessageBox::NoButton, parentWindow());
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setInformativeText(QObject::tr("Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?"));
+    QPushButton *mine = box->addButton(QObject::tr("Overwrite Server"), QMessageBox::DestructiveRole);
+    QPushButton *theirs = box->addButton(QObject::tr("Use Server Version"), QMessageBox::AcceptRole);
+    box->addButton(QObject::tr("Decide Later"), QMessageBox::RejectRole);
+    QObject::connect(box, &QMessageBox::finished, box, [req, box, mine, theirs](int) {
+        QAbstractButton *b = box->clickedButton();
+        ferry_prompt_reply(req, b == mine || b == theirs, b == theirs ? "server" : "mine", false);
+    });
+    box->open();
+}
+
 void showPrompt(quint64 req, int kind, const QString &host, const QString &text, bool canRemember, bool forKey) {
     switch (kind) {
     case FERRY_PROMPT_SECRET: secret(req, host, text, canRemember, forKey); break;
     case FERRY_PROMPT_HOST_KEY: hostKey(req, host, text); break;
     case FERRY_PROMPT_CONFIRM: confirm(req, host, text.trimmed()); break;
+    case FERRY_PROMPT_CHANGED: changed(req, host, text); break;
     default: notice(host, text.trimmed()); break;
     }
 }

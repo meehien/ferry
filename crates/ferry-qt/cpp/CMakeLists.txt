@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets DBus)
 
 # The cargo workspace is three levels up; its target directory can be moved
 # with CARGO_TARGET_DIR, as cargo allows.
@@ -21,15 +21,18 @@ else()
 endif()
 set(FERRY_RUST_LIB "${FERRY_TARGET_DIR}/release/libferry_qt.a")
 
-# Always run cargo: it knows when nothing changed.
+# Always run cargo: it knows when nothing changed. Packagers pass e.g.
+# -DFERRY_CARGO_ARGS=--frozen.
+set(FERRY_CARGO_ARGS "" CACHE STRING "Extra arguments for cargo build")
+separate_arguments(FERRY_CARGO_ARGS_LIST UNIX_COMMAND "${FERRY_CARGO_ARGS}")
 add_custom_target(ferry_rust
-    COMMAND cargo build --release -p ferry-qt
+    COMMAND cargo build --release ${FERRY_CARGO_ARGS_LIST} -p ferry-qt
     WORKING_DIRECTORY "${FERRY_WORKSPACE}"
     BYPRODUCTS "${FERRY_RUST_LIB}"
     USES_TERMINAL)
 
-add_executable(ferry-qt main.cpp mainwindow.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp)
+add_executable(ferry-qt main.cpp appservice.cpp mainwindow.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp)
 add_dependencies(ferry-qt ferry_rust)
-target_link_libraries(ferry-qt PRIVATE Qt6::Widgets "${FERRY_RUST_LIB}" pthread dl m)
+target_link_libraries(ferry-qt PRIVATE Qt6::Widgets Qt6::DBus "${FERRY_RUST_LIB}" pthread dl m)
 
 install(TARGETS ferry-qt RUNTIME DESTINATION bin)

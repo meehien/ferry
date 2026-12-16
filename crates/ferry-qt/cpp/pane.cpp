@@ -82,6 +82,7 @@ TabView *Pane::openTab(const QString &encoded) {
     });
     connect(v, &TabView::activated, this, [this] { emit activated(this); });
     connect(v, &TabView::fileOpened, this, &Pane::fileOpened);
+    emit tabCreated(v);
     updateTab(v);
     m_tabs->setCurrentIndex(i);
     m_stack->setCurrentWidget(v);
@@ -188,3 +189,18 @@ bool Pane::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void Pane::closeCurrent() { closeTab(m_tabs->currentIndex()); }
+
+int Pane::currentIndex() const { return m_tabs->currentIndex(); }
+
+QList<TabView *> Pane::tabs() const {
+    QList<TabView *> out;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>()))
+            out << v;
+    return out;
+}
+
+void Pane::setCurrentTab(int index) {
+    if (index >= 0 && index < m_tabs->count())
+        m_tabs->setCurrentIndex(index);
+}

@@ -9,6 +9,8 @@
 #include <QSortFilterProxyModel>
 #include <QVector>
 
+class QMimeData;
+
 struct FileItem {
     QString name;
     QString owner;
@@ -38,6 +40,13 @@ public:
     void load(quint64 id, bool remote, const QString &dir);
     const FileItem &item(int row) const { return m_items[row]; }
     bool remote() const { return m_remote; }
+    void setBrowser(quint64 id) { m_browser = id; }
+
+    // Dragging: Ferry's payload, plus file URLs for local items (for other apps).
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
+    QStringList mimeTypes() const override;
+    QMimeData *mimeData(const QModelIndexList &indexes) const override;
+    Qt::DropActions supportedDragActions() const override { return Qt::CopyAction | Qt::MoveAction; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     int columnCount(const QModelIndex &parent = {}) const override;
@@ -47,6 +56,8 @@ public:
 private:
     QVector<FileItem> m_items;
     bool m_remote = false;
+    quint64 m_browser = 0;
+    QString m_dir;
 };
 
 // Hidden files as the settings say; folders first; names in natural order.

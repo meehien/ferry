@@ -109,6 +109,11 @@ impl Browser {
         }
     }
 
+    /// Reload and select `name` (after creating or renaming it).
+    pub fn reload_selecting(self: &Rc<Self>, name: &str) {
+        self.load(Some(name.to_string()));
+    }
+
     pub fn reload(self: &Rc<Self>) {
         self.load(None);
     }
@@ -175,6 +180,7 @@ impl Browser {
             match result {
                 Ok(entries) => {
                     *b.entries.borrow_mut() = entries;
+                    crate::places::remember_recent(&loc);
                     b.emit(Event::Loaded { select });
                 }
                 Err(message) => b.emit(Event::Failed { message, remote: loc.server().is_some() }),

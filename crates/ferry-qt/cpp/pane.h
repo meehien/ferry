@@ -4,12 +4,14 @@
 
 #include <QWidget>
 
+#include "tabview.h"
+
 class QLabel;
 class QMenu;
 class QStackedWidget;
 class QTabBar;
 class QToolButton;
-class TabView;
+
 
 class Pane : public QWidget {
     Q_OBJECT
@@ -27,12 +29,17 @@ public:
     void openLocation(const QString &encoded);
     void setShowHidden(bool show);
     QStringList tabLocations() const;
+    int currentIndex() const;
+    void setCurrentTab(int index);
+    QList<TabView *> tabs() const;
 
 signals:
     void activated(Pane *pane);
     void fileOpened(const QString &encoded);
     // Ask the window for the Connect dialog (opens in this pane).
     void connectRequested(Pane *pane);
+    // A new tab: the window connects to its signals.
+    void tabCreated(TabView *view);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

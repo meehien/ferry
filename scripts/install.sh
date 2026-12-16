@@ -3,12 +3,17 @@
 #   scripts/install.sh                 → ~/.local (no root)
 #   sudo scripts/install.sh /usr       → system-wide
 #   DESTDIR=pkg scripts/install.sh /usr  (packaging)
-# Build first: cargo build --release -p ferry-app
+# Build first: cargo build --release -p ferry-app, and for the Qt front end
+# cmake -S crates/ferry-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
 set -eu
 PREFIX=${1:-$HOME/.local}
 D=${DESTDIR:-}
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 install -Dm755 "$SRC/target/release/ferry" "$D$PREFIX/bin/ferry"
+# The Qt front end, when built: `ferry` hands over to it on Plasma and LXQt.
+if [ -x "$SRC/build-qt/ferry-qt" ]; then
+    install -Dm755 "$SRC/build-qt/ferry-qt" "$D$PREFIX/bin/ferry-qt"
+fi
 install -Dm644 "$SRC/packaging/io.github.meehien.Ferry.desktop" "$D$PREFIX/share/applications/io.github.meehien.Ferry.desktop"
 install -Dm644 "$SRC/packaging/io.github.meehien.Ferry.metainfo.xml" "$D$PREFIX/share/metainfo/io.github.meehien.Ferry.metainfo.xml"
 install -Dm644 "$SRC/packaging/icons/io.github.meehien.Ferry.svg" "$D$PREFIX/share/icons/hicolor/scalable/apps/io.github.meehien.Ferry.svg"
