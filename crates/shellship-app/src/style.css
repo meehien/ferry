@@ -293,6 +293,7 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 .shellship-tb-item.used { opacity: 0.4; }
 .shellship-tb-search-chip { min-width: 150px; min-height: 24px; border-radius: 6px; background-color: var(--shellship-tint); }
 .shellship-tb-space-chip { min-width: 28px; min-height: 22px; border-radius: 4px; border: 1px dashed var(--shellship-faint); }
+.shellship-tb-flex-chip { min-width: 64px; min-height: 22px; border-radius: 4px; border: 1px dashed var(--shellship-faint); }
 .shellship-tb-separator-chip { min-width: 1px; min-height: 22px; background-color: var(--shellship-faint); margin: 0 12px; }
 
 /* ---- drag and drop ------------------------------------------------------------ */

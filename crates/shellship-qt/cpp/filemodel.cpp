@@ -73,14 +73,24 @@ QIcon FileModel::tagDots(const QStringList &tags) {
 
 FileModel::FileModel(QObject *parent) : QAbstractTableModel(parent) {}
 
-void FileModel::load(quint64 id, bool remote, const QString &dir) {
+void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParent) {
     static QMimeDatabase mimes;
     beginResetModel();
     m_remote = remote;
     m_dir = dir;
     m_items.clear();
     const quint32 n = shellship_browser_entry_count(id);
-    m_items.reserve(n);
+    m_items.reserve(n + 1);
+    if (withParent) {
+        FileItem up;
+        up.name = QStringLiteral("..");
+        up.isDir = true;
+        up.parent = true;
+        up.index = UINT32_MAX;
+        up.icon = QIcon::fromTheme(QStringLiteral("go-up"), QIcon::fromTheme(QStringLiteral("folder")));
+        up.kind = tr("Enclosing Folder");
+        m_items.push_back(std::move(up));
+    }
     for (quint32 i = 0; i < n; ++i) {
         ShellShipEntry e{};
         if (!shellship_browser_entry(id, i, &e))
@@ -186,7 +196,7 @@ QVariant FileModel::headerData(int section, Qt::Orientation orientation, int rol
 
 Qt::ItemFlags FileModel::flags(const QModelIndex &index) const {
     Qt::ItemFlags f = QAbstractTableModel::flags(index);
-    if (index.isValid())
+    if (index.isValid() && !m_items[index.row()].parent)
         f |= Qt::ItemIsDragEnabled;
     return f;
 }
@@ -200,6 +210,8 @@ QMimeData *FileModel::mimeData(const QModelIndexList &indexes) const {
         if (i.column() != 0)
             continue;
         const FileItem &it = m_items[i.row()];
+        if (it.parent)
+            continue;
         idx << it.index;
         if (!m_remote)
             urls << QUrl::fromLocalFile(m_dir + QLatin1Char('/') + it.name);
@@ -228,6 +240,12 @@ void FileSortProxy::setTag(const QString &tag) {
     endFilterChange(Direction::Rows);
 }
 
+void FileSortProxy::setShowParent(bool show) {
+    beginFilterChange();
+    m_showParent = show;
+    endFilterChange(Direction::Rows);
+}
+
 void FileSortProxy::setFoldersFirst(bool first) {
     m_foldersFirst = first;
     invalidate();
@@ -235,6 +253,8 @@ void FileSortProxy::setFoldersFirst(bool first) {
 
 bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex &) const {
     const FileItem &it = static_cast<FileModel *>(sourceModel())->item(row);
+    if (it.parent)
+        return m_showParent && m_tag.isEmpty();
     return (m_showHidden || !it.hidden) && (m_tag.isEmpty() || it.tags.contains(m_tag));
 }
 
@@ -242,6 +262,9 @@ bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {
     auto *m = static_cast<FileModel *>(sourceModel());
     const FileItem &x = m->item(a.row());
     const FileItem &y = m->item(b.row());
+    // ".." stays on top in both directions.
+    if (x.parent != y.parent)
+        return (sortOrder() == Qt::AscendingOrder) == x.parent;
     if (m_foldersFirst && x.isDir != y.isDir) {
         // Folders stay on top in both directions.
         const bool ascending = sortOrder() == Qt::AscendingOrder;

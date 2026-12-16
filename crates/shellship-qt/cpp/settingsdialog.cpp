@@ -99,6 +99,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     auto *files = new QGroupBox(tr("Files"), general);
     auto *ff = new QFormLayout(files);
     ff->addRow(QString(), check(tr("Show hidden files"), "show-hidden", files, browsing));
+    ff->addRow(QString(), check(tr("Show “..” at the top, for the enclosing folder"), "parent-row", files, browsing));
     ff->addRow(QString(), check(tr("Folders first"), "folders-first", files, browsing));
     ff->addRow(QString(), check(tr("Relative dates (Today, Yesterday)"), "relative-dates", files, browsing));
     ff->addRow(tr("Sizes:"), choice({{QStringLiteral("false"), tr("KB, MB (1000)")}, {QStringLiteral("true"), tr("KiB, MiB (1024)")}}, "binary-sizes", files,

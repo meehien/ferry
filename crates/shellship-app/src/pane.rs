@@ -395,7 +395,11 @@ impl Tab {
         }
 
         // Folders first, then the clicked column's order.
-        let folders_first = gtk::CustomSorter::new(|a, b| folder_order(entry(a).is_dir, entry(b).is_dir).into());
+        // "..", then folders first: whichever way the clicked column sorts.
+        let folders_first = gtk::CustomSorter::new(|a, b| {
+            let (a, b) = (entry(a), entry(b));
+            b.is_parent_row().cmp(&a.is_parent_row()).then_with(|| folder_order(a.is_dir, b.is_dir)).into()
+        });
         let sorter = gtk::MultiSorter::new();
         sorter.append(folders_first.clone());
         if let Some(s) = cv.sorter() {
@@ -634,6 +638,11 @@ impl Tab {
                 // New order and new date/size texts in every view. Listeners run in
                 // registration order and tabs come first, so apply the settings here.
                 apply_browsing(&settings::get());
+                // The ".." row turned on or off: list again.
+                let want = settings::get().parent_row && t.loc.borrow().parent().is_some();
+                if want != (t.parent_rows() == 1) {
+                    t.reload();
+                }
                 t.folders_sorter.changed(gtk::SorterChange::Different);
                 t.cv.set_model(None::<&gtk::SelectionModel>);
                 t.cv.set_model(Some(&t.selection));
@@ -738,7 +747,7 @@ impl Tab {
         let mut n = 0;
         for i in 0..self.selection.n_items() {
             let Some(o) = self.selection.item(i) else { continue };
-            if matches(&entry(&o)) {
+            if !entry(&o).is_parent_row() && matches(&entry(&o)) {
                 n += 1;
                 if mode == 2 {
                     self.selection.unselect_item(i);
@@ -752,7 +761,7 @@ impl Tab {
 
     /// Every visible entry.
     pub fn entries(&self) -> Vec<FileEntry> {
-        (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).collect()
+        (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).filter(|e| !e.is_parent_row()).collect()
     }
 
     /// Open the first selected item (as a double-click would).
@@ -769,6 +778,10 @@ impl Tab {
             let e = entry(&obj);
             (e.name.clone(), e.is_dir)
         };
+        if name == ".." {
+            self.go_up();
+            return;
+        }
         let target = self.loc.borrow().join(&name);
         if is_dir {
             self.navigate(target);
@@ -845,7 +858,9 @@ impl Tab {
     }
 
     fn show(self: &Rc<Self>, entries: Vec<FileEntry>, keep: &HashSet<String>) {
-        let objects: Vec<glib::BoxedAnyObject> = entries.into_iter().map(glib::BoxedAnyObject::new).collect();
+        // ".." first, for the enclosing folder (Settings > Files).
+        let parent = (settings::get().parent_row && self.loc.borrow().parent().is_some()).then(FileEntry::parent_row);
+        let objects: Vec<glib::BoxedAnyObject> = parent.into_iter().chain(entries).map(glib::BoxedAnyObject::new).collect();
         self.store.splice(0, self.store.n_items(), &objects);
         self.selection.unselect_all();
         let mut first = None;
@@ -1182,33 +1197,38 @@ impl Tab {
 
     fn selected_names(&self) -> Vec<String> {
         let bits = self.selection.selection();
-        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).name.clone()).collect()
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).name.clone()).filter(|n| n != "..").collect()
     }
 
 
     /// The selected entries, in list order.
     pub fn selected_entries(&self) -> Vec<FileEntry> {
         let bits = self.selection.selection();
-        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).clone()).collect()
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).clone()).filter(|e| !e.is_parent_row()).collect()
     }
 
     /// Every name in the folder, hidden ones included.
     pub fn all_names(&self) -> HashSet<String> {
-        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).map(|o| entry(&o).name.clone()).collect()
+        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).map(|o| entry(&o).name.clone()).filter(|n| n != "..").collect()
     }
 
     /// Reload and select `name` (after creating or renaming it).
     pub fn reload_selecting(self: &Rc<Self>, name: &str) {
         self.load(Some(name.to_string()));
     }
+    /// 1 while the listing starts with the ".." row (not counted as an item).
+    fn parent_rows(&self) -> u32 {
+        u32::from(self.store.item(0).is_some_and(|o| entry(&o).is_parent_row()))
+    }
+
     /// The pane's status line: counts, selection size, free space.
     pub fn update_status(&self) {
         let Some(pane) = self.pane.upgrade() else { return };
         if pane.current().map(|t| std::ptr::eq(&*t, self)) != Some(true) {
             return;
         }
-        let shown = self.selection.n_items();
-        let hidden = self.store.n_items() - shown;
+        let shown = self.selection.n_items() - self.parent_rows();
+        let hidden = self.store.n_items() - self.parent_rows() - shown;
         let bits = self.selection.selection();
         let selected = bits.size();
         let mut text = format!("{shown} item{}", if shown == 1 { "" } else { "s" });

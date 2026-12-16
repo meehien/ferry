@@ -216,7 +216,10 @@ void TabView::setupItemView(QAbstractItemView *v) {
     v->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(v, &QWidget::customContextMenuRequested, this, [this, v](const QPoint &pos) {
         emit activated();
-        const QModelIndex i = v->indexAt(pos);
+        QModelIndex i = v->indexAt(pos);
+        // "..": as empty space (the folder's menu).
+        if (i.isValid() && m_model->item(m_proxy->mapToSource(i).row()).parent)
+            i = QModelIndex();
         if (i.isValid() && !v->selectionModel()->isRowSelected(i.row(), QModelIndex()))
             v->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         if (!i.isValid())
@@ -238,21 +241,24 @@ QList<TabView *> TabView::all() { return s_tabs.values(); }
 QVector<quint32> TabView::selectedIndices() const {
     QVector<quint32> out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        out << m_model->item(m_proxy->mapToSource(i).row()).index;
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+            out << it.index;
     return out;
 }
 
 QStringList TabView::selectedNames() const {
     QStringList out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        out << m_model->item(m_proxy->mapToSource(i).row()).name;
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+            out << it.name;
     return out;
 }
 
 QVector<FileItem> TabView::selectedItems() const {
     QVector<FileItem> out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        out << m_model->item(m_proxy->mapToSource(i).row());
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+            out << it;
     return out;
 }
 
@@ -261,6 +267,8 @@ bool TabView::singleSelection(QString *name, bool *isDir) const {
     if (rows.size() != 1)
         return false;
     const FileItem &it = m_model->item(m_proxy->mapToSource(rows.first()).row());
+    if (it.parent)
+        return false;
     *name = it.name;
     *isDir = it.isDir;
     return true;
@@ -269,14 +277,16 @@ bool TabView::singleSelection(QString *name, bool *isDir) const {
 QStringList TabView::allNames() const {
     QStringList out;
     for (int r = 0; r < m_model->rowCount(); ++r)
-        out << m_model->item(r).name;
+        if (!m_model->item(r).parent)
+            out << m_model->item(r).name;
     return out;
 }
 
 QVector<FileItem> TabView::shownItems() const {
     QVector<FileItem> out;
     for (int r = 0; r < m_proxy->rowCount(); ++r)
-        out << m_model->item(m_proxy->mapToSource(m_proxy->index(r, 0)).row());
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(m_proxy->index(r, 0)).row()); !it.parent)
+            out << it;
     return out;
 }
 
@@ -344,6 +354,8 @@ void TabView::setShowHidden(bool show) {
 void TabView::setViewMode(ViewMode mode) {
     m_mode = mode;
     m_views->setCurrentIndex(mode);
+    // Column view: the columns to the left are the enclosing folders.
+    m_proxy->setShowParent(mode != Columns);
     if (mode == Columns)
         fillColumns();
 }
@@ -538,7 +550,7 @@ void TabView::onEvent(int kind, const QString &text) {
         m_pages->setCurrentIndex(LoadingPage);
         break;
     case SHELLSHIP_EVENT_LOADED: {
-        m_model->load(m_id, remote(), remote() ? QString() : display());
+        m_model->load(m_id, remote(), remote() ? QString() : display(), shellship_setting_bool("parent-row") && !take(shellship_location_parent(u8(encoded()).constData())).isEmpty());
         if (m_columnsFor != int(m_model->remote())) {
             m_columnsFor = int(m_model->remote());
             applyColumns();
@@ -597,6 +609,10 @@ void TabView::openIndex(const QModelIndex &index) {
     if (!index.isValid())
         return;
     const FileItem &it = m_model->item(m_proxy->mapToSource(index).row());
+    if (it.parent) {
+        up();
+        return;
+    }
     const QString file = take(shellship_browser_open(m_id, it.index));
     if (!file.isEmpty())
         emit fileOpened(file);

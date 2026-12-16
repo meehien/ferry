@@ -21,6 +21,7 @@ pub enum Kind {
     Favorites,
     Search,
     Space,
+    FlexSpace,
     Separator,
 }
 
@@ -36,7 +37,7 @@ pub struct Item {
 
 impl Item {
     fn repeatable(&self) -> bool {
-        matches!(self.kind, Kind::Space | Kind::Separator)
+        shellship_model::toolbar::repeatable(self.id)
     }
 }
 
@@ -70,6 +71,7 @@ pub const ITEMS: &[Item] = &[
     item("keys", "SSH Keys", "shellship-key-symbolic", "SSH keys and known hosts (Ctrl+Shift+K)", Kind::Action("ssh-keys"), false),
     item("preferences", "Settings", "emblem-system-symbolic", "Settings (Ctrl+,)", Kind::Action("preferences"), false),
     item("space", "Space", "", "Fixed space", Kind::Space, false),
+    item("flex-space", "Flexible Space", "", "Space that takes up the free width", Kind::FlexSpace, false),
     item("separator", "Separator", "", "Separator line", Kind::Separator, false),
 ];
 
@@ -79,20 +81,31 @@ pub fn find(id: &str) -> Option<&'static Item> {
 
 // ---- building the header bar ---------------------------------------------
 
-fn shows_label(item: &Item, style: ToolbarStyle) -> bool {
+/// A labelled button's content in `style`: text beside the icon, under it, or alone.
+fn content(icon: &str, label: &str, style: ToolbarStyle) -> gtk::Widget {
     match style {
-        ToolbarStyle::IconsOnly => false,
-        ToolbarStyle::IconsAndLabels => true,
-        ToolbarStyle::ActionLabels => item.action_label,
+        ToolbarStyle::TextOnly => gtk::Label::new(Some(label)).upcast(),
+        ToolbarStyle::TextUnderIcons => {
+            let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
+            b.append(&gtk::Image::from_icon_name(icon));
+            b.append(&gtk::Label::builder().label(label).css_classes(["caption"]).build());
+            b.upcast()
+        }
+        _ => adw::ButtonContent::builder().icon_name(icon).label(label).build().upcast(),
     }
 }
 
-fn content(icon: &str, label: &str) -> adw::ButtonContent {
-    adw::ButtonContent::builder().icon_name(icon).label(label).build()
+fn build_item(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
+    let w = build_widget(item, layout);
+    // Found again by the right-click menu (Show Text on this item).
+    w.set_widget_name(&format!("tb-{}", item.id));
+    w
 }
 
-fn build_item(item: &Item, style: ToolbarStyle) -> gtk::Widget {
-    let labelled = shows_label(item, style);
+fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
+    let labelled = layout.shows_label(item.id, item.action_label);
+    let style = layout.style;
+    let content = |icon: &str, label: &str| content(icon, label, style);
     match item.kind {
         Kind::Action(action) => {
             let b = gtk::Button::builder().action_name(format!("win.{action}")).tooltip_text(item.tooltip).css_classes(["flat"]).build();
@@ -133,7 +146,13 @@ fn build_item(item: &Item, style: ToolbarStyle) -> gtk::Widget {
             }
             views.upcast()
         }
-        Kind::Favorites => crate::favorites::button(labelled).upcast(),
+        Kind::Favorites => {
+            let b = crate::favorites::button(labelled);
+            if labelled {
+                b.set_child(Some(&content("starred-symbolic", "Favorites")));
+            }
+            b.upcast()
+        }
         Kind::Search => {
             let e = gtk::SearchEntry::builder().placeholder_text("Search or jump to…  (Ctrl+P)").max_width_chars(48).css_classes(["shellship-search"]).build();
             // Typing here opens Quick Open with what was typed.
@@ -148,15 +167,16 @@ fn build_item(item: &Item, style: ToolbarStyle) -> gtk::Widget {
             e.upcast()
         }
         Kind::Space => gtk::Box::builder().css_classes(["shellship-space"]).build().upcast(),
+        Kind::FlexSpace => gtk::Box::builder().css_classes(["shellship-space"]).hexpand(true).build().upcast(),
         Kind::Separator => gtk::Separator::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-separator"]).build().upcast(),
     }
 }
 
-fn zone_box(ids: &[String], style: ToolbarStyle) -> gtk::Box {
+fn zone_box(ids: &[String], layout: &ToolbarLayout) -> gtk::Box {
     let b = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).css_classes(["shellship-zone"]).build();
     for id in ids {
         if let Some(item) = find(id) {
-            b.append(&build_item(item, style));
+            b.append(&build_item(item, layout));
         }
     }
     b
@@ -166,11 +186,11 @@ fn zone_box(ids: &[String], style: ToolbarStyle) -> gtk::Box {
 /// order come from the desktop's gtk-decoration-layout.
 pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
     let header = adw::HeaderBar::new();
-    header.pack_start(&zone_box(&layout.start, layout.style));
+    header.pack_start(&zone_box(&layout.start, layout));
     header.pack_end(&main_menu());
-    header.pack_end(&zone_box(&layout.end, layout.style));
+    header.pack_end(&zone_box(&layout.end, layout));
     if !layout.center.is_empty() {
-        header.set_title_widget(Some(&zone_box(&layout.center, layout.style)));
+        header.set_title_widget(Some(&zone_box(&layout.center, layout)));
     }
 
     // Right-click: label style and Customize Toolbar…, as on macOS.
@@ -179,19 +199,54 @@ pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
     click.connect_pressed(|gesture, _, x, y| {
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let Some(header) = gesture.widget() else { return };
-        crate::menus::popup_at(&header, &context_menu(), x, y);
+        // The item under the pointer, if any (its widget is named "tb-<id>").
+        let mut under = header.pick(x, y, gtk::PickFlags::DEFAULT);
+        let mut item = None;
+        while let Some(w) = under {
+            if let Some(found) = w.widget_name().strip_prefix("tb-").and_then(find) {
+                item = Some(found);
+                break;
+            }
+            under = w.parent();
+        }
+        crate::menus::popup_at(&header, &context_menu(item), x, y);
     });
     header.add_controller(click);
+    // tb.item-label(id): show or hide that item's label, whatever the style says.
+    let group = gio::SimpleActionGroup::new();
+    let label = gio::SimpleAction::new("item-label", Some(glib::VariantTy::STRING));
+    label.connect_activate(|_, id| {
+        let Some(id) = id.and_then(|v| v.get::<String>()) else { return };
+        let Some(item) = find(&id) else { return };
+        update_later(move |t| {
+            let shown = t.shows_label(item.id, item.action_label);
+            t.labels.insert(item.id.to_string(), !shown);
+        });
+    });
+    group.add_action(&label);
+    header.insert_action_group("tb", Some(&group));
     header
 }
 
-fn context_menu() -> gio::Menu {
+/// Items with a label to show or hide (not spaces, separators, the search field or button groups).
+fn has_label(item: &Item) -> bool {
+    matches!(item.kind, Kind::Action(_) | Kind::Toggle(_) | Kind::Favorites)
+}
+
+fn context_menu(item: Option<&Item>) -> gio::Menu {
     let menu = gio::Menu::new();
+    if let Some(item) = item.filter(|i| has_label(i)) {
+        let shown = settings::get().toolbar.shows_label(item.id, item.action_label);
+        let one = gio::Menu::new();
+        let text = if shown { format!("Hide Text on “{}”", item.label) } else { format!("Show Text on “{}”", item.label) };
+        one.append(Some(&text), Some(&format!("tb.item-label::{}", item.id)));
+        menu.append_section(None, &one);
+    }
     let styles = gio::Menu::new();
     for s in ToolbarStyle::ALL {
         styles.append(Some(s.label()), Some(&format!("win.toolbar-style::{}", s.id())));
     }
-    menu.append_section(None, &styles);
+    menu.append_section(Some("Text Position"), &styles);
     let custom = gio::Menu::new();
     custom.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
     menu.append_section(None, &custom);
@@ -237,9 +292,10 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView) {
     fn rebuild(st: &Rc<State>) {
         let Some(view) = st.view.upgrade() else { return };
         let mut layout = settings::get().toolbar;
-        let labelled = layout.style != ToolbarStyle::IconsOnly;
+        let labelled = layout.style != ToolbarStyle::IconsOnly || layout.labels.values().any(|on| *on);
         if st.compact.get() {
             layout.style = ToolbarStyle::IconsOnly;
+            layout.labels.clear();
         }
         let new = header(&layout);
         if let Some(old) = st.current.borrow_mut().take() {
@@ -299,6 +355,11 @@ fn preview(item: &Item) -> gtk::Widget {
             b.upcast()
         }
         Kind::Space => gtk::Box::builder().css_classes(["shellship-tb-space-chip"]).halign(gtk::Align::Center).build().upcast(),
+        Kind::FlexSpace => {
+            let b = gtk::Box::builder().css_classes(["shellship-tb-flex-chip"]).halign(gtk::Align::Center).build();
+            b.append(&gtk::Label::builder().label("⟷").css_classes(["dim-label"]).hexpand(true).build());
+            b.upcast()
+        }
         Kind::Separator => gtk::Box::builder().css_classes(["shellship-tb-separator-chip"]).halign(gtk::Align::Center).build().upcast(),
         Kind::BackForward => {
             let b = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
@@ -328,57 +389,11 @@ trait Tap: Sized {
 }
 impl<T> Tap for T {}
 
+use shellship_model::toolbar::{apply_drop, Payload};
+
 /// Drag payloads: "tb:<zone>:<index>" for a toolbar chip, "add:<id>" for a palette item.
-enum Payload {
-    Placed(Zone, usize),
-    New(&'static str),
-}
-
 fn parse_payload(s: &str) -> Option<Payload> {
-    if let Some(rest) = s.strip_prefix("tb:") {
-        let (z, i) = rest.split_once(':')?;
-        return Some(Payload::Placed(Zone::parse(z)?, i.parse().ok()?));
-    }
-    s.strip_prefix("add:").and_then(find).map(|i| Payload::New(i.id))
-}
-
-/// Apply a drop of `payload` at `index` in `zone` (or removal when `zone` is None).
-fn apply_drop(layout: &mut ToolbarLayout, payload: Payload, target: Option<(Zone, usize)>) {
-    let (id, mut index) = match payload {
-        Payload::Placed(z, i) => {
-            if i >= layout.zone(z).len() {
-                return;
-            }
-            let id = layout.zone_mut(z).remove(i);
-            // Moving right within the same zone: the removal shifted the target.
-            let index = match target {
-                Some((tz, ti)) if tz == z && ti > i => ti - 1,
-                Some((_, ti)) => ti,
-                None => return,
-            };
-            (id, index)
-        }
-        Payload::New(id) => {
-            let Some((_, ti)) = target else { return };
-            let mut ti = ti;
-            if !find(id).is_some_and(|i| i.repeatable()) {
-                // A single-instance item that is already there moves instead.
-                for z in Zone::ALL {
-                    if let Some(pos) = layout.zone(z).iter().position(|x| x == id) {
-                        layout.zone_mut(z).remove(pos);
-                        if Some(z) == target.map(|t| t.0) && pos < ti {
-                            ti -= 1;
-                        }
-                    }
-                }
-            }
-            (id.to_string(), ti)
-        }
-    };
-    let (zone, _) = target.expect("checked above");
-    let list = layout.zone_mut(zone);
-    index = index.min(list.len());
-    list.insert(index, id);
+    shellship_model::toolbar::parse_payload(s, |id| find(id).is_some())
 }
 
 fn update_later(f: impl FnOnce(&mut ToolbarLayout) + 'static) {
@@ -545,7 +560,7 @@ pub fn customize_dialog() -> adw::Dialog {
             update_later(move |t| {
                 if !t.contains(id) || find(id).is_some_and(|i| i.repeatable()) {
                     let n = t.end.len();
-                    apply_drop(t, Payload::New(id), Some((Zone::End, n)));
+                    apply_drop(t, Payload::New(id.to_string()), Some((Zone::End, n)));
                 }
             });
         }
@@ -619,41 +634,5 @@ mod tests {
                 assert!(find(id).is_some(), "{id}");
             }
         }
-    }
-
-    #[test]
-    fn move_within_zone() {
-        let mut l = layout(); // end: favorites connect terminal edit vscode sync
-        apply_drop(&mut l, Payload::Placed(Zone::End, 0), Some((Zone::End, 3)));
-        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "vscode", "sync"]);
-        apply_drop(&mut l, Payload::Placed(Zone::End, 4), Some((Zone::End, 0)));
-        assert_eq!(l.end, ["vscode", "connect", "terminal", "favorites", "edit", "sync"]);
-    }
-
-    #[test]
-    fn move_between_zones_and_add() {
-        let mut l = layout();
-        apply_drop(&mut l, Payload::Placed(Zone::End, 0), Some((Zone::Start, 0)));
-        assert_eq!(l.start[0], "favorites");
-        assert!(!l.end.contains(&"favorites".to_string()));
-        // Adding an item that is already present moves it.
-        apply_drop(&mut l, Payload::New("favorites"), Some((Zone::End, 99)));
-        assert_eq!(l.end.last().unwrap(), "favorites");
-        assert!(!l.start.contains(&"favorites".to_string()));
-        // Spaces repeat.
-        apply_drop(&mut l, Payload::New("space"), Some((Zone::End, 0)));
-        apply_drop(&mut l, Payload::New("space"), Some((Zone::End, 0)));
-        assert_eq!(l.end.iter().filter(|i| *i == "space").count(), 2);
-        // Removal.
-        apply_drop(&mut l, Payload::Placed(Zone::End, 0), None);
-        assert_eq!(l.end.iter().filter(|i| *i == "space").count(), 1);
-    }
-
-    #[test]
-    fn payloads() {
-        assert!(matches!(parse_payload("tb:end:2"), Some(Payload::Placed(Zone::End, 2))));
-        assert!(matches!(parse_payload("add:sync"), Some(Payload::New("sync"))));
-        assert!(parse_payload("add:nope").is_none());
-        assert!(parse_payload("tb:middle:1").is_none());
     }
 }

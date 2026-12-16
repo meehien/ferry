@@ -35,6 +35,8 @@ struct FileItem {
     bool hasMtime = false;
     bool isDir = false;
     bool hidden = false;
+    // The ".." row: the enclosing folder (not a file; never selected for operations).
+    bool parent = false;
     // Index in the model's listing (shellship_browser_open takes it).
     quint32 index = 0;
 };
@@ -52,7 +54,8 @@ public:
 
     // Read the listing of browser `id`. `dir`: the local folder (empty for
     // servers), so local files can be typed by content.
-    void load(quint64 id, bool remote, const QString &dir);
+    // `withParent`: a ".." row first.
+    void load(quint64 id, bool remote, const QString &dir, bool withParent);
     const FileItem &item(int row) const { return m_items[row]; }
     bool remote() const { return m_remote; }
     void setBrowser(quint64 id) { m_browser = id; }
@@ -88,6 +91,7 @@ public:
     void setShowHidden(bool show);
     void setFoldersFirst(bool first);
     void setTag(const QString &tag);
+    void setShowParent(bool show);
 
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
@@ -98,6 +102,7 @@ private:
     QString m_tag;
     bool m_showHidden = true;
     bool m_foldersFirst = true;
+    bool m_showParent = true;
 };
 
 #include <QStyledItemDelegate>

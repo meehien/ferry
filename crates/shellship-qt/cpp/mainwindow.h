@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 
 #include "tabview.h"
 
@@ -10,6 +11,9 @@ class QAction;
 class QLabel;
 class QSplitter;
 class QToolButton;
+class QToolBar;
+class QMenu;
+class ToolbarEditor;
 class Pane;
 class Sidebar;
 
@@ -37,9 +41,17 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    // Right-click on the toolbar or menu bar: the toolbar menu.
+    QMenu *createPopupMenu() override;
 
 private:
     void buildToolbar();
+    void rebuildToolbar();
+    void buildMenuBar();
+    // The toolbar menu; `item`/`zone`/`index`: the toolbar item right-clicked, if any.
+    QMenu *toolbarMenu(const QString &item = QString(), const QString &zone = QString(), int index = -1);
+    void toolbarChanged();
+    void customizeToolbar();
     void buildActions();
     void restoreSession(const QStringList &open);
     void saveSession();
@@ -87,6 +99,12 @@ private:
     QAction *m_hidden;
     QAction *m_sidebarAction;
     QAction *m_transfersAction;
+    QAction *m_menuBarAction = nullptr;
+    QAction *m_toolbarAction = nullptr;
+    QToolBar *m_toolbar = nullptr;
+    QMenu *m_appMenu = nullptr;
+    QPointer<ToolbarEditor> m_editor;
+    QList<QAction *> m_viewActions;
     bool m_quitConfirmed = false;
     QAction *m_syncBrowsing;
     TabView::ViewMode m_viewMode = TabView::List;

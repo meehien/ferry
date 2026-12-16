@@ -193,6 +193,14 @@ char *shellship_text_of(const char *path, bool *cut);
 void shellship_list(uint64_t req, const char *encoded);
 char *shellship_listed(uint64_t req);
 
+// Toolbar (shared with the GTK version): see src/toolbar.rs.
+char *shellship_toolbar(void);
+bool shellship_toolbar_shows_label(const char *id, bool action_label);
+void shellship_toolbar_set_label(const char *id, int32_t shown);
+void shellship_toolbar_set(const char *name, const char *value);
+bool shellship_toolbar_drop(const char *payload, const char *zone, uint32_t index);
+void shellship_toolbar_reset(void);
+
 #ifdef __cplusplus
 }
 

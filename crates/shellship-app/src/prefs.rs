@@ -582,6 +582,7 @@ fn general_page() -> adw::PreferencesPage {
     };
     let hidden = switch("Show hidden files", "Names starting with a dot. Also Ctrl+H and the main menu", s.show_hidden, |s, v| s.show_hidden = v);
     switch("Folders first", "Otherwise folders and files are sorted together", s.folders_first, |s, v| s.folders_first = v);
+    switch("Show “..”", "A row at the top of each list for the enclosing folder", s.parent_row, |s, v| s.parent_row = v);
     switch("Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", s.relative_dates, |s, v| s.relative_dates = v);
     // A colour option, so it goes through the theme (Change::Theme).
     let zebra = adw::SwitchRow::builder()

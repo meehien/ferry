@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShortcut>
@@ -22,6 +23,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include <algorithm>
 
@@ -34,6 +36,7 @@
 #include "settingsdialog.h"
 #include "sidebar.h"
 #include "tabview.h"
+#include "toolbar.h"
 #include "transfers.h"
 
 namespace {
@@ -123,10 +126,17 @@ void MainWindow::buildActions() {
     act("configure", tr("Settings…"), {QKeySequence::Preferences, QKeySequence(Qt::CTRL | Qt::Key_Comma)}, [this] { showSettings(); })->setObjectName(QStringLiteral("settings"));
     act("utilities-terminal", tr("Terminal"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_T)}, [this] { openTerminal(); })->setObjectName(QStringLiteral("terminal"));
     act("vscode", tr("Open in VS Code"), {}, [this] { openVsCode(); })->setObjectName(QStringLiteral("vscode"));
+    // VS Code's own icon where installed (its packages name it differently), else a code icon.
+    findChild<QAction *>(QStringLiteral("vscode"))->setIcon([] {
+        for (const char *name : {"vscode", "visual-studio-code", "com.visualstudio.code", "code-oss"})
+            if (QIcon::hasThemeIcon(QString::fromLatin1(name)))
+                return QIcon::fromTheme(QString::fromLatin1(name));
+        return QIcon::fromTheme(QStringLiteral("code-context"));
+    }());
     act("bookmark-new", tr("Add to Favorites"), {QKeySequence(Qt::CTRL | Qt::Key_D)}, [this] { toggleFavorite(); })->setObjectName(QStringLiteral("favorite"));
-    act("edit-select-all", tr("Select All"), {QKeySequence::SelectAll}, [this] { if (auto *t = activeTab()) t->selectAll(); });
+    act("edit-select-all", tr("Select All"), {QKeySequence::SelectAll}, [this] { if (auto *t = activeTab()) t->selectAll(); })->setObjectName(QStringLiteral("select-all"));
     act("tab-new", tr("New Tab"), {QKeySequence(Qt::CTRL | Qt::Key_T)}, [this] { if (auto *t = activeTab()) m_active->openTab(t->encoded()); })->setObjectName(QStringLiteral("new-tab"));
-    act("tab-close", tr("Close Tab"), {QKeySequence::Close}, [this] { if (m_active) m_active->closeCurrent(); });
+    act("tab-close", tr("Close Tab"), {QKeySequence::Close}, [this] { if (m_active) m_active->closeCurrent(); })->setObjectName(QStringLiteral("close-tab"));
     act("go-previous", tr("Back"), {QKeySequence::Back}, [this] { if (auto *t = activeTab()) t->back(); })->setObjectName(QStringLiteral("back"));
     act("go-next", tr("Forward"), {QKeySequence::Forward}, [this] { if (auto *t = activeTab()) t->forward(); })->setObjectName(QStringLiteral("forward"));
     act("go-up", tr("Up"), {QKeySequence(Qt::ALT | Qt::Key_Up)}, [this] { if (auto *t = activeTab()) t->up(); })->setObjectName(QStringLiteral("up"));
@@ -166,6 +176,7 @@ void MainWindow::buildActions() {
         // Icon only beside the labelled actions.
         a->setPriority(QAction::LowPriority);
         views->addAction(a);
+        m_viewActions << a;
         const TabView::ViewMode mode = m.mode;
         const QString id = QString::fromLatin1(m.id);
         connect(a, &QAction::triggered, this, [this, mode, id] {
@@ -181,6 +192,7 @@ void MainWindow::buildActions() {
     }
 
     m_hidden = act("view-hidden", tr("Show Hidden Files"), {QKeySequence(Qt::CTRL | Qt::Key_H)}, [] {});
+    m_hidden->setObjectName(QStringLiteral("show-hidden"));
     m_hidden->setCheckable(true);
     m_hidden->setChecked(shellship_setting_bool("show-hidden"));
     connect(m_hidden, &QAction::toggled, this, [this](bool on) {
@@ -189,11 +201,47 @@ void MainWindow::buildActions() {
             p->setShowHidden(on);
     });
     m_sidebarAction = act("sidebar-show", tr("Show Sidebar"), {Qt::Key_F9}, [] {});
+    m_sidebarAction->setObjectName(QStringLiteral("show-sidebar"));
+    m_sidebarAction->setIcon(QIcon::fromTheme(QStringLiteral("sidebar-show"), QIcon::fromTheme(QStringLiteral("sidebar-expand-left"))));
     m_sidebarAction->setCheckable(true);
     connect(m_sidebarAction, &QAction::toggled, m_sidebar, &QWidget::setVisible);
     m_transfersAction = act("folder-download", tr("Show Transfers"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)}, [] {});
+    m_transfersAction->setObjectName(QStringLiteral("show-transfers"));
     m_transfersAction->setCheckable(true);
     connect(m_transfersAction, &QAction::toggled, m_transfers, &QWidget::setVisible);
+
+    // The menu bar and the toolbar: shown or hidden, remembered. Ctrl+M as in
+    // KDE applications; while either is hidden the file list's right-click
+    // menu offers it back, so neither can be lost.
+    const ToolLayout bars = ToolLayout::load();
+    m_menuBarAction = act("show-menu", tr("Show Menu Bar"), {QKeySequence(Qt::CTRL | Qt::Key_M)}, [] {});
+    m_menuBarAction->setObjectName(QStringLiteral("show-menu-bar"));
+    m_menuBarAction->setCheckable(true);
+    m_menuBarAction->setChecked(bars.menuBar);
+    connect(m_menuBarAction, &QAction::toggled, this, [this](bool on) {
+        shellship_toolbar_set("menu-bar", on ? "true" : "false");
+        menuBar()->setVisible(on);
+        if (!on)
+            toast(tr("Menu bar hidden: Ctrl+M or ☰ › Show Menu Bar shows it again"));
+        toolbarChanged();
+    });
+    m_toolbarAction = act("configure-toolbars", tr("Show Toolbar"), {}, [] {});
+    m_toolbarAction->setObjectName(QStringLiteral("show-toolbar"));
+    m_toolbarAction->setCheckable(true);
+    m_toolbarAction->setChecked(bars.visible);
+    connect(m_toolbarAction, &QAction::toggled, this, [this](bool on) {
+        shellship_toolbar_set("visible", on ? "true" : "false");
+        m_toolbar->setVisible(on);
+        if (!on)
+            toast(m_menuBarAction->isChecked() ? tr("Toolbar hidden: Settings › Show Toolbar shows it again")
+                                               : tr("Toolbar hidden: right-click the file list, or Ctrl+M for the menu bar, to show it again"));
+    });
+    act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
+    act("help-about", tr("About ShellShip"), {}, [this] {
+        QMessageBox::about(this, tr("About ShellShip"),
+                           tr("<h3>ShellShip</h3><p>A dual-pane SFTP file manager over OpenSSH.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
+                               .arg(QString::fromLatin1(qVersion())));
+    })->setObjectName(QStringLiteral("about"));
 
     // Tab switches panes, as in two-pane file managers.
     auto *tab = new QShortcut(QKeySequence(Qt::Key_Tab), this);
@@ -205,67 +253,369 @@ void MainWindow::buildActions() {
 }
 
 void MainWindow::buildToolbar() {
-    auto *tb = addToolBar(tr("Main Toolbar"));
-    tb->setObjectName(QStringLiteral("main-toolbar"));
-    tb->setMovable(false);
-    tb->setToolButtonStyle(Qt::ToolButtonFollowStyle);
-    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
-    tb->addAction(named("back"));
-    tb->addAction(named("forward"));
-    tb->addAction(named("up"));
-    tb->addAction(named("reload"));
-    tb->addSeparator();
-    // Favorites: places, servers, Add/Remove Current Folder, New Connection.
-    auto *fav = new QToolButton(tb);
-    fav->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
-    fav->setText(tr("Favorites"));
-    fav->setToolTip(tr("Favorites"));
-    fav->setPopupMode(QToolButton::InstantPopup);
-    fav->setToolButtonStyle(Qt::ToolButtonFollowStyle);
-    m_favorites = new QMenu(fav);
+    m_toolbar = new QToolBar(tr("Main Toolbar"), this);
+    m_toolbar->setObjectName(QStringLiteral("main-toolbar"));
+    m_toolbar->setMovable(false);
+    m_toolbar->setFloatable(false);
+    // Our menu instead of Qt's "Main Toolbar" checkbox, which hid the toolbar
+    // and the ☰ menu with it, with nothing left to bring them back.
+    m_toolbar->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_toolbar, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        // The item under the pointer, if any: its button carries its id and place.
+        QWidget *w = m_toolbar->childAt(pos);
+        while (w && w != m_toolbar && !w->property("tbItem").isValid())
+            w = w->parentWidget();
+        QMenu *menu = w && w != m_toolbar ? toolbarMenu(w->property("tbItem").toString(), w->property("tbZone").toString(), w->property("tbIndex").toInt())
+                                          : toolbarMenu();
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->popup(m_toolbar->mapToGlobal(pos));
+    });
+    m_favorites = new QMenu(tr("&Favorites"), this);
+    m_favorites->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
     connect(m_favorites, &QMenu::aboutToShow, this, &MainWindow::fillFavoritesMenu);
-    fav->setMenu(m_favorites);
-    tb->addWidget(fav);
-    tb->addAction(named("connect"));
-    tb->addAction(named("terminal"));
-    tb->addAction(named("edit"));
-    auto *spacer = new QWidget(tb);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    tb->addWidget(spacer);
-    tb->addAction(named("view-list"));
-    tb->addAction(named("view-icons"));
-    tb->addAction(named("view-columns"));
-    tb->addSeparator();
-    tb->addAction(named("quick-open"));
 
-    // The main menu, as Dolphin's hamburger.
+    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
+    // The ☰ menu, as Dolphin's while its menu bar is hidden.
+    m_appMenu = new QMenu(this);
+    m_appMenu->addAction(named("new-tab"));
+    m_appMenu->addAction(named("connect"));
+    m_appMenu->addAction(named("new-folder"));
+    m_appMenu->addSeparator();
+    m_appMenu->addAction(m_hidden);
+    m_appMenu->addAction(m_sidebarAction);
+    m_appMenu->addAction(m_transfersAction);
+    m_appMenu->addSeparator();
+    m_appMenu->addAction(named("vscode"));
+    m_appMenu->addAction(named("ssh-keys"));
+    m_appMenu->addAction(named("sync"));
+    m_appMenu->addAction(named("workspaces"));
+    m_appMenu->addAction(m_syncBrowsing);
+    m_appMenu->addAction(named("quick-select"));
+    m_appMenu->addAction(named("encoding"));
+    m_appMenu->addSeparator();
+    m_appMenu->addAction(m_menuBarAction);
+    m_appMenu->addAction(m_toolbarAction);
+    m_appMenu->addAction(named("customize-toolbar"));
+    m_appMenu->addAction(named("settings"));
+    m_appMenu->addSeparator();
+    m_appMenu->addAction(named("shortcuts"));
+    m_appMenu->addAction(named("about"));
+    m_appMenu->addSeparator();
+    m_appMenu->addAction(named("quit"));
+
+    buildMenuBar();
+    rebuildToolbar();
+}
+
+// The menu bar, as in KDE applications (Ctrl+M shows or hides it). Plasma's
+// title-bar menu button and global menu show these menus too.
+void MainWindow::buildMenuBar() {
+    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
+    QMenuBar *bar = menuBar();
+    QMenu *file = bar->addMenu(tr("&File"));
+    file->addAction(named("new-tab"));
+    file->addAction(named("connect"));
+    file->addAction(named("new-folder"));
+    file->addSeparator();
+    file->addAction(named("edit"));
+    file->addAction(named("open-default"));
+    file->addAction(named("preview"));
+    file->addSeparator();
+    file->addAction(named("rename"));
+    file->addAction(named("delete"));
+    file->addAction(named("delete-permanently"));
+    file->addSeparator();
+    file->addAction(named("info"));
+    file->addAction(named("copy-path"));
+    file->addSeparator();
+    file->addAction(named("workspaces"));
+    file->addSeparator();
+    file->addAction(named("close-tab"));
+    file->addAction(named("quit"));
+    QMenu *edit = bar->addMenu(tr("&Edit"));
+    edit->addAction(named("copy"));
+    edit->addAction(named("move"));
+    edit->addSeparator();
+    edit->addAction(named("select-all"));
+    edit->addAction(named("quick-select"));
+    QMenu *view = bar->addMenu(tr("&View"));
+    for (QAction *a : m_viewActions)
+        view->addAction(a);
+    view->addSeparator();
+    view->addAction(m_hidden);
+    view->addAction(m_sidebarAction);
+    view->addAction(m_transfersAction);
+    view->addSeparator();
+    view->addAction(named("reload"));
+    QMenu *go = bar->addMenu(tr("&Go"));
+    go->addAction(named("back"));
+    go->addAction(named("forward"));
+    go->addAction(named("up"));
+    go->addAction(named("home"));
+    go->addSeparator();
+    go->addAction(named("quick-open"));
+    go->addMenu(m_favorites);
+    go->addAction(named("favorite"));
+    QMenu *tools = bar->addMenu(tr("&Tools"));
+    tools->addAction(named("terminal"));
+    tools->addAction(named("vscode"));
+    tools->addSeparator();
+    tools->addAction(named("sync"));
+    tools->addAction(m_syncBrowsing);
+    tools->addSeparator();
+    tools->addAction(named("ssh-keys"));
+    tools->addAction(named("encoding"));
+    QMenu *settings = bar->addMenu(tr("&Settings"));
+    settings->addAction(m_menuBarAction);
+    settings->addAction(m_toolbarAction);
+    settings->addAction(named("customize-toolbar"));
+    settings->addSeparator();
+    settings->addAction(named("settings"));
+    QMenu *help = bar->addMenu(tr("&Help"));
+    help->addAction(named("shortcuts"));
+    help->addAction(named("about"));
+    // Right-click on the bar: the toolbar menu (createPopupMenu).
+    bar->setVisible(m_menuBarAction->isChecked());
+}
+
+// The toolbar from the settings: left zone, centre zone (centred), right
+// zone, then ☰ while the menu bar is hidden. Rebuilt whenever they change.
+void MainWindow::rebuildToolbar() {
+    const ToolLayout l = ToolLayout::load();
+    m_toolbar->clear();
+    // The widgets and separators the last build added (not the show/hide action Qt keeps here).
+    for (QAction *a : m_toolbar->findChildren<QAction *>(Qt::FindDirectChildrenOnly))
+        if (a != m_toolbar->toggleViewAction())
+            a->deleteLater();
+    const Qt::ToolBarArea area = l.position == QLatin1String("bottom") ? Qt::BottomToolBarArea
+                                 : l.position == QLatin1String("left")  ? Qt::LeftToolBarArea
+                                 : l.position == QLatin1String("right") ? Qt::RightToolBarArea
+                                                                        : Qt::TopToolBarArea;
+    if (!m_toolbar->property("placed").toBool() || toolBarArea(m_toolbar) != area) {
+        m_toolbar->setProperty("placed", true);
+        removeToolBar(m_toolbar);
+        addToolBar(area, m_toolbar);
+    }
+    const bool vertical = area == Qt::LeftToolBarArea || area == Qt::RightToolBarArea;
+    auto tag = [](QWidget *w, const char *id, int zone, int index) {
+        w->setProperty("tbOwned", true);
+        w->setProperty("tbItem", QString::fromLatin1(id));
+        w->setProperty("tbZone", QString::fromLatin1(ZONE_IDS[zone]));
+        w->setProperty("tbIndex", index);
+    };
+    auto spacer = [this](bool flexible) {
+        auto *w = new QWidget(m_toolbar);
+        w->setProperty("tbOwned", true);
+        if (flexible)
+            w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        else
+            w->setFixedSize(14, 14);
+        return w;
+    };
+    auto button = [this](QAction *a, const QString &text, const QString &tip, Qt::ToolButtonStyle style) {
+        auto *b = new QToolButton(m_toolbar);
+        b->setAutoRaise(true);
+        b->setIcon(a->icon());
+        b->setText(text);
+        b->setToolTip(tip);
+        b->setToolButtonStyle(style);
+        b->setIconSize(m_toolbar->iconSize());
+        b->setEnabled(a->isEnabled());
+        if (a->isCheckable()) {
+            b->setCheckable(true);
+            b->setChecked(a->isChecked());
+            connect(a, &QAction::toggled, b, &QToolButton::setChecked);
+        }
+        connect(a, &QAction::changed, b, [a, b] { b->setEnabled(a->isEnabled()); });
+        connect(b, &QToolButton::clicked, a, [a, b] {
+            // A checkable button has toggled itself: make the action match.
+            if (a->isCheckable())
+                a->setChecked(b->isChecked());
+            else
+                a->trigger();
+        });
+        return b;
+    };
+    for (int z = 0; z < 3; ++z) {
+        if (z == 1 && !l.zones[1].isEmpty())
+            m_toolbar->addWidget(spacer(true));
+        if (z == 2)
+            m_toolbar->addWidget(spacer(true));
+        for (int i = 0; i < l.zones[z].size(); ++i) {
+            const ToolItem *it = findToolItem(l.zones[z][i]);
+            if (!it)
+                continue;
+            switch (it->kind) {
+            case ToolItem::Action: {
+                QAction *a = findChild<QAction *>(QString::fromLatin1(it->action));
+                if (!a)
+                    break;
+                QToolButton *b = button(a, it->text(), QString::fromLatin1(it->tooltip), ::toolButtonStyle(*it, l.style));
+                tag(b, it->id, z, i);
+                m_toolbar->addWidget(b);
+                break;
+            }
+            case ToolItem::BackForward:
+                for (const char *name : {"back", "forward"}) {
+                    QAction *a = findChild<QAction *>(QString::fromLatin1(name));
+                    QToolButton *b = button(a, a->text(), a->text(), Qt::ToolButtonIconOnly);
+                    tag(b, it->id, z, i);
+                    m_toolbar->addWidget(b);
+                }
+                break;
+            case ToolItem::Views:
+                for (QAction *a : m_viewActions) {
+                    QToolButton *b = button(a, a->text(), a->text() + QStringLiteral(" (") + a->shortcut().toString(QKeySequence::NativeText) + QLatin1Char(')'),
+                                            Qt::ToolButtonIconOnly);
+                    tag(b, it->id, z, i);
+                    m_toolbar->addWidget(b);
+                }
+                break;
+            case ToolItem::Favorites: {
+                auto *b = new QToolButton(m_toolbar);
+                b->setAutoRaise(true);
+                b->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
+                b->setText(it->text());
+                b->setToolTip(QString::fromLatin1(it->tooltip));
+                b->setPopupMode(QToolButton::InstantPopup);
+                b->setToolButtonStyle(::toolButtonStyle(*it, l.style));
+                b->setIconSize(m_toolbar->iconSize());
+                b->setMenu(m_favorites);
+                tag(b, it->id, z, i);
+                m_toolbar->addWidget(b);
+                break;
+            }
+            case ToolItem::Search: {
+                // Typing here opens Quick Open with what was typed.
+                auto *e = new QLineEdit(m_toolbar);
+                e->setPlaceholderText(tr("Search or jump to…  (Ctrl+P)"));
+                e->setClearButtonEnabled(false);
+                e->addAction(QIcon::fromTheme(QStringLiteral("search")), QLineEdit::LeadingPosition);
+                e->setMinimumWidth(vertical ? 0 : 200);
+                e->setMaximumWidth(vertical ? 160 : 420);
+                e->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+                connect(e, &QLineEdit::textEdited, this, [this, e](const QString &text) {
+                    if (text.isEmpty())
+                        return;
+                    e->clear();
+                    quickOpen(text);
+                });
+                tag(e, it->id, z, i);
+                m_toolbar->addWidget(e);
+                break;
+            }
+            case ToolItem::Space:
+            case ToolItem::FlexSpace: {
+                QWidget *w = spacer(it->kind == ToolItem::FlexSpace);
+                tag(w, it->id, z, i);
+                m_toolbar->addWidget(w);
+                break;
+            }
+            case ToolItem::Separator:
+                m_toolbar->addSeparator();
+                break;
+            }
+        }
+    }
+    if (!l.zones[1].isEmpty() && l.zones[2].isEmpty())
+        m_toolbar->addWidget(spacer(true));
+    // ☰, only while the menu bar is hidden: one of the two always holds every menu.
+    if (!m_menuBarAction->isChecked()) {
+        auto *menuButton = new QToolButton(m_toolbar);
+        menuButton->setProperty("tbOwned", true);
+        menuButton->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+        menuButton->setToolTip(tr("Menu"));
+        menuButton->setPopupMode(QToolButton::InstantPopup);
+        menuButton->setMenu(m_appMenu);
+        menuButton->setAutoRaise(true);
+        menuButton->setIconSize(m_toolbar->iconSize());
+        m_toolbar->addWidget(menuButton);
+    }
+    m_toolbar->setVisible(m_toolbarAction->isChecked());
+}
+
+QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int index) {
     auto *menu = new QMenu(this);
-    menu->addAction(named("new-tab"));
-    menu->addAction(named("new-folder"));
+    const ToolItem *it = item.isEmpty() ? nullptr : findToolItem(item);
+    if (it) {
+        if (it->hasLabel()) {
+            const QByteArray id(it->id);
+            const bool shown = shellship_toolbar_shows_label(it->id, it->actionLabel);
+            menu->addAction(shown ? tr("Hide Text on “%1”").arg(it->text()) : tr("Show Text on “%1”").arg(it->text()), this, [this, id, shown] {
+                shellship_toolbar_set_label(id.constData(), shown ? 0 : 1);
+                toolbarChanged();
+            });
+        }
+        const QByteArray payload = QStringLiteral("tb:%1:%2").arg(zone).arg(index).toUtf8();
+        menu->addAction(QIcon::fromTheme(QStringLiteral("list-remove")), tr("Remove “%1” from Toolbar").arg(it->text()), this, [this, payload] {
+            if (shellship_toolbar_drop(payload.constData(), "", 0))
+                toolbarChanged();
+        });
+        menu->addSeparator();
+    }
+    const ToolLayout l = ToolLayout::load();
+    QMenu *text = menu->addMenu(tr("Text Position"));
+    auto *styles = new QActionGroup(text);
+    const QList<QPair<QString, QString>> options{
+        {QStringLiteral("action-labels"), tr("Icons, Labels on Actions")}, {QStringLiteral("icons-and-labels"), tr("Text Beside Icons")},
+        {QStringLiteral("text-under-icons"), tr("Text Under Icons")},      {QStringLiteral("icons"), tr("Icons Only")},
+        {QStringLiteral("text"), tr("Text Only")},
+    };
+    for (const auto &[id, label] : options) {
+        QAction *a = text->addAction(label);
+        a->setCheckable(true);
+        a->setChecked(l.style == id);
+        styles->addAction(a);
+        const QByteArray v = id.toUtf8();
+        connect(a, &QAction::triggered, this, [this, v] {
+            shellship_toolbar_set("style", v.constData());
+            toolbarChanged();
+        });
+    }
+    QMenu *where = menu->addMenu(tr("Toolbar Position"));
+    auto *positions = new QActionGroup(where);
+    const QList<QPair<QString, QString>> places{{QStringLiteral("top"), tr("Top")}, {QStringLiteral("bottom"), tr("Bottom")}, {QStringLiteral("left"), tr("Left")}, {QStringLiteral("right"), tr("Right")}};
+    for (const auto &[id, label] : places) {
+        QAction *a = where->addAction(label);
+        a->setCheckable(true);
+        a->setChecked(l.position == id);
+        positions->addAction(a);
+        const QByteArray v = id.toUtf8();
+        connect(a, &QAction::triggered, this, [this, v] {
+            shellship_toolbar_set("position", v.constData());
+            toolbarChanged();
+        });
+    }
     menu->addSeparator();
-    menu->addAction(m_hidden);
-    menu->addAction(m_sidebarAction);
-    menu->addAction(m_transfersAction);
-    menu->addSeparator();
-    menu->addAction(named("vscode"));
-    menu->addAction(named("ssh-keys"));
-    menu->addAction(named("sync"));
-    menu->addAction(named("workspaces"));
-    menu->addAction(m_syncBrowsing);
-    menu->addAction(named("quick-select"));
-    menu->addAction(named("encoding"));
-    menu->addSeparator();
-    menu->addAction(named("shortcuts"));
-    menu->addAction(named("settings"));
-    menu->addSeparator();
-    menu->addAction(named("quit"));
-    auto *menuButton = new QToolButton(tb);
-    menuButton->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
-    menuButton->setToolTip(tr("Menu"));
-    menuButton->setPopupMode(QToolButton::InstantPopup);
-    menuButton->setMenu(menu);
-    menuButton->setAutoRaise(true);
-    tb->addWidget(menuButton);
+    menu->addAction(m_menuBarAction);
+    menu->addAction(m_toolbarAction);
+    menu->addAction(findChild<QAction *>(QStringLiteral("customize-toolbar")));
+    return menu;
+}
+
+QMenu *MainWindow::createPopupMenu() { return toolbarMenu(); }
+
+// The toolbar settings changed (its menu, Customize Toolbar).
+void MainWindow::toolbarChanged() {
+    // Later: this can run from a button of the toolbar being rebuilt.
+    QTimer::singleShot(0, this, [this] {
+        rebuildToolbar();
+        if (m_editor)
+            m_editor->refill();
+    });
+}
+
+void MainWindow::customizeToolbar() {
+    if (!m_toolbarAction->isChecked())
+        m_toolbarAction->setChecked(true);
+    if (!m_editor) {
+        m_editor = new ToolbarEditor(this);
+        m_editor->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_editor, &ToolbarEditor::changed, this, &MainWindow::toolbarChanged);
+    }
+    m_editor->show();
+    m_editor->raise();
+    m_editor->activateWindow();
 }
 
 // Tabs from the last run (or the command line), else home in both panes.
@@ -671,6 +1021,13 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         menu.addAction(m_hidden);
         menu.addSeparator();
         menu.addAction(named("reload"));
+        // A way back while the bars are hidden.
+        if (!m_toolbarAction->isChecked() || !m_menuBarAction->isChecked())
+            menu.addSeparator();
+        if (!m_menuBarAction->isChecked())
+            menu.addAction(m_menuBarAction);
+        if (!m_toolbarAction->isChecked())
+            menu.addAction(m_toolbarAction);
     }
     menu.exec(pos);
 }

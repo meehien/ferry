@@ -486,6 +486,7 @@ pub unsafe extern "C" fn shellship_setting_bool(name: *const c_char) -> bool {
     let s = settings::get();
     match unsafe { arg(name) }.as_str() {
         "show-hidden" => s.show_hidden,
+        "parent-row" => s.parent_row,
         "folders-first" => s.folders_first,
         "relative-dates" => s.relative_dates,
         _ => false,
