@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::cairo;
 
 use crate::settings::{self, Change, Density, ToolbarStyle};
-use crate::theme::{self, Rgb};
+use crate::theme::{self, Rgb, RgbaExt};
 
 pub fn dialog() -> adw::PreferencesDialog {
     let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
@@ -221,7 +221,7 @@ fn appearance_page() -> adw::PreferencesPage {
     let sync = syncing.clone();
     accent_custom.connect_rgba_notify(move |b| {
         if !sync.get() {
-            set_colour("accent", Rgb::from_rgba(&b.rgba()));
+            set_colour("accent", theme::from_rgba(&b.rgba()));
         }
     });
     swatches_box.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(4).margin_end(4).build());
@@ -246,7 +246,7 @@ fn appearance_page() -> adw::PreferencesPage {
         let sync = syncing.clone();
         button.connect_rgba_notify(move |b| {
             if !sync.get() {
-                set_colour(key, Rgb::from_rgba(&b.rgba()));
+                set_colour(key, theme::from_rgba(&b.rgba()));
             }
         });
         reset.connect_clicked(move |_| {
