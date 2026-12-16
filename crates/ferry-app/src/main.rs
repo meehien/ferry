@@ -4,6 +4,7 @@ mod askpass;
 mod conn;
 mod edit;
 mod connect;
+mod decor;
 mod encoding;
 mod favorites;
 mod fileops;
@@ -56,6 +57,8 @@ fn main() -> glib::ExitCode {
         // The user's theme (Ferry Dark by default) on top, applied live on changes.
         theme::apply();
         theme::watch_system();
+        // Window buttons like the desktop's (Breeze on KDE).
+        decor::install(&display);
         // Popovers without the pointing arrow, always as large as their content.
         menus::install_popover_fixes();
         settings::listen(|change| {

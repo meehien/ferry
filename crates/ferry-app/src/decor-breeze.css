@@ -1,0 +1,63 @@
+/* Window buttons as Breeze draws them (breezebutton.cpp; Dolphin, and Firefox
+   and Thunderbird through the Breeze GTK theme): a bare 18 px glyph; hovered,
+   a circle in the text colour with the glyph in the title bar's colour; close
+   hovered, a light red circle. Loaded by decor.rs on KDE only; libadwaita's
+   circled buttons stay on GNOME. Glyphs: data/window-controls (breeze-gtk).
+   The circle is a gradient under the glyph, not border-radius: the buttons
+   stretch to the header bar's height and would become pills. */
+
+windowcontrols { border-spacing: 6px; }
+windowcontrols > button,
+windowcontrols > button:hover,
+windowcontrols > button:active,
+windowcontrols > button:backdrop {
+    --wc-circle: transparent;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+    background-color: transparent;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 18px 18px;
+    color: var(--headerbar-fg-color);
+    transition: none;
+}
+windowcontrols > button:backdrop { color: color-mix(in srgb, var(--headerbar-fg-color) 55%, var(--headerbar-bg-color)); }
+windowcontrols > button:hover { --wc-circle: var(--headerbar-fg-color); color: var(--headerbar-bg-color); }
+windowcontrols > button:active { --wc-circle: color-mix(in srgb, var(--headerbar-fg-color) 30%, var(--headerbar-bg-color)); color: var(--headerbar-bg-color); }
+/* Breeze's red is the colour scheme's negative text, #da4453: lighter() when
+   hovered on the active window, as is when inactive, darker() when pressed. */
+windowcontrols > button.close:hover { --wc-circle: #ff98a0; }
+windowcontrols > button.close:hover:backdrop { --wc-circle: #da4453; }
+windowcontrols > button.close:active { --wc-circle: #6d2229; }
+
+/* The icon stays for size and accessibility; the glyph is the background. */
+windowcontrols > button > image,
+windowcontrols > button:hover > image,
+windowcontrols > button:active > image {
+    background: none;
+    box-shadow: none;
+    padding: 0;
+    color: transparent;
+    -gtk-icon-size: 18px;
+}
+
+windowcontrols > button.close {
+    background-image: -gtk-recolor(url("resource:///io/github/meehien/Ferry/window-controls/breeze-close-symbolic.svg")),
+                      radial-gradient(circle closest-side, var(--wc-circle) 94%, transparent 100%);
+}
+windowcontrols > button.minimize {
+    background-image: -gtk-recolor(url("resource:///io/github/meehien/Ferry/window-controls/breeze-minimize-symbolic.svg")),
+                      radial-gradient(circle closest-side, var(--wc-circle) 94%, transparent 100%);
+}
+windowcontrols > button.maximize {
+    background-image: -gtk-recolor(url("resource:///io/github/meehien/Ferry/window-controls/breeze-maximize-symbolic.svg")),
+                      radial-gradient(circle closest-side, var(--wc-circle) 94%, transparent 100%);
+}
+window.maximized windowcontrols > button.maximize {
+    background-image: -gtk-recolor(url("resource:///io/github/meehien/Ferry/window-controls/breeze-maximized-symbolic.svg")),
+                      radial-gradient(circle closest-side, var(--wc-circle) 94%, transparent 100%);
+}
