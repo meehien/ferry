@@ -1,0 +1,15 @@
+[package]
+name = "shellship-qt"
+description = "ShellShip's Qt front end: the Rust half, shellship-model behind a C interface (cpp/bridge.h) for the Qt Widgets application in cpp/"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+shellship-model = { path = "../shellship-model" }
+tokio.workspace = true
+libc = "0.2"

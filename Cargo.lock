@@ -221,6 +221,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shellship-qt"
+version = "0.1.0"
+dependencies = [
+ "shellship-model",
+ "libc",
+ "tokio",
+]
+
+[[package]]
 name = "field-offset"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

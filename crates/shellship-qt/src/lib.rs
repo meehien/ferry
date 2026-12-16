@@ -1,0 +1,16 @@
+//! The Rust half of ShellShip's Qt front end: shellship-model behind a small C
+//! interface, declared in `cpp/bridge.h`, for the Qt Widgets application in
+//! `cpp/`. Plain C types and owned strings (freed with `shellship_free`), no
+//! binding generator.
+//!
+//! Model tasks and timers run on Qt's event loop: Rust asks the host to call
+//! `shellship_poll` (from any thread) when a task can make progress, and to call
+//! `shellship_timer_fired` when a timer is due. Everything else is called on the
+//! UI thread.
+
+#![allow(clippy::missing_safety_doc)]
+
+mod exec;
+mod ffi;
+
+pub use ffi::*;
