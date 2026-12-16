@@ -29,5 +29,9 @@
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-spreadsheet.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-text.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-video.svg</file>
+    <file preprocess="xml-stripblanks">window-controls/breeze-close-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">window-controls/breeze-maximize-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">window-controls/breeze-maximized-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">window-controls/breeze-minimize-symbolic.svg</file>
   </gresource>
 </gresources>

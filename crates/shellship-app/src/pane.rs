@@ -171,16 +171,33 @@ impl Pane {
         root.append(&status);
         let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), index, ctx: Rc::downgrade(ctx) });
 
-        // "+" after the tabs: a new tab in this pane, at the current folder.
-        let add = gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+T)").css_classes(["flat", "shellship-tab-add"]).build();
-        let weak = Rc::downgrade(&pane);
-        add.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
-                let loc = p.current().map(|t| t.loc.borrow().clone()).unwrap_or_else(Location::home);
-                p.open_tab(loc);
+        // "+" after the tabs: favorites and New Connection…, each opening a new
+        // tab in this pane (clicking makes it the active pane first).
+        let add = gtk::MenuButton::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("Open in New Tab")
+            .popover(&crate::favorites::popover(true))
+            .css_classes(["flat", "shellship-tab-add"])
+            .build();
+        bar.set_end_action_widget(Some(&add));
+        // Double-click on the bar's empty space: the same popover, at the pointer.
+        let at_pointer = crate::favorites::popover(true);
+        at_pointer.set_parent(&bar);
+        at_pointer.set_position(gtk::PositionType::Bottom);
+        let dbl = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
+        dbl.connect_pressed(move |g, n, x, y| {
+            let Some(bar) = g.widget() else { return };
+            let on_tab_or_button = bar.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|w| {
+                std::iter::successors(Some(w), |w| w.parent())
+                    .take_while(|w| *w != bar)
+                    .any(|w| w.type_().name() == "AdwTab" || w.is::<gtk::Button>() || w.is::<gtk::MenuButton>())
+            });
+            if n == 2 && !on_tab_or_button {
+                at_pointer.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                at_pointer.popup();
             }
         });
-        bar.set_end_action_widget(Some(&add));
+        bar.add_controller(dbl);
 
         // A click anywhere makes this the active pane.
         let click = gtk::GestureClick::new();

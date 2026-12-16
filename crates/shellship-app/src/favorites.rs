@@ -226,14 +226,24 @@ fn fill_popover(list: &gtk::ListBox) {
     }
 }
 
-pub fn button(labelled: bool) -> gtk::MenuButton {
+/// The favorites popover: places, servers, then New Connection… and Add
+/// Current Folder. With `new_tab`, a pick opens a new tab of the active pane
+/// (the tab bar's "+"); otherwise `win.open-location` decides (the star button).
+pub fn popover(new_tab: bool) -> gtk::Popover {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    let add = gtk::Button::builder().action_name("win.add-favorite").css_classes(["flat", "shellship-favadd"]).build();
-    add.set_child(Some(&adw::ButtonContent::builder().icon_name("starred-symbolic").label("Add Current Folder to Favorites").build()));
+    let footer = |icon: &str, label: &str, action: &str| {
+        let b = gtk::Button::builder().action_name(action).css_classes(["flat", "shellship-favfoot"]).build();
+        b.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
+        b
+    };
+    let connect = footer("network-server-symbolic", "New Connection…", "win.connect");
+    let add = footer("starred-symbolic", "Add Current Folder to Favorites", "win.add-favorite");
+    add.add_css_class("shellship-favadd");
 
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(320).css_classes(["shellship-favorites"]).build();
     content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(480).build());
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&connect);
     content.append(&add);
     let popover = gtk::Popover::builder().child(&content).build();
     // Fresh contents every time it opens.
@@ -245,12 +255,19 @@ pub fn button(labelled: bool) -> gtk::MenuButton {
         if let Some(loc) = unsafe { row.data::<Location>("shellship-location") } {
             let loc = unsafe { loc.as_ref() }.clone();
             p.popdown();
-            open_action(&p, &loc);
+            let action = if new_tab { "win.open-location-tab" } else { "win.open-location" };
+            let _ = p.activate_action(action, Some(&loc.encode().to_variant()));
         }
     });
-    add.connect_clicked(glib::clone!(#[weak] popover, move |_| popover.popdown()));
+    // The Connect dialog belongs to the window: close the popover first.
+    for b in [&connect, &add] {
+        b.connect_clicked(glib::clone!(#[weak] popover, move |_| popover.popdown()));
+    }
+    popover
+}
 
-    let b = gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover).css_classes(["flat"]).build();
+pub fn button(labelled: bool) -> gtk::MenuButton {
+    let b = gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover(false)).css_classes(["flat"]).build();
     if labelled {
         b.set_child(Some(&adw::ButtonContent::builder().icon_name("starred-symbolic").label("Favorites").build()));
         b.add_css_class("shellship-action");

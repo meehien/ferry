@@ -276,6 +276,15 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&open);
+    // From the tab bar's "+": always a new tab.
+    let open_tab = gio::SimpleAction::new("open-location-tab", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    open_tab.connect_activate(move |_, v| {
+        if let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) {
+            c.active_pane().open_tab(loc);
+        }
+    });
+    window.add_action(&open_tab);
 
     // Servers.
     let w = window.clone();
