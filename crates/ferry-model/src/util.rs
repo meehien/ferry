@@ -140,3 +140,30 @@ mod tests {
         assert!(find_program("no-such-program-ferry").is_none());
     }
 }
+
+/// A command that starts an application (editor, VS Code, terminal) the way
+/// desktops do: in its own systemd scope (`app-ferry-<name>-<n>.scope`) when
+/// a systemd user session is there. Otherwise the application would run in
+/// Ferry's own unit, and what it leaves behind (VS Code's crash reporter)
+/// would keep that unit alive after Ferry quits, so a later D-Bus launch of
+/// Ferry reusing the unit's name fails ("unit is invalid"). `program` must
+/// exist (check with `find_program`): errors after the scope starts are not
+/// reported.
+pub fn app_command(program: &str) -> std::process::Command {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let session = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| std::path::Path::new(&d).join("systemd").is_dir());
+    match find_program("systemd-run").filter(|_| session) {
+        Some(run) => {
+            let name: String = std::path::Path::new(program)
+                .file_name()
+                .map(|n| n.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect())
+                .unwrap_or_default();
+            let unit = format!("app-ferry-{name}-{}-{}.scope", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+            let mut cmd = std::process::Command::new(run);
+            cmd.args(["--user", "--scope", "--collect", "--quiet", "--unit", &unit, "--"]).arg(program);
+            cmd
+        }
+        None => std::process::Command::new(program),
+    }
+}

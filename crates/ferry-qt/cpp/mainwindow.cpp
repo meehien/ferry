@@ -46,7 +46,17 @@ QByteArray utf8(const QString &s) { return s.toUtf8(); }
 MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("Ferry"));
     setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.meehien.Ferry"), QIcon::fromTheme(QStringLiteral("folder-remote"))));
-    resize(1280, 800);
+    // The size (and, on X11, the place) it had when last closed.
+    {
+        int32_t w = 1280, h = 800;
+        bool maximized = false;
+        const QByteArray geometry = QByteArray::fromBase64(take(ferry_window(&w, &h, &maximized)).toLatin1());
+        if (geometry.isEmpty() || !restoreGeometry(geometry)) {
+            resize(w, h);
+            if (maximized)
+                setWindowState(windowState() | Qt::WindowMaximized);
+        }
+    }
 
     // Sidebar | panes, over the transfers panel.
     m_vertical = new QSplitter(Qt::Vertical, this);
@@ -67,6 +77,12 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
     }
     panes->setSizes({1, 1});
+    // The divider snaps to the middle when dragged near it.
+    connect(panes, &QSplitter::splitterMoved, this, [panes](int pos, int) {
+        const int total = panes->width() - panes->handleWidth();
+        if (std::abs(pos - total / 2) < 28 && pos != total / 2)
+            panes->setSizes({total / 2, total - total / 2});
+    });
     horizontal->setStretchFactor(1, 1);
     m_transfers = new TransfersPanel(m_vertical);
     m_transfers->hide();
@@ -1042,6 +1058,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
         m_quitConfirmed = true;
     }
+    ferry_save_window(normalGeometry().width(), normalGeometry().height(), isMaximized(), saveGeometry().toBase64().constData());
     saveSession();
     ferry_shutdown();
     QMainWindow::closeEvent(event);

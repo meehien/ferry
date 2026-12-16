@@ -200,6 +200,9 @@ void ferry_toolbar_set_label(const char *id, int32_t shown);
 void ferry_toolbar_set(const char *name, const char *value);
 bool ferry_toolbar_drop(const char *payload, const char *zone, uint32_t index);
 void ferry_toolbar_reset(void);
+char *ferry_accents(void);
+char *ferry_window(int32_t *width, int32_t *height, bool *maximized);
+void ferry_save_window(int32_t width, int32_t height, bool maximized, const char *geometry);
 
 #ifdef __cplusplus
 }

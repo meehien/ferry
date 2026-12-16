@@ -411,6 +411,7 @@ pub unsafe extern "C" fn ferry_setting(name: *const c_char) -> *mut c_char {
         "upload-on-save" => b(s.upload_on_save),
         "double-click" => s.double_click,
         "view-mode" => s.view_mode,
+        "highlight" => s.highlight,
         _ => return std::ptr::null_mut(),
     };
     out(v)
@@ -427,6 +428,7 @@ pub unsafe extern "C" fn ferry_set_setting(name: *const c_char, value: *const c_
         "at-once" | "retries" | "upload-limit" | "download-limit" | "tar-folders" | "confirm-delete" => Change::Transfers,
         "terminal" | "terminal-custom" | "editor" | "upload-on-save" | "double-click" => Change::Editing,
         "restore-session" | "confirm-quit" | "front-end" | "view-mode" => Change::Session,
+        "highlight" => Change::Theme,
         _ => return false,
     };
     if matches!(name.as_str(), "at-once" | "retries" | "upload-limit" | "download-limit") && num.is_none() {
@@ -455,6 +457,7 @@ pub unsafe extern "C" fn ferry_set_setting(name: *const c_char, value: *const c_
         "editor" => s.editor = value.clone(),
         "upload-on-save" => s.upload_on_save = on,
         "double-click" => s.double_click = if value == "open" { "open".into() } else { "edit".into() },
+        "highlight" => s.highlight = if value.len() == 7 && value.starts_with('#') { value.clone() } else { String::new() },
         "view-mode" => s.view_mode = if ["icons", "columns"].contains(&value.as_str()) { value.clone() } else { "list".into() },
         _ => {}
     });

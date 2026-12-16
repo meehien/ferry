@@ -279,6 +279,13 @@ pub struct Workspace {
 pub struct Settings {
     /// Theme id, see `theme::PRESETS`, or "system" (Ferry Dark or Light).
     pub theme: String,
+    /// Qt version: the highlight (selection) colour as #rrggbb, or empty for the desktop's.
+    pub highlight: String,
+    /// The main window: size and maximized state (both front ends), and Qt's
+    /// saveGeometry() record as base64 (also holds the position, which only X11 honours).
+    pub window_size: (i32, i32),
+    pub window_maximized: bool,
+    pub qt_geometry: String,
     /// Per-theme colour overrides from the colour editor: theme id → key → #rrggbb.
     pub colors: BTreeMap<String, BTreeMap<String, String>>,
     pub density: Density,
@@ -344,6 +351,10 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: "ferry-dark".into(),
+            highlight: String::new(),
+            window_size: (1280, 800),
+            window_maximized: false,
+            qt_geometry: String::new(),
             colors: BTreeMap::new(),
             density: Density::Regular,
             zebra: true,
@@ -402,6 +413,18 @@ impl Settings {
             return s;
         };
         let get = |g: &str, k: &str| kf.string(g, k).ok().map(|v| v.to_string());
+        if let (Ok(w), Ok(h)) = (kf.integer("window", "width"), kf.integer("window", "height")) {
+            s.window_size = (w.clamp(400, 10000), h.clamp(300, 10000));
+        }
+        if let Ok(v) = kf.boolean("window", "maximized") {
+            s.window_maximized = v;
+        }
+        if let Some(v) = get("window", "qt-geometry") {
+            s.qt_geometry = v;
+        }
+        if let Some(v) = get("appearance", "highlight") {
+            s.highlight = v;
+        }
         if let Some(v) = get("appearance", "theme") {
             s.theme = v;
         }
@@ -581,6 +604,11 @@ impl Settings {
     fn save(&self) {
         let kf = KeyFile::new();
         kf.set_string("appearance", "theme", &self.theme);
+        kf.set_string("appearance", "highlight", &self.highlight);
+        kf.set_integer("window", "width", self.window_size.0);
+        kf.set_integer("window", "height", self.window_size.1);
+        kf.set_boolean("window", "maximized", self.window_maximized);
+        kf.set_string("window", "qt-geometry", &self.qt_geometry);
         kf.set_string("appearance", "density", self.density.id());
         kf.set_boolean("appearance", "zebra", self.zebra);
         kf.set_integer("appearance", "list-text", self.list_text as i32);

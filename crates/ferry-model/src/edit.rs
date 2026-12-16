@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -79,7 +79,9 @@ fn launch(ui: &Rc<dyn EditUi>, path: &Path, with: With) {
     match template {
         Some(t) => {
             let argv: Vec<String> = t.iter().map(|a| a.replace("{file}", &path.display().to_string())).collect();
-            if let Err(e) = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            if crate::util::find_program(&argv[0]).is_none() {
+                ui.toast(&format!("Can't start {}: not found", argv[0]));
+            } else if let Err(e) = crate::util::app_command(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
                 ui.toast(&format!("Can't start {}: {e}", argv[0]));
             }
         }
@@ -312,7 +314,7 @@ pub fn open_folder_in_vscode(loc: &Location) -> Result<(), String> {
         Location::Local(p) => vec![p.display().to_string()],
         Location::Remote { server, path } => vec!["--folder-uri".into(), format!("vscode-remote://{}{}", remote_authority(server), path)],
     };
-    Command::new(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
+    crate::util::app_command(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
 }
 
 #[cfg(test)]

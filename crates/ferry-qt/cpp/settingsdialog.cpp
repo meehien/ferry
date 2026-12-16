@@ -1,6 +1,13 @@
 #include "settingsdialog.h"
 
+#include <QApplication>
+#include <QHash>
 #include <QCheckBox>
+#include <QColorDialog>
+#include <QCoreApplication>
+#include <QPainter>
+#include <QPixmap>
+#include <QSignalBlocker>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -15,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "style.h"
 
 namespace {
 
@@ -86,6 +94,58 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     // General.
     auto *general = new QWidget(tabs);
     auto *g = new QVBoxLayout(general);
+    // Appearance: the highlight colour (selection, focus, the active path bar).
+    auto *look = new QGroupBox(tr("Appearance"), general);
+    auto *lf = new QFormLayout(look);
+    auto *highlight = new QComboBox(look);
+    auto swatch = [](const QColor &c) {
+        QPixmap pm(16, 16);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(1, 1, 14, 14);
+        return QIcon(pm);
+    };
+    auto fillHighlight = [highlight, swatch] {
+        const QSignalBlocker block(highlight);
+        highlight->clear();
+        const QString current = get("highlight");
+        highlight->addItem(QIcon::fromTheme(QStringLiteral("preferences-desktop-color")), tr("The desktop's accent colour"), QString());
+        bool found = current.isEmpty();
+        for (const QString &line : take(ferry_accents()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString hex = line.section(QLatin1Char('\t'), 1);
+            highlight->addItem(swatch(QColor(hex)), QCoreApplication::translate("Accent", line.section(QLatin1Char('\t'), 0, 0).toUtf8().constData()), hex);
+            found = found || hex.compare(current, Qt::CaseInsensitive) == 0;
+        }
+        if (!found)
+            highlight->addItem(swatch(QColor(current)), tr("Custom (%1)").arg(current), current);
+        highlight->addItem(tr("Custom…"), QStringLiteral("custom"));
+        highlight->setCurrentIndex(std::max(0, highlight->findData(current, Qt::UserRole, Qt::MatchFixedString)));
+    };
+    fillHighlight();
+    connect(highlight, &QComboBox::activated, this, [this, highlight, fillHighlight] {
+        QString v = highlight->currentData().toString();
+        if (v == QLatin1String("custom")) {
+            const QString now = get("highlight");
+            const QColor c = QColorDialog::getColor(now.isEmpty() ? palette().color(QPalette::Highlight) : QColor(now), this, tr("Highlight Colour"));
+            if (!c.isValid()) {
+                fillHighlight();
+                return;
+            }
+            v = c.name();
+        }
+        set("highlight", v);
+        applyHighlight();
+        fillHighlight();
+    });
+    lf->addRow(tr("Highlight colour:"), highlight);
+    auto *hlNote = new QLabel(tr("Selection, focus and the active pane's path bar. Plasma's accent colour unless you choose one here."), look);
+    hlNote->setWordWrap(true);
+    hlNote->setEnabled(false);
+    lf->addRow(QString(), hlNote);
+    g->addWidget(look);
     auto *start = new QGroupBox(tr("Start and Quit"), general);
     auto *sf = new QFormLayout(start);
     sf->addRow(tr("Interface:"), choice({{QStringLiteral("auto"), tr("Match the desktop (Qt on Plasma)")}, {QStringLiteral("gtk"), tr("GTK")}, {QStringLiteral("qt"), tr("Qt")}},
@@ -212,4 +272,38 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
     layout->addWidget(buttons);
     resize(620, 520);
+}
+
+void applyHighlight() {
+    // Only the highlight roles are set: every other colour still resolves to
+    // the desktop's palette, and with nothing chosen the palette is all the
+    // desktop's (including later colour-scheme changes).
+    QPalette p;
+    const QColor c(take(ferry_setting("highlight")));
+    if (c.isValid()) {
+        const QColor text = c.lightnessF() > 0.6 ? QColor(Qt::black) : QColor(Qt::white);
+        for (const auto group : {QPalette::Active, QPalette::Inactive}) {
+            p.setColor(group, QPalette::Highlight, c);
+            p.setColor(group, QPalette::HighlightedText, text);
+            p.setColor(group, QPalette::Accent, c);
+        }
+        p.setColor(QPalette::Disabled, QPalette::Highlight, c.darker(140));
+    }
+    FerryStyle::setHighlight(c);
+    QApplication::setPalette(p);
+    // Menus and the menu bar have their own palettes from the desktop's
+    // theme: the same highlight over their originals.
+    static QHash<QByteArray, QPalette> original;
+    for (const char *cls : {"QMenuBar", "QMenu"}) {
+        if (!original.contains(cls))
+            original.insert(cls, QApplication::palette(cls));
+        QPalette q = original.value(cls);
+        if (c.isValid()) {
+            for (const auto group : {QPalette::Active, QPalette::Inactive}) {
+                q.setColor(group, QPalette::Highlight, p.color(group, QPalette::Highlight));
+                q.setColor(group, QPalette::HighlightedText, p.color(group, QPalette::HighlightedText));
+            }
+        }
+        QApplication::setPalette(q, cls);
+    }
 }

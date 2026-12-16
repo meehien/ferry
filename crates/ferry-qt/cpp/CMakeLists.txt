@@ -32,7 +32,7 @@ add_custom_target(ferry_rust
     BYPRODUCTS "${FERRY_RUST_LIB}"
     USES_TERMINAL)
 
-add_executable(ferry-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp syncdialog.cpp mainwindow.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp toolbar.cpp)
+add_executable(ferry-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp syncdialog.cpp mainwindow.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp toolbar.cpp style.cpp)
 add_dependencies(ferry-qt ferry_rust)
 target_link_libraries(ferry-qt PRIVATE Qt6::Widgets Qt6::DBus "${FERRY_RUST_LIB}" pthread dl m)
 
