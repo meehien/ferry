@@ -215,6 +215,14 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    /// The ".." row at the top of file lists (Settings: parent_row): the
+    /// enclosing folder. No real entry has this name.
+    pub fn parent_row() -> FileEntry {
+        FileEntry { name: "..".into(), is_dir: true, ..Default::default() }
+    }
+    pub fn is_parent_row(&self) -> bool {
+        self.name == ".."
+    }
     pub fn is_hidden(&self) -> bool {
         self.name.starts_with('.')
     }

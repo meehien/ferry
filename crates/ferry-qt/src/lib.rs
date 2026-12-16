@@ -14,6 +14,7 @@ mod exec;
 mod keys_sync;
 mod more;
 mod ops;
+mod toolbar;
 mod watch;
 mod ffi;
 
@@ -21,3 +22,4 @@ pub use ffi::*;
 pub use keys_sync::*;
 pub use more::*;
 pub use ops::*;
+pub use toolbar::*;

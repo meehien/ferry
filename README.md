@@ -4,12 +4,13 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 
 **Status: M0–M7 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
 
-**Front ends.** `ferry` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `FERRY_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes and a toolbar editor; the Qt version takes its look (Breeze style, colours, icons) from the desktop.
+**Front ends.** `ferry` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `FERRY_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes; the Qt version takes its look (Breeze style, colours, icons) from the desktop and also has a menu bar (Ctrl+M; ☰ in the toolbar while it is hidden) and a toolbar that can sit on any edge.
 
 ## What it does
-- **Layout:** two panes with tabs (list, icon and column views) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
+- **Layout:** two panes with tabs (list, icon and column views, with a ".." row for the enclosing folder) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
 - **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
-- **Look:** dark by default, with themes (Ferry Dark, Midnight, Light, Nord, Automatic), an accent colour, a colour editor, and a customisable toolbar.
+- **Look:** dark by default, with themes (Ferry Dark, Midnight, Light, Nord, Automatic), an accent colour and a colour editor (GTK).
+- **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). Both front ends share the layout.
 - **SFTP over the system's OpenSSH:**
   - everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
   - one login per server is shared by all tabs, transfers and the terminal;

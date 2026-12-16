@@ -193,6 +193,14 @@ char *ferry_text_of(const char *path, bool *cut);
 void ferry_list(uint64_t req, const char *encoded);
 char *ferry_listed(uint64_t req);
 
+// Toolbar (shared with the GTK version): see src/toolbar.rs.
+char *ferry_toolbar(void);
+bool ferry_toolbar_shows_label(const char *id, bool action_label);
+void ferry_toolbar_set_label(const char *id, int32_t shown);
+void ferry_toolbar_set(const char *name, const char *value);
+bool ferry_toolbar_drop(const char *payload, const char *zone, uint32_t index);
+void ferry_toolbar_reset(void);
+
 #ifdef __cplusplus
 }
 

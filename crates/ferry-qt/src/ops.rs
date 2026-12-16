@@ -392,6 +392,7 @@ pub unsafe extern "C" fn ferry_setting(name: *const c_char) -> *mut c_char {
     let b = |v: bool| if v { "true".to_string() } else { "false".to_string() };
     let v = match unsafe { arg(name) }.as_str() {
         "show-hidden" => b(s.show_hidden),
+        "parent-row" => b(s.parent_row),
         "folders-first" => b(s.folders_first),
         "relative-dates" => b(s.relative_dates),
         "binary-sizes" => b(s.binary_sizes),
@@ -422,7 +423,7 @@ pub unsafe extern "C" fn ferry_set_setting(name: *const c_char, value: *const c_
     let on = value == "true";
     let num = value.parse::<u32>().ok();
     let change = match name.as_str() {
-        "show-hidden" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,
+        "show-hidden" | "parent-row" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,
         "at-once" | "retries" | "upload-limit" | "download-limit" | "tar-folders" | "confirm-delete" => Change::Transfers,
         "terminal" | "terminal-custom" | "editor" | "upload-on-save" | "double-click" => Change::Editing,
         "restore-session" | "confirm-quit" | "front-end" | "view-mode" => Change::Session,
@@ -436,6 +437,7 @@ pub unsafe extern "C" fn ferry_set_setting(name: *const c_char, value: *const c_
     }
     settings::update(change, |s| match name.as_str() {
         "show-hidden" => s.show_hidden = on,
+        "parent-row" => s.parent_row = on,
         "folders-first" => s.folders_first = on,
         "relative-dates" => s.relative_dates = on,
         "binary-sizes" => s.binary_sizes = on,

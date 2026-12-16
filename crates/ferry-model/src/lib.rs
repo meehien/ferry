@@ -31,6 +31,7 @@ pub mod sshconfig;
 pub mod sync;
 pub mod tags;
 pub mod terminal;
+pub mod toolbar;
 pub mod theme;
 pub mod util;
 pub mod vfs;

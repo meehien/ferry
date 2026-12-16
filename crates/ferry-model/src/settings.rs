@@ -67,23 +67,31 @@ pub enum ToolbarStyle {
     #[default]
     ActionLabels,
     IconsAndLabels,
+    /// Labels under the icons.
+    TextUnderIcons,
     IconsOnly,
+    /// Labels without icons.
+    TextOnly,
 }
 
 impl ToolbarStyle {
-    pub const ALL: [ToolbarStyle; 3] = [ToolbarStyle::ActionLabels, ToolbarStyle::IconsAndLabels, ToolbarStyle::IconsOnly];
+    pub const ALL: [ToolbarStyle; 5] = [ToolbarStyle::ActionLabels, ToolbarStyle::IconsAndLabels, ToolbarStyle::TextUnderIcons, ToolbarStyle::IconsOnly, ToolbarStyle::TextOnly];
     pub fn id(self) -> &'static str {
         match self {
             ToolbarStyle::ActionLabels => "action-labels",
             ToolbarStyle::IconsAndLabels => "icons-and-labels",
+            ToolbarStyle::TextUnderIcons => "text-under-icons",
             ToolbarStyle::IconsOnly => "icons",
+            ToolbarStyle::TextOnly => "text",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             ToolbarStyle::ActionLabels => "Icons, Labels on Actions",
-            ToolbarStyle::IconsAndLabels => "Icons and Labels",
+            ToolbarStyle::IconsAndLabels => "Text Beside Icons",
+            ToolbarStyle::TextUnderIcons => "Text Under Icons",
             ToolbarStyle::IconsOnly => "Icons Only",
+            ToolbarStyle::TextOnly => "Text Only",
         }
     }
     pub fn parse(s: &str) -> Self {
@@ -98,6 +106,13 @@ pub struct ToolbarLayout {
     pub center: Vec<String>,
     pub end: Vec<String>,
     pub style: ToolbarStyle,
+    /// Per-item label choices that override the style: id → label shown.
+    pub labels: BTreeMap<String, bool>,
+    /// Qt: the toolbar is shown, and on which edge ("top", "bottom", "left", "right").
+    pub visible: bool,
+    pub position: String,
+    /// Qt: the menu bar is shown (else its menus are under ☰ in the toolbar).
+    pub menu_bar: bool,
 }
 
 impl Default for ToolbarLayout {
@@ -108,6 +123,10 @@ impl Default for ToolbarLayout {
             center: v(&["search"]),
             end: v(&["favorites", "connect", "terminal", "edit", "vscode", "sync"]),
             style: ToolbarStyle::default(),
+            labels: BTreeMap::new(),
+            visible: true,
+            position: "top".into(),
+            menu_bar: true,
         }
     }
 }
@@ -127,6 +146,16 @@ impl ToolbarLayout {
             Zone::End => &mut self.end,
         }
     }
+    /// Whether item `id` shows its label: its own choice, else the style's
+    /// (`action_label`: labelled under "Icons, Labels on Actions").
+    pub fn shows_label(&self, id: &str, action_label: bool) -> bool {
+        self.labels.get(id).copied().unwrap_or(match self.style {
+            ToolbarStyle::IconsOnly => false,
+            ToolbarStyle::ActionLabels => action_label,
+            _ => true,
+        })
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         Zone::ALL.iter().any(|z| self.zone(*z).iter().any(|i| i == id))
     }
@@ -265,6 +294,8 @@ pub struct Settings {
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
     pub show_hidden: bool,
+    /// A ".." row at the top of file lists, for the enclosing folder.
+    pub parent_row: bool,
     /// "list", "icons" or "columns".
     pub view_mode: String,
     pub columns: ColumnLayout,
@@ -323,6 +354,7 @@ impl Default for Settings {
             session: Vec::new(),
             active_pane: 0,
             show_hidden: true,
+            parent_row: true,
             view_mode: "list".into(),
             columns: ColumnLayout::default(),
             recent: Vec::new(),
@@ -427,6 +459,9 @@ impl Settings {
                 s.columns.widths.insert(id.to_string(), px.clamp(30, 2000));
             }
         }
+        if let Ok(v) = kf.boolean("places", "parent-row") {
+            s.parent_row = v;
+        }
         if let Ok(v) = kf.boolean("places", "show-hidden") {
             s.show_hidden = v;
         }
@@ -527,6 +562,18 @@ impl Settings {
             if let Some(v) = get("toolbar", "style") {
                 t.style = ToolbarStyle::parse(&v);
             }
+            if let Some(v) = get("toolbar", "labels") {
+                t.labels = split_list(&v).iter().filter_map(|e| e.split_once(':')).map(|(id, on)| (id.to_string(), on == "1")).collect();
+            }
+            if let Some(v) = get("toolbar", "visible") {
+                t.visible = v != "false";
+            }
+            if let Some(v) = get("toolbar", "position") {
+                t.position = if ["bottom", "left", "right"].contains(&v.as_str()) { v } else { "top".into() };
+            }
+            if let Some(v) = get("toolbar", "menu-bar") {
+                t.menu_bar = v != "false";
+            }
         }
         s
     }
@@ -547,10 +594,16 @@ impl Settings {
         kf.set_string("toolbar", "center", &t.center.join(";"));
         kf.set_string("toolbar", "end", &t.end.join(";"));
         kf.set_string("toolbar", "style", t.style.id());
+        let labels: Vec<String> = t.labels.iter().map(|(id, on)| format!("{id}:{}", u8::from(*on))).collect();
+        kf.set_string("toolbar", "labels", &labels.join(";"));
+        kf.set_boolean("toolbar", "visible", t.visible);
+        kf.set_string("toolbar", "position", &t.position);
+        kf.set_boolean("toolbar", "menu-bar", t.menu_bar);
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
         kf.set_string_list("places", "favorite-names", &names);
         kf.set_boolean("places", "show-hidden", self.show_hidden);
+        kf.set_boolean("places", "parent-row", self.parent_row);
         kf.set_string("places", "view", &self.view_mode);
         let c = &self.columns;
         kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
@@ -665,6 +718,11 @@ mod tests {
         s.colors.entry("midnight".into()).or_default().insert("folder".into(), "#e0761b".into());
         s.toolbar.end = vec!["terminal".into(), "space".into(), "terminal".into()];
         s.toolbar.style = ToolbarStyle::IconsOnly;
+        s.toolbar.labels.insert("sync".into(), true);
+        s.toolbar.labels.insert("connect".into(), false);
+        s.toolbar.visible = false;
+        s.toolbar.menu_bar = false;
+        s.toolbar.position = "left".into();
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
         s.columns.order = vec!["size".into(), "name".into(), "owner".into()];
@@ -684,6 +742,9 @@ mod tests {
         assert_eq!(t.toolbar.end, s.toolbar.end);
         assert_eq!(t.toolbar.start, s.toolbar.start);
         assert_eq!(t.toolbar.style, ToolbarStyle::IconsOnly);
+        assert_eq!(t.toolbar.labels, s.toolbar.labels);
+        assert!(!t.toolbar.visible && !t.toolbar.menu_bar && t.toolbar.position == "left");
+        assert!(!t.toolbar.shows_label("connect", true) && t.toolbar.shows_label("sync", false));
         assert_eq!(t.favorites, s.favorites);
         assert_eq!(t.favorite_names, s.favorite_names);
         assert_eq!(t.columns, s.columns);
