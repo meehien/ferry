@@ -42,7 +42,7 @@ build() {
 check() {
     cd shellship
     export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-    cargo test --frozen --release -p shellship-core -p shellship-app
+    cargo test --frozen --release -p shellship-core -p shellship-model -p shellship-app
 }
 
 package() {

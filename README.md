@@ -41,7 +41,8 @@ Then:
 | Path | What |
 |---|---|
 | `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
-| `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita application |
+| `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
+| `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
@@ -71,6 +72,7 @@ Benchmark results are in `docs/bench/`.
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
+| M7 | Started: one model, a front end per desktop. `shellship-model` done (everything but widgets); next, a Qt Widgets front end for Plasma beside the GTK one, chosen by the desktop |
 
 ## License
 GPL-3.0-or-later
