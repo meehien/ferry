@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -87,6 +88,9 @@ TabView *Pane::openTab(const QString &encoded) {
     m_tabs->setCurrentIndex(i);
     m_stack->setCurrentWidget(v);
     v->setActive(m_active);
+    // The new tab takes the focus (and so its pane becomes the active one), once
+    // the menu or dialog that opened it has closed.
+    QTimer::singleShot(0, v, [v] { v->focusList(); });
     return v;
 }
 
@@ -203,4 +207,19 @@ QList<TabView *> Pane::tabs() const {
 void Pane::setCurrentTab(int index) {
     if (index >= 0 && index < m_tabs->count())
         m_tabs->setCurrentIndex(index);
+}
+
+void Pane::replaceTabs(const QStringList &encoded, int selected) {
+    const int old = m_tabs->count();
+    for (const QString &e : encoded)
+        openTab(e);
+    for (int i = old - 1; i >= 0; --i) {
+        auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>());
+        m_tabs->removeTab(i);
+        if (v) {
+            m_stack->removeWidget(v);
+            v->deleteLater();
+        }
+    }
+    setCurrentTab(selected);
 }

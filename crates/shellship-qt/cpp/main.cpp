@@ -14,6 +14,7 @@
 
 #include "appservice.h"
 #include "bridge.h"
+#include "hub.h"
 #include "keyring.h"
 #include "mainwindow.h"
 #include "prompts.h"
@@ -58,12 +59,29 @@ void event(uint64_t id, int32_t kind, const char *text) {
         TabView::dispatch(id, kind, text);
         return;
     }
+    const QString t = text ? QString::fromUtf8(text) : QString();
+    switch (kind) {
+    case SHELLSHIP_EVENT_KEYS:
+        emit Hub::instance()->keysChanged(t);
+        return;
+    case SHELLSHIP_EVENT_SYNC:
+        emit Hub::instance()->syncDone(t);
+        return;
+    case SHELLSHIP_EVENT_DONE:
+        // "req\tresult"
+        Hub::instance()->finish(t.section(QLatin1Char('\t'), 0, 0).toULongLong(), t.section(QLatin1Char('\t'), 1));
+        return;
+    case SHELLSHIP_EVENT_LISTED:
+        // "req" or "req\terror"
+        Hub::instance()->finish(t.section(QLatin1Char('\t'), 0, 0).toULongLong(), t.section(QLatin1Char('\t'), 1));
+        return;
+    }
     if (!window)
         return;
     if (kind == SHELLSHIP_EVENT_JOBS)
         window->jobsChanged();
     else if (kind == SHELLSHIP_EVENT_REFRESH)
-        window->folderChanged(QString::fromUtf8(text));
+        window->folderChanged(t);
 }
 
 void toast(const char *text) {

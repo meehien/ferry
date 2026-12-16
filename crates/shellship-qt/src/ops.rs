@@ -409,6 +409,7 @@ pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
         "editor" => s.editor,
         "upload-on-save" => b(s.upload_on_save),
         "double-click" => s.double_click,
+        "view-mode" => s.view_mode,
         _ => return std::ptr::null_mut(),
     };
     out(v)
@@ -424,7 +425,7 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
         "show-hidden" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,
         "at-once" | "retries" | "upload-limit" | "download-limit" | "tar-folders" | "confirm-delete" => Change::Transfers,
         "terminal" | "terminal-custom" | "editor" | "upload-on-save" | "double-click" => Change::Editing,
-        "restore-session" | "confirm-quit" | "front-end" => Change::Session,
+        "restore-session" | "confirm-quit" | "front-end" | "view-mode" => Change::Session,
         _ => return false,
     };
     if matches!(name.as_str(), "at-once" | "retries" | "upload-limit" | "download-limit") && num.is_none() {
@@ -452,6 +453,7 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
         "editor" => s.editor = value.clone(),
         "upload-on-save" => s.upload_on_save = on,
         "double-click" => s.double_click = if value == "open" { "open".into() } else { "edit".into() },
+        "view-mode" => s.view_mode = if ["icons", "columns"].contains(&value.as_str()) { value.clone() } else { "list".into() },
         _ => {}
     });
     if change == Change::Browsing {

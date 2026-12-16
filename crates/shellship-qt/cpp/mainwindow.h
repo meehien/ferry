@@ -4,13 +4,15 @@
 
 #include <QMainWindow>
 
+#include "tabview.h"
+
 class QAction;
 class QLabel;
 class QSplitter;
 class QToolButton;
 class Pane;
 class Sidebar;
-class TabView;
+
 class TransfersPanel;
 
 class MainWindow : public QMainWindow {
@@ -64,6 +66,16 @@ private:
     void openVsCode();
     void toggleFavorite();
     void copyPath();
+    void getInfo();
+    void preview();
+    void compareAndSync();
+    void sshKeys();
+    void workspaces();
+    void encoding();
+    void openWorkspace(const QString &name);
+    void mirror(TabView *view, const QString &from, const QString &to);
+    void filterTag(const QString &tag);
+    void columnsChanged();
 
     Pane *m_panes[2];
     Pane *m_active = nullptr;
@@ -76,4 +88,7 @@ private:
     QAction *m_sidebarAction;
     QAction *m_transfersAction;
     bool m_quitConfirmed = false;
+    QAction *m_syncBrowsing;
+    TabView::ViewMode m_viewMode = TabView::List;
+    QString m_tag;
 };

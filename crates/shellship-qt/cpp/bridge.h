@@ -24,7 +24,8 @@ typedef struct {
 } ShellShipHost;
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
-enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11 };
+enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
+       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15 };
 enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3 };
 
 typedef struct {
@@ -40,6 +41,11 @@ typedef struct {
     bool is_link;
     bool hidden;
     bool executable;
+    char *tags;
+    int64_t created;
+    int64_t accessed;
+    bool has_created;
+    bool has_accessed;
 } ShellShipEntry;
 
 void shellship_free(char *s);
@@ -130,6 +136,62 @@ bool shellship_is_favorite(const char *encoded);
 void shellship_set_favorite(const char *encoded, bool on);
 void shellship_quickopen_begin(uint64_t active, uint64_t other);
 char *shellship_quickopen_rank(const char *query, uint32_t limit);
+
+// SSH keys.
+char *shellship_keys(void);
+int32_t shellship_agent_count(void);
+char *shellship_key_public(const char *path);
+void shellship_key_agent(const char *path, bool add);
+char *shellship_key_types(void);
+char *shellship_ssh_dir(void);
+char *shellship_key_default_comment(void);
+void shellship_key_generate(uint32_t kind, const char *file, const char *comment, const char *passphrase);
+void shellship_key_change_passphrase(const char *path, const char *old_passphrase, const char *new_passphrase);
+void shellship_key_install(const char *path, const char *server);
+char *shellship_key_trash(const char *path);
+char *shellship_known_hosts(void);
+char *shellship_forget_known_host(uint32_t line);
+
+// Compare and Sync.
+void shellship_sync_compare(uint64_t left, uint64_t right, uint32_t mode, bool subfolders, bool hidden, bool delete_orphans, bool size_only);
+uint32_t shellship_sync_count(void);
+char *shellship_sync_item(uint32_t index);
+void shellship_sync_run(const uint32_t *idx, uint32_t n);
+
+// Columns, tags, encodings, workspaces.
+char *shellship_columns(bool remote);
+void shellship_column_show(const char *id, bool remote, bool on);
+void shellship_column_move(const char *id, bool remote, int32_t step);
+void shellship_column_order(const char *shown, bool remote);
+void shellship_column_width(const char *id, int32_t width);
+void shellship_columns_reset(void);
+char *shellship_tag_colours(void);
+char *shellship_toggle_tag(uint64_t id, const uint32_t *idx, uint32_t n, const char *tag);
+char *shellship_charsets(void);
+char *shellship_encoding(uint64_t id);
+void shellship_set_encoding(uint64_t id, const char *charset);
+bool shellship_same_server(uint64_t a, uint64_t b);
+char *shellship_workspaces(void);
+char *shellship_workspace_tabs(const char *name, uint32_t pane, uint32_t *selected, uint32_t *active);
+void shellship_save_workspace(const char *name, const char *left, uint32_t left_selected, const char *right, uint32_t right_selected, uint32_t active);
+void shellship_delete_workspace(const char *name);
+
+// Quick Select, Sync Browsing, locations.
+bool shellship_pattern_matches(const char *patterns, const char *name);
+char *shellship_mirror_step(const char *from, const char *to);
+char *shellship_location_parent(const char *encoded);
+char *shellship_location_join(const char *encoded, const char *name);
+char *shellship_location_display(const char *encoded);
+
+// Get Info, Preview, listing (results come as SHELLSHIP_EVENT_DONE / SHELLSHIP_EVENT_LISTED).
+void shellship_total_size(uint64_t req, const char *targets);
+void shellship_chmod(uint64_t req, const char *targets, uint32_t mode, bool recursive);
+char *shellship_mode_string(uint32_t mode);
+void shellship_preview_fetch(uint64_t req, const char *encoded, uint64_t size);
+bool shellship_is_image(const char *name);
+char *shellship_text_of(const char *path, bool *cut);
+void shellship_list(uint64_t req, const char *encoded);
+char *shellship_listed(uint64_t req);
 
 #ifdef __cplusplus
 }

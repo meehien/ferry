@@ -31,6 +31,8 @@ public:
     QStringList tabLocations() const;
     int currentIndex() const;
     void setCurrentTab(int index);
+    // Replace all tabs (opening a workspace).
+    void replaceTabs(const QStringList &encoded, int selected);
     QList<TabView *> tabs() const;
 
 signals:

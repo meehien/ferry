@@ -5,9 +5,11 @@
 #include <QStorageInfo>
 
 #include "bridge.h"
+#include "filemodel.h"
 
 namespace {
 constexpr int EncodedRole = Qt::UserRole + 1;
+constexpr int TagRole = Qt::UserRole + 2;
 
 QTreeWidgetItem *section(QTreeWidget *tree, const QString &title) {
     auto *s = new QTreeWidgetItem(tree, {title});
@@ -36,6 +38,11 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
     setMinimumWidth(170);
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *i) {
+        const QString tag = i->data(0, TagRole).toString();
+        if (!tag.isEmpty()) {
+            emit tagRequested(tag);
+            return;
+        }
         const QString enc = i->data(0, EncodedRole).toString();
         if (!enc.isEmpty())
             emit openRequested(enc);
@@ -92,6 +99,13 @@ void Sidebar::reload() {
             continue;
         const QString name = system ? tr("File System") : (s.displayName().isEmpty() ? root : s.displayName());
         entry(devices, name, root, system ? QStringLiteral("drive-harddisk-root") : QStringLiteral("drive-harddisk"), QStringLiteral("local|") + root);
+    }
+    // Colour tags: show only items with one in the active tab.
+    QTreeWidgetItem *tags = section(this, tr("Tags"));
+    for (const QString &line : take(shellship_tag_colours()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        auto *t = new QTreeWidgetItem(tags, {line.section(QLatin1Char('\t'), 1)});
+        t->setIcon(0, FileModel::tagDots({line.section(QLatin1Char('\t'), 0, 0)}));
+        t->setData(0, TagRole, line.section(QLatin1Char('\t'), 0, 0));
     }
     expandAll();
 }

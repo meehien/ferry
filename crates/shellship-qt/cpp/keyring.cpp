@@ -8,6 +8,7 @@
 #include <QDBusVariant>
 
 #include <functional>
+#include <memory>
 
 #include "keyring.h"
 
@@ -201,6 +202,48 @@ void store(quint64 req, const QString &label, const QString &attributes, const Q
                 create();
             });
         });
+    });
+}
+
+} // namespace keyring
+
+namespace keyring {
+
+QString keyAttributes(const QString &path) {
+    return QStringLiteral("application") + QChar(0x1f) + QStringLiteral("shellship") + QChar(0x1e) + QStringLiteral("ssh-key") + QChar(0x1f) + path;
+}
+
+void has(const QString &attributes, std::function<void(bool)> done) {
+    registerTypes();
+    if (!available())
+        return done(false);
+    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
+        if (failed(m) || m.arguments().size() < 2)
+            return done(false);
+        done(!paths(m.arguments().at(0)).isEmpty() || !paths(m.arguments().at(1)).isEmpty());
+    });
+}
+
+void forget(const QString &attributes, std::function<void(int)> done) {
+    registerTypes();
+    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
+        if (failed(m) || m.arguments().size() < 2)
+            return done(0);
+        const QList<QDBusObjectPath> items = paths(m.arguments().at(0)) + paths(m.arguments().at(1));
+        if (items.isEmpty())
+            return done(0);
+        auto remaining = std::make_shared<int>(items.size());
+        for (const QDBusObjectPath &item : items) {
+            call(item.path(), QStringLiteral("org.freedesktop.Secret.Item"), QStringLiteral("Delete"), {}, [done, remaining, n = int(items.size())](const QDBusMessage &d) {
+                auto finish = [done, remaining, n] {
+                    if (--*remaining == 0)
+                        done(n);
+                };
+                if (failed(d) || d.arguments().isEmpty())
+                    return finish();
+                runPrompt(qdbus_cast<QDBusObjectPath>(d.arguments().at(0)).path(), [finish](bool) { finish(); });
+            });
+        }
     });
 }
 
