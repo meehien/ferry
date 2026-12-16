@@ -2,9 +2,9 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. Both share one model (`crates/ferry-model`) and one settings file.
 
-**Status: M0–M6 done (version 0.1.0); M7 (a front end per desktop) under way.** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
+**Status: M0–M7 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
 
-**Front ends.** `ferry` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `FERRY_FRONTEND=gtk|qt`) chooses. The Qt version has the panes and tabs, local and server browsing, copy/move/delete/rename/new folder with drag and drop, the transfers panel, editing with upload on save, the keyring, Settings, the sidebar, Quick Open and the D-Bus interface. Not yet in it (GTK only): the SSH Keys window, Compare and Sync, Get Info, Preview, workspaces, tags, file-name encodings, icon and column views, colour themes and toolbar customisation (the Qt version takes its look from the desktop).
+**Front ends.** `ferry` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `FERRY_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes and a toolbar editor; the Qt version takes its look (Breeze style, colours, icons) from the desktop.
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
@@ -81,7 +81,7 @@ Benchmark results are in `docs/bench/`.
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `ferry PATH|sftp://|ferry://`, Open in Ferry (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
-| M7 | Under way: one model, a front end per desktop. `ferry-model` done; `ferry-qt` covers the daily work (see Front ends above); `ferry` picks the front end by desktop; one package with both. Next: the rest of the GTK features in Qt |
+| M7 | Done: one model (`ferry-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `ferry` choosing by desktop, one package with both |
 
 ## License
 GPL-3.0-or-later
