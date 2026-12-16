@@ -13,4 +13,6 @@ public:
 signals:
     // A browsing setting changed (hidden files, folders first, date or size format).
     void browsingChanged();
+    // Columns were shown, hidden or moved: tabs re-apply them.
+    void columnsChanged();
 };

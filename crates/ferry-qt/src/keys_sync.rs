@@ -1,0 +1,286 @@
+//! The C interface for the SSH Keys window and Compare and Sync.
+
+use std::cell::RefCell;
+use std::ffi::{CString, c_char};
+use std::path::PathBuf;
+
+use ferry_model::keys::{self, KeyType};
+use ferry_model::sync::{self, Action, Diff, Meta, Mode, Opts};
+use ferry_model::vfs::{Location, Server};
+
+use crate::ffi::{EVENT_KEYS, EVENT_SYNC, arg, browser, host, out};
+
+fn toast(text: &str) {
+    let t = CString::new(text.replace('\0', "")).unwrap_or_default();
+    (host().toast)(t.as_ptr());
+}
+
+/// Tell the Keys window to refresh; `text` "passphrase:<path>" after a
+/// passphrase change (the saved one is then wrong).
+fn keys_changed(text: Option<String>) {
+    let t = text.map(|t| CString::new(t.replace('\0', "")).unwrap_or_default());
+    (host().event)(0, EVENT_KEYS, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
+}
+
+fn clean(s: &str) -> String {
+    s.replace(['\t', '\n'], " ")
+}
+
+// ---- keys -----------------------------------------------------------------------------------
+
+/// Key pairs in ~/.ssh, one per line: "name\tprivate path\ttype\tcomment\t
+/// fingerprint\tencrypted (1, 0, or - for a public key only)\tin agent (1/0)".
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_keys() -> *mut c_char {
+    let agent = keys::agent_fingerprints().unwrap_or_default();
+    let lines: Vec<String> = keys::list_keys()
+        .iter()
+        .map(|k| {
+            let enc = match k.encrypted {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "-",
+            };
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{enc}\t{}",
+                clean(&k.name()),
+                clean(&k.private.display().to_string()),
+                keys::type_label(&k.kind),
+                clean(&k.comment),
+                k.fingerprint,
+                u8::from(agent.contains(&k.fingerprint))
+            )
+        })
+        .collect();
+    out(lines.join("\n"))
+}
+
+/// Keys the agent holds; -1 when no agent runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_agent_count() -> i32 {
+    keys::agent_fingerprints().map_or(-1, |a| a.len() as i32)
+}
+
+fn key_at(path: &str) -> Option<keys::Key> {
+    keys::list_keys().into_iter().find(|k| k.private.display().to_string() == path)
+}
+
+/// The public key line of the key at `path`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_public(path: *const c_char) -> *mut c_char {
+    out(key_at(&unsafe { arg(path) }).map(|k| k.public_line).unwrap_or_default())
+}
+
+/// Add to the agent (or remove); ssh-add may ask for the passphrase.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_agent(path: *const c_char, add: bool) {
+    let p = PathBuf::from(unsafe { arg(path) });
+    ferry_model::exec::spawn_local(async move {
+        let r = ferry_model::rt::blocking(move || if add { keys::agent_add(&p) } else { keys::agent_remove(&p) }).await;
+        match r {
+            Ok(()) => toast(if add { "Added to the agent" } else { "Removed from the agent" }),
+            Err(e) => toast(&e),
+        }
+        keys_changed(None);
+    });
+}
+
+/// Key types for New Key: "label\tdefault file name" per line, in KeyType order.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_key_types() -> *mut c_char {
+    out(KeyType::ALL.iter().map(|k| format!("{}\t{}", k.label(), k.file())).collect::<Vec<_>>().join("\n"))
+}
+
+/// ~/.ssh.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_ssh_dir() -> *mut c_char {
+    out(keys::ssh_dir().display().to_string())
+}
+
+/// "user@host", the usual key comment.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_key_default_comment() -> *mut c_char {
+    let user = std::env::var("USER").unwrap_or_default();
+    out(format!("{user}@{}", ferry_model::browser::device_name(&Location::home())))
+}
+
+/// Create a key with ssh-keygen (type index from ferry_key_types).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_generate(kind: u32, file: *const c_char, comment: *const c_char, passphrase: *const c_char) {
+    let Some(&kind) = KeyType::ALL.get(kind as usize) else { return };
+    let (file, comment, pass) = unsafe { (arg(file), arg(comment), arg(passphrase)) };
+    let path = keys::ssh_dir().join(file);
+    if kind == KeyType::Ed25519Sk {
+        toast("Touch your security key when it blinks");
+    }
+    ferry_model::exec::spawn_local(async move {
+        let p = path.clone();
+        match ferry_model::rt::blocking(move || keys::generate(kind, &p, &comment, &pass)).await {
+            Ok(()) => toast(&format!("Created {}", path.display())),
+            Err(e) => toast(&format!("ssh-keygen: {e}")),
+        }
+        keys_changed(None);
+    });
+}
+
+/// Change (or set, or remove with an empty `new`) a key's passphrase.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_change_passphrase(path: *const c_char, old: *const c_char, new: *const c_char) {
+    let (path, old, new) = unsafe { (arg(path), arg(old), arg(new)) };
+    ferry_model::exec::spawn_local(async move {
+        let p = PathBuf::from(&path);
+        match ferry_model::rt::blocking(move || keys::change_passphrase(&p, &old, &new)).await {
+            Ok(()) => {
+                toast("Passphrase changed");
+                keys_changed(Some(format!("passphrase:{path}")));
+            }
+            Err(e) => {
+                toast(&format!("Not changed: {e}"));
+                keys_changed(None);
+            }
+        }
+    });
+}
+
+/// Install the public key on a server (alias, host or user@host[:port]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_install(path: *const c_char, server: *const c_char) {
+    let (path, server) = unsafe { (arg(path), arg(server)) };
+    let (Some(key), Some(server)) = (key_at(&path), Server::parse(&server)) else {
+        toast("Enter a server");
+        return;
+    };
+    toast(&format!("Installing on {}…", server.label()));
+    ferry_model::exec::spawn_local(async move {
+        match keys::install(&server, &key).await {
+            Ok(()) => toast(&format!("Installed {} on {}", key.name(), server.label())),
+            Err(e) => toast(&format!("Not installed: {e}")),
+        }
+    });
+}
+
+/// Move a key pair (private and .pub) to the Trash; null, or the error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_key_trash(path: *const c_char) -> *mut c_char {
+    let private = PathBuf::from(unsafe { arg(path) });
+    let mut errors = Vec::new();
+    for p in [private.clone(), private.with_extension("pub")] {
+        if p.exists()
+            && let Err(e) = ferry_model::platform::get().trash(&p) {
+                errors.push(format!("{}: {e}", p.display()));
+            }
+    }
+    if errors.is_empty() { std::ptr::null_mut() } else { out(errors.join("\n")) }
+}
+
+/// Known hosts, one per line: "line number\thosts (empty when hashed)\tmarker\ttype\tfingerprint".
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_known_hosts() -> *mut c_char {
+    let text = std::fs::read_to_string(keys::known_hosts_file()).unwrap_or_default();
+    let lines: Vec<String> = keys::parse_known_hosts(&text)
+        .iter()
+        .map(|h| format!("{}\t{}\t{}\t{}\t{}", h.line, clean(h.hosts.as_deref().unwrap_or("")), clean(h.marker.as_deref().unwrap_or("")), keys::type_label(&h.kind), h.fingerprint))
+        .collect();
+    out(lines.join("\n"))
+}
+
+/// Remove known_hosts line `line`; null, or the error.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_forget_known_host(line: u32) -> *mut c_char {
+    match keys::remove_known_host_lines(&keys::known_hosts_file(), &[line as usize]) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => out(e),
+    }
+}
+
+// ---- compare and sync -------------------------------------------------------------------------
+
+struct Compared {
+    left: Location,
+    right: Location,
+    diffs: Vec<Diff>,
+}
+
+thread_local! {
+    static COMPARED: RefCell<Option<Compared>> = const { RefCell::new(None) };
+}
+
+/// Compare the folders of browsers `left` and `right` (mode 0 left→right,
+/// 1 right→left, 2 both ways). The result comes as EVENT_SYNC (text: an
+/// error, or null); read it with ferry_sync_count/ferry_sync_item.
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_sync_compare(left: u64, right: u64, mode: u32, subfolders: bool, hidden: bool, delete_orphans: bool, size_only: bool) {
+    let (Some(l), Some(r)) = (browser(left), browser(right)) else { return };
+    let (left, right) = (l.location(), r.location());
+    let done = |err: Option<String>| {
+        let t = err.map(|e| CString::new(e.replace('\0', "")).unwrap_or_default());
+        (host().event)(0, EVENT_SYNC, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
+    };
+    if [&left, &right].iter().any(|l| matches!(l, Location::Remote { path, .. } if path.is_empty())) {
+        done(Some("Wait until both folders have opened".into()));
+        return;
+    }
+    let mode = [Mode::LeftToRight, Mode::RightToLeft, Mode::Both].get(mode as usize).copied().unwrap_or(Mode::LeftToRight);
+    let opts = Opts { mode, delete_orphans: delete_orphans && mode != Mode::Both, size_only };
+    ferry_model::exec::spawn_local(async move {
+        let (a, b) = (sync::scan(&left, subfolders, hidden).await, sync::scan(&right, subfolders, hidden).await);
+        match (a, b) {
+            (Ok(a), Ok(b)) => {
+                let diffs = sync::compare(&a, &b, &opts);
+                COMPARED.with(|c| *c.borrow_mut() = Some(Compared { left, right, diffs }));
+                done(None);
+            }
+            (Err(e), _) | (_, Err(e)) => done(Some(format!("Can't compare: {e}"))),
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_sync_count() -> u32 {
+    COMPARED.with(|c| c.borrow().as_ref().map_or(0, |c| c.diffs.len() as u32))
+}
+
+fn describe(m: Option<Meta>) -> String {
+    match m {
+        None => "—".into(),
+        Some(m) if m.is_dir => "folder".into(),
+        Some(m) => format!("{} · {}", ferry_model::fmt::human_size(m.size), ferry_model::fmt::time(m.mtime)),
+    }
+}
+
+/// Difference `i`: "relative path\taction\treason\tleft\tright\tsize", action
+/// one of copy-right, copy-left, delete-right, delete-left, conflict; size is
+/// what a copy moves (bytes).
+#[unsafe(no_mangle)]
+pub extern "C" fn ferry_sync_item(i: u32) -> *mut c_char {
+    COMPARED.with(|c| {
+        let c = c.borrow();
+        let Some(d) = c.as_ref().and_then(|c| c.diffs.get(i as usize)) else { return std::ptr::null_mut() };
+        let action = match d.action {
+            Action::CopyRight => "copy-right",
+            Action::CopyLeft => "copy-left",
+            Action::DeleteRight => "delete-right",
+            Action::DeleteLeft => "delete-left",
+            Action::Conflict => "conflict",
+        };
+        let size = match d.action {
+            Action::CopyRight => d.left.map_or(0, |m| m.size),
+            Action::CopyLeft => d.right.map_or(0, |m| m.size),
+            _ => 0,
+        };
+        let rel = format!("{}{}", d.rel, if d.is_dir { "/" } else { "" });
+        out(format!("{}\t{action}\t{}\t{}\t{}\t{size}", clean(&rel), d.reason, describe(d.left), describe(d.right)))
+    })
+}
+
+/// Queue the chosen differences (indices) as jobs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferry_sync_run(idx: *const u32, n: u32) {
+    let idx = if idx.is_null() || n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(idx, n as usize) } };
+    COMPARED.with(|c| {
+        let c = c.borrow();
+        let Some(c) = c.as_ref() else { return };
+        let chosen: Vec<Diff> = idx.iter().filter_map(|&i| c.diffs.get(i as usize)).filter(|d| d.action != Action::Conflict).cloned().collect();
+        sync::queue(&chosen, &c.left, &c.right);
+    });
+}

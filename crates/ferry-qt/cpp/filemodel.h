@@ -1,12 +1,13 @@
-// A tab's listing as a Qt table: name, size, modified, kind, and for server
-// tabs permissions and owner. Icons and kinds come from the desktop's MIME
-// database and icon theme, so they match Dolphin.
+// A tab's listing as a Qt table with the GTK version's 13 columns (chosen and
+// ordered in Settings > Columns or the header's menu). Icons and kinds come
+// from the desktop's MIME database and icon theme, so they match Dolphin.
 #pragma once
 
 #include <QAbstractTableModel>
 #include <QCollator>
 #include <QIcon>
 #include <QSortFilterProxyModel>
+#include <QStringList>
 #include <QVector>
 
 class QMimeData;
@@ -14,13 +15,24 @@ class QMimeData;
 struct FileItem {
     QString name;
     QString owner;
+    QString group;
     QString kind;
+    QString extension;
     QString sizeText;
     QString timeText;
+    QString createdText;
+    QString accessedText;
     QString modeText;
+    QString octalText;
+    QStringList tags;
     QIcon icon;
     quint64 size = 0;
     qint64 mtime = 0;
+    qint64 created = 0;
+    qint64 accessed = 0;
+    quint32 mode = 0;
+    bool hasMode = false;
+    bool hasMtime = false;
     bool isDir = false;
     bool hidden = false;
     // Index in the model's listing (ferry_browser_open takes it).
@@ -30,17 +42,25 @@ struct FileItem {
 class FileModel : public QAbstractTableModel {
     Q_OBJECT
 public:
-    enum Column { Name, Size, Modified, Kind, Permissions, Owner, ColumnCount };
+    // In ferry_model::settings::ColumnLayout::ALL order.
+    enum Column { Name, Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group, OwnerGroup, ColumnCount };
+    static const char *columnId(int column);
+    static int columnFor(const QString &id);
+    static int defaultWidth(int column, int charWidth);
 
     explicit FileModel(QObject *parent = nullptr);
 
-    // Read the listing of browser `id`.
-    // `dir`: the local folder (empty for servers), so local files can be
-    // typed by content.
+    // Read the listing of browser `id`. `dir`: the local folder (empty for
+    // servers), so local files can be typed by content.
     void load(quint64 id, bool remote, const QString &dir);
     const FileItem &item(int row) const { return m_items[row]; }
     bool remote() const { return m_remote; }
     void setBrowser(quint64 id) { m_browser = id; }
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    int columnCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
     // Dragging: Ferry's payload, plus file URLs for local items (for other apps).
     Qt::ItemFlags flags(const QModelIndex &index) const override;
@@ -48,10 +68,9 @@ public:
     QMimeData *mimeData(const QModelIndexList &indexes) const override;
     Qt::DropActions supportedDragActions() const override { return Qt::CopyAction | Qt::MoveAction; }
 
-    int rowCount(const QModelIndex &parent = {}) const override;
-    int columnCount(const QModelIndex &parent = {}) const override;
-    QVariant data(const QModelIndex &index, int role) const override;
-    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+    // Coloured dots for tags (the colours of the GTK version).
+    static QIcon tagDots(const QStringList &tags);
+    static QColor tagColour(const QString &tag);
 
 private:
     QVector<FileItem> m_items;
@@ -60,13 +79,15 @@ private:
     QString m_dir;
 };
 
-// Hidden files as the settings say; folders first; names in natural order.
+// Hidden files as the settings say; a tag filter (sidebar Tags); folders
+// first; names in natural order.
 class FileSortProxy : public QSortFilterProxyModel {
     Q_OBJECT
 public:
     explicit FileSortProxy(QObject *parent = nullptr);
     void setShowHidden(bool show);
     void setFoldersFirst(bool first);
+    void setTag(const QString &tag);
 
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
@@ -74,6 +95,18 @@ protected:
 
 private:
     QCollator m_collator;
+    QString m_tag;
     bool m_showHidden = true;
     bool m_foldersFirst = true;
+};
+
+#include <QStyledItemDelegate>
+
+// The Name column: the name, and the item's tag dots at the right, as the
+// GTK version shows them.
+class NameDelegate : public QStyledItemDelegate {
+    Q_OBJECT
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 };

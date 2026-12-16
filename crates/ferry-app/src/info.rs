@@ -47,31 +47,10 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     page.add(&general);
 
     // Size in the background (folders can be large).
-    let files: u64 = entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-    let dirs: Vec<Location> = targets.iter().zip(&entries).filter(|(_, e)| e.is_dir).map(|(t, _)| t.clone()).collect();
+    let items: Vec<(Location, bool, u64)> = targets.iter().zip(&entries).map(|(t, e)| (t.clone(), e.is_dir, e.size)).collect();
     let weak = size_row.downgrade();
     glib::spawn_future_local(async move {
-        let mut total = Some(files);
-        let local: Vec<std::path::PathBuf> = dirs.iter().filter_map(|d| match d { Location::Local(p) => Some(p.clone()), _ => None }).collect();
-        if !local.is_empty() {
-            let n = crate::rt::blocking(move || ferry_core::ops::local_size(&local.iter().map(|p| p.as_path()).collect::<Vec<_>>())).await;
-            total = total.map(|t| t + n);
-        }
-        for d in &dirs {
-            if let Location::Remote { server, path } = d {
-                let r = match crate::conn::get(server).await {
-                    Ok(c) => {
-                        let p = vec![path.clone()];
-                        crate::rt::run(async move { ferry_core::ops::remote_size(&c.master, &p).await }).await
-                    }
-                    Err(_) => None,
-                };
-                total = match (total, r) {
-                    (Some(t), Some(n)) => Some(t + n),
-                    _ => None,
-                };
-            }
-        }
+        let total = ferry_model::fileops::total_size(items).await;
         if let Some(r) = weak.upgrade() {
             r.set_subtitle(&match total {
                 Some(t) => format!("{} ({t} bytes)", fmt::human_size(t)),
@@ -79,7 +58,6 @@ pub fn dialog(ctx: &Rc<Ctx>) {
             });
         }
     });
-
     // Permissions grid.
     let start = entries.iter().find_map(|e| e.mode).or(if this_folder { None } else { Some(0o644) });
     let perms = adw::PreferencesGroup::builder().title("Permissions").build();

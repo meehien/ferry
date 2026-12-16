@@ -7,6 +7,9 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QHBoxLayout>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -150,6 +153,59 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     e->addWidget(term);
     e->addStretch(1);
     tabs->addTab(editing, QIcon::fromTheme(QStringLiteral("document-edit")), tr("Editing"));
+
+    // Columns: which, and in what order, for local folders and for servers.
+    auto *columns = new QWidget(tabs);
+    auto *cl = new QHBoxLayout(columns);
+    for (const bool remote : {false, true}) {
+        auto *box = new QGroupBox(remote ? tr("On Servers") : tr("In Local Folders"), columns);
+        auto *bl = new QVBoxLayout(box);
+        auto *list = new QListWidget(box);
+        bl->addWidget(list);
+        auto *moves = new QHBoxLayout();
+        auto *upButton = new QPushButton(QIcon::fromTheme(QStringLiteral("go-up")), tr("Move Up"), box);
+        auto *downButton = new QPushButton(QIcon::fromTheme(QStringLiteral("go-down")), tr("Move Down"), box);
+        moves->addWidget(upButton);
+        moves->addWidget(downButton);
+        bl->addLayout(moves);
+        cl->addWidget(box);
+        auto fill = [list, remote](const QString &select) {
+            list->blockSignals(true);
+            list->clear();
+            for (const QString &line : take(ferry_columns(remote)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                const QStringList f = line.split(QLatin1Char('\t'));
+                if (f.size() < 3 || f[0] == QLatin1String("name"))
+                    continue;
+                auto *i = new QListWidgetItem(f[1], list);
+                i->setData(Qt::UserRole, f[0]);
+                i->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+                i->setCheckState(f[2] == QLatin1String("1") ? Qt::Checked : Qt::Unchecked);
+                if (f[0] == select)
+                    list->setCurrentItem(i);
+            }
+            list->blockSignals(false);
+        };
+        fill(QString());
+        connect(list, &QListWidget::itemChanged, this, [this, remote](QListWidgetItem *i) {
+            ferry_column_show(i->data(Qt::UserRole).toString().toUtf8().constData(), remote, i->checkState() == Qt::Checked);
+            emit columnsChanged();
+        });
+        auto move = [this, list, remote, fill](int step) {
+            QListWidgetItem *i = list->currentItem();
+            if (!i)
+                return;
+            const QString id = i->data(Qt::UserRole).toString();
+            // Moves are among the shown columns: show it first.
+            if (i->checkState() != Qt::Checked)
+                return;
+            ferry_column_move(id.toUtf8().constData(), remote, step);
+            fill(id);
+            emit columnsChanged();
+        };
+        connect(upButton, &QPushButton::clicked, this, [move] { move(-1); });
+        connect(downButton, &QPushButton::clicked, this, [move] { move(1); });
+    }
+    tabs->addTab(columns, QIcon::fromTheme(QStringLiteral("view-file-columns")), tr("Columns"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);

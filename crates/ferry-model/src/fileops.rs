@@ -237,6 +237,25 @@ pub async fn chmod(target: &Location, mode: u32, recursive: bool) -> Result<(), 
     }
 }
 
+/// The total size of `items` (location, is folder, size of a file): folders
+/// are counted (locally, or with `du` on servers). None when a server cannot say.
+pub async fn total_size(items: Vec<(Location, bool, u64)>) -> Option<u64> {
+    let mut total: u64 = items.iter().filter(|(_, d, _)| !d).map(|(_, _, s)| s).sum();
+    let dirs: Vec<Location> = items.into_iter().filter(|(_, d, _)| *d).map(|(l, _, _)| l).collect();
+    let local: Vec<std::path::PathBuf> = dirs.iter().filter_map(|d| match d { Location::Local(p) => Some(p.clone()), _ => None }).collect();
+    if !local.is_empty() {
+        total += crate::rt::blocking(move || ferry_core::ops::local_size(&local.iter().map(|p| p.as_path()).collect::<Vec<_>>())).await;
+    }
+    for d in &dirs {
+        if let Location::Remote { server, path } = d {
+            let c = crate::conn::get(server).await.ok()?;
+            let p = vec![path.clone()];
+            total += crate::rt::run(async move { ferry_core::ops::remote_size(&c.master, &p).await }).await?;
+        }
+    }
+    Some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -237,6 +237,14 @@ pub const EVENT_FAILED: i32 = 3;
 pub const EVENT_JOBS: i32 = 10;
 /// For id 0: a folder changed (text: its encoded location); reload tabs showing it.
 pub const EVENT_REFRESH: i32 = 11;
+/// For id 0: keys, the agent or known_hosts changed (text: "passphrase:<path>" after a passphrase change).
+pub const EVENT_KEYS: i32 = 12;
+/// For id 0: Compare finished (text: an error, or null).
+pub const EVENT_SYNC: i32 = 13;
+/// For id 0: a request finished (text: "req\t<result>").
+pub const EVENT_DONE: i32 = 14;
+/// For id 0: a folder listing is ready (text: "req" or "req\t<error>").
+pub const EVENT_LISTED: i32 = 15;
 
 thread_local! {
     static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());
@@ -394,6 +402,12 @@ pub struct FerryEntry {
     pub is_link: bool,
     pub hidden: bool,
     pub executable: bool,
+    /// Colour tags, comma-separated.
+    pub tags: *mut c_char,
+    pub created: i64,
+    pub accessed: i64,
+    pub has_created: bool,
+    pub has_accessed: bool,
 }
 
 #[unsafe(no_mangle)]
@@ -415,6 +429,11 @@ fn fill(e: &FileEntry) -> FerryEntry {
         is_link: e.is_link,
         hidden: e.is_hidden(),
         executable: e.executable(),
+        tags: out(e.tags.join(",")),
+        created: e.created.unwrap_or(0),
+        accessed: e.accessed.unwrap_or(0),
+        has_created: e.created.is_some(),
+        has_accessed: e.accessed.is_some(),
     }
 }
 
@@ -430,7 +449,7 @@ pub unsafe extern "C" fn ferry_browser_entry(id: u64, i: u32, e: *mut FerryEntry
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ferry_entry_clear(e: *mut FerryEntry) {
     let e = unsafe { &mut *e };
-    for s in [&mut e.name, &mut e.owner, &mut e.group] {
+    for s in [&mut e.name, &mut e.owner, &mut e.group, &mut e.tags] {
         unsafe { ferry_free(*s) };
         *s = std::ptr::null_mut();
     }

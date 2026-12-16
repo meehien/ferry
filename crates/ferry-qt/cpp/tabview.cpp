@@ -1,32 +1,42 @@
 #include "tabview.h"
 
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
-#include <QDragMoveEvent>
-#include <QDropEvent>
-#include <QMimeData>
-#include <QUrl>
-
-#include <utility>
 #include <QLabel>
+#include <QListView>
+#include <QListWidget>
+#include <QMenu>
+#include <QMimeData>
 #include <QPushButton>
-#include <QScrollArea>
+#include <QSplitter>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <memory>
+#include <utility>
+
 #include "bridge.h"
-#include "filemodel.h"
+#include "hub.h"
 
 QHash<quint64, TabView *> TabView::s_tabs;
 
+namespace {
 enum Page { ListPage, LoadingPage, MessagePage };
+constexpr int NameRole = Qt::UserRole + 1;
+constexpr int DirRole = Qt::UserRole + 2;
+QByteArray u8(const QString &s) { return s.toUtf8(); }
+} // namespace
 
 TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
-    m_id = ferry_browser_new(encoded.isEmpty() ? nullptr : encoded.toUtf8().constData());
+    m_id = ferry_browser_new(encoded.isEmpty() ? nullptr : u8(encoded).constData());
     s_tabs.insert(m_id, this);
 
     auto *layout = new QVBoxLayout(this);
@@ -55,43 +65,108 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_proxy->setSourceModel(m_model);
     m_proxy->setShowHidden(ferry_setting_bool("show-hidden"));
     m_proxy->setFoldersFirst(ferry_setting_bool("folders-first"));
+    m_proxy->sort(FileModel::Name, Qt::AscendingOrder);
 
-    m_view = new QTreeView(m_pages);
+    m_views = new QStackedWidget(m_pages);
+
+    // List view.
+    m_view = new QTreeView(m_views);
     m_view->setModel(m_proxy);
     m_view->setRootIsDecorated(false);
     m_view->setItemsExpandable(false);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);
     m_view->setSortingEnabled(true);
-    m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setAlternatingRowColors(true);
     // Compact rows, as a dual-pane manager wants (Breeze draws small icons monochrome).
     m_view->setIconSize(QSize(22, 22));
-    // Drag items to the other pane or to other applications; drops land in
-    // this tab's folder (copy, or move with Shift).
-    m_view->setDragEnabled(true);
-    m_view->setDragDropMode(QAbstractItemView::DragOnly);
-    m_view->viewport()->setAcceptDrops(true);
-    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        emit activated();
-        const QModelIndex i = m_view->indexAt(pos);
-        if (i.isValid() && !m_view->selectionModel()->isRowSelected(i.row(), QModelIndex()))
-            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-        if (!i.isValid())
-            m_view->clearSelection();
-        emit contextMenuRequested(m_view->viewport()->mapToGlobal(pos), i.isValid());
-    });
-    m_view->setFrameShape(QFrame::NoFrame);
-    m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_view->sortByColumn(FileModel::Name, Qt::AscendingOrder);
-    m_view->header()->setStretchLastSection(false);
-    m_view->installEventFilter(this);
-    m_view->viewport()->installEventFilter(this);
-    connect(m_view, &QTreeView::activated, this, &TabView::openIndex);
+    m_view->setItemDelegateForColumn(FileModel::Name, new NameDelegate(m_view));
+    setupItemView(m_view);
+    QHeaderView *h = m_view->header();
+    h->setStretchLastSection(false);
+    h->setSectionsMovable(true);
+    h->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(h, &QWidget::customContextMenuRequested, this, &TabView::headerMenu);
+    connect(h, &QHeaderView::sectionMoved, this, [this] {
+        if (!m_applying)
+            saveOrder();
+    });
+    connect(h, &QHeaderView::sectionResized, this, [this](int logical, int, int size) {
+        if (m_applying || logical == FileModel::Name)
+            return;
+        // Saved when the drag ends (a moment without changes).
+        m_pendingWidths.insert(QString::fromLatin1(FileModel::columnId(logical)), size);
+        QTimer::singleShot(600, this, [this] {
+            for (auto it = m_pendingWidths.cbegin(); it != m_pendingWidths.cend(); ++it)
+                ferry_column_width(u8(it.key()).constData(), it.value());
+            m_pendingWidths.clear();
+        });
+    });
+    m_views->addWidget(m_view);
+
+    // Icon view: the same model and selection.
+    m_icons = new QListView(m_views);
+    m_icons->setModel(m_proxy);
+    m_icons->setSelectionModel(m_view->selectionModel());
+    m_icons->setViewMode(QListView::IconMode);
+    m_icons->setResizeMode(QListView::Adjust);
+    m_icons->setMovement(QListView::Static);
+    m_icons->setIconSize(QSize(48, 48));
+    m_icons->setGridSize(QSize(110, 90));
+    m_icons->setWordWrap(true);
+    m_icons->setUniformItemSizes(true);
+    setupItemView(m_icons);
+    m_views->addWidget(m_icons);
+
+    // Column view: the parent folder, this folder, the selected subfolder.
+    auto *columns = new QSplitter(Qt::Horizontal, m_views);
+    m_columns = columns;
+    m_parentList = new QListWidget(columns);
+    m_parentList->setIconSize(QSize(22, 22));
+    m_parentList->setFrameShape(QFrame::NoFrame);
+    connect(m_parentList, &QListWidget::itemClicked, this, [this](QListWidgetItem *i) {
+        const QString parent = take(ferry_location_parent(u8(m_location).constData())).section(QLatin1Char('\t'), 0, 0);
+        const QString target = take(ferry_location_join(u8(parent).constData(), u8(i->data(NameRole).toString()).constData()));
+        if (i->data(DirRole).toBool())
+            navigate(target);
+        else
+            navigateSelecting(parent, i->data(NameRole).toString());
+    });
+    m_currentList = new QListView(columns);
+    m_currentList->setModel(m_proxy);
+    m_currentList->setSelectionModel(m_view->selectionModel());
+    m_currentList->setIconSize(QSize(22, 22));
+    setupItemView(m_currentList);
+    m_childList = new QListWidget(columns);
+    m_childList->setIconSize(QSize(22, 22));
+    m_childList->setFrameShape(QFrame::NoFrame);
+    connect(m_childList, &QListWidget::itemClicked, this, [this](QListWidgetItem *i) {
+        QString name;
+        bool isDir = false;
+        if (!singleSelection(&name, &isDir) || !isDir)
+            return;
+        const QString folder = take(ferry_location_join(u8(m_location).constData(), u8(name).constData()));
+        if (i->data(DirRole).toBool())
+            navigate(take(ferry_location_join(u8(folder).constData(), u8(i->data(NameRole).toString()).constData())));
+        else
+            navigateSelecting(folder, i->data(NameRole).toString());
+    });
+    columns->setSizes({1, 1, 1});
+    m_views->addWidget(columns);
+    connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        if (m_mode != Columns)
+            return;
+        QString name;
+        bool isDir = false;
+        m_childList->clear();
+        if (singleSelection(&name, &isDir) && isDir)
+            listInto(m_childList, take(ferry_location_join(u8(m_location).constData(), u8(name).constData())), QString());
+    });
+
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &TabView::changed);
-    m_pages->addWidget(m_view);
+    m_pages->addWidget(m_views);
 
     auto *loading = new QLabel(tr("Loading…"), m_pages);
     loading->setAlignment(Qt::AlignCenter);
@@ -118,12 +193,39 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_pages, 1);
 
     setActive(false);
+    m_location = encoded;
     ferry_browser_reload(m_id);
 }
 
 TabView::~TabView() {
     s_tabs.remove(m_id);
     ferry_browser_free(m_id);
+}
+
+// What every view of the listing shares: selection, opening, drag and drop,
+// the context menu.
+void TabView::setupItemView(QAbstractItemView *v) {
+    v->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    v->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    v->setFrameShape(QFrame::NoFrame);
+    // Drag items to the other pane or to other applications; drops land in
+    // this tab's folder (copy, or move with Shift).
+    v->setDragEnabled(true);
+    v->setDragDropMode(QAbstractItemView::DragOnly);
+    v->viewport()->setAcceptDrops(true);
+    v->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(v, &QWidget::customContextMenuRequested, this, [this, v](const QPoint &pos) {
+        emit activated();
+        const QModelIndex i = v->indexAt(pos);
+        if (i.isValid() && !v->selectionModel()->isRowSelected(i.row(), QModelIndex()))
+            v->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        if (!i.isValid())
+            v->clearSelection();
+        emit contextMenuRequested(v->viewport()->mapToGlobal(pos), i.isValid());
+    });
+    v->installEventFilter(this);
+    v->viewport()->installEventFilter(this);
+    connect(v, &QAbstractItemView::activated, this, &TabView::openIndex);
 }
 
 void TabView::dispatch(quint64 id, int kind, const char *text) {
@@ -147,6 +249,13 @@ QStringList TabView::selectedNames() const {
     return out;
 }
 
+QVector<FileItem> TabView::selectedItems() const {
+    QVector<FileItem> out;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        out << m_model->item(m_proxy->mapToSource(i).row());
+    return out;
+}
+
 bool TabView::singleSelection(QString *name, bool *isDir) const {
     const QModelIndexList rows = m_view->selectionModel()->selectedRows();
     if (rows.size() != 1)
@@ -164,8 +273,26 @@ QStringList TabView::allNames() const {
     return out;
 }
 
+QVector<FileItem> TabView::shownItems() const {
+    QVector<FileItem> out;
+    for (int r = 0; r < m_proxy->rowCount(); ++r)
+        out << m_model->item(m_proxy->mapToSource(m_proxy->index(r, 0)).row());
+    return out;
+}
+
+void TabView::selectNames(const QStringList &names, int mode) {
+    QItemSelection sel;
+    for (int r = 0; r < m_proxy->rowCount(); ++r) {
+        const QModelIndex i = m_proxy->index(r, 0);
+        if (names.contains(m_model->item(m_proxy->mapToSource(i).row()).name))
+            sel.select(i, i);
+    }
+    const auto flags = mode == 0 ? QItemSelectionModel::ClearAndSelect : mode == 1 ? QItemSelectionModel::Select : QItemSelectionModel::Deselect;
+    m_view->selectionModel()->select(sel, flags | QItemSelectionModel::Rows);
+}
+
 void TabView::navigateSelecting(const QString &encoded, const QString &name) {
-    ferry_browser_navigate_selecting(m_id, encoded.toUtf8().constData(), name.toUtf8().constData());
+    ferry_browser_navigate_selecting(m_id, u8(encoded).constData(), u8(name).constData());
 }
 
 void TabView::refresh() {
@@ -174,6 +301,10 @@ void TabView::refresh() {
 }
 
 void TabView::setFoldersFirst(bool first) { m_proxy->setFoldersFirst(first); }
+void TabView::setTag(const QString &tag) {
+    m_proxy->setTag(tag);
+    emit changed();
+}
 
 void TabView::selectAll() { m_view->selectAll(); }
 
@@ -191,16 +322,30 @@ QString TabView::status() const {
     return s;
 }
 
-void TabView::navigate(const QString &encoded) { ferry_browser_navigate(m_id, encoded.toUtf8().constData()); }
+void TabView::navigate(const QString &encoded) { ferry_browser_navigate(m_id, u8(encoded).constData()); }
 void TabView::back() { ferry_browser_back(m_id); }
 void TabView::forward() { ferry_browser_forward(m_id); }
 void TabView::up() { ferry_browser_up(m_id); }
 void TabView::reload() { ferry_browser_reload(m_id); }
-void TabView::focusList() { m_view->setFocus(); }
+
+void TabView::focusList() {
+    switch (m_mode) {
+    case List: m_view->setFocus(); break;
+    case Icons: m_icons->setFocus(); break;
+    case Columns: m_currentList->setFocus(); break;
+    }
+}
 
 void TabView::setShowHidden(bool show) {
     m_proxy->setShowHidden(show);
     emit changed();
+}
+
+void TabView::setViewMode(ViewMode mode) {
+    m_mode = mode;
+    m_views->setCurrentIndex(mode);
+    if (mode == Columns)
+        fillColumns();
 }
 
 // The active pane's path bar is tinted with the selection colour and its
@@ -267,39 +412,137 @@ void TabView::rebuildPathBar() {
     }
 }
 
-// Server tabs show permissions and owner; local ones type. Widths are set
-// once per kind.
+// Columns as the settings say for local folders or servers: which, in what
+// order, how wide.
 void TabView::applyColumns() {
-    const bool r = m_model->remote();
-    if (m_columnsSet && r == m_columnsRemote)
-        return;
-    m_columnsSet = true;
-    m_columnsRemote = r;
-    m_view->setColumnHidden(FileModel::Kind, r);
-    m_view->setColumnHidden(FileModel::Permissions, !r);
-    m_view->setColumnHidden(FileModel::Owner, !r);
+    m_applying = true;
     QHeaderView *h = m_view->header();
-    h->setSectionResizeMode(FileModel::Name, QHeaderView::Stretch);
-    const int em = fontMetrics().averageCharWidth();
-    h->resizeSection(FileModel::Size, em * 11);
-    h->resizeSection(FileModel::Modified, em * 22);
-    h->resizeSection(FileModel::Kind, em * 20);
-    h->resizeSection(FileModel::Permissions, em * 13);
-    h->resizeSection(FileModel::Owner, em * 10);
+    const int cw = fontMetrics().averageCharWidth();
+    int visual = 0;
+    for (const QString &line : take(ferry_columns(m_model->remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QLatin1Char('\t'));
+        const int c = FileModel::columnFor(f.value(0));
+        if (c < 0)
+            continue;
+        const bool shown = f.value(2) == QLatin1String("1");
+        m_view->setColumnHidden(c, !shown);
+        h->moveSection(h->visualIndex(c), visual++);
+        if (c == FileModel::Name) {
+            h->setSectionResizeMode(c, QHeaderView::Stretch);
+        } else {
+            h->setSectionResizeMode(c, QHeaderView::Interactive);
+            const int w = f.value(3).toInt();
+            h->resizeSection(c, w > 0 ? w : FileModel::defaultWidth(c, cw));
+        }
+    }
+    m_applying = false;
+}
+
+void TabView::saveOrder() {
+    QHeaderView *h = m_view->header();
+    QStringList shown;
+    for (int v = 0; v < h->count(); ++v) {
+        const int c = h->logicalIndex(v);
+        if (!m_view->isColumnHidden(c))
+            shown << QString::fromLatin1(FileModel::columnId(c));
+    }
+    ferry_column_order(u8(shown.join(QLatin1Char('\n'))).constData(), m_model->remote());
+    emit columnsChanged();
+}
+
+// The header's menu, as GTK's: columns to show, move the one clicked, reset.
+void TabView::headerMenu(const QPoint &pos) {
+    QHeaderView *h = m_view->header();
+    const int clicked = h->logicalIndexAt(pos);
+    const bool remote = m_model->remote();
+    QMenu menu(this);
+    menu.addSection(remote ? tr("Columns on Servers") : tr("Columns in Local Folders"));
+    for (int c = 1; c < FileModel::ColumnCount; ++c) {
+        QAction *a = menu.addAction(m_model->headerData(c, Qt::Horizontal, Qt::DisplayRole).toString());
+        a->setCheckable(true);
+        a->setChecked(!m_view->isColumnHidden(c));
+        connect(a, &QAction::toggled, this, [this, c, remote](bool on) {
+            ferry_column_show(FileModel::columnId(c), remote, on);
+            emit columnsChanged();
+        });
+    }
+    if (clicked > 0) {
+        menu.addSeparator();
+        const QByteArray id = FileModel::columnId(clicked);
+        connect(menu.addAction(QIcon::fromTheme(QStringLiteral("go-previous")), tr("Move Left")), &QAction::triggered, this, [this, id, remote] {
+            ferry_column_move(id.constData(), remote, -1);
+            emit columnsChanged();
+        });
+        connect(menu.addAction(QIcon::fromTheme(QStringLiteral("go-next")), tr("Move Right")), &QAction::triggered, this, [this, id, remote] {
+            ferry_column_move(id.constData(), remote, 1);
+            emit columnsChanged();
+        });
+    }
+    menu.addSeparator();
+    connect(menu.addAction(tr("Reset Columns")), &QAction::triggered, this, [this] {
+        ferry_columns_reset();
+        emit columnsChanged();
+    });
+    menu.exec(h->mapToGlobal(pos));
+}
+
+// The column view's side lists: the parent folder, the selected subfolder.
+void TabView::fillColumns() {
+    m_parentList->clear();
+    m_childList->clear();
+    const QString pair = take(ferry_location_parent(u8(m_location).constData()));
+    if (!pair.isEmpty())
+        listInto(m_parentList, pair.section(QLatin1Char('\t'), 0, 0), pair.section(QLatin1Char('\t'), 1));
+    QString name;
+    bool isDir = false;
+    if (singleSelection(&name, &isDir) && isDir)
+        listInto(m_childList, take(ferry_location_join(u8(m_location).constData(), u8(name).constData())), QString());
+}
+
+void TabView::listInto(QListWidget *list, const QString &encoded, const QString &select) {
+    const bool hidden = ferry_setting_bool("show-hidden");
+    auto id = std::make_shared<quint64>(0);
+    const quint64 req = Hub::instance()->request(list, [id, list, select, hidden](const QString &error) {
+        Q_UNUSED(error);
+        list->clear();
+        for (const QString &line : take(ferry_listed(*id)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QStringList f = line.split(QLatin1Char('\t'));
+            if (f.size() < 3 || (!hidden && f[2] == QLatin1String("1")))
+                continue;
+            const bool dir = f[1] == QLatin1String("1");
+            auto *i = new QListWidgetItem(QIcon::fromTheme(dir ? QStringLiteral("folder") : QStringLiteral("text-x-generic")), f[0], list);
+            i->setData(NameRole, f[0]);
+            i->setData(DirRole, dir);
+            if (f[0] == select)
+                list->setCurrentItem(i);
+        }
+        list->sortItems();
+    });
+    *id = req;
+    ferry_list(req, u8(encoded).constData());
 }
 
 void TabView::onEvent(int kind, const QString &text) {
     switch (kind) {
-    case FERRY_EVENT_MOVED:
+    case FERRY_EVENT_MOVED: {
+        const QString now = encoded();
+        if (now != m_location) {
+            const QString from = std::exchange(m_location, now);
+            emit moved(from, now);
+        }
         rebuildPathBar();
         emit changed();
         break;
+    }
     case FERRY_EVENT_LOADING:
         m_pages->setCurrentIndex(LoadingPage);
         break;
     case FERRY_EVENT_LOADED: {
         m_model->load(m_id, remote(), remote() ? QString() : display());
-        applyColumns();
+        if (m_columnsFor != int(m_model->remote())) {
+            m_columnsFor = int(m_model->remote());
+            applyColumns();
+        }
         m_pages->setCurrentIndex(ListPage);
         QModelIndex current;
         // After a refresh: the same items selected again, where still there.
@@ -334,7 +577,10 @@ void TabView::onEvent(int kind, const QString &text) {
         if (current.isValid()) {
             m_view->selectionModel()->setCurrentIndex(current, text.isEmpty() ? QItemSelectionModel::NoUpdate : QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
             m_view->scrollTo(current);
+            m_icons->scrollTo(current);
         }
+        if (m_mode == Columns)
+            fillColumns();
         emit changed();
         break;
     }
@@ -370,18 +616,29 @@ static QString dropPayload(const QMimeData *data) {
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
-    if (watched == m_view && event->type() == QEvent::KeyPress) {
+    auto *view = qobject_cast<QAbstractItemView *>(watched);
+    if (view && event->type() == QEvent::KeyPress) {
         auto *k = static_cast<QKeyEvent *>(event);
         if (k->key() == Qt::Key_Backspace) {
             up();
             return true;
         }
     }
-    if (watched == m_view->viewport()) {
+    QWidget *viewport = nullptr;
+    for (QAbstractItemView *v : std::initializer_list<QAbstractItemView *>{m_view, m_icons, m_currentList})
+        if (v && watched == v->viewport())
+            viewport = v->viewport();
+    if (viewport) {
+        auto *source = [&]() -> QObject * {
+            if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
+                return static_cast<QDropEvent *>(event)->source();
+            return nullptr;
+        }();
+        const bool ours = source && (source == m_view || source == m_icons || source == m_currentList);
         if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
             auto *d = static_cast<QDragMoveEvent *>(event);
             // Not onto the pane it came from.
-            if (d->source() != m_view && !dropPayload(d->mimeData()).isEmpty()) {
+            if (!ours && !dropPayload(d->mimeData()).isEmpty()) {
                 d->setDropAction(d->modifiers() & Qt::ShiftModifier ? Qt::MoveAction : Qt::CopyAction);
                 d->accept();
             } else {
@@ -392,7 +649,7 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
         if (event->type() == QEvent::Drop) {
             auto *d = static_cast<QDropEvent *>(event);
             const QString payload = dropPayload(d->mimeData());
-            if (d->source() == m_view || payload.isEmpty())
+            if (ours || payload.isEmpty())
                 return true;
             d->acceptProposedAction();
             emit activated();

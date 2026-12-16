@@ -24,7 +24,8 @@ typedef struct {
 } FerryHost;
 
 enum { FERRY_PROMPT_NOTICE = 0, FERRY_PROMPT_CONFIRM = 1, FERRY_PROMPT_HOST_KEY = 2, FERRY_PROMPT_SECRET = 3, FERRY_PROMPT_CHANGED = 4 };
-enum { FERRY_EVENT_MOVED = 0, FERRY_EVENT_LOADING = 1, FERRY_EVENT_LOADED = 2, FERRY_EVENT_FAILED = 3, FERRY_EVENT_JOBS = 10, FERRY_EVENT_REFRESH = 11 };
+enum { FERRY_EVENT_MOVED = 0, FERRY_EVENT_LOADING = 1, FERRY_EVENT_LOADED = 2, FERRY_EVENT_FAILED = 3, FERRY_EVENT_JOBS = 10, FERRY_EVENT_REFRESH = 11,
+       FERRY_EVENT_KEYS = 12, FERRY_EVENT_SYNC = 13, FERRY_EVENT_DONE = 14, FERRY_EVENT_LISTED = 15 };
 enum { FERRY_TRANSFER_REFUSED = 0, FERRY_TRANSFER_NOTHING = 1, FERRY_TRANSFER_QUEUED = 2, FERRY_TRANSFER_ASK = 3 };
 
 typedef struct {
@@ -40,6 +41,11 @@ typedef struct {
     bool is_link;
     bool hidden;
     bool executable;
+    char *tags;
+    int64_t created;
+    int64_t accessed;
+    bool has_created;
+    bool has_accessed;
 } FerryEntry;
 
 void ferry_free(char *s);
@@ -130,6 +136,62 @@ bool ferry_is_favorite(const char *encoded);
 void ferry_set_favorite(const char *encoded, bool on);
 void ferry_quickopen_begin(uint64_t active, uint64_t other);
 char *ferry_quickopen_rank(const char *query, uint32_t limit);
+
+// SSH keys.
+char *ferry_keys(void);
+int32_t ferry_agent_count(void);
+char *ferry_key_public(const char *path);
+void ferry_key_agent(const char *path, bool add);
+char *ferry_key_types(void);
+char *ferry_ssh_dir(void);
+char *ferry_key_default_comment(void);
+void ferry_key_generate(uint32_t kind, const char *file, const char *comment, const char *passphrase);
+void ferry_key_change_passphrase(const char *path, const char *old_passphrase, const char *new_passphrase);
+void ferry_key_install(const char *path, const char *server);
+char *ferry_key_trash(const char *path);
+char *ferry_known_hosts(void);
+char *ferry_forget_known_host(uint32_t line);
+
+// Compare and Sync.
+void ferry_sync_compare(uint64_t left, uint64_t right, uint32_t mode, bool subfolders, bool hidden, bool delete_orphans, bool size_only);
+uint32_t ferry_sync_count(void);
+char *ferry_sync_item(uint32_t index);
+void ferry_sync_run(const uint32_t *idx, uint32_t n);
+
+// Columns, tags, encodings, workspaces.
+char *ferry_columns(bool remote);
+void ferry_column_show(const char *id, bool remote, bool on);
+void ferry_column_move(const char *id, bool remote, int32_t step);
+void ferry_column_order(const char *shown, bool remote);
+void ferry_column_width(const char *id, int32_t width);
+void ferry_columns_reset(void);
+char *ferry_tag_colours(void);
+char *ferry_toggle_tag(uint64_t id, const uint32_t *idx, uint32_t n, const char *tag);
+char *ferry_charsets(void);
+char *ferry_encoding(uint64_t id);
+void ferry_set_encoding(uint64_t id, const char *charset);
+bool ferry_same_server(uint64_t a, uint64_t b);
+char *ferry_workspaces(void);
+char *ferry_workspace_tabs(const char *name, uint32_t pane, uint32_t *selected, uint32_t *active);
+void ferry_save_workspace(const char *name, const char *left, uint32_t left_selected, const char *right, uint32_t right_selected, uint32_t active);
+void ferry_delete_workspace(const char *name);
+
+// Quick Select, Sync Browsing, locations.
+bool ferry_pattern_matches(const char *patterns, const char *name);
+char *ferry_mirror_step(const char *from, const char *to);
+char *ferry_location_parent(const char *encoded);
+char *ferry_location_join(const char *encoded, const char *name);
+char *ferry_location_display(const char *encoded);
+
+// Get Info, Preview, listing (results come as FERRY_EVENT_DONE / FERRY_EVENT_LISTED).
+void ferry_total_size(uint64_t req, const char *targets);
+void ferry_chmod(uint64_t req, const char *targets, uint32_t mode, bool recursive);
+char *ferry_mode_string(uint32_t mode);
+void ferry_preview_fetch(uint64_t req, const char *encoded, uint64_t size);
+bool ferry_is_image(const char *name);
+char *ferry_text_of(const char *path, bool *cut);
+void ferry_list(uint64_t req, const char *encoded);
+char *ferry_listed(uint64_t req);
 
 #ifdef __cplusplus
 }

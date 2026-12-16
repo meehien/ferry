@@ -21,3 +21,30 @@ pub fn text_of(path: &Path) -> Option<(String, bool)> {
     let cut = data.len() > MAX_TEXT;
     Some((String::from_utf8_lossy(&data[..data.len().min(MAX_TEXT)]).into_owned(), cut))
 }
+
+/// A local file to preview `loc` from: the file itself, or a copy of a server
+/// file in ~/.cache/ferry/preview (refused over MAX_REMOTE bytes).
+pub async fn fetch(loc: &crate::vfs::Location, size: u64) -> Result<std::path::PathBuf, String> {
+    use crate::vfs::Location;
+    match loc {
+        Location::Local(p) => Ok(p.clone()),
+        Location::Remote { server, path } => {
+            if size > MAX_REMOTE {
+                return Err("Too large to preview from the server (over 50 MB)".into());
+            }
+            let local = crate::util::cache_dir().join("ferry").join("preview").join(server.label()).join(path.trim_start_matches('/'));
+            let conn = crate::conn::get(server).await?;
+            let (p, l) = (path.clone(), local.clone());
+            crate::rt::run(async move {
+                if let Some(d) = l.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                let pool = ferry_core::transfer::Pool::open(conn.master.clone(), 1).await?;
+                ferry_core::transfer::get_file(&pool, &p, &l, &Default::default(), &Default::default()).await.map(|_| ())
+            })
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+            Ok(local)
+        }
+    }
+}

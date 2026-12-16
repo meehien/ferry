@@ -1,14 +1,19 @@
 #include "filemodel.h"
 
+#include <QFileInfo>
+#include <QHash>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QPainter>
+#include <QPixmap>
 #include <QUrl>
 
 #include "bridge.h"
 
-FileModel::FileModel(QObject *parent) : QAbstractTableModel(parent) {}
+namespace {
+const char *const IDS[] = {"name", "size", "modified", "created", "accessed", "kind", "extension", "tags", "permissions", "octal", "owner", "group", "owner-group"};
 
-static QIcon iconFor(const QMimeType &mime, bool isDir) {
+QIcon iconFor(const QMimeType &mime, bool isDir) {
     if (isDir)
         return QIcon::fromTheme(QStringLiteral("folder"));
     QIcon icon = QIcon::fromTheme(mime.iconName());
@@ -16,6 +21,57 @@ static QIcon iconFor(const QMimeType &mime, bool isDir) {
         icon = QIcon::fromTheme(mime.genericIconName(), QIcon::fromTheme(QStringLiteral("text-x-generic")));
     return icon;
 }
+} // namespace
+
+const char *FileModel::columnId(int column) { return column >= 0 && column < ColumnCount ? IDS[column] : ""; }
+
+int FileModel::columnFor(const QString &id) {
+    for (int c = 0; c < ColumnCount; ++c)
+        if (id == QLatin1String(IDS[c]))
+            return c;
+    return -1;
+}
+
+// As the GTK version's built-in widths (Name stretches).
+int FileModel::defaultWidth(int column, int cw) {
+    switch (column) {
+    case Size: case Owner: case Group: return cw * 11;
+    case Modified: case Created: case Accessed: return cw * 20;
+    case Kind: return cw * 20;
+    case Extension: return cw * 9;
+    case Tags: return cw * 10;
+    case Permissions: return cw * 13;
+    case Octal: return cw * 7;
+    case OwnerGroup: return cw * 16;
+    }
+    return cw * 30;
+}
+
+QColor FileModel::tagColour(const QString &tag) {
+    static const QHash<QString, QColor> colours{{QStringLiteral("red"), QColor(0xf0565b)},    {QStringLiteral("orange"), QColor(0xf28c28)},
+                                                {QStringLiteral("yellow"), QColor(0xe8c33a)}, {QStringLiteral("green"), QColor(0x3cc76b)},
+                                                {QStringLiteral("blue"), QColor(0x4d8ff7)},   {QStringLiteral("purple"), QColor(0xa66ee0)},
+                                                {QStringLiteral("grey"), QColor(0x8e8e93)}};
+    return colours.value(tag, QColor(0x8e8e93));
+}
+
+QIcon FileModel::tagDots(const QStringList &tags) {
+    if (tags.isEmpty())
+        return {};
+    const int d = 10, gap = 3;
+    QPixmap pm((d + gap) * tags.size(), d);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < tags.size(); ++i) {
+        p.setBrush(tagColour(tags[i]));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(i * (d + gap), 0, d, d);
+    }
+    return QIcon(pm);
+}
+
+FileModel::FileModel(QObject *parent) : QAbstractTableModel(parent) {}
 
 void FileModel::load(quint64 id, bool remote, const QString &dir) {
     static QMimeDatabase mimes;
@@ -33,10 +89,17 @@ void FileModel::load(quint64 id, bool remote, const QString &dir) {
         it.index = i;
         it.name = QString::fromUtf8(e.name);
         it.owner = QString::fromUtf8(e.owner);
+        it.group = QString::fromUtf8(e.group);
+        it.tags = QString::fromUtf8(e.tags).split(QLatin1Char(','), Qt::SkipEmptyParts);
         it.isDir = e.is_dir;
         it.hidden = e.hidden;
         it.size = e.size;
+        it.hasMtime = e.has_mtime;
         it.mtime = e.has_mtime ? e.mtime : 0;
+        it.created = e.has_created ? e.created : 0;
+        it.accessed = e.has_accessed ? e.accessed : 0;
+        it.mode = e.mode;
+        it.hasMode = e.has_mode;
         // Server files by name only (they are not read); local ones as Dolphin types them.
         const QMimeType mime = remote || e.is_dir ? mimes.mimeTypeForFile(it.name, QMimeDatabase::MatchExtension) : mimes.mimeTypeForFile(dir + QLatin1Char('/') + it.name);
         it.icon = iconFor(mime, e.is_dir);
@@ -46,9 +109,13 @@ void FileModel::load(quint64 id, bool remote, const QString &dir) {
             it.icon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
             it.kind = tr("Document");
         }
+        it.extension = e.is_dir ? QString() : QFileInfo(it.name).suffix().toLower();
         it.sizeText = e.is_dir ? QStringLiteral("—") : take(ferry_format_size(e.size));
         it.timeText = e.has_mtime ? take(ferry_format_time(e.mtime)) : QString();
+        it.createdText = e.has_created ? take(ferry_format_time(e.created)) : QString();
+        it.accessedText = e.has_accessed ? take(ferry_format_time(e.accessed)) : QString();
         it.modeText = e.has_mode ? take(ferry_format_mode(e.mode, e.is_dir, e.is_link)) : QString();
+        it.octalText = e.has_mode ? QString::number(e.mode & 07777, 8).rightJustified(3, QLatin1Char('0')) : QString();
         ferry_entry_clear(&e);
         m_items.push_back(std::move(it));
     }
@@ -69,14 +136,23 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
         case Name: return it.name;
         case Size: return it.sizeText;
         case Modified: return it.timeText;
+        case Created: return it.createdText;
+        case Accessed: return it.accessedText;
         case Kind: return it.kind;
+        case Extension: return it.extension;
+        case Tags: return QVariant();
         case Permissions: return it.modeText;
+        case Octal: return it.octalText;
         case Owner: return it.owner;
+        case Group: return it.group;
+        case OwnerGroup: return it.owner.isEmpty() && it.group.isEmpty() ? QString() : it.owner + QLatin1Char(':') + it.group;
         }
         break;
     case Qt::DecorationRole:
         if (index.column() == Name)
             return it.icon;
+        if (index.column() == Tags)
+            return tagDots(it.tags);
         break;
     case Qt::TextAlignmentRole:
         if (index.column() == Size)
@@ -85,6 +161,17 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
     case Qt::ToolTipRole:
         if (index.column() == Name)
             return it.name;
+        if (index.column() == Tags)
+            return it.tags.join(QStringLiteral(", "));
+        break;
+    case Qt::UserRole + 10: // tags, for NameDelegate
+        return it.tags;
+    case Qt::FontRole:
+        if (index.column() == Permissions || index.column() == Octal) {
+            QFont f(QStringLiteral("monospace"));
+            f.setStyleHint(QFont::Monospace);
+            return f;
+        }
         break;
     }
     return {};
@@ -93,68 +180,8 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
 QVariant FileModel::headerData(int section, Qt::Orientation orientation, int role) const {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return {};
-    switch (section) {
-    case Name: return tr("Name");
-    case Size: return tr("Size");
-    case Modified: return tr("Modified");
-    case Kind: return tr("Type");
-    case Permissions: return tr("Permissions");
-    case Owner: return tr("Owner");
-    }
-    return {};
-}
-
-FileSortProxy::FileSortProxy(QObject *parent) : QSortFilterProxyModel(parent) {
-    m_collator.setNumericMode(true);
-    m_collator.setCaseSensitivity(Qt::CaseInsensitive);
-}
-
-void FileSortProxy::setShowHidden(bool show) {
-    beginFilterChange();
-    m_showHidden = show;
-    endFilterChange(Direction::Rows);
-}
-
-void FileSortProxy::setFoldersFirst(bool first) {
-    m_foldersFirst = first;
-    invalidate();
-}
-
-bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex &) const {
-    auto *m = static_cast<FileModel *>(sourceModel());
-    return m_showHidden || !m->item(row).hidden;
-}
-
-bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {
-    auto *m = static_cast<FileModel *>(sourceModel());
-    const FileItem &x = m->item(a.row());
-    const FileItem &y = m->item(b.row());
-    if (m_foldersFirst && x.isDir != y.isDir) {
-        // Folders stay on top in both directions.
-        const bool ascending = sortOrder() == Qt::AscendingOrder;
-        return ascending ? x.isDir : y.isDir;
-    }
-    switch (a.column()) {
-    case FileModel::Size:
-        if (x.size != y.size)
-            return x.size < y.size;
-        break;
-    case FileModel::Modified:
-        if (x.mtime != y.mtime)
-            return x.mtime < y.mtime;
-        break;
-    case FileModel::Kind:
-    case FileModel::Permissions:
-    case FileModel::Owner: {
-        const int c = m_collator.compare(a.data().toString(), b.data().toString());
-        if (c != 0)
-            return c < 0;
-        break;
-    }
-    default:
-        break;
-    }
-    return m_collator.compare(x.name, y.name) < 0;
+    static const char *const titles[] = {"Name", "Size", "Modified", "Created", "Accessed", "Type", "Extension", "Tags", "Permissions", "Octal", "Owner", "Group", "Owner:Group"};
+    return section >= 0 && section < ColumnCount ? tr(titles[section]) : QVariant();
 }
 
 Qt::ItemFlags FileModel::flags(const QModelIndex &index) const {
@@ -182,4 +209,98 @@ QMimeData *FileModel::mimeData(const QModelIndexList &indexes) const {
     if (!urls.isEmpty())
         data->setUrls(urls);
     return data;
+}
+
+FileSortProxy::FileSortProxy(QObject *parent) : QSortFilterProxyModel(parent) {
+    m_collator.setNumericMode(true);
+    m_collator.setCaseSensitivity(Qt::CaseInsensitive);
+}
+
+void FileSortProxy::setShowHidden(bool show) {
+    beginFilterChange();
+    m_showHidden = show;
+    endFilterChange(Direction::Rows);
+}
+
+void FileSortProxy::setTag(const QString &tag) {
+    beginFilterChange();
+    m_tag = tag;
+    endFilterChange(Direction::Rows);
+}
+
+void FileSortProxy::setFoldersFirst(bool first) {
+    m_foldersFirst = first;
+    invalidate();
+}
+
+bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex &) const {
+    const FileItem &it = static_cast<FileModel *>(sourceModel())->item(row);
+    return (m_showHidden || !it.hidden) && (m_tag.isEmpty() || it.tags.contains(m_tag));
+}
+
+bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {
+    auto *m = static_cast<FileModel *>(sourceModel());
+    const FileItem &x = m->item(a.row());
+    const FileItem &y = m->item(b.row());
+    if (m_foldersFirst && x.isDir != y.isDir) {
+        // Folders stay on top in both directions.
+        const bool ascending = sortOrder() == Qt::AscendingOrder;
+        return ascending ? x.isDir : y.isDir;
+    }
+    auto num = [](auto p, auto q) { return p < q; };
+    switch (a.column()) {
+    case FileModel::Size:
+        if (x.size != y.size)
+            return num(x.size, y.size);
+        break;
+    case FileModel::Modified:
+        if (x.mtime != y.mtime)
+            return num(x.mtime, y.mtime);
+        break;
+    case FileModel::Created:
+        if (x.created != y.created)
+            return num(x.created, y.created);
+        break;
+    case FileModel::Accessed:
+        if (x.accessed != y.accessed)
+            return num(x.accessed, y.accessed);
+        break;
+    case FileModel::Octal:
+    case FileModel::Permissions:
+        if (x.mode != y.mode)
+            return num(x.mode, y.mode);
+        break;
+    case FileModel::Tags:
+        if (x.tags != y.tags)
+            return x.tags.join(QLatin1Char(',')) < y.tags.join(QLatin1Char(','));
+        break;
+    case FileModel::Name:
+        break;
+    default: {
+        const int c = m_collator.compare(a.data().toString(), b.data().toString());
+        if (c != 0)
+            return c < 0;
+        break;
+    }
+    }
+    return m_collator.compare(x.name, y.name) < 0;
+}
+
+void NameDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
+    QStyledItemDelegate::paint(painter, option, index);
+    const QStringList tags = index.data(Qt::UserRole + 10).toStringList();
+    if (tags.isEmpty())
+        return;
+    const int d = 8, gap = 3;
+    int x = option.rect.right() - 6 - tags.size() * (d + gap);
+    const int y = option.rect.center().y() - d / 2;
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    for (const QString &t : tags) {
+        painter->setBrush(FileModel::tagColour(t));
+        painter->drawEllipse(x, y, d, d);
+        x += d + gap;
+    }
+    painter->restore();
 }

@@ -1,15 +1,15 @@
 //! Preview (Space): images, text (first 512 KB) or file details, for local
 //! files and server files (downloaded to the cache, up to 50 MB).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::pane::Ctx;
-use crate::vfs::{FileEntry, Location};
-use ferry_model::preview::{MAX_REMOTE, is_image, text_of};
+use crate::vfs::FileEntry;
+use ferry_model::preview::{is_image, text_of};
 
 
 fn show(ctx: &Rc<Ctx>, path: &Path, e: &FileEntry, place: &str) {
@@ -57,35 +57,11 @@ pub fn preview(ctx: &Rc<Ctx>) {
         return;
     };
     let dir = tab.loc.borrow().clone();
-    match dir.join(&e.name) {
-        Location::Local(p) => show(ctx, &p, &e, &dir.display()),
-        Location::Remote { server, path } => {
-            if e.size > MAX_REMOTE {
-                ctx.toast("Too large to preview from the server (over 50 MB)");
-                return;
-            }
-            let ctx = ctx.clone();
-            let local: PathBuf = glib::user_cache_dir().join("ferry").join("preview").join(server.label()).join(path.trim_start_matches('/'));
-            glib::spawn_future_local(async move {
-                let r: Result<(), String> = async {
-                    let conn = crate::conn::get(&server).await?;
-                    let (p, l) = (path.clone(), local.clone());
-                    crate::rt::run(async move {
-                        if let Some(d) = l.parent() {
-                            std::fs::create_dir_all(d)?;
-                        }
-                        let pool = ferry_core::transfer::Pool::open(conn.master.clone(), 1).await?;
-                        ferry_core::transfer::get_file(&pool, &p, &l, &Default::default(), &Default::default()).await.map(|_| ())
-                    })
-                    .await
-                    .map_err(|e| format!("{e:#}"))
-                }
-                .await;
-                match r {
-                    Ok(()) => show(&ctx, &local, &e, &dir.display()),
-                    Err(err) => ctx.toast(&format!("Can't preview: {err}")),
-                }
-            });
+    let ctx = ctx.clone();
+    glib::spawn_future_local(async move {
+        match ferry_model::preview::fetch(&dir.join(&e.name), e.size).await {
+            Ok(local) => show(&ctx, &local, &e, &dir.display()),
+            Err(err) => ctx.toast(&format!("Can't preview: {err}")),
         }
-    }
+    });
 }

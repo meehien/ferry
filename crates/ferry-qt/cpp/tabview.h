@@ -1,21 +1,27 @@
-// One tab: a path bar and the folder's listing, for a ferry-model Browser.
+// One tab: a path bar and the folder's listing in the list, icon or column
+// view, for a ferry-model Browser.
 #pragma once
 
 #include <QHash>
 #include <QStringList>
 #include <QWidget>
 
+#include "filemodel.h"
+
 class QLabel;
+class QListView;
+class QListWidget;
 class QPushButton;
 class QStackedWidget;
 class QTreeView;
 class QHBoxLayout;
-class FileModel;
-class FileSortProxy;
+class QAbstractItemView;
 
 class TabView : public QWidget {
     Q_OBJECT
 public:
+    enum ViewMode { List, Icons, Columns };
+
     // `encoded`: the location (empty: home).
     explicit TabView(const QString &encoded, QWidget *parent = nullptr);
     ~TabView() override;
@@ -27,12 +33,16 @@ public:
     bool remote() const;
     // Items shown and selected, for the status line.
     QString status() const;
-    // Listing indices (for ferry_* calls) and names of the selected items.
+    // Listing indices (for ferry_* calls), names and items of the selection.
     QVector<quint32> selectedIndices() const;
     QStringList selectedNames() const;
+    QVector<FileItem> selectedItems() const;
     // The selected item when exactly one is: its name and whether it is a folder.
     bool singleSelection(QString *name, bool *isDir) const;
     QStringList allNames() const;
+    QVector<FileItem> shownItems() const;
+    // Change the selection: 0 = select only these, 1 = add, 2 = remove.
+    void selectNames(const QStringList &names, int mode);
 
     void navigate(const QString &encoded);
     void navigateSelecting(const QString &encoded, const QString &name);
@@ -45,6 +55,10 @@ public:
     void setActive(bool active);
     void setShowHidden(bool show);
     void setFoldersFirst(bool first);
+    void setTag(const QString &tag);
+    void setViewMode(ViewMode mode);
+    // Columns from the settings (after a change anywhere).
+    void applyColumns();
     void focusList();
     void selectAll();
 
@@ -55,6 +69,8 @@ public:
 signals:
     // The location or the listing changed (tab title, status line).
     void changed();
+    // The location changed from `from` to `to` (Sync Browsing).
+    void moved(const QString &from, const QString &to);
     // A file was opened (double-click, Return): its encoded location.
     void fileOpened(const QString &encoded);
     void activated();
@@ -62,6 +78,8 @@ signals:
     void contextMenuRequested(const QPoint &globalPos, bool onItem);
     // Something was dropped here: Ferry's payload or local paths (one per line).
     void dropped(const QString &payload, bool move);
+    // The header's column menu changed the columns: every tab re-applies them.
+    void columnsChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -70,21 +88,35 @@ private:
     void onEvent(int kind, const QString &text);
     void rebuildPathBar();
     void openIndex(const QModelIndex &index);
-    void applyColumns();
+    void setupItemView(QAbstractItemView *v);
+    void headerMenu(const QPoint &pos);
+    void saveOrder();
+    void fillColumns();
+    void listInto(QListWidget *list, const QString &encoded, const QString &select);
 
     quint64 m_id = 0;
-    QWidget *m_pathBar;
-    QHBoxLayout *m_crumbs;
-    QStackedWidget *m_pages;
-    QTreeView *m_view;
-    FileModel *m_model;
-    FileSortProxy *m_proxy;
-    QLabel *m_message;
-    QPushButton *m_retry;
+    QString m_location;
+    QWidget *m_pathBar = nullptr;
+    QHBoxLayout *m_crumbs = nullptr;
+    QStackedWidget *m_pages = nullptr;
+    QStackedWidget *m_views = nullptr;
+    QTreeView *m_view = nullptr;
+    QListView *m_icons = nullptr;
+    QWidget *m_columns = nullptr;
+    QListWidget *m_parentList = nullptr;
+    QListView *m_currentList = nullptr;
+    QListWidget *m_childList = nullptr;
+    FileModel *m_model = nullptr;
+    FileSortProxy *m_proxy = nullptr;
+    QLabel *m_message = nullptr;
+    QPushButton *m_retry = nullptr;
     QStringList m_keep;
+    QHash<QString, int> m_pendingWidths;
+    ViewMode m_mode = List;
     bool m_active = false;
-    bool m_columnsRemote = false;
-    bool m_columnsSet = false;
+    bool m_applying = false;
+    // Columns applied for: -1 none yet, 0 local, 1 server.
+    int m_columnsFor = -1;
 
     static QHash<quint64, TabView *> s_tabs;
 };
