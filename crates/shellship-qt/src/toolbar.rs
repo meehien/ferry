@@ -84,3 +84,34 @@ pub extern "C" fn shellship_toolbar_reset() {
         s.toolbar = ToolbarLayout { visible: keep.visible, position: keep.position, menu_bar: keep.menu_bar, ..ToolbarLayout::default() };
     });
 }
+
+/// The highlight colour swatches (as the GTK version's accent swatches): "name\t#rrggbb" per line.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_accents() -> *mut c_char {
+    out(shellship_model::theme::ACCENTS.iter().map(|(n, h)| format!("{n}\t{h}")).collect::<Vec<_>>().join("\n"))
+}
+
+/// The main window as last closed: size and maximized state into the
+/// pointers, Qt's saveGeometry() record (base64, may be empty) as the result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_window(width: *mut i32, height: *mut i32, maximized: *mut bool) -> *mut c_char {
+    let s = settings::get();
+    unsafe {
+        *width = s.window_size.0;
+        *height = s.window_size.1;
+        *maximized = s.window_maximized;
+    }
+    out(s.qt_geometry)
+}
+
+/// Remember the main window (on closing): its normal size, whether it is
+/// maximized, and Qt's saveGeometry() record as base64.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_save_window(width: i32, height: i32, maximized: bool, geometry: *const c_char) {
+    let geometry = unsafe { arg(geometry) };
+    settings::update(Change::Session, |s| {
+        s.window_size = (width.clamp(400, 10000), height.clamp(300, 10000));
+        s.window_maximized = maximized;
+        s.qt_geometry = geometry;
+    });
+}

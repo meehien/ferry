@@ -14,8 +14,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("ShellShip")
-        .default_width(1440)
-        .default_height(860)
+        .default_width(settings::get().window_size.0)
+        .default_height(settings::get().window_size.1)
+        .maximized(settings::get().window_maximized)
         // Minimum size, required with breakpoints (see toolbar::install).
         .width_request(760)
         .height_request(480)
@@ -129,6 +130,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             });
             return glib::Propagation::Stop;
         }
+        // The window's size and maximized state, for the next start (either front end).
+        let (width, height) = w.default_size();
+        let maximized = w.is_maximized();
+        settings::update(Change::Session, |s| {
+            s.window_size = (width.clamp(400, 10000), height.clamp(300, 10000));
+            s.window_maximized = maximized;
+        });
         let session = c.session();
         let active = c.active_index() as u32;
         settings::update(Change::Session, |s| {
@@ -487,7 +495,8 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 }
 
 /// Two equal panes are the default view: split 50/50 once the window has its
-/// size, and re-centre on a double-click on the divider.
+/// size, re-centre on a double-click on the divider, and snap to the middle
+/// when dragged near it.
 fn equal_split(split: &gtk::Paned) {
     let done = Rc::new(std::cell::Cell::new(false));
     split.connect_notify_local(Some("max-position"), move |p, _| {
@@ -505,6 +514,13 @@ fn equal_split(split: &gtk::Paned) {
         }
     });
     split.add_controller(click);
+    // Dragged near the middle: snap to it.
+    split.connect_position_notify(|p| {
+        let mid = p.max_position() / 2;
+        if p.max_position() > 0 && p.position() != mid && (p.position() - mid).abs() < 28 {
+            p.set_position(mid);
+        }
+    });
 }
 
 

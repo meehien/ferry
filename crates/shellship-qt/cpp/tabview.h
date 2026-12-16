@@ -83,6 +83,8 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    // A new highlight colour (Settings, or the desktop's): tint the path bar again.
+    void changeEvent(QEvent *event) override;
 
 private:
     void onEvent(int kind, const QString &text);

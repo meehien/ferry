@@ -6,6 +6,7 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QPointer>
+#include <QStyleFactory>
 #include <QTimer>
 #include <QUrl>
 
@@ -18,6 +19,8 @@
 #include "keyring.h"
 #include "mainwindow.h"
 #include "prompts.h"
+#include "settingsdialog.h"
+#include "style.h"
 #include "tabview.h"
 
 namespace {
@@ -109,6 +112,7 @@ int main(int argc, char **argv) {
     QApplication::setApplicationName(QStringLiteral("shellship"));
     QApplication::setApplicationDisplayName(QStringLiteral("ShellShip"));
     QApplication::setDesktopFileName(QStringLiteral("io.github.meehien.ShellShip"));
+    QApplication::setStyle(new ShellShipStyle(QStyleFactory::create(QApplication::style()->name())));
 
     // Arguments as the GTK version takes them: locations (paths, file://,
     // sftp://, shellship://), --connect, and --gapplication-service (D-Bus activation).
@@ -132,6 +136,7 @@ int main(int argc, char **argv) {
     static const ShellShipHost host{wake, timer, trash, prompt, event, toast, openDefault, secretAvailable, secretLookup, secretStore};
     shellship_init(&host);
     shellship_apply_settings();
+    applyHighlight();
 
     QStringList open;
     for (const QString &u : uris) {

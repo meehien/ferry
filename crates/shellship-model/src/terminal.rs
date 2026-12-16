@@ -3,7 +3,7 @@
 //! already logged in, in the same folder.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 
 use crate::settings;
@@ -96,7 +96,10 @@ pub fn open(loc: &Location) -> Result<(), String> {
     let argv = expand(&template()?, &dir, &cmd);
     let Some((program, args)) = argv.split_first() else { return Err("The terminal command is empty".into()) };
     let cwd = PathBuf::from(&dir);
-    Command::new(program)
+    if crate::util::find_program(program).is_none() {
+        return Err(format!("Can't start {program}: not found"));
+    }
+    crate::util::app_command(program)
         .args(args)
         .current_dir(if cwd.is_dir() { cwd } else { PathBuf::from(home) })
         .stdin(Stdio::null())
