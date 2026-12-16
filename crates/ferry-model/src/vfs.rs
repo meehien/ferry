@@ -117,15 +117,21 @@ impl Location {
         if s.starts_with('/') {
             return Some(Location::Local(s.into()));
         }
-        if s.starts_with("file://") {
-            return gtk::glib::filename_from_uri(s).ok().map(|(p, _)| Location::Local(p));
+        if let Some(rest) = s.strip_prefix("file://") {
+            // As GLib's g_filename_from_uri: the host is ignored, a fragment is invalid.
+            if rest.contains('#') {
+                return None;
+            }
+            let rest = &rest[rest.find('/')?..];
+            use std::os::unix::ffi::OsStringExt;
+            return percent_decode(rest).filter(|b| !b.contains(&0)).map(|b| Location::Local(std::ffi::OsString::from_vec(b).into()));
         }
         let rest = ["sftp://", "ssh://", "ferry://"].iter().find_map(|p| s.strip_prefix(p))?;
         let (authority, path) = match rest.find('/') {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
-        let unescape = |x: &str| gtk::glib::Uri::unescape_string(x, None::<&str>).map(|g| g.to_string()).unwrap_or_else(|| x.to_string());
+        let unescape = |x: &str| percent_decode(x).and_then(|b| String::from_utf8(b).ok()).unwrap_or_else(|| x.to_string());
         let server = Server::parse(&unescape(authority))?;
         let path = if path.is_empty() || path == "/~" || path == "/~/" { String::new() } else { unescape(path) };
         Some(Location::Remote { server, path })
@@ -153,6 +159,24 @@ impl Location {
             _ => None,
         }
     }
+}
+
+/// Decode %XX escapes; None for a malformed escape.
+fn percent_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(out)
 }
 
 fn remote_parent(path: &str) -> Option<String> {
@@ -333,6 +357,10 @@ mod tests {
         assert_eq!(Location::from_uri("sftp://deploy@web:2222/var/www%20x"), Some(Location::Remote { server: Server { host: "deploy@web".into(), port: Some(2222) }, path: "/var/www x".into() }));
         assert_eq!(Location::from_uri("ferry://prod"), Some(Location::Remote { server: Server::new("prod"), path: String::new() }));
         assert_eq!(Location::from_uri("http://x"), None);
+        assert_eq!(Location::from_uri("file:///home/u/My%20Docs"), Some(Location::Local("/home/u/My Docs".into())));
+        assert_eq!(Location::from_uri("file://localhost/tmp"), Some(Location::Local("/tmp".into())));
+        assert_eq!(Location::from_uri("file://other/tmp"), Some(Location::Local("/tmp".into())));
+        assert_eq!(Location::from_uri("file:///bad%2"), None);
     }
 
     #[test]

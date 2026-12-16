@@ -17,35 +17,17 @@ const DEFAULT: &str = "/org/freedesktop/secrets/aliases/default";
 
 type Res<T> = Result<T, String>;
 
-/// What a saved secret belongs to.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Owner {
-    /// A password or similar for one server and prompt.
-    Host { host: String, prompt: String },
-    /// The passphrase (or FIDO PIN) of one private key file.
-    Key(String),
-}
+pub use ferry_model::secrets::Owner;
 
-impl Owner {
-    fn attributes(&self) -> HashMap<String, String> {
-        let mut a = HashMap::from([("application".to_string(), "ferry".to_string())]);
-        match self {
-            Owner::Host { host, prompt } => {
-                a.insert("host".into(), host.clone());
-                a.insert("prompt".into(), prompt.clone());
-            }
-            Owner::Key(path) => {
-                a.insert("ssh-key".into(), path.clone());
-            }
-        }
-        a
+/// The keyring as ferry_model::askpass uses it.
+pub struct Keyring;
+
+impl ferry_model::secrets::SecretStore for Keyring {
+    fn lookup(&self, owner: Owner) -> ferry_model::secrets::LocalFuture<Option<String>> {
+        Box::pin(async move { lookup(&owner).await })
     }
-
-    fn label(&self) -> String {
-        match self {
-            Owner::Host { host, .. } => format!("Ferry: {host}"),
-            Owner::Key(path) => format!("Ferry: SSH key {path}"),
-        }
+    fn store(&self, owner: Owner, secret: String) -> ferry_model::secrets::LocalFuture<Res<()>> {
+        Box::pin(async move { store(&owner, &secret).await })
     }
 }
 

@@ -1,12 +1,12 @@
-//! User settings, stored in `$XDG_CONFIG_HOME/ferry/settings.ini` (GKeyFile,
-//! so no extra dependencies). Changes are saved at once and announced to
+//! User settings, stored in `$XDG_CONFIG_HOME/ferry/settings.ini` (GKeyFile
+//! format, see keyfile.rs). Changes are saved at once and announced to
 //! listeners, which apply them live (theme CSS, toolbar, file lists).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use gtk::glib;
+use crate::keyfile::KeyFile;
 
 /// What changed, so listeners only redo their part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -352,29 +352,7 @@ fn path() -> PathBuf {
     if let Ok(p) = std::env::var("FERRY_SETTINGS") {
         return p.into();
     }
-    glib::user_config_dir().join("ferry").join("settings.ini")
-}
-
-/// Write a string list that `KeyFile::string_list` reads back (glib's Rust
-/// bindings have no setter): escape backslash, separator and control
-/// characters, as GKeyFile does.
-fn set_list(kf: &glib::KeyFile, group: &str, key: &str, items: &[&str]) {
-    let mut raw = String::new();
-    for item in items {
-        for (i, c) in item.chars().enumerate() {
-            match c {
-                '\\' => raw.push_str("\\\\"),
-                ';' => raw.push_str(r"\;"),
-                '\n' => raw.push_str("\\n"),
-                '\t' => raw.push_str("\\t"),
-                '\r' => raw.push_str("\\r"),
-                ' ' if i == 0 => raw.push_str("\\s"),
-                c => raw.push(c),
-            }
-        }
-        raw.push(';');
-    }
-    kf.set_value(group, key, &raw);
+    crate::util::config_dir().join("ferry").join("settings.ini")
 }
 
 fn split_list(s: &str) -> Vec<String> {
@@ -384,10 +362,9 @@ fn split_list(s: &str) -> Vec<String> {
 impl Settings {
     fn load() -> Settings {
         let mut s = Settings::default();
-        let kf = glib::KeyFile::new();
-        if kf.load_from_file(path(), glib::KeyFileFlags::NONE).is_err() {
+        let Ok(kf) = KeyFile::load(path()) else {
             return s;
-        }
+        };
         let get = |g: &str, k: &str| kf.string(g, k).ok().map(|v| v.to_string());
         if let Some(v) = get("appearance", "theme") {
             s.theme = v;
@@ -548,7 +525,7 @@ impl Settings {
     }
 
     fn save(&self) {
-        let kf = glib::KeyFile::new();
+        let kf = KeyFile::new();
         kf.set_string("appearance", "theme", &self.theme);
         kf.set_string("appearance", "density", self.density.id());
         kf.set_boolean("appearance", "zebra", self.zebra);
@@ -563,30 +540,30 @@ impl Settings {
         kf.set_string("toolbar", "center", &t.center.join(";"));
         kf.set_string("toolbar", "end", &t.end.join(";"));
         kf.set_string("toolbar", "style", t.style.id());
-        set_list(&kf, "places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
-        set_list(&kf, "places", "favorite-names", &names);
+        kf.set_string_list("places", "favorite-names", &names);
         kf.set_boolean("places", "show-hidden", self.show_hidden);
         kf.set_string("places", "view", &self.view_mode);
         let c = &self.columns;
-        set_list(&kf, "columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
-        set_list(&kf, "columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
-        set_list(&kf, "columns", "remote", &c.remote.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("columns", "remote", &c.remote.iter().map(String::as_str).collect::<Vec<_>>());
         let widths: Vec<String> = c.widths.iter().map(|(id, px)| format!("{id}:{px}")).collect();
-        set_list(&kf, "columns", "widths", &widths.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("columns", "widths", &widths.iter().map(String::as_str).collect::<Vec<_>>());
         for (pane, (tabs, selected)) in self.session.iter().enumerate() {
-            set_list(&kf, "session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
+            kf.set_string_list("session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
         }
         kf.set_integer("session", "active", self.active_pane as i32);
-        set_list(&kf, "places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
         for (server, charset) in &self.encodings {
             kf.set_string("encodings", server, charset);
         }
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);
             for (pane, (tabs, selected)) in ws.panes.iter().enumerate() {
-                set_list(&kf, &group, &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
+                kf.set_string_list(&group, &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
                 kf.set_integer(&group, &format!("pane{pane}-selected"), *selected as i32);
             }
             kf.set_integer(&group, "active", ws.active as i32);
@@ -620,8 +597,9 @@ impl Settings {
 
 type Listener = Box<dyn Fn(Change) -> bool>;
 
-/// Held by tests that point FERRY_SETTINGS at their own file (tests run in parallel).
-#[cfg(test)]
+/// Held by tests (here and in the front ends) that point FERRY_SETTINGS at
+/// their own file, since tests run in parallel.
+#[doc(hidden)]
 pub static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 thread_local! {

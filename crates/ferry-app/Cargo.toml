@@ -14,6 +14,7 @@ path = "src/main.rs"
 gtk = { version = "0.11", package = "gtk4", features = ["v4_20"] }
 adw = { version = "0.9", package = "libadwaita", features = ["v1_7", "gtk_v4_20"] }
 ferry-core = { path = "../ferry-core" }
+ferry-model = { path = "../ferry-model" }
 anyhow.workspace = true
 tokio.workspace = true
 

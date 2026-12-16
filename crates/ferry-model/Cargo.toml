@@ -1,0 +1,13 @@
+[package]
+name = "ferry-model"
+description = "Ferry's toolkit-free application model: locations, settings, connections, transfer queue, compare/sync, themes, places, askpass. Shared by the GTK and Qt front ends."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferry-core = { path = "../ferry-core" }
+anyhow.workspace = true
+tokio.workspace = true
+libc = "0.2"

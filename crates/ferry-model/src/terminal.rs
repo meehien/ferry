@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use gtk::glib;
 
 use crate::settings;
 use crate::vfs::Location;
@@ -27,7 +26,7 @@ pub const TERMINALS: &[(&str, &str, &[&str])] = &[
 ];
 
 pub fn installed() -> Vec<(&'static str, &'static str)> {
-    TERMINALS.iter().filter(|(_, _, argv)| glib::find_program_in_path(argv[0]).is_some()).map(|(id, label, _)| (*id, *label)).collect()
+    TERMINALS.iter().filter(|(_, _, argv)| crate::util::find_program(argv[0]).is_some()).map(|(id, label, _)| (*id, *label)).collect()
 }
 
 /// The terminal "Automatic" picks: the desktop's own first.
@@ -63,7 +62,7 @@ pub fn expand(template: &[String], dir: &str, cmd: &[String]) -> Vec<String> {
 fn template() -> Result<Vec<String>, String> {
     let s = settings::get();
     if s.terminal == "custom" {
-        return glib::shell_parse_argv(&s.terminal_custom).map(|v| v.iter().map(|a| a.to_string_lossy().into_owned()).collect()).map_err(|e| format!("Terminal command: {}", e.message()));
+        return crate::util::shell_split(&s.terminal_custom).map_err(|e| format!("Terminal command: {e}"));
     }
     let id = if s.terminal == "auto" { automatic() } else { Some(s.terminal.as_str()) };
     let id = id.ok_or("No terminal found. Install one, or set a command in Settings > Editing.")?;

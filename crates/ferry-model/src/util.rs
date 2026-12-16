@@ -1,0 +1,142 @@
+//! Small system helpers: config and cache folders, PATH lookup, shell-style
+//! argument splitting, unique numbers.
+
+use std::path::PathBuf;
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+}
+
+fn xdg(var: &str, fallback: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback))
+}
+
+/// `$XDG_CONFIG_HOME`, or ~/.config.
+pub fn config_dir() -> PathBuf {
+    xdg("XDG_CONFIG_HOME", ".config")
+}
+
+/// `$XDG_CACHE_HOME`, or ~/.cache.
+pub fn cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", ".cache")
+}
+
+/// `$XDG_DATA_HOME`, or ~/.local/share.
+pub fn data_dir() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share")
+}
+
+/// The full path of `program`: itself if it contains a slash, otherwise the
+/// first executable match in $PATH.
+pub fn find_program(program: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    if program.contains('/') {
+        let p = PathBuf::from(program);
+        return runnable(&p).then_some(p);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(program)).find(|p| runnable(p))
+}
+
+/// Split a command line as a POSIX shell would, without expansions: quotes
+/// ('…' literal, "…" with \" \\ \$ \` escapes), backslash escapes, # comments.
+pub fn shell_split(s: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_word = false;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' => {
+                if in_word {
+                    out.push(std::mem::take(&mut cur));
+                    in_word = false;
+                }
+            }
+            '#' if !in_word => break,
+            '\\' => {
+                in_word = true;
+                match chars.next() {
+                    Some('\n') => {}
+                    Some(n) => cur.push(n),
+                    None => return Err("Text ended just after a \\ character.".into()),
+                }
+            }
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        Some('\'') => break,
+                        Some(n) => cur.push(n),
+                        None => return Err("Text ended before the matching quote was found for '.".into()),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.peek().copied() {
+                            Some(n @ ('"' | '\\' | '$' | '`')) => {
+                                chars.next();
+                                cur.push(n);
+                            }
+                            Some('\n') => {
+                                chars.next();
+                            }
+                            _ => cur.push('\\'),
+                        },
+                        Some(n) => cur.push(n),
+                        None => return Err("Text ended before the matching quote was found for \".".into()),
+                    }
+                }
+            }
+            c => {
+                in_word = true;
+                cur.push(c);
+            }
+        }
+    }
+    if in_word {
+        out.push(cur);
+    }
+    if out.is_empty() {
+        return Err("Text was empty (or contained only whitespace).".into());
+    }
+    Ok(out)
+}
+
+/// A number unlikely to repeat within this process or across processes.
+pub fn unique() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_words() {
+        assert_eq!(shell_split("kitty --directory {dir} -- {cmd}").unwrap(), ["kitty", "--directory", "{dir}", "--", "{cmd}"]);
+        assert_eq!(shell_split(r#"code --wait "my file" 'a b' c\ d"#).unwrap(), ["code", "--wait", "my file", "a b", "c d"]);
+        assert_eq!(shell_split(r#"x "a\"b\n""#).unwrap(), ["x", "a\"b\\n"]);
+        assert_eq!(shell_split("a ''").unwrap(), ["a", ""]);
+        assert_eq!(shell_split("a # comment").unwrap(), ["a"]);
+        assert!(shell_split("  ").is_err());
+        assert!(shell_split("'open").is_err());
+    }
+
+    #[test]
+    fn programs() {
+        assert!(find_program("sh").is_some());
+        assert!(find_program("no-such-program-ferry").is_none());
+    }
+}
