@@ -1,8 +1,10 @@
 # ShellShip
 
-A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust with GTK4 and libadwaita.
+A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. Both share one model (`crates/shellship-model`) and one settings file.
 
-**Status: M0–M6 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
+**Status: M0–M6 done (version 0.1.0); M7 (a front end per desktop) under way.** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
+
+**Front ends.** `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. The Qt version has the panes and tabs, local and server browsing, copy/move/delete/rename/new folder with drag and drop, the transfers panel, editing with upload on save, the keyring, Settings, the sidebar, Quick Open and the D-Bus interface. Not yet in it (GTK only): the SSH Keys window, Compare and Sync, Get Info, Preview, workspaces, tags, file-name encodings, icon and column views, colour themes and toolbar customisation (the Qt version takes its look from the desktop).
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
@@ -27,13 +29,14 @@ Arch Linux (the repository is private, so makepkg clones it over SSH with your G
     cp /path/to/shellship/arch/PKGBUILD .     # from a clone of the repository
     makepkg -si
 
-Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, then:
+Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5), CMake and Ninja, then:
 
     cargo build --release -p shellship-app
+    cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
     scripts/install.sh            # into ~/.local; or: sudo scripts/install.sh /usr
 
 Then:
-- `shellship [PATH | sftp://user@host:port/path | shellship://alias/path]` opens tabs; a running ShellShip takes them over D-Bus.
+- `shellship [PATH | sftp://user@host:port/path | shellship://alias/path]` opens tabs; a running ShellShip (either version) takes them over D-Bus.
 - `shellship --connect` opens the Connect dialog.
 - Dolphin and Files (with python-nautilus) offer "Open in ShellShip".
 
@@ -43,7 +46,7 @@ Then:
 | `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
-| `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma (first step: panes, tabs, local and server browsing, ssh prompts). `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
+| `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
@@ -78,7 +81,7 @@ Benchmark results are in `docs/bench/`.
 | M4 | Done: SSH Keys window (Ctrl+Shift+K): keys in ~/.ssh with fingerprints, passphrase and agent status; New Key (Ed25519, Ed25519-SK, RSA 4096, ECDSA) via ssh-keygen; change passphrase; add to or remove from ssh-agent; install on a server (idempotent, shell or SFTP-only); known_hosts list with search and removal; Forget Old Key when a server's key changed |
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
-| M7 | Started: one model, a front end per desktop. `shellship-model` done (everything but widgets). `shellship-qt` first step done: two panes with tabs, local and server browsing, path bar, Connect, favorites on "+", ssh prompts. Next: transfers, file operations, editing, keyring, settings, then the launcher choosing the front end by desktop |
+| M7 | Under way: one model, a front end per desktop. `shellship-model` done; `shellship-qt` covers the daily work (see Front ends above); `shellship` picks the front end by desktop; one package with both. Next: the rest of the GTK features in Qt |
 
 ## License
 GPL-3.0-or-later
