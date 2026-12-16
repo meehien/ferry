@@ -7,9 +7,12 @@
 use std::cell::RefCell;
 use std::path::Path;
 
+/// A group's name and its key-value pairs, in file order.
+type Group = (String, Vec<(String, String)>);
+
 #[derive(Default)]
 pub struct KeyFile {
-    groups: RefCell<Vec<(String, Vec<(String, String)>)>>,
+    groups: RefCell<Vec<Group>>,
 }
 
 /// A missing group or key, or a value of the wrong type.

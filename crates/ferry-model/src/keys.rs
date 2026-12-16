@@ -348,6 +348,46 @@ pub fn forget_host(host: &str, port: u16, files: &[PathBuf]) -> Result<(), Strin
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+/// Append the public key to the server's authorized_keys (like ssh-copy-id).
+pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), String> {
+    let conn = crate::conn::get(server).await?;
+    let line = key.public_line.clone();
+    let cmd = install_command(&line);
+    let c = conn.clone();
+    let shell = crate::rt::run(async move { c.master.exec(&cmd).await }).await;
+    if let Ok(out) = &shell
+        && String::from_utf8_lossy(out).contains("ferry-key-ok") {
+            return Ok(());
+        }
+    // No shell (SFTP-only account): edit the file over SFTP.
+    crate::rt::run(async move {
+        let s = &conn.session;
+        let _ = s.mkdir(".ssh").await;
+        let path = ".ssh/authorized_keys";
+        let tmp = std::env::temp_dir().join(format!("ferry-ak-{}", std::process::id()));
+        let pool = ferry_core::transfer::Pool::open(conn.master.clone(), 1).await?;
+        let progress = std::sync::Arc::new(ferry_core::transfer::Progress::default());
+        let mut text = match ferry_core::transfer::get_file(&pool, path, &tmp, &Default::default(), &progress).await {
+            Ok(_) => std::fs::read_to_string(&tmp).unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        if !text.lines().any(|l| l.trim() == line.trim()) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(line.trim());
+            text.push('\n');
+            std::fs::write(&tmp, &text)?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            ferry_core::transfer::put_file(&pool, &tmp, path, &ferry_core::transfer::Options { preserve: false, ..Default::default() }, &progress).await?;
+        }
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::Ok(())
+    })
+    .await
+    .map_err(|e| format!("{e:#}{}", shell.err().map(|s| format!(" (shell: {s:#})")).unwrap_or_default()))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

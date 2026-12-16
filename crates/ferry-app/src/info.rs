@@ -11,53 +11,7 @@ use gtk::glib;
 use crate::fmt;
 use crate::pane::Ctx;
 use crate::vfs::{FileEntry, Location};
-
-fn mode_string(m: u32) -> String {
-    FileEntry { mode: Some(m), ..Default::default() }.perms()[1..].to_string()
-}
-
-async fn chmod(target: &Location, mode: u32, recursive: bool) -> Result<(), String> {
-    match target {
-        Location::Local(p) => {
-            let p = p.clone();
-            crate::rt::blocking(move || -> Result<(), String> {
-                use std::os::unix::fs::PermissionsExt;
-                fn walk(p: &std::path::Path, mode: u32, rec: bool) -> std::io::Result<()> {
-                    let m = p.symlink_metadata()?;
-                    if m.file_type().is_symlink() {
-                        return Ok(());
-                    }
-                    // Folders keep their x bits where the file mode has r (as chmod -R X would).
-                    let eff = if m.is_dir() { mode | ((mode & 0o444) >> 2) } else { mode };
-                    std::fs::set_permissions(p, std::fs::Permissions::from_mode(if rec { eff } else { mode }))?;
-                    if rec && m.is_dir() {
-                        for e in std::fs::read_dir(p)? {
-                            walk(&e?.path(), mode, true)?;
-                        }
-                    }
-                    Ok(())
-                }
-                walk(&p, mode, recursive).map_err(|e| format!("{}: {e}", p.display()))
-            })
-            .await
-        }
-        Location::Remote { server, path } => {
-            let conn = crate::conn::get(server).await?;
-            let path = path.clone();
-            crate::rt::run(async move {
-                if recursive {
-                    let cmd = format!("chmod -R {:o} -- {}", mode, ferry_core::ssh::shell_quote(&path));
-                    conn.master.exec(&cmd).await.map(|_| ())
-                } else {
-                    let attrs = ferry_core::sftp::Attrs { permissions: Some(mode), ..Default::default() };
-                    ferry_core::sftp::expect_ok(conn.session.send_setstat(&path, &attrs)?.wait().await?)
-                }
-            })
-            .await
-            .map_err(|e| format!("{e:#}"))
-        }
-    }
-}
+use ferry_model::fileops::{chmod, mode_string};
 
 pub fn dialog(ctx: &Rc<Ctx>) {
     let Some(tab) = ctx.active_tab() else { return };
