@@ -42,7 +42,7 @@ build() {
 check() {
     cd ferry
     export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-    cargo test --frozen --release -p ferry-core -p ferry-app
+    cargo test --frozen --release -p ferry-core -p ferry-model -p ferry-app
 }
 
 package() {
