@@ -16,10 +16,16 @@ typedef struct {
     char *(*trash)(const char *path);
     void (*prompt)(uint64_t req, int32_t kind, const char *host, const char *text, bool can_remember, bool for_key);
     void (*event)(uint64_t id, int32_t kind, const char *text);
+    void (*toast)(const char *text);
+    void (*open_default)(const char *path);
+    bool (*secret_available)(void);
+    void (*secret_lookup)(uint64_t req, const char *attributes);
+    void (*secret_store)(uint64_t req, const char *label, const char *attributes, const char *secret);
 } ShellShipHost;
 
-enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3 };
-enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3 };
+enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
+enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11 };
+enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3 };
 
 typedef struct {
     char *name;
@@ -75,6 +81,55 @@ char *shellship_servers(void);
 char *shellship_places(void);
 char *shellship_server_location(const char *server, const char *port, const char *folder, char **error);
 char *shellship_location_from_uri(const char *uri);
+void shellship_secret_reply(uint64_t req, bool ok, const char *text);
+void shellship_browser_navigate_selecting(uint64_t id, const char *encoded, const char *name);
+
+// Copy, move, delete (indices are listing entries of the browser).
+int32_t shellship_transfer(uint64_t src, const uint32_t *idx, uint32_t n, uint64_t dst, bool is_move, uint64_t *plan, char **heading, char **body);
+int32_t shellship_drop(uint64_t dst, const char *payload, bool is_move, uint64_t *plan, char **heading, char **body);
+void shellship_transfer_resolve(uint64_t plan, int32_t how); // 0 cancel, 1 skip, 2 keep both, 3 replace
+char *shellship_drag_payload(uint64_t src, const uint32_t *idx, uint32_t n);
+bool shellship_delete_question(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent, char **heading, char **body, char **button);
+void shellship_delete(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent);
+char *shellship_new_folder_name(uint64_t id);
+char *shellship_name_problem(uint64_t id, const char *text, const char *initial, bool rename);
+void shellship_make_folder(uint64_t id, const char *name);
+void shellship_rename(uint64_t id, const char *old_name, const char *new_name);
+
+// The transfer queue.
+typedef struct {
+    uint64_t id;
+    char *title;
+    char *status;
+    double fraction; // -1: unknown
+    int32_t state;   // 0 queued, 1 running, 2 paused, 3 done, 4 failed, 5 stopped
+    int32_t op;      // 0 copy, 1 move, 2 delete
+} ShellShipJob;
+uint32_t shellship_job_count(void);
+bool shellship_job(uint32_t index, ShellShipJob *job);
+void shellship_job_clear(ShellShipJob *job);
+void shellship_job_action(uint64_t id, int32_t action); // 0 pause, 1 resume, 2 stop, 3 retry, 4 remove, 5 start now
+void shellship_jobs_clear_finished(void);
+void shellship_jobs_pause_all(bool pause);
+uint32_t shellship_jobs_active(void);
+
+// Opening and editing.
+void shellship_open_file(const char *encoded, bool editor);
+bool shellship_double_click_edits(void);
+char *shellship_open_terminal(const char *encoded);
+char *shellship_open_vscode(const char *encoded);
+
+// Settings, session, favorites, Quick Open.
+char *shellship_setting(const char *name);
+bool shellship_set_setting(const char *name, const char *value);
+char *shellship_terminals(void);
+char *shellship_session_tabs(uint32_t pane, uint32_t *selected);
+uint32_t shellship_session_active(void);
+void shellship_save_session(const char *left, uint32_t left_selected, const char *right, uint32_t right_selected, uint32_t active);
+bool shellship_is_favorite(const char *encoded);
+void shellship_set_favorite(const char *encoded, bool on);
+void shellship_quickopen_begin(uint64_t active, uint64_t other);
+char *shellship_quickopen_rank(const char *query, uint32_t limit);
 
 #ifdef __cplusplus
 }

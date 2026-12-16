@@ -193,6 +193,18 @@ pub fn location_from_form(on_server: bool, server: &str, port: &str, folder: &st
     Ok(Location::Remote { server: s, path: path.to_string() })
 }
 
+/// Remember a visited folder for Quick Open (most recent first, 40 kept).
+pub fn remember_recent(loc: &Location) {
+    let enc = loc.encode();
+    if settings::get().recent.first() != Some(&enc) {
+        settings::update(Change::Session, |s| {
+            s.recent.retain(|r| *r != enc);
+            s.recent.insert(0, enc);
+            s.recent.truncate(40);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

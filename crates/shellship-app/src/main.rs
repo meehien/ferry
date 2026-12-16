@@ -39,6 +39,10 @@ fn main() -> glib::ExitCode {
     if let Some(code) = askpass::client_main() {
         std::process::exit(code);
     }
+    // On Plasma and LXQt (or when chosen), the Qt front end, if installed.
+    if shellship_model::frontend::current() == shellship_model::frontend::FrontEnd::Qt {
+        hand_over_to_qt();
+    }
     platform::install();
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_startup(|_| {
@@ -129,4 +133,14 @@ fn main_window(app: &adw::Application) -> adw::ApplicationWindow {
     let w = window::build(app);
     w.present();
     w
+}
+
+/// Replace this process with `shellship-qt` (next to this binary, or in PATH),
+/// with the same arguments. Returns only if it is not installed or fails to start.
+fn hand_over_to_qt() {
+    use std::os::unix::process::CommandExt;
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("shellship-qt"))).filter(|p| p.is_file());
+    let Some(qt) = beside.or_else(|| shellship_model::util::find_program("shellship-qt")) else { return };
+    let err = std::process::Command::new(&qt).args(std::env::args_os().skip(1)).exec();
+    eprintln!("shellship: cannot start {}: {err}; using the GTK front end", qt.display());
 }

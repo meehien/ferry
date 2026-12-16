@@ -11,6 +11,9 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod exec;
+mod ops;
+mod watch;
 mod ffi;
 
 pub use ffi::*;
+pub use ops::*;

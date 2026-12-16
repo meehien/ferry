@@ -4,6 +4,12 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
+
+#include <utility>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
@@ -44,6 +50,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
 
     m_pages = new QStackedWidget(this);
     m_model = new FileModel(this);
+    m_model->setBrowser(m_id);
     m_proxy = new FileSortProxy(this);
     m_proxy->setSourceModel(m_model);
     m_proxy->setShowHidden(shellship_setting_bool("show-hidden"));
@@ -59,8 +66,23 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setAlternatingRowColors(true);
-    // As Dolphin's details view: Breeze's 16 px icons are monochrome.
+    // Compact rows, as a dual-pane manager wants (Breeze draws small icons monochrome).
     m_view->setIconSize(QSize(22, 22));
+    // Drag items to the other pane or to other applications; drops land in
+    // this tab's folder (copy, or move with Shift).
+    m_view->setDragEnabled(true);
+    m_view->setDragDropMode(QAbstractItemView::DragOnly);
+    m_view->viewport()->setAcceptDrops(true);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        emit activated();
+        const QModelIndex i = m_view->indexAt(pos);
+        if (i.isValid() && !m_view->selectionModel()->isRowSelected(i.row(), QModelIndex()))
+            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        if (!i.isValid())
+            m_view->clearSelection();
+        emit contextMenuRequested(m_view->viewport()->mapToGlobal(pos), i.isValid());
+    });
     m_view->setFrameShape(QFrame::NoFrame);
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_view->sortByColumn(FileModel::Name, Qt::AscendingOrder);
@@ -108,6 +130,52 @@ void TabView::dispatch(quint64 id, int kind, const char *text) {
     if (TabView *t = s_tabs.value(id))
         t->onEvent(kind, text ? QString::fromUtf8(text) : QString());
 }
+
+QList<TabView *> TabView::all() { return s_tabs.values(); }
+
+QVector<quint32> TabView::selectedIndices() const {
+    QVector<quint32> out;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        out << m_model->item(m_proxy->mapToSource(i).row()).index;
+    return out;
+}
+
+QStringList TabView::selectedNames() const {
+    QStringList out;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        out << m_model->item(m_proxy->mapToSource(i).row()).name;
+    return out;
+}
+
+bool TabView::singleSelection(QString *name, bool *isDir) const {
+    const QModelIndexList rows = m_view->selectionModel()->selectedRows();
+    if (rows.size() != 1)
+        return false;
+    const FileItem &it = m_model->item(m_proxy->mapToSource(rows.first()).row());
+    *name = it.name;
+    *isDir = it.isDir;
+    return true;
+}
+
+QStringList TabView::allNames() const {
+    QStringList out;
+    for (int r = 0; r < m_model->rowCount(); ++r)
+        out << m_model->item(r).name;
+    return out;
+}
+
+void TabView::navigateSelecting(const QString &encoded, const QString &name) {
+    shellship_browser_navigate_selecting(m_id, encoded.toUtf8().constData(), name.toUtf8().constData());
+}
+
+void TabView::refresh() {
+    m_keep = selectedNames();
+    reload();
+}
+
+void TabView::setFoldersFirst(bool first) { m_proxy->setFoldersFirst(first); }
+
+void TabView::selectAll() { m_view->selectAll(); }
 
 QString TabView::encoded() const { return take(shellship_browser_encoded(m_id)); }
 QString TabView::device() const { return take(shellship_browser_device(m_id)); }
@@ -234,6 +302,24 @@ void TabView::onEvent(int kind, const QString &text) {
         applyColumns();
         m_pages->setCurrentIndex(ListPage);
         QModelIndex current;
+        // After a refresh: the same items selected again, where still there.
+        const QStringList keep = std::exchange(m_keep, {});
+        if (text.isEmpty() && !keep.isEmpty()) {
+            QItemSelection sel;
+            for (int r = 0; r < m_proxy->rowCount(); ++r) {
+                const QModelIndex i = m_proxy->index(r, 0);
+                if (keep.contains(m_model->item(m_proxy->mapToSource(i).row()).name)) {
+                    sel.select(i, i);
+                    if (!current.isValid())
+                        current = i;
+                }
+            }
+            m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            if (current.isValid())
+                m_view->selectionModel()->setCurrentIndex(current, QItemSelectionModel::NoUpdate);
+            emit changed();
+            break;
+        }
         if (!text.isEmpty()) {
             for (int r = 0; r < m_proxy->rowCount(); ++r) {
                 const QModelIndex i = m_proxy->index(r, 0);
@@ -270,6 +356,17 @@ void TabView::openIndex(const QModelIndex &index) {
         emit fileOpened(file);
 }
 
+// Drops: ShellShip's own items (from either pane) or files from other applications.
+static QString dropPayload(const QMimeData *data) {
+    if (data->hasFormat(QStringLiteral("application/x-shellship-items")))
+        return QString::fromUtf8(data->data(QStringLiteral("application/x-shellship-items")));
+    QStringList paths;
+    for (const QUrl &u : data->urls())
+        if (u.isLocalFile())
+            paths << u.toLocalFile();
+    return paths.join(QLatin1Char('\n'));
+}
+
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
@@ -277,6 +374,29 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
         auto *k = static_cast<QKeyEvent *>(event);
         if (k->key() == Qt::Key_Backspace) {
             up();
+            return true;
+        }
+    }
+    if (watched == m_view->viewport()) {
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto *d = static_cast<QDragMoveEvent *>(event);
+            // Not onto the pane it came from.
+            if (d->source() != m_view && !dropPayload(d->mimeData()).isEmpty()) {
+                d->setDropAction(d->modifiers() & Qt::ShiftModifier ? Qt::MoveAction : Qt::CopyAction);
+                d->accept();
+            } else {
+                d->ignore();
+            }
+            return true;
+        }
+        if (event->type() == QEvent::Drop) {
+            auto *d = static_cast<QDropEvent *>(event);
+            const QString payload = dropPayload(d->mimeData());
+            if (d->source() == m_view || payload.isEmpty())
+                return true;
+            d->acceptProposedAction();
+            emit activated();
+            emit dropped(payload, d->modifiers() & Qt::ShiftModifier);
             return true;
         }
     }

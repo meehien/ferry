@@ -15,6 +15,7 @@ pub mod encoding;
 pub mod exec;
 pub mod fileops;
 pub mod fmt;
+pub mod frontend;
 pub mod history;
 pub mod jobs;
 pub mod keyfile;

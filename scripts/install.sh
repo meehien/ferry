@@ -3,12 +3,17 @@
 #   scripts/install.sh                 → ~/.local (no root)
 #   sudo scripts/install.sh /usr       → system-wide
 #   DESTDIR=pkg scripts/install.sh /usr  (packaging)
-# Build first: cargo build --release -p shellship-app
+# Build first: cargo build --release -p shellship-app, and for the Qt front end
+# cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
 set -eu
 PREFIX=${1:-$HOME/.local}
 D=${DESTDIR:-}
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 install -Dm755 "$SRC/target/release/shellship" "$D$PREFIX/bin/shellship"
+# The Qt front end, when built: `shellship` hands over to it on Plasma and LXQt.
+if [ -x "$SRC/build-qt/shellship-qt" ]; then
+    install -Dm755 "$SRC/build-qt/shellship-qt" "$D$PREFIX/bin/shellship-qt"
+fi
 install -Dm644 "$SRC/packaging/io.github.meehien.ShellShip.desktop" "$D$PREFIX/share/applications/io.github.meehien.ShellShip.desktop"
 install -Dm644 "$SRC/packaging/io.github.meehien.ShellShip.metainfo.xml" "$D$PREFIX/share/metainfo/io.github.meehien.ShellShip.metainfo.xml"
 install -Dm644 "$SRC/packaging/icons/io.github.meehien.ShellShip.svg" "$D$PREFIX/share/icons/hicolor/scalable/apps/io.github.meehien.ShellShip.svg"

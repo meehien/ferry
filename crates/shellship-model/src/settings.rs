@@ -286,6 +286,9 @@ pub struct Settings {
     pub restore_session: bool,
     /// Ask before quitting while transfers run or wait.
     pub confirm_quit: bool,
+    /// Which front end `shellship` starts: "auto" (Qt on KDE Plasma and LXQt, GTK
+    /// elsewhere), "gtk" or "qt".
+    pub front_end: String,
     /// Files: folders before files in every view.
     pub folders_first: bool,
     /// Files: "Today 09:14" and "Yesterday" instead of full dates.
@@ -331,6 +334,7 @@ impl Default for Settings {
             confirm_delete: true,
             restore_session: true,
             confirm_quit: true,
+            front_end: "auto".into(),
             folders_first: true,
             relative_dates: true,
             binary_sizes: false,
@@ -474,6 +478,9 @@ impl Settings {
         if let Ok(v) = kf.boolean("general", "confirm-quit") {
             s.confirm_quit = v;
         }
+        if let Some(v) = get("general", "front-end").filter(|v| ["auto", "gtk", "qt"].contains(&v.as_str())) {
+            s.front_end = v;
+        }
         if let Ok(v) = kf.boolean("files", "folders-first") {
             s.folders_first = v;
         }
@@ -574,6 +581,7 @@ impl Settings {
         kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
         kf.set_boolean("general", "restore-session", self.restore_session);
         kf.set_boolean("general", "confirm-quit", self.confirm_quit);
+        kf.set_string("general", "front-end", &self.front_end);
         kf.set_boolean("files", "folders-first", self.folders_first);
         kf.set_boolean("files", "relative-dates", self.relative_dates);
         kf.set_boolean("files", "binary-sizes", self.binary_sizes);

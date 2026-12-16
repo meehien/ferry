@@ -554,6 +554,19 @@ fn general_page() -> adw::PreferencesPage {
     });
     group.add(&restore);
     group.add(&quit);
+    // Which toolkit `shellship` uses; takes effect at the next start.
+    const FRONT_ENDS: [(&str, &str); 3] = [("auto", "Match the desktop (Qt on Plasma)"), ("gtk", "GTK"), ("qt", "Qt")];
+    let front = adw::ComboRow::builder()
+        .title("Interface")
+        .subtitle("Takes effect when ShellShip starts again")
+        .model(&gtk::StringList::new(&FRONT_ENDS.map(|(_, l)| l)))
+        .selected(FRONT_ENDS.iter().position(|(id, _)| *id == s.front_end).unwrap_or(0) as u32)
+        .build();
+    front.connect_selected_notify(|r| {
+        let v = FRONT_ENDS[r.selected() as usize].0;
+        settings::update(Change::Session, |s| s.front_end = v.into());
+    });
+    group.add(&front);
     page.add(&group);
 
     // How folders are shown, in every pane and view.

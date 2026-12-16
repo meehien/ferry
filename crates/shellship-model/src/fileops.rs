@@ -121,6 +121,73 @@ pub fn items_from_files(files: &[std::path::PathBuf]) -> Vec<Item> {
         .collect()
 }
 
+/// What is wrong with `text` as a new name in a folder whose names are
+/// `taken`; None if it is fine. Renaming: `initial` is the old name (keeping
+/// it is not "taken", but there is nothing to do).
+pub fn name_problem(text: &str, initial: &str, rename: bool, taken: &HashSet<String>) -> Option<&'static str> {
+    if text.is_empty() || text == "." || text == ".." {
+        Some("Enter a name.")
+    } else if text.contains('/') {
+        Some("Names can't contain “/”.")
+    } else if !(rename && text == initial) && taken.contains(text) {
+        Some("That name is already taken.")
+    } else {
+        None
+    }
+}
+
+/// "New Folder", or "New Folder 2"… when taken.
+pub fn new_folder_name(taken: &HashSet<String>) -> String {
+    if taken.contains("New Folder") { jobs::keep_both_name("New Folder", taken) } else { "New Folder".into() }
+}
+
+/// Create the folder `loc`.
+pub async fn make_folder(loc: &Location) -> Result<(), String> {
+    match loc {
+        Location::Local(p) => std::fs::create_dir(p).map_err(|e| e.to_string()),
+        Location::Remote { server, path } => {
+            let c = crate::conn::get(server).await?;
+            let path = path.clone();
+            crate::rt::run(async move { c.session.mkdir(&path).await }).await.map_err(|e| format!("{e:#}"))
+        }
+    }
+}
+
+/// Rename `old` to `new` in the folder `dir`.
+pub async fn rename(dir: &Location, old: &str, new: &str) -> Result<(), String> {
+    match (dir.join(old), dir.join(new)) {
+        (Location::Local(a), Location::Local(b)) => std::fs::rename(a, b).map_err(|e| e.to_string()),
+        (Location::Remote { server, path: a }, Location::Remote { path: b, .. }) => {
+            let c = crate::conn::get(&server).await?;
+            crate::rt::run(async move { c.session.rename(&a, &b).await }).await.map_err(|e| format!("{e:#}"))
+        }
+        _ => unreachable!("same folder"),
+    }
+}
+
+/// Deleting: whether local items go to the trash, and the question to ask
+/// first (heading, body, button), or None when no question is wanted
+/// (trash, with confirmation switched off in Settings).
+pub fn delete_plan(names: &[String], dir: &Location, permanent: bool) -> (bool, Option<(String, String, &'static str)>) {
+    let remote = dir.server().is_some();
+    let trash = !remote && !permanent;
+    if trash && !crate::settings::get().confirm_delete {
+        return (true, None);
+    }
+    let what = match names {
+        [one] => format!("“{one}”"),
+        many => format!("{} items", many.len()),
+    };
+    let q = if trash {
+        (format!("Move {what} to the Trash?"), "You can restore it from the Trash.".to_string(), "Move to Trash")
+    } else if remote {
+        (format!("Delete {what}?"), format!("This deletes it on {} permanently. Folders are deleted with everything in them.", dir.server().map(|s| s.label()).unwrap_or_default()), "Delete")
+    } else {
+        (format!("Delete {what} permanently?"), "It will not go to the Trash.".to_string(), "Delete")
+    };
+    (trash, Some(q))
+}
+
 /// "rwxr-xr-x" for a mode.
 pub fn mode_string(m: u32) -> String {
     FileEntry { mode: Some(m), ..Default::default() }.perms()[1..].to_string()

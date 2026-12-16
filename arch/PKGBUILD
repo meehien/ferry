@@ -5,13 +5,13 @@
 pkgname=shellship-git
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
-pkgdesc="Dual-pane SFTP and SCP file manager over OpenSSH (GTK 4, libadwaita)"
+pkgdesc="Dual-pane SFTP and SCP file manager over OpenSSH (Qt 6 on Plasma and LXQt, GTK 4 elsewhere)"
 arch=(x86_64 aarch64)
 url="https://github.com/meehien/shellship"
 license=(GPL-3.0-or-later)
 options=(!debug)
-depends=(gtk4 libadwaita glib2 openssh hicolor-icon-theme)
-makedepends=(git cargo)
+depends=(gtk4 libadwaita glib2 qt6-base openssh hicolor-icon-theme)
+makedepends=(git cargo cmake ninja)
 optdepends=(
     'gnome-keyring: remember passwords (or KWallet / KeePassXC with Secret Service)'
     'code: Edit and Open in VS Code'
@@ -37,6 +37,8 @@ build() {
     cd shellship
     export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
     cargo build --frozen --release -p shellship-app
+    cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release -DSHELLSHIP_CARGO_ARGS=--frozen
+    cmake --build build-qt
 }
 
 check() {

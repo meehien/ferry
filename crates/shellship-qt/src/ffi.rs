@@ -16,6 +16,7 @@ use tokio::sync::oneshot;
 
 /// What the Qt application provides, as C function pointers.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ShellShipHost {
     /// Any thread: arrange for `shellship_poll` to be called on the UI thread.
     pub wake: extern "C" fn(),
@@ -30,6 +31,17 @@ pub struct ShellShipHost {
     /// UI thread: something happened to browser `id`; `kind` is one of the
     /// EVENT_ values, `text` the selection (LOADED) or the error (FAILED).
     pub event: extern "C" fn(id: u64, kind: i32, text: *const c_char),
+    /// UI thread: a short message (a toast in the status bar).
+    pub toast: extern "C" fn(text: *const c_char),
+    /// UI thread: open a local file with the desktop's default application.
+    pub open_default: extern "C" fn(path: *const c_char),
+    /// UI thread: whether a Secret Service (KWallet, GNOME Keyring…) is there.
+    pub secret_available: extern "C" fn() -> bool,
+    /// UI thread: look up a secret by attributes ("key\x1fvalue" pairs joined
+    /// by "\x1e"); answer with `shellship_secret_reply(req, found, secret)`.
+    pub secret_lookup: extern "C" fn(req: u64, attributes: *const c_char),
+    /// UI thread: store a secret; answer with `shellship_secret_reply(req, ok, error)`.
+    pub secret_store: extern "C" fn(req: u64, label: *const c_char, attributes: *const c_char, secret: *const c_char),
 }
 
 static HOST: OnceLock<ShellShipHost> = OnceLock::new();
@@ -40,14 +52,14 @@ pub(crate) fn host() -> &'static ShellShipHost {
 
 // ---- strings ----------------------------------------------------------------------------
 
-fn out(s: impl Into<Vec<u8>>) -> *mut c_char {
+pub(crate) fn out(s: impl Into<Vec<u8>>) -> *mut c_char {
     let mut v: Vec<u8> = s.into();
     v.retain(|&b| b != 0);
     CString::new(v).expect("no NUL bytes").into_raw()
 }
 
 /// A C string argument (null reads as empty).
-unsafe fn arg(p: *const c_char) -> String {
+pub(crate) unsafe fn arg(p: *const c_char) -> String {
     if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
 }
 
@@ -87,10 +99,11 @@ pub extern "C" fn shellship_askpass_main() -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_init(h: *const ShellShipHost) {
     let h = unsafe { &*h };
-    let _ = HOST.set(ShellShipHost { wake: h.wake, timer: h.timer, trash: h.trash, prompt: h.prompt, event: h.event });
+    let _ = HOST.set(*h);
     shellship_model::exec::install(crate::exec::QtLoop);
     shellship_model::platform::install(QtPlatform);
-    shellship_model::askpass::start(QtPrompts, NoKeyring);
+    shellship_model::askpass::start(QtPrompts, HostKeyring);
+    crate::ops::start();
 }
 
 /// At quit: close server connections, remove the askpass socket.
@@ -106,6 +119,8 @@ pub const PROMPT_NOTICE: i32 = 0;
 pub const PROMPT_CONFIRM: i32 = 1;
 pub const PROMPT_HOST_KEY: i32 = 2;
 pub const PROMPT_SECRET: i32 = 3;
+/// An edited server file changed on the server: reply ok with "mine" or "server" (not ok: later).
+pub const PROMPT_CHANGED: i32 = 4;
 
 type Reply = (bool, String, bool);
 
@@ -114,7 +129,7 @@ thread_local! {
     static NEXT_REQ: Cell<u64> = const { Cell::new(1) };
 }
 
-fn ask(kind: i32, host_name: &str, text: &str, can_remember: bool, for_key: bool) -> oneshot::Receiver<Reply> {
+pub(crate) fn ask(kind: i32, host_name: &str, text: &str, can_remember: bool, for_key: bool) -> oneshot::Receiver<Reply> {
     let (tx, rx) = oneshot::channel();
     let req = NEXT_REQ.with(|n| {
         let r = n.get();
@@ -152,22 +167,63 @@ impl Prompts for QtPrompts {
         let rx = ask(PROMPT_HOST_KEY, &host_name, &text, false, false);
         Box::pin(async move { rx.await.is_ok_and(|r| r.0) })
     }
-    fn secret(&self, host_name: String, prompt: String, _can_remember: bool, for_key: bool) -> LocalFuture<Option<(String, bool)>> {
-        // No keyring in the Qt front end yet: never offer to remember.
-        let rx = ask(PROMPT_SECRET, &host_name, &prompt, false, for_key);
+    fn secret(&self, host_name: String, prompt: String, can_remember: bool, for_key: bool) -> LocalFuture<Option<(String, bool)>> {
+        // Remembering is offered only when a keyring is there.
+        let rx = ask(PROMPT_SECRET, &host_name, &prompt, can_remember && (host().secret_available)(), for_key);
         Box::pin(async move { rx.await.ok().filter(|r| r.0).map(|r| (r.1, r.2)) })
     }
 }
 
-/// Until the Qt front end talks to the Secret Service: nothing saved.
-struct NoKeyring;
+/// The keyring through the host (Secret Service over QtDBus).
+struct HostKeyring;
 
-impl SecretStore for NoKeyring {
-    fn lookup(&self, _owner: Owner) -> LocalFuture<Option<String>> {
-        Box::pin(async { None })
+thread_local! {
+    static SECRET_REPLIES: RefCell<HashMap<u64, oneshot::Sender<(bool, String)>>> = RefCell::new(HashMap::new());
+}
+
+fn attributes(owner: &Owner) -> CString {
+    let joined = owner.attributes().into_iter().map(|(k, v)| format!("{k}\u{1f}{v}")).collect::<Vec<_>>().join("\u{1e}");
+    CString::new(joined.replace('\0', "")).unwrap_or_default()
+}
+
+fn secret_request() -> (u64, oneshot::Receiver<(bool, String)>) {
+    let (tx, rx) = oneshot::channel();
+    let req = NEXT_REQ.with(|n| {
+        let r = n.get();
+        n.set(r + 1);
+        r
+    });
+    SECRET_REPLIES.with(|p| p.borrow_mut().insert(req, tx));
+    (req, rx)
+}
+
+/// The answer to `secret_lookup` (found, secret) or `secret_store` (ok, error).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_secret_reply(req: u64, ok: bool, text: *const c_char) {
+    let text = unsafe { arg(text) };
+    if let Some(tx) = SECRET_REPLIES.with(|p| p.borrow_mut().remove(&req)) {
+        let _ = tx.send((ok, text));
     }
-    fn store(&self, _owner: Owner, _secret: String) -> LocalFuture<Result<(), String>> {
-        Box::pin(async { Err("no keyring in the Qt front end yet".to_string()) })
+}
+
+impl SecretStore for HostKeyring {
+    fn lookup(&self, owner: Owner) -> LocalFuture<Option<String>> {
+        let (req, rx) = secret_request();
+        (host().secret_lookup)(req, attributes(&owner).as_ptr());
+        Box::pin(async move { rx.await.ok().filter(|r| r.0).map(|r| r.1) })
+    }
+    fn store(&self, owner: Owner, secret: String) -> LocalFuture<Result<(), String>> {
+        let (req, rx) = secret_request();
+        let label = CString::new(owner.label()).unwrap_or_default();
+        let secret = CString::new(secret).unwrap_or_default();
+        (host().secret_store)(req, label.as_ptr(), attributes(&owner).as_ptr(), secret.as_ptr());
+        Box::pin(async move {
+            match rx.await {
+                Ok((true, _)) => Ok(()),
+                Ok((false, e)) => Err(e),
+                Err(_) => Err("no answer from the keyring".into()),
+            }
+        })
     }
 }
 
@@ -177,13 +233,17 @@ pub const EVENT_MOVED: i32 = 0;
 pub const EVENT_LOADING: i32 = 1;
 pub const EVENT_LOADED: i32 = 2;
 pub const EVENT_FAILED: i32 = 3;
+/// For id 0: the transfer queue changed.
+pub const EVENT_JOBS: i32 = 10;
+/// For id 0: a folder changed (text: its encoded location); reload tabs showing it.
+pub const EVENT_REFRESH: i32 = 11;
 
 thread_local! {
     static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());
     static NEXT_BROWSER: Cell<u64> = const { Cell::new(1) };
 }
 
-fn browser(id: u64) -> Option<Rc<Browser>> {
+pub(crate) fn browser(id: u64) -> Option<Rc<Browser>> {
     BROWSERS.with(|b| b.borrow().get(&id).cloned())
 }
 

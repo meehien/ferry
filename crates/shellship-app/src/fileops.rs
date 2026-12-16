@@ -14,7 +14,6 @@ use shellship_model::fileops::{Plan, Resolve};
 
 pub use shellship_model::fileops::{decode_drag, encode_drag, items_from_files};
 use crate::pane::{Ctx, Tab};
-use crate::settings;
 use crate::vfs::{FileEntry, Location};
 
 fn window(ctx: &Ctx) -> Option<gtk::Widget> {
@@ -87,22 +86,11 @@ pub fn delete(ctx: &Rc<Ctx>, permanent: bool) {
         return;
     }
     let items = items_of(&tab, &entries);
-    let remote = tab.loc.borrow().server().is_some();
-    let trash = !remote && !permanent;
-    if trash && !settings::get().confirm_delete {
-        jobs::add(Op::Delete, items, None, true);
+    let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    let (trash, question) = shellship_model::fileops::delete_plan(&names, &tab.loc.borrow(), permanent);
+    let Some((heading, body, button)) = question else {
+        jobs::add(Op::Delete, items, None, trash);
         return;
-    }
-    let what = match entries.as_slice() {
-        [one] => format!("“{}”", one.name),
-        many => format!("{} items", many.len()),
-    };
-    let (heading, body, button) = if trash {
-        (format!("Move {what} to the Trash?"), "You can restore it from the Trash.".to_string(), "Move to Trash")
-    } else if remote {
-        (format!("Delete {what}?"), format!("This deletes it on {} permanently. Folders are deleted with everything in them.", tab.loc.borrow().server().map(|s| s.label()).unwrap_or_default()), "Delete")
-    } else {
-        (format!("Delete {what} permanently?"), "It will not go to the Trash.".to_string(), "Delete")
     };
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
@@ -135,15 +123,7 @@ async fn ask_name(ctx: &Ctx, heading: &str, button: &str, initial: &str, rename:
         let (d, note, taken, initial) = (d.clone(), note.clone(), taken.clone(), initial.to_string());
         move |e: &gtk::Entry| {
             let t = e.text();
-            let problem = if t.is_empty() || t == "." || t == ".." {
-                Some("Enter a name.")
-            } else if t.contains('/') {
-                Some("Names can't contain “/”.")
-            } else if !(rename && t.as_str() == initial) && taken.contains(t.as_str()) {
-                Some("That name is already taken.")
-            } else {
-                None
-            };
+            let problem = shellship_model::fileops::name_problem(&t, &initial, rename, &taken);
             note.set_label(problem.unwrap_or(""));
             note.set_visible(problem.is_some() && !t.is_empty());
             d.set_response_enabled("ok", problem.is_none() && !(rename && t.as_str() == initial));
@@ -168,21 +148,10 @@ pub fn new_folder(ctx: &Rc<Ctx>) {
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
         let taken = tab.all_names();
-        let suggestion = if taken.contains("New Folder") { jobs::keep_both_name("New Folder", &taken) } else { "New Folder".into() };
-        // An empty "initial" keeps the button enabled for the suggestion.
+        let suggestion = shellship_model::fileops::new_folder_name(&taken);
         let Some(name) = ask_name(&ctx, "New Folder", "Create", &suggestion, false, false, &taken).await else { return };
         let loc = tab.loc.borrow().join(&name);
-        let result = match &loc {
-            Location::Local(p) => std::fs::create_dir(p).map_err(|e| e.to_string()),
-            Location::Remote { server, path } => match crate::conn::get(server).await {
-                Ok(c) => {
-                    let path = path.clone();
-                    crate::rt::run(async move { c.session.mkdir(&path).await }).await.map_err(|e| format!("{e:#}"))
-                }
-                Err(e) => Err(e),
-            },
-        };
-        match result {
+        match shellship_model::fileops::make_folder(&loc).await {
             Ok(()) => tab.reload_selecting(&name),
             Err(e) => ctx.toast(&format!("Can't create “{name}”: {e}")),
         }
@@ -204,18 +173,9 @@ pub fn rename(ctx: &Rc<Ctx>) {
         let taken = tab.all_names();
         let Some(new) = ask_name(&ctx, &format!("Rename “{old}”"), "Rename", &old, true, !is_dir, &taken).await else { return };
         let dir = tab.loc.borrow().clone();
-        let result = match (dir.join(&old), dir.join(&new)) {
-            (Location::Local(a), Location::Local(b)) => std::fs::rename(a, b).map_err(|e| e.to_string()),
-            (Location::Remote { server, path: a }, Location::Remote { path: b, .. }) => match crate::conn::get(&server).await {
-                Ok(c) => crate::rt::run(async move { c.session.rename(&a, &b).await }).await.map_err(|e| format!("{e:#}")),
-                Err(e) => Err(e),
-            },
-            _ => unreachable!("same folder"),
-        };
-        match result {
+        match shellship_model::fileops::rename(&dir, &old, &new).await {
             Ok(()) => tab.reload_selecting(&new),
             Err(e) => ctx.toast(&format!("Can't rename “{old}”: {e}")),
         }
     });
 }
-

@@ -870,14 +870,7 @@ impl Tab {
             self.render_columns();
         }
         // Remember the folder for Quick Open.
-        let enc = self.loc.borrow().encode();
-        if settings::get().recent.first() != Some(&enc) {
-            settings::update(Change::Session, |s| {
-                s.recent.retain(|r| *r != enc);
-                s.recent.insert(0, enc);
-                s.recent.truncate(40);
-            });
-        }
+        crate::favorites::remember_recent(&self.loc.borrow());
         self.update_status();
     }
 

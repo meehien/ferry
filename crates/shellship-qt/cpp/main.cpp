@@ -2,13 +2,19 @@
 // half in crates/shellship-qt/src) does the work; this is the Qt Widgets UI,
 // native on Plasma through Qt's platform theme (Breeze style, colours, icons).
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDesktopServices>
 #include <QFile>
+#include <QPointer>
 #include <QTimer>
+#include <QUrl>
 
 #include <atomic>
 #include <cstring>
 
+#include "appservice.h"
 #include "bridge.h"
+#include "keyring.h"
 #include "mainwindow.h"
 #include "prompts.h"
 #include "tabview.h"
@@ -16,6 +22,7 @@
 namespace {
 
 std::atomic<bool> pollQueued{false};
+QPointer<MainWindow> window;
 
 // Any thread: run shellship_poll on the UI thread soon (once, however many wakes).
 void wake() {
@@ -46,7 +53,31 @@ void prompt(uint64_t req, int32_t kind, const char *host, const char *text, bool
     showPrompt(req, kind, QString::fromUtf8(host), QString::fromUtf8(text), canRemember, forKey);
 }
 
-void event(uint64_t id, int32_t kind, const char *text) { TabView::dispatch(id, kind, text); }
+void event(uint64_t id, int32_t kind, const char *text) {
+    if (id != 0) {
+        TabView::dispatch(id, kind, text);
+        return;
+    }
+    if (!window)
+        return;
+    if (kind == SHELLSHIP_EVENT_JOBS)
+        window->jobsChanged();
+    else if (kind == SHELLSHIP_EVENT_REFRESH)
+        window->folderChanged(QString::fromUtf8(text));
+}
+
+void toast(const char *text) {
+    if (window)
+        window->toast(QString::fromUtf8(text));
+}
+
+void openDefault(const char *path) { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(path))); }
+
+bool secretAvailable() { return keyring::available(); }
+void secretLookup(uint64_t req, const char *attributes) { keyring::lookup(req, QString::fromUtf8(attributes)); }
+void secretStore(uint64_t req, const char *label, const char *attributes, const char *secret) {
+    keyring::store(req, QString::fromUtf8(label), QString::fromUtf8(attributes), QString::fromUtf8(secret));
+}
 
 } // namespace
 
@@ -61,17 +92,40 @@ int main(int argc, char **argv) {
     QApplication::setApplicationDisplayName(QStringLiteral("ShellShip"));
     QApplication::setDesktopFileName(QStringLiteral("io.github.meehien.ShellShip"));
 
-    static const ShellShipHost host{wake, timer, trash, prompt, event};
+    // Arguments as the GTK version takes them: locations (paths, file://,
+    // sftp://, shellship://), --connect, and --gapplication-service (D-Bus activation).
+    bool connect = false;
+    QStringList uris;
+    for (const QString &arg : app.arguments().mid(1)) {
+        if (arg == QLatin1String("--connect"))
+            connect = true;
+        else if (!arg.startsWith(QLatin1String("--")))
+            uris << arg;
+    }
+    // One ShellShip per session: a second launch hands its request to the first.
+    if (!AppService::claim()) {
+        AppService::forward(uris, connect);
+        return 0;
+    }
+    auto *root = new QObject(&app);
+    auto *service = new AppService(root);
+    QDBusConnection::sessionBus().registerObject(QStringLiteral("/io/github/meehien/ShellShip"), root);
+
+    static const ShellShipHost host{wake, timer, trash, prompt, event, toast, openDefault, secretAvailable, secretLookup, secretStore};
     shellship_init(&host);
     shellship_apply_settings();
 
     QStringList open;
-    for (const QString &arg : app.arguments().mid(1)) {
-        const QString enc = take(shellship_location_from_uri(arg.toUtf8().constData()));
+    for (const QString &u : uris) {
+        const QString enc = take(shellship_location_from_uri(u.toUtf8().constData()));
         if (!enc.isEmpty())
             open << enc;
     }
-    MainWindow window(open);
-    window.show();
+    MainWindow w(open);
+    window = &w;
+    service->setWindow(&w);
+    w.show();
+    if (connect)
+        w.showConnect();
     return app.exec();
 }
