@@ -179,16 +179,7 @@ pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
     click.connect_pressed(|gesture, _, x, y| {
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let Some(header) = gesture.widget() else { return };
-        let popover = gtk::PopoverMenu::from_model(Some(&context_menu()));
-        popover.set_parent(&header);
-        popover.set_has_arrow(false);
-        popover.set_halign(gtk::Align::Start);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        popover.popup();
+        crate::menus::popup_at(&header, &context_menu(), x, y);
     });
     header.add_controller(click);
     header

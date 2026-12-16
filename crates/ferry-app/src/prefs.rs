@@ -277,14 +277,6 @@ fn appearance_page() -> adw::PreferencesPage {
             settings::update(Change::Theme, |s| s.density = d);
         }
     });
-    let zebra = adw::SwitchRow::builder().title("Alternating row colours").build();
-    let sync = syncing.clone();
-    zebra.connect_active_notify(move |r| {
-        if !sync.get() {
-            let v = r.is_active();
-            settings::update(Change::Theme, |s| s.zebra = v);
-        }
-    });
     const SIZES: [u32; 7] = [85, 90, 95, 100, 105, 110, 120];
     let text_size = adw::ComboRow::builder().title("Text size").model(&gtk::StringList::new(&SIZES.map(|p| format!("{p} %")).iter().map(String::as_str).collect::<Vec<_>>())).build();
     let sync = syncing.clone();
@@ -295,7 +287,6 @@ fn appearance_page() -> adw::PreferencesPage {
         }
     });
     lists.add(&density);
-    lists.add(&zebra);
     lists.add(&text_size);
     page.add(&lists);
 
@@ -329,7 +320,6 @@ fn appearance_page() -> adw::PreferencesPage {
             let which = if s.theme == "system" { format!("“{}” (Automatic, currently)", preset.name) } else { format!("“{}”", preset.name) };
             groups[0].set_description(Some(&format!("Changes apply to the {which} theme. Every other colour in the window is derived from these.")));
             density.set_selected(Density::ALL.iter().position(|d| *d == s.density).unwrap_or(1) as u32);
-            zebra.set_active(s.zebra);
             text_size.set_selected(SIZES.iter().position(|p| *p == s.list_text).unwrap_or(2) as u32);
             syncing.set(false);
         }
@@ -580,6 +570,17 @@ fn general_page() -> adw::PreferencesPage {
     let hidden = switch("Show hidden files", "Names starting with a dot. Also Ctrl+H and the main menu", s.show_hidden, |s, v| s.show_hidden = v);
     switch("Folders first", "Otherwise folders and files are sorted together", s.folders_first, |s, v| s.folders_first = v);
     switch("Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", s.relative_dates, |s, v| s.relative_dates = v);
+    // A colour option, so it goes through the theme (Change::Theme).
+    let zebra = adw::SwitchRow::builder()
+        .title("Alternating row colours")
+        .subtitle("Every other row slightly darker, in the list and column views")
+        .active(s.zebra)
+        .build();
+    zebra.connect_active_notify(|r| {
+        let v = r.is_active();
+        settings::update(Change::Theme, |s| s.zebra = v);
+    });
+    files.add(&zebra);
     let units = adw::ComboRow::builder()
         .title("Size units")
         .model(&gtk::StringList::new(&["KB, MB (1000)", "KiB, MiB (1024)"]))

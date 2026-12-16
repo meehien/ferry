@@ -159,7 +159,8 @@ columnview > header > row > button {
     box-shadow: none;
 }
 columnview > listview > row { padding: 0; border-radius: 0; }
-columnview > listview > row:nth-child(even) { background-color: var(--ferry-zebra); }
+columnview > listview > row:nth-child(even),
+listview.ferry-column > row:nth-child(even) { background-color: var(--ferry-zebra); }
 columnview > listview > row:hover { background-color: var(--ferry-hover); }
 columnview > listview > row:selected { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 columnview > listview > row > cell { padding: 0 8px; }
@@ -300,3 +301,21 @@ listview.ferry-column > row { min-height: 26px; padding: 0 8px; }
 listview.ferry-column > row:selected { background-color: var(--ferry-inactive-selection); color: var(--ferry-inactive-selection-fg); }
 .ferry-pane.active listview.ferry-column > row:selected:focus-within, listview.ferry-column > row:selected:focus { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 .ferry-columns > separator { background-color: var(--ferry-line); min-width: 1px; }
+
+/* ---- menus and popovers ----------------------------------------------------- */
+/* As VS Code draws its menus: 8 px corners, 6 px item highlights, 4 px inset,
+   no outline, only a shadow (libadwaita: 15 px, 9 px and a 1 px ring).
+   The content is clipped to the same curve. The arrow is removed in menus.rs. */
+popover > contents {
+    border-radius: 8px;
+    border: none;
+    outline: none;
+    overflow: hidden;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 35%), 0 1px 4px rgb(0 0 0 / 20%);
+}
+popover.menu > contents > stack > box,
+popover.menu > contents > scrolledwindow > viewport > stack > box { padding: 4px; }
+popover.menu modelbutton,
+popover listview > row,
+popover list > row { border-radius: 6px; }
+popover.menu separator { margin: 4px 0; }
