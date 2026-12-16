@@ -171,6 +171,17 @@ impl Pane {
         root.append(&status);
         let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), index, ctx: Rc::downgrade(ctx) });
 
+        // "+" after the tabs: a new tab in this pane, at the current folder.
+        let add = gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+T)").css_classes(["flat", "shellship-tab-add"]).build();
+        let weak = Rc::downgrade(&pane);
+        add.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                let loc = p.current().map(|t| t.loc.borrow().clone()).unwrap_or_else(Location::home);
+                p.open_tab(loc);
+            }
+        });
+        bar.set_end_action_widget(Some(&add));
+
         // A click anywhere makes this the active pane.
         let click = gtk::GestureClick::new();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
