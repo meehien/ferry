@@ -1,7 +1,7 @@
 //! ShellShip: dual-pane SFTP/SCP file manager.
 
 mod askpass;
-mod conn;
+mod platform;
 mod edit;
 mod connect;
 mod decor;
@@ -9,31 +9,25 @@ mod encoding;
 mod favorites;
 mod fileops;
 mod filetype;
-mod fmt;
 mod info;
-mod jobs;
 mod keyring;
-mod keys;
 mod keysui;
 mod menus;
 mod pane;
 mod prefs;
 mod preview;
 mod quickopen;
-mod rt;
-mod settings;
 mod shortcuts;
 mod sync;
-mod tags;
 mod sidebar;
-mod sshconfig;
-mod terminal;
 mod theme;
 mod toolbar;
 mod transfers;
-mod vfs;
 mod window;
 mod workspaces;
+
+// The toolkit-free model, under the names the app has always used.
+use shellship_model::{conn, fmt, jobs, keys, rt, settings, sshconfig, tags, terminal, vfs};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -45,6 +39,7 @@ fn main() -> glib::ExitCode {
     if let Some(code) = askpass::client_main() {
         std::process::exit(code);
     }
+    platform::install();
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_startup(|_| {
         gio::resources_register_include!("shellship.gresource").expect("bundled resources");

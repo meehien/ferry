@@ -2,8 +2,6 @@
 
 use std::cmp::Ordering;
 
-use gtk::glib;
-
 use std::cell::Cell;
 
 thread_local! {
@@ -42,20 +40,53 @@ fn size_in(bytes: u64, binary: bool) -> String {
 /// "Today 09:14", "Yesterday 21:06" or "12 Dec 2026 11:05" (always the full
 /// date when relative dates are off in Settings).
 pub fn time(secs: Option<i64>) -> String {
-    let Some(t) = secs.and_then(|s| glib::DateTime::from_unix_local(s).ok()) else { return String::new() };
-    let Ok(now) = glib::DateTime::now_local() else { return String::new() };
+    let Some(t) = secs.and_then(local) else { return String::new() };
+    let Some(now) = local(now_secs()) else { return String::new() };
     if RELATIVE_DATES.with(Cell::get) {
-        let day = |d: &glib::DateTime| (d.year(), d.day_of_year());
-        let hm = t.format("%H:%M").map(|s| s.to_string()).unwrap_or_default();
+        let day = |d: &libc::tm| (d.tm_year, d.tm_yday);
+        let hm = strftime("%H:%M", &t);
         if day(&t) == day(&now) {
             return format!("Today {hm}");
         }
-        if let Ok(y) = now.add_days(-1)
-            && day(&t) == day(&y) {
-                return format!("Yesterday {hm}");
-            }
+        // The calendar day before today (not "24 hours ago", which DST can shift).
+        let leap = |y: i32| (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let yesterday = if now.tm_yday > 0 {
+            (now.tm_year, now.tm_yday - 1)
+        } else {
+            (now.tm_year - 1, if leap(now.tm_year - 1 + 1900) { 365 } else { 364 })
+        };
+        if day(&t) == yesterday {
+            return format!("Yesterday {hm}");
+        }
     }
-    t.format("%d %b %Y %H:%M").map(|s| s.to_string()).unwrap_or_default()
+    strftime("%d %b %Y %H:%M", &t)
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// The local broken-down time of a Unix time.
+fn local(secs: i64) -> Option<libc::tm> {
+    static TZ: std::sync::Once = std::sync::Once::new();
+    unsafe extern "C" {
+        fn tzset();
+    }
+    // SAFETY: tzset reads TZ once; localtime_r writes only into `tm`.
+    TZ.call_once(|| unsafe { tzset() });
+    let t = secs as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let ok = unsafe { !libc::localtime_r(&t, tm.as_mut_ptr()).is_null() };
+    ok.then(|| unsafe { tm.assume_init() })
+}
+
+/// strftime in the process's locale (the front end sets it from the desktop).
+fn strftime(format: &str, tm: &libc::tm) -> String {
+    let Ok(f) = std::ffi::CString::new(format) else { return String::new() };
+    let mut buf = [0u8; 128];
+    // SAFETY: the buffer's length is passed; strftime writes at most that much.
+    let n = unsafe { libc::strftime(buf.as_mut_ptr().cast(), buf.len(), f.as_ptr(), tm) };
+    String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
 /// Case-insensitive order with numbers compared by value: file2 < file10.
@@ -115,5 +146,16 @@ mod tests {
         let mut v = vec!["file10", "File2", "file1", "a", "B", "file02"];
         v.sort_by(|a, b| natural(a, b));
         assert_eq!(v, ["a", "B", "file1", "File2", "file02", "file10"]);
+    }
+
+    #[test]
+    fn dates() {
+        let now = now_secs();
+        assert!(time(Some(now)).starts_with("Today "));
+        assert!(time(Some(now - 86_400)).starts_with("Yesterday "));
+        // C locale in tests: "%d %b %Y %H:%M".
+        let old = time(Some(1_000_000_000));
+        assert!(old.contains(" Sep 2001 "), "{old}");
+        assert_eq!(time(None), "");
     }
 }

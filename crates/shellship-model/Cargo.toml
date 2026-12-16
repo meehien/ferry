@@ -1,0 +1,13 @@
+[package]
+name = "shellship-model"
+description = "ShellShip's toolkit-free application model: locations, settings, connections, transfer queue, compare/sync, themes, places, askpass. Shared by the GTK and Qt front ends."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+shellship-core = { path = "../shellship-core" }
+anyhow.workspace = true
+tokio.workspace = true
+libc = "0.2"

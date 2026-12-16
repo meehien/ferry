@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shellship-core", "crates/shellship-cli", "crates/shellship-app"]
+members = ["crates/shellship-core", "crates/shellship-model", "crates/shellship-cli", "crates/shellship-app"]
 
 [workspace.package]
 version = "0.1.0"

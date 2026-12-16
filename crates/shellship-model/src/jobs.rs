@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use shellship_core::transfer::{self, Options, Pool, Progress};
-use gtk::glib;
 
 use crate::settings;
 use crate::vfs::Location;
@@ -259,7 +258,7 @@ fn start(job: &Rc<Job>) {
     job.attempts.set(job.attempts.get() + 1);
     changed();
     let job = job.clone();
-    glib::spawn_future_local(async move {
+    crate::exec::spawn_local(async move {
         let result = execute(&job).await;
         let retries = settings::get().transfer_retries;
         let state = match result {
@@ -273,7 +272,7 @@ fn start(job: &Rc<Job>) {
                     // Dropped connections are worth another try, after a pause.
                     *job.state.borrow_mut() = State::Queued;
                     changed();
-                    glib::timeout_future(Duration::from_secs(2 * job.attempts.get() as u64)).await;
+                    crate::exec::sleep(Duration::from_secs(2 * job.attempts.get() as u64)).await;
                     if *job.state.borrow() == State::Queued {
                         start(&job);
                     }
@@ -301,7 +300,7 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    glib::timeout_add_local(Duration::from_millis(300), || {
+    crate::exec::every(Duration::from_millis(300), || {
         let active = jobs().iter().any(|j| *j.state.borrow() == State::Running);
         for j in jobs() {
             if *j.state.borrow() == State::Running {
@@ -310,10 +309,10 @@ fn tick() {
         }
         changed();
         if active {
-            glib::ControlFlow::Continue
+            true
         } else {
             TICKING.with(|t| t.set(false));
-            glib::ControlFlow::Break
+            false
         }
     });
 }
@@ -482,8 +481,7 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
             let (p, progress) = (p.clone(), progress.clone());
             crate::rt::blocking(move || -> anyhow::Result<()> {
                 if trash {
-                    use gtk::gio::prelude::*;
-                    gtk::gio::File::for_path(&p).trash(None::<&gtk::gio::Cancellable>).map_err(|e| anyhow::anyhow!("{}: {}", p.display(), e.message()))?;
+                    crate::platform::get().trash(&p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
                 } else if p.symlink_metadata()?.is_dir() {
                     std::fs::remove_dir_all(&p)?;
                 } else {
@@ -584,7 +582,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
         }
         (Location::Remote { .. }, Location::Remote { .. }) => {
             // Between two servers: through a temporary local folder.
-            let tmp = std::env::temp_dir().join(format!("shellship-relay-{}-{}", std::process::id(), glib::random_int()));
+            let tmp = std::env::temp_dir().join(format!("shellship-relay-{}-{}", std::process::id(), crate::util::unique()));
             std::fs::create_dir_all(&tmp).map_err(|e| fail(e.into()))?;
             let local = Location::Local(tmp.join(&item.target_name));
             let hop = Item { src: item.src.clone(), is_dir: item.is_dir, size: item.size, target_name: item.target_name.clone() };
