@@ -15,7 +15,8 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets DBus)
 # with CARGO_TARGET_DIR, as cargo allows.
 get_filename_component(SHELLSHIP_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 if(DEFINED ENV{CARGO_TARGET_DIR})
-    set(SHELLSHIP_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
+    # Relative: to the workspace, where cargo runs.
+    get_filename_component(SHELLSHIP_TARGET_DIR "$ENV{CARGO_TARGET_DIR}" ABSOLUTE BASE_DIR "${SHELLSHIP_WORKSPACE}")
 else()
     set(SHELLSHIP_TARGET_DIR "${SHELLSHIP_WORKSPACE}/target")
 endif()
