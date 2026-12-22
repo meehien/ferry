@@ -146,7 +146,7 @@ for kind in $KINDS; do
         ;;
     sftponly)
         openssh 2230 "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
-        ARGS="permissions_and_owners copies_on_the_server links_in_folders" run sftponly 2230 sftp SFTP $U
+        ARGS="permissions_and_owners copies_on_the_server finds_files new_files_and_links links_in_folders archives sizes_of_folders" run sftponly 2230 sftp SFTP $U
         ;;
     login) login ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;

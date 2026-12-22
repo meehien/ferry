@@ -438,7 +438,22 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "new-folder", crate::fileops::new_folder);
     add(window, ctx, "rename", crate::fileops::rename);
     add(window, ctx, "duplicate", crate::fileops::duplicate);
-
+    add(window, ctx, "new-file", crate::fileops::new_file);
+    add(window, ctx, "new-folder-with", crate::fileops::new_folder_with);
+    add(window, ctx, "new-link", crate::fileops::new_link);
+    add(window, ctx, "change-link", crate::fileops::change_link);
+    add(window, ctx, "show-original", crate::fileops::show_original);
+    add(window, ctx, "find", |c| {
+        if let Some(t) = c.active_tab() {
+            crate::toolwin::present(c, shellship_model::finder::Finder::open(&t.loc.borrow()));
+        }
+    });
+    add(window, ctx, "compare", crate::fileops::compare);
+    add(window, ctx, "compress", crate::fileops::compress);
+    add(window, ctx, "extract", crate::fileops::extract);
+    add(window, ctx, "clipboard-copy", |c| crate::fileops::to_clipboard(c, false));
+    add(window, ctx, "clipboard-cut", |c| crate::fileops::to_clipboard(c, true));
+    add(window, ctx, "clipboard-paste", crate::fileops::paste);
 
     // Terminal and editor.
     add(window, ctx, "terminal", |c| {
@@ -489,6 +504,25 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         let text = if sel.is_empty() { dir.display() } else { sel.iter().map(|e| dir.join(&e.name).display()).collect::<Vec<_>>().join("\n") };
         gtk::gdk::Display::default().expect("display").clipboard().set_text(&text);
         c.toast(if sel.len() > 1 { "Paths copied" } else { "Path copied" });
+    });
+    add(window, ctx, "copy-name", |c| {
+        let Some(t) = c.active_tab() else { return };
+        let mut names: Vec<_> = t.selected_entries().into_iter().map(|e| e.name).collect();
+        if names.is_empty() {
+            names.push(t.loc.borrow().name());
+        }
+        gtk::gdk::Display::default().expect("display").clipboard().set_text(&names.join("\n"));
+        c.toast(if names.len() > 1 { "Names copied" } else { "Name copied" });
+    });
+    add(window, ctx, "copy-url", |c| {
+        let Some(t) = c.active_tab() else { return };
+        let dir = t.loc.borrow().clone();
+        let mut urls: Vec<_> = t.selected_entries().iter().map(|e| dir.join(&e.name).uri()).collect();
+        if urls.is_empty() {
+            urls.push(dir.uri());
+        }
+        gtk::gdk::Display::default().expect("display").clipboard().set_text(&urls.join("\n"));
+        c.toast(if urls.len() > 1 { "URLs copied" } else { "URL copied" });
     });
     let c = ctx.clone();
     window.add_action(&toggle_action("sync-browsing", false, move |v| {
@@ -565,6 +599,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.copy-with-options", &["<Shift>F5"]),
         ("win.move-to-other", &["F6"]),
         ("win.new-folder", &["F7"]),
+        ("win.new-file", &["<Shift>F7"]),
+        ("win.new-folder-with", &["<Control><Shift>n"]),
+        ("win.find", &["<Control>f"]),
         ("win.delete", &["F8"]),
         ("win.rename", &["F2"]),
         ("win.duplicate", &["<Control><Shift>d"]),

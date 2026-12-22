@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QMenuBar>
 #include <QPushButton>
 #include <QShortcut>
@@ -44,6 +45,7 @@
 #include "tabview.h"
 #include "viewoptions.h"
 #include "toolbar.h"
+#include "toolwindow.h"
 #include "transfers.h"
 
 namespace {
@@ -147,7 +149,22 @@ void MainWindow::buildActions() {
     act("edit-copy", tr("Copy to Other Pane"), {Qt::Key_F5}, [this] { copyToOther(false); })->setObjectName(QStringLiteral("copy"));
     act("edit-copy", tr("Copy With Options…"), {QKeySequence(Qt::SHIFT | Qt::Key_F5)}, [this] { copyWithOptions(); })->setObjectName(QStringLiteral("copy-with-options"));
     act("edit-cut", tr("Move to Other Pane"), {Qt::Key_F6}, [this] { copyToOther(true); })->setObjectName(QStringLiteral("move"));
-    act("folder-new", tr("New Folder…"), {Qt::Key_F7}, [this] { newFolder(); })->setObjectName(QStringLiteral("new-folder"));
+    act("folder-new", tr("New Folder…"), {Qt::Key_F7}, [this] { create(NewFolder); })->setObjectName(QStringLiteral("new-folder"));
+    act("document-new", tr("New File…"), {QKeySequence(Qt::SHIFT | Qt::Key_F7)}, [this] { create(NewFile); })->setObjectName(QStringLiteral("new-file"));
+    act("folder-new", tr("New Folder With Selection…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [this] { create(FolderWith); })->setObjectName(QStringLiteral("new-folder-with"));
+    act("insert-link", tr("New Symbolic Link…"), {}, [this] { newLink(); })->setObjectName(QStringLiteral("new-link"));
+    act("edit-link", tr("Change Target of Link…"), {}, [this] { changeLink(); })->setObjectName(QStringLiteral("change-link"));
+    act("go-jump", tr("Show Original"), {}, [this] { showOriginal(); })->setObjectName(QStringLiteral("show-original"));
+    act("edit-find", tr("Find…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, [this] { find(); })->setObjectName(QStringLiteral("find"));
+    act("kompare", tr("Compare Files"), {}, [this] { compareFiles(); })->setObjectName(QStringLiteral("compare"));
+    act("archive-insert", tr("Compress…"), {}, [this] { compressSelection(); })->setObjectName(QStringLiteral("compress"));
+    act("archive-extract", tr("Extract Here"), {}, [this] { extractSelection(); })->setObjectName(QStringLiteral("extract"));
+    // Text fields have these keys for themselves while they have the focus.
+    act("edit-cut", tr("Cut"), {QKeySequence::Cut}, [this] { toClipboard(true); })->setObjectName(QStringLiteral("clipboard-cut"));
+    act("edit-copy", tr("Copy"), {QKeySequence::Copy}, [this] { toClipboard(false); })->setObjectName(QStringLiteral("clipboard-copy"));
+    act("edit-paste", tr("Paste"), {QKeySequence::Paste}, [this] { paste(); })->setObjectName(QStringLiteral("clipboard-paste"));
+    act("edit-copy", tr("Copy Name"), {}, [this] { copyText(false); })->setObjectName(QStringLiteral("copy-name"));
+    act("edit-copy", tr("Copy URL"), {}, [this] { copyText(true); })->setObjectName(QStringLiteral("copy-url"));
     act("edit-delete", tr("Delete"), {Qt::Key_F8, Qt::Key_Delete}, [this] { deleteSelection(false); })->setObjectName(QStringLiteral("delete"));
     act("edit-delete-shred", tr("Delete Permanently"), {QKeySequence(Qt::SHIFT | Qt::Key_Delete)}, [this] { deleteSelection(true); })->setObjectName(QStringLiteral("delete-permanently"));
     act("edit-rename", tr("Rename…"), {Qt::Key_F2}, [this] { renameSelection(); })->setObjectName(QStringLiteral("rename"));
@@ -405,6 +422,9 @@ void MainWindow::buildMenuBar() {
     file->addAction(named("new-tab"));
     file->addAction(named("connect"));
     file->addAction(named("new-folder"));
+    file->addAction(named("new-file"));
+    file->addAction(named("new-folder-with"));
+    file->addAction(named("new-link"));
     file->addSeparator();
     file->addAction(named("edit"));
     file->addAction(named("open-default"));
@@ -417,19 +437,28 @@ void MainWindow::buildMenuBar() {
     file->addSeparator();
     file->addAction(named("info"));
     file->addAction(named("checksums"));
-    file->addAction(named("copy-path"));
+    file->addAction(named("compare"));
+    file->addAction(named("compress"));
+    file->addAction(named("extract"));
+    file->addAction(named("show-original"));
     file->addSeparator();
     file->addAction(named("workspaces"));
     file->addSeparator();
     file->addAction(named("close-tab"));
     file->addAction(named("quit"));
     QMenu *edit = bar->addMenu(tr("&Edit"));
+    edit->addAction(named("clipboard-cut"));
+    edit->addAction(named("clipboard-copy"));
+    edit->addAction(named("clipboard-paste"));
+    copyAsText(edit);
+    edit->addSeparator();
     edit->addAction(named("copy"));
     edit->addAction(named("copy-with-options"));
     edit->addAction(named("move"));
     edit->addSeparator();
     edit->addAction(named("select-all"));
     edit->addAction(named("quick-select"));
+    edit->addAction(named("find"));
     QMenu *view = bar->addMenu(tr("&View"));
     for (QAction *a : m_viewActions)
         view->addAction(a);
@@ -1078,14 +1107,139 @@ void MainWindow::deleteSelection(bool permanent) {
     shellship_delete(t->id(), idx.constData(), idx.size(), permanent);
 }
 
-void MainWindow::newFolder() {
+void MainWindow::create(int kind) {
     TabView *t = activeTab();
     if (!t)
         return;
-    const QString suggestion = take(shellship_new_folder_name(t->id()));
-    const QString name = askName(t, tr("New Folder"), tr("Create"), suggestion, false, false);
+    const QVector<quint32> idx = kind == FolderWith ? t->selectedIndices() : QVector<quint32>();
+    if (kind == FolderWith && idx.isEmpty())
+        return toast(tr("Select files or folders first"));
+    const QString title = kind == NewFile ? tr("New File") : kind == NewFolder ? tr("New Folder") : tr("New Folder With Selection");
+    const QString suggestion = take(kind == NewFile ? shellship_new_file_name(t->id()) : shellship_new_folder_name(t->id()));
+    const QString name = askName(t, title, tr("Create"), suggestion, false, false);
     if (!name.isEmpty())
-        shellship_make_folder(t->id(), utf8(name).constData());
+        shellship_make(t->id(), kind, utf8(name).constData(), idx.constData(), idx.size());
+}
+
+void MainWindow::find() {
+    if (TabView *t = activeTab()) {
+        shellship_tool_find(t->id());
+        showTool();
+    }
+}
+
+void MainWindow::newLink() {
+    if (TabView *t = activeTab()) {
+        const QStringList names = t->selectedNames();
+        shellship_tool_link(t->id(), utf8(names.size() == 1 ? names.first() : QString()).constData());
+        showTool();
+    }
+}
+
+// The link that is selected alone, or empty.
+QString MainWindow::selectedLink() {
+    TabView *t = activeTab();
+    const QVector<FileItem> all = t ? t->selectedItems() : QVector<FileItem>();
+    if (all.size() == 1 && all.first().isLink)
+        return all.first().name;
+    toast(tr("Select a symbolic link first"));
+    return QString();
+}
+
+void MainWindow::changeLink() {
+    const QString name = selectedLink();
+    if (name.isEmpty())
+        return;
+    const quint64 req = Hub::instance()->request(this, [this](const QString &error) { error.isEmpty() ? showTool() : toast(error); });
+    shellship_tool_change_link(req, activeTab()->id(), utf8(name).constData());
+}
+
+void MainWindow::showOriginal() {
+    const QString name = selectedLink();
+    if (!name.isEmpty())
+        shellship_show_original(activeTab()->id(), utf8(name).constData());
+}
+
+void MainWindow::compareFiles() {
+    TabView *a = activeTab();
+    TabView *b = otherPane()->current();
+    if (!a || !b)
+        return;
+    const QVector<quint32> here = a->selectedIndices();
+    const QVector<quint32> there = b->selectedIndices();
+    shellship_compare(a->id(), here.constData(), here.size(), b->id(), there.constData(), there.size());
+}
+
+void MainWindow::toClipboard(bool cut) {
+    TabView *t = activeTab();
+    if (!t)
+        return;
+    const QVector<quint32> idx = t->selectedIndices();
+    if (idx.isEmpty())
+        return toast(tr("Select files or folders first"));
+    auto *data = new QMimeData();
+    shellship_clipboard_offer(t->id(), idx.constData(), idx.size(), cut, data, [](void *to, const char *type, const char *content) {
+        static_cast<QMimeData *>(to)->setData(QString::fromUtf8(type), QByteArray(content));
+    });
+    QApplication::clipboard()->setMimeData(data);
+    const QStringList names = t->selectedNames();
+    const QString what = names.size() == 1 ? tr("“%1”").arg(names.first()) : tr("%1 items").arg(names.size());
+    toast((cut ? tr("Cut %1. Paste with Ctrl+V") : tr("Copied %1. Paste with Ctrl+V")).arg(what));
+}
+
+void MainWindow::paste() {
+    TabView *t = activeTab();
+    const QMimeData *data = QApplication::clipboard()->mimeData();
+    if (!t || !data)
+        return;
+    QList<QByteArray> texts;
+    QVector<const char *> contents;
+    const QStringList forms = take(shellship_clipboard_forms()).split(QChar(0x1f));
+    texts.reserve(forms.size());
+    for (const QString &form : forms) {
+        const bool plain = form == QLatin1String("text/plain");
+        const bool there = plain ? data->hasText() : data->hasFormat(form);
+        texts << (plain ? data->text().toUtf8() : there ? data->data(form) : QByteArray());
+        contents << (there ? texts.last().constData() : nullptr);
+    }
+    bool moved = false;
+    uint64_t plan = 0;
+    char *heading = nullptr;
+    char *body = nullptr;
+    const int r = shellship_clipboard_paste(t->id(), contents.constData(), &moved, &plan, &heading, &body);
+    // What was cut is moved once.
+    if (moved)
+        QApplication::clipboard()->clear();
+    transferAnswer(r, plan, take(heading), take(body));
+}
+
+void MainWindow::copyText(bool urls) {
+    TabView *t = activeTab();
+    if (!t)
+        return;
+    const QVector<quint32> idx = t->selectedIndices();
+    QApplication::clipboard()->setText(take(shellship_names_text(t->id(), idx.constData(), idx.size(), urls)));
+    toast(urls ? tr("URL copied") : tr("Name copied"));
+}
+
+void MainWindow::compressSelection() {
+    TabView *t = activeTab();
+    if (!t)
+        return;
+    const QVector<quint32> idx = t->selectedIndices();
+    if (idx.isEmpty())
+        return toast(tr("Select files or folders first"));
+    shellship_tool_compress(t->id(), idx.constData(), idx.size());
+    showTool();
+}
+
+void MainWindow::extractSelection() {
+    TabView *t = activeTab();
+    if (!t)
+        return;
+    const QVector<quint32> idx = t->selectedIndices();
+    if (!shellship_archives(t->id(), idx.constData(), idx.size(), true))
+        toast(tr("Select an archive first"));
 }
 
 void MainWindow::renameSelection() {
@@ -1095,7 +1249,11 @@ void MainWindow::renameSelection() {
     QString old;
     bool isDir = false;
     if (!t->singleSelection(&old, &isDir)) {
-        toast(t->selectedIndices().isEmpty() ? tr("Select a file or folder to rename") : tr("Select one item to rename"));
+        const QVector<quint32> idx = t->selectedIndices();
+        if (idx.isEmpty())
+            return toast(tr("Select a file or folder to rename"));
+        shellship_tool_rename(t->id(), idx.constData(), idx.size());
+        showTool();
         return;
     }
     const QString name = askName(t, tr("Rename “%1”").arg(old), tr("Rename"), old, true, !isDir);
@@ -1119,6 +1277,12 @@ void MainWindow::openVsCode() {
     }
 }
 
+void MainWindow::copyAsText(QMenu *menu) {
+    QMenu *m = menu->addMenu(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy as Text"));
+    for (const char *name : {"copy-name", "copy-path", "copy-url"})
+        m->addAction(findChild<QAction *>(QString::fromLatin1(name)));
+}
+
 void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
     auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
     QMenu menu(this);
@@ -1138,18 +1302,33 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         menu.addAction(named("copy-with-options"));
         menu.addAction(named("move"));
         menu.addSeparator();
-        if (one)
-            menu.addAction(named("rename"));
+        menu.addAction(named("clipboard-cut"));
+        menu.addAction(named("clipboard-copy"));
+        copyAsText(&menu);
+        menu.addSeparator();
+        menu.addAction(named("rename"));
         menu.addAction(named("duplicate"));
         menu.addAction(named("delete"));
         if (!view->remote())
             menu.addAction(named("delete-permanently"));
         menu.addSeparator();
-        menu.addMenu(m_commands);
-        menu.addAction(named("copy-path"));
         menu.addAction(named("info"));
-        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; }))
-            menu.addAction(named("checksums"));
+        QMenu *more = menu.addMenu(QIcon::fromTheme(QStringLiteral("tools")), tr("Tools"));
+        more->addAction(named("new-folder-with"));
+        more->addAction(named("new-link"));
+        if (all.size() == 1 && all.first().isLink) {
+            more->addAction(named("change-link"));
+            more->addAction(named("show-original"));
+        }
+        more->addAction(named("compress"));
+        const QVector<quint32> chosen = view->selectedIndices();
+        if (shellship_archives(view->id(), chosen.constData(), chosen.size(), false))
+            more->addAction(named("extract"));
+        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
+            more->addAction(named("compare"));
+            more->addAction(named("checksums"));
+        }
+        menu.addMenu(m_commands);
         if (!view->remote()) {
             // Colour tags (local files: servers have no extended attributes over SFTP).
             QMenu *tags = menu.addMenu(QIcon::fromTheme(QStringLiteral("tag")), tr("Tags"));
@@ -1168,7 +1347,13 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
             }
         }
     } else {
-        menu.addAction(named("new-folder"));
+        QMenu *make = menu.addMenu(QIcon::fromTheme(QStringLiteral("document-new")), tr("New"));
+        make->addAction(named("new-folder"));
+        make->addAction(named("new-file"));
+        make->addAction(named("new-link"));
+        menu.addAction(named("clipboard-paste"));
+        copyAsText(&menu);
+        menu.addAction(named("find"));
         menu.addSeparator();
         menu.addAction(named("terminal"));
         menu.addAction(named("vscode"));
@@ -1271,6 +1456,23 @@ void MainWindow::checksums() {
     TabView *o = otherPane()->current();
     if (t && o)
         ChecksumsDialog::present(t, o, this);
+}
+
+// The window of the tool that was just opened.
+void MainWindow::showTool() {
+    auto *w = new ToolWindow(this);
+    connect(w, &ToolWindow::finished, this, [this](const QString &folder, const QString &name) {
+        TabView *t = activeTab();
+        const bool here = t && t->encoded() == folder && !name.isEmpty();
+        folderChanged(folder);
+        if (here)
+            t->navigateSelecting(folder, name);
+    });
+    connect(w, &ToolWindow::wanted, this, [this](const QString &folder, const QString &name) {
+        if (TabView *t = activeTab())
+            t->navigateSelecting(folder, name);
+    });
+    w->open();
 }
 
 void MainWindow::duplicateSelection() {

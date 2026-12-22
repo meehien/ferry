@@ -7,6 +7,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
 use crate::history::History;
+use crate::sizes::Sizes;
 use crate::vfs::{self, FileEntry, Location};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +18,8 @@ pub enum Event {
     Loading,
     /// The listing is ready; select `select` if given.
     Loaded { select: Option<String> },
+    /// There are more sizes of folders in the listing.
+    Sizes,
     /// Listing failed.
     Failed { message: String, remote: bool },
 }
@@ -27,6 +30,7 @@ pub struct Browser {
     loc: RefCell<Location>,
     history: RefCell<History>,
     entries: RefCell<Vec<FileEntry>>,
+    sizes: Rc<Sizes>,
     generation: Cell<u64>,
     loading: Cell<bool>,
     listener: RefCell<Option<Listener>>,
@@ -38,6 +42,7 @@ impl Browser {
             loc: RefCell::new(loc),
             history: RefCell::default(),
             entries: RefCell::default(),
+            sizes: Rc::default(),
             generation: Cell::new(0),
             loading: Cell::new(false),
             listener: RefCell::new(None),
@@ -63,6 +68,18 @@ impl Browser {
     /// The current listing (everything, hidden files included).
     pub fn entries(&self) -> Ref<'_, Vec<FileEntry>> {
         self.entries.borrow()
+    }
+
+    /// Count the sizes of the folders, see [`Sizes::begin`].
+    pub fn count_sizes(self: &Rc<Self>, wanted: bool, again: bool) {
+        let weak = Rc::downgrade(self);
+        self.sizes.begin(&self.location(), wanted, again, &mut self.entries.borrow_mut(), move || {
+            if let Some(b) = weak.upgrade()
+                && b.sizes.fill(&mut b.entries.borrow_mut())
+            {
+                b.emit(Event::Sizes);
+            }
+        });
     }
 
     pub fn can_go_back(&self) -> bool {

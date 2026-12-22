@@ -9,7 +9,7 @@ arch=(x86_64 aarch64)
 url="https://github.com/meehien/shellship"
 license=(GPL-3.0-or-later)
 options=(!debug)
-depends=(gtk4 libadwaita glib2 qt6-base hicolor-icon-theme)
+depends=(gtk4 libadwaita glib2 qt6-base libarchive hicolor-icon-theme)
 makedepends=(git cargo cmake ninja)
 optdepends=(
     'openssh: use OpenSSH for connections, and keys on security keys'

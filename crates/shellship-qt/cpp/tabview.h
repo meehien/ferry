@@ -59,7 +59,7 @@ public:
     // As a click on a header does.
     void sortBy(const QString &column, bool descending);
     // Fields of shellship_view().
-    enum ViewField { Mode, Sort, Descending, FoldersFirst, GroupBy, ShowHidden, RowHeight };
+    enum ViewField { Mode, Sort, Descending, FoldersFirst, GroupBy, ShowHidden, RowHeight, FolderSizes };
     QString viewOption(ViewField field) const { return m_shown.value(field); }
     // Row height, and alternating colours from the settings.
     void applyLook();
@@ -86,6 +86,7 @@ signals:
     void viewChanged();
 
 protected:
+    void keyboardMenu(QAbstractItemView *view);
     bool eventFilter(QObject *watched, QEvent *event) override;
     // A new highlight colour (Settings, or the desktop's): tint the path bar again.
     void changeEvent(QEvent *event) override;

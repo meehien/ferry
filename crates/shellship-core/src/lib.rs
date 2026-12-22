@@ -12,16 +12,20 @@
 //! * [`private`]: folders only for the user
 //! * [`log`]: what happened, for the user to read
 //! * [`ops`]: recursive delete and size scans
+//! * [`find`]: searches in a folder
+//! * [`archive`]: pack files into one, and extract it
 //! * [`onserver`]: copies from one folder of a server to another
 //! * [`sums`]: checksums, and the check of copies
 
 pub mod agent;
+pub mod archive;
 pub mod attributes;
 pub mod channel;
 pub mod sftp;
 pub mod rules;
 pub mod shell;
 pub mod codec;
+pub mod find;
 pub mod keystore;
 mod links;
 pub mod log;
@@ -37,6 +41,11 @@ pub mod ssh;
 pub mod sums;
 pub mod tarstream;
 pub mod transfer;
+
+/// For names that nobody else can know or has.
+pub fn random() -> u64 {
+    rand::random()
+}
 
 #[cfg(test)]
 mod noise;

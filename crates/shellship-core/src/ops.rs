@@ -4,7 +4,8 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::sftp::{Session, expect_ok};
+use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_EXCL, SSH_FXF_WRITE};
+use crate::sftp::{Attrs, Session, expect_ok};
 use crate::ssh::Master;
 use crate::transfer::Progress;
 
@@ -44,6 +45,15 @@ pub async fn remove_tree(s: &Session, path: &str, progress: &Progress) -> Result
     Ok(())
 }
 
+/// Create an empty file, which must not exist.
+pub async fn make_file(s: &Session, path: &str) -> Result<()> {
+    if let Some(sh) = s.shell() {
+        return sh.make_file(path).await;
+    }
+    let h = s.open_file(path, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_EXCL, &Attrs::default()).await?;
+    s.close(&h).await
+}
+
 /// Make a link at `path` that leads to `target`, or change the one that is there.
 pub async fn make_link(s: &Session, target: &str, path: &str, exists: bool) -> Result<()> {
     if !exists {
@@ -63,16 +73,57 @@ pub async fn remote_size(master: &Master, paths: &[String]) -> Option<u64> {
     if paths.is_empty() {
         return Some(0);
     }
-    // GNU du counts apparent bytes with -b; BusyBox and BSD fall back to KiB blocks.
-    let mut cmd = master.command_on("du -sb", paths);
-    cmd.extend(b" 2>/dev/null || ");
+    // GNU du counts apparent bytes with -b; BusyBox and BSD fall back to KiB
+    // blocks. It also fails when it can't read some folder: what it counted is good.
+    let mut cmd = b"if du -sb /dev/null >/dev/null 2>&1; then ".to_vec();
+    cmd.extend(master.command_on("du -sb", paths));
+    cmd.extend(b" 2>/dev/null; else ");
     cmd.extend(master.command_on("du -sk", paths));
-    cmd.extend(br#" | awk '{s+=$1*1024} END {print s"\t."}'"#);
-    let out = master.exec(&cmd).await.ok()?;
+    cmd.extend(br#" 2>/dev/null | awk '{s+=$1*1024} END {if (NR) print s"\t."}'; fi; true"#);
+    let out = master.exec(&cmd).await.ok().filter(|o| !o.is_empty())?;
     let text = String::from_utf8_lossy(&out);
     let mut total = 0u64;
     for line in text.lines() {
         total += line.split_whitespace().next()?.parse::<u64>().ok()?;
+    }
+    Some(total)
+}
+
+/// The size of each of these folders, one after another: its place in the list
+/// and the bytes. A server without commands gives none.
+pub async fn folder_sizes(master: &Master, folders: &[String], progress: &Progress, mut each: impl FnMut(usize, u64)) -> Result<()> {
+    let mut script = b"if du -sb /dev/null >/dev/null 2>&1; then o=-sb u=1; else o=-sk u=1024; fi\n".to_vec();
+    for (i, f) in folders.iter().enumerate() {
+        script.extend(b"du $o ");
+        script.extend(master.quote(f));
+        script.extend(format!(" 2>/dev/null | {{ read -r n x; echo \"$n $u {i}\"; }}\n").bytes());
+    }
+    let none = crate::shell::run_lines(master, &script, progress, |line| {
+        let n: Vec<u64> = line.split(' ').map_while(|w| w.parse().ok()).collect();
+        if let [size, unit, i] = n[..] {
+            each(i as usize, size.saturating_mul(unit));
+        }
+    });
+    if let Some(why) = none.await? { Err(why) } else { Ok(()) }
+}
+
+/// The size of the files in a local folder and all folders in it. None: stopped.
+pub fn folder_size(folder: &Path, progress: &Progress) -> Option<u64> {
+    let mut left = vec![folder.to_owned()];
+    let mut total = 0;
+    while let Some(dir) = left.pop() {
+        if progress.is_cancelled() {
+            return None;
+        }
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                left.push(e.path());
+            } else if m.is_file() && !(std::os::unix::fs::MetadataExt::blocks(&m) == 0 && m.len() > 1 << 20) {
+                // One without blocks is not a real file, as /proc/kcore with 128 TB.
+                total += m.len();
+            }
+        }
     }
     Some(total)
 }

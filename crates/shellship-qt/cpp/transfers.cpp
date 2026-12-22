@@ -104,7 +104,7 @@ QTreeWidgetItem *TransfersPanel::rowFor(quint64 id, int op) {
     if (QTreeWidgetItem *r = m_rows.value(id))
         return r;
     auto *r = new QTreeWidgetItem(m_list);
-    r->setIcon(What, QIcon::fromTheme(op == 3 ? QStringLiteral("document-properties") : op == 2 ? QStringLiteral("edit-delete") : op == 1 ? QStringLiteral("edit-cut") : QStringLiteral("edit-copy")));
+    r->setIcon(What, QIcon::fromTheme(op >= 4 ? QStringLiteral("package-x-generic") : op == 3 ? QStringLiteral("document-properties") : op == 2 ? QStringLiteral("edit-delete") : op == 1 ? QStringLiteral("edit-cut") : QStringLiteral("edit-copy")));
     auto *bar = new QProgressBar();
     bar->setTextVisible(false);
 
@@ -223,7 +223,7 @@ void TransfersPanel::update() {
         QWidget *buttons = m_list->itemWidget(r, Actions);
         for (QToolButton *t : buttons->findChildren<QToolButton *>()) {
             const int a = t->objectName().toInt();
-            const bool show = (a == Errors && j.errors > 1) || (a == StartNow && j.state == Queued) || (a == Pause && (j.state == Queued || (j.op != 3 && j.state == Running))) || (a == Resume && j.state == Paused) ||
+            const bool show = (a == Errors && j.errors > 1) || (a == StartNow && j.state == Queued) || (a == Pause && (j.state == Queued || (j.op < 3 && j.state == Running))) || (a == Resume && j.state == Paused) ||
                               (a == Retry && (j.state == Failed || j.state == Stopped)) || (a == Stop && !finished && !j.waits) || (a == Remove && (finished || j.waits)) ||
                               (a == More && !finished && (j.waits || j.op < 2));
             t->setVisible(show);

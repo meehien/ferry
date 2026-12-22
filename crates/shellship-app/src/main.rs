@@ -26,6 +26,7 @@ mod sync;
 mod sidebar;
 mod theme;
 mod toolbar;
+mod toolwin;
 mod transfers;
 mod viewoptions;
 mod window;

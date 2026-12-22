@@ -27,13 +27,21 @@ fn tab(id: u64) -> Tab {
 }
 
 /// View, column that gives the order, descending, folders first, groups by,
-/// hidden files, row height.
+/// hidden files, row height, sizes of folders.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_view(id: u64) -> *mut c_char {
     let Some(b) = browser(id) else { return std::ptr::null_mut() };
     let v = tab(id).view(&b.location());
     let flag = |b: bool| if b { "1" } else { "0" };
-    out([v.mode.as_str(), &v.sort, flag(v.descending), flag(v.folders_first), v.group.id(), flag(v.show_hidden), v.density.id()].join(FIELD))
+    out([v.mode.as_str(), &v.sort, flag(v.descending), flag(v.folders_first), v.group.id(), flag(v.show_hidden), v.density.id(), flag(v.counts(b.location().server().is_some()))].join(FIELD))
+}
+
+/// Count the sizes of the folders if the options want them; `again`: also those that are known.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_view_count_sizes(id: u64, again: bool) {
+    let Some(b) = browser(id) else { return };
+    let loc = b.location();
+    b.count_sizes(tab(id).view(&loc).counts(loc.server().is_some()), again);
 }
 
 /// A click on a header: for this tab, or kept with the folder's own options.

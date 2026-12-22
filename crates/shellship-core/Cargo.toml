@@ -12,6 +12,7 @@ bytes.workspace = true
 tokio.workspace = true
 tar.workspace = true
 libc = "0.2"
+memchr = "2"
 russh = "0.66.2"
 hmac = "0.13"
 sha1 = "0.11"

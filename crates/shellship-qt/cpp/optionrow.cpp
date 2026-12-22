@@ -259,7 +259,7 @@ void OptionRow::display(const QStringList &row) {
 
 void OptionRow::reload() {
     const QByteArray id = m_row.value(Id).toUtf8();
-    static const auto read = {shellship_option, shellship_site_row, shellship_command_row, shellship_view_row, shellship_copying_row};
+    static const auto read = {shellship_option, shellship_site_row, shellship_command_row, shellship_view_row, shellship_copying_row, shellship_tool_row};
     const QString rows = take(read.begin()[m_source](id.constData()));
     for (const QString &line : rows.split(RowEnd, Qt::SkipEmptyParts)) {
         const QStringList r = line.split(FieldEnd);
@@ -272,7 +272,7 @@ void OptionRow::set(const QString &value) {
     const QByteArray id = m_row.value(Id).toUtf8();
     const QByteArray v = value.toUtf8();
     if (m_source != Settings) {
-        static const auto write = {shellship_site_set, shellship_command_set, shellship_view_row_set, shellship_copying_set};
+        static const auto write = {shellship_site_set, shellship_command_set, shellship_view_row_set, shellship_copying_set, shellship_tool_set};
         write.begin()[m_source - 1](id.constData(), v.constData());
         reload();
         emit edited();

@@ -46,13 +46,22 @@ pub struct View {
     pub group: Group,
     pub show_hidden: bool,
     pub folders_first: bool,
+    /// Count what is in each folder.
+    pub folder_sizes: bool,
     pub density: Density,
     pub columns: ColumnLayout,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { mode: "list".into(), sort: "name".into(), descending: false, group: Group::None, show_hidden: true, folders_first: true, density: Density::Regular, columns: ColumnLayout::default() }
+        View { mode: "list".into(), sort: "name".into(), descending: false, group: Group::None, show_hidden: true, folders_first: true, folder_sizes: false, density: Density::Regular, columns: ColumnLayout::default() }
+    }
+}
+
+impl View {
+    /// Are sizes of folders wanted, and is there a place to show them?
+    pub fn counts(&self, remote: bool) -> bool {
+        self.folder_sizes && self.mode == "list" && self.columns.shows("size", remote)
     }
 }
 

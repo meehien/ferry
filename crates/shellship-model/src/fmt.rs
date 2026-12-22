@@ -68,6 +68,11 @@ pub(crate) fn stamp(secs: i64) -> String {
     local(secs).map(|t| strftime("%Y-%m-%d %H:%M:%S", &t)).unwrap_or_default()
 }
 
+/// In the form of strftime.
+pub(crate) fn date_as(format: &str, secs: i64) -> String {
+    local(secs).map(|t| strftime(format, &t)).unwrap_or_default()
+}
+
 pub(crate) fn binary_sizes() -> bool {
     BINARY_SIZES.with(Cell::get)
 }
@@ -75,6 +80,21 @@ pub(crate) fn binary_sizes() -> bool {
 /// `n` times the unit of this power: "100 MB".
 pub(crate) fn round_size(n: u64, power: u32, binary: bool) -> String {
     format!("{n} {}", UNITS[usize::from(binary)][power as usize])
+}
+
+/// The start of a day like 2026-01-31.
+pub(crate) fn day(text: &str) -> Option<i64> {
+    let mut parts = text.split('-').map(|n| n.parse::<i32>().ok());
+    let (Some(Some(y)), Some(Some(m)), Some(Some(d)), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1900..10_000).contains(&y) {
+        return None;
+    }
+    // SAFETY: all zero is a valid tm; mktime reads and corrects it.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_isdst) = (y - 1900, m - 1, d, -1);
+    let t = unsafe { libc::mktime(&mut tm) as i64 };
+    // The 31st of February would be a day in March.
+    (tm.tm_mday == d).then_some(t)
 }
 
 /// The periods for groups by date, newest first: from when, and the name.

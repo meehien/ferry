@@ -70,8 +70,21 @@ private:
     void transferAnswer(int result, quint64 plan, const QString &heading, const QString &body);
     void dropOn(TabView *view, const QString &payload, bool move);
     void deleteSelection(bool permanent);
-    void newFolder();
+    enum { NewFolder, NewFile, FolderWith };
+    void create(int kind);
+    void find();
+    void newLink();
+    QString selectedLink();
+    void changeLink();
+    void showOriginal();
+    void compareFiles();
+    void toClipboard(bool cut);
+    void paste();
+    void copyText(bool urls);
+    void copyAsText(QMenu *menu);
     void renameSelection();
+    void compressSelection();
+    void extractSelection();
     // A name, checked as it is typed; empty if cancelled.
     QString askName(TabView *view, const QString &title, const QString &button, const QString &initial, bool rename, bool selectStem);
     void contextMenu(TabView *view, const QPoint &pos, bool onItem);
@@ -87,6 +100,7 @@ private:
     void copyPath();
     void getInfo();
     void checksums();
+    void showTool();
     void duplicateSelection();
     void preview();
     void compareAndSync();

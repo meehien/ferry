@@ -397,6 +397,8 @@ pub struct Settings {
     pub editors: Vec<BTreeMap<String, String>>,
     /// Editor command line (see cmdline.rs), or "auto" (VS Code if installed).
     pub editor: String,
+    /// The command that compares two files; "auto": the first that is installed.
+    pub compare: String,
     pub upload_on_save: bool,
     /// Double-click on a file: "edit" (the editor above) or "open" (the default application).
     pub double_click: String,
@@ -447,6 +449,7 @@ impl Default for Settings {
             commands: Vec::new(),
             editors: Vec::new(),
             editor: "auto".into(),
+            compare: "auto".into(),
             upload_on_save: true,
             double_click: "edit".into(),
         }

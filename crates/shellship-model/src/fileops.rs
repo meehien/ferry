@@ -255,6 +255,11 @@ pub fn new_folder_name(taken: &HashSet<String>) -> String {
     if taken.contains("New Folder") { jobs::keep_both_name("New Folder", taken) } else { "New Folder".into() }
 }
 
+/// The same for a new file.
+pub fn new_file_name(taken: &HashSet<String>) -> String {
+    if taken.contains("New File") { jobs::keep_both_name("New File", taken) } else { "New File".into() }
+}
+
 /// Create the folder `loc`.
 pub async fn make_folder(loc: &Location) -> Result<(), String> {
     match loc {
@@ -265,6 +270,94 @@ pub async fn make_folder(loc: &Location) -> Result<(), String> {
             crate::rt::run(async move { c.session.mkdir(&path).await }).await.map_err(|e| format!("{e:#}"))
         }
     }
+}
+
+/// Create the empty file `loc`, which must not exist.
+pub async fn make_file(loc: &Location) -> Result<(), String> {
+    match loc {
+        Location::Local(p) => std::fs::File::create_new(p).map(|_| ()).map_err(|e| e.to_string()),
+        Location::Remote { server, path } => {
+            let c = crate::conn::get(server).await?;
+            let path = path.clone();
+            crate::rt::run(async move { shellship_core::ops::make_file(&c.session, &path).await }).await.map_err(|e| format!("{e:#}"))
+        }
+    }
+}
+
+/// Make `loc` a symbolic link to `target`. `exists`: it is one, and gets a new target.
+pub async fn make_link(loc: &Location, target: &str, exists: bool) -> Result<(), String> {
+    let target = target.to_string();
+    match loc {
+        Location::Local(p) if !exists => std::os::unix::fs::symlink(target, p).map_err(|e| e.to_string()),
+        Location::Local(p) => {
+            let temp = p.with_file_name(format!(".shellship-link-{:016x}", shellship_core::random()));
+            std::os::unix::fs::symlink(target, &temp).and_then(|()| std::fs::rename(&temp, p)).map_err(|e| {
+                let _ = std::fs::remove_file(&temp);
+                e.to_string()
+            })
+        }
+        Location::Remote { server, path } => {
+            let c = crate::conn::get(server).await?;
+            let path = path.clone();
+            crate::rt::run(async move { shellship_core::ops::make_link(&c.session, &target, &path, exists).await }).await.map_err(|e| format!("{e:#}"))
+        }
+    }
+}
+
+/// Where the link `loc` leads, as it is written in it.
+pub async fn link_target(loc: &Location) -> Result<String, String> {
+    match loc {
+        Location::Local(p) => std::fs::read_link(p).map(|t| t.to_string_lossy().into_owned()).map_err(|e| e.to_string()),
+        Location::Remote { server, path } => {
+            let c = crate::conn::get(server).await?;
+            let path = path.clone();
+            crate::rt::run(async move { c.session.readlink(&path).await }).await.map_err(|e| format!("{e:#}"))
+        }
+    }
+}
+
+/// The folder and name of what the link `loc` leads to.
+pub async fn original(loc: &Location) -> Result<(Location, String), String> {
+    let target = link_target(loc).await?;
+    let failed = |e: String| format!("“{}” leads to “{target}”: {e}", loc.name());
+    let place = match loc.parent() {
+        Some(dir) if !target.starts_with('/') => dir.join(&target),
+        _ => loc.at(&target),
+    };
+    let plain = !["", ".", ".."].contains(&target.trim_end_matches('/').rsplit('/').next().unwrap_or_default());
+    // The folder with its links and dots followed, but not the target: it can be a link itself.
+    let place = match &place {
+        Location::Local(p) => {
+            p.symlink_metadata().map_err(|e| failed(e.to_string()))?;
+            let real = match (p.parent(), p.file_name()) {
+                (Some(dir), Some(name)) if plain => dir.canonicalize().map(|d| d.join(name)),
+                _ => p.canonicalize(),
+            };
+            Location::Local(real.map_err(|e| failed(e.to_string()))?)
+        }
+        Location::Remote { server, path } => {
+            let c = crate::conn::get(server).await?;
+            let path = path.trim_end_matches('/').to_string();
+            let found = crate::rt::run(async move {
+                c.session.lstat(&path).await?;
+                match path.rsplit_once('/') {
+                    Some((dir, name)) if plain => c.session.realpath(if dir.is_empty() { "/" } else { dir }).await.map(|d| format!("{}/{name}", d.trim_end_matches('/'))),
+                    _ => c.session.realpath(&path).await,
+                }
+            });
+            place.at(&found.await.map_err(|e: anyhow::Error| failed(format!("{e:#}")))?)
+        }
+    };
+    let name = place.name();
+    Ok((place.parent().ok_or_else(|| format!("“{}” leads to the top folder", loc.name()))?, name))
+}
+
+/// Create the folder `name` in `dir`, and move `items` of `dir` into it.
+pub async fn make_folder_with(dir: &Location, name: &str, items: Vec<Item>) -> Result<(), String> {
+    let folder = dir.join(name);
+    make_folder(&folder).await?;
+    jobs::add(Op::Move, items, Some(folder), false);
+    Ok(())
 }
 
 /// Rename `old` to `new` in the folder `dir`.

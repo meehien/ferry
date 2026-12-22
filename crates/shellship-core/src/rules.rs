@@ -149,7 +149,7 @@ impl std::fmt::Display for Masks {
 }
 
 /// Every pair of positions is looked at once, so no pattern takes long.
-fn wild(pattern: &[char], text: &[char]) -> bool {
+pub(crate) fn wild(pattern: &[char], text: &[char]) -> bool {
     // reached[t]: the pattern so far matches the first t characters.
     let mut reached = vec![false; text.len() + 1];
     reached[0] = true;
@@ -192,7 +192,7 @@ fn wild(pattern: &[char], text: &[char]) -> bool {
 }
 
 /// "[a-z_]" or "[!0-9]": its length, whether it is negated, and its ranges.
-fn class(p: &[char]) -> Option<(usize, bool, Vec<(char, char)>)> {
+pub(crate) fn class(p: &[char]) -> Option<(usize, bool, Vec<(char, char)>)> {
     if p.first() != Some(&'[') {
         return None;
     }

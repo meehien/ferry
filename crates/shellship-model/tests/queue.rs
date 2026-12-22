@@ -244,6 +244,56 @@ fn links_between_computers() {
 }
 
 #[test]
+fn archives_in_the_queue() {
+    let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        exec::install(TestLoop);
+        let local = std::env::temp_dir().join(format!("shellship-queue-archives-{}", std::process::id()));
+        let there = PathBuf::from(there).join("archives-queue");
+        for (dir, server) in [(&local, None), (&there, Some(Server::new(&host)))] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir.join("tree/deep")).unwrap();
+            std::fs::write(dir.join("tree/deep/file"), vec![7; 1 << 20]).unwrap();
+            std::fs::write(dir.join("one"), "text").unwrap();
+            let at = |p: &str| {
+                let p = dir.join(p);
+                match &server {
+                    None => Location::Local(p),
+                    Some(s) => Location::Remote { server: s.clone(), path: p.to_string_lossy().trim_end_matches('/').into() },
+                }
+            };
+            let item = |n: &str, is_dir| Item { src: at(n), is_dir, size: dir.join(n).metadata().map_or(0, |m| m.len()), target_name: n.into() };
+            let end = async |job: std::rc::Rc<Job>| {
+                while !job.state.borrow().finished() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                job
+            };
+            for ending in ["zip", "tar.gz"] {
+                let name = format!("packed.{ending}");
+                let job = end(jobs::compress(vec![item("tree", true), item("one", false)], at(&name))).await;
+                assert_eq!((job.title(), &*job.state.borrow()), (name.clone(), &State::Done));
+                assert!(jobs::status(&job).starts_with("Done in "), "{}", jobs::status(&job));
+                // The name is taken now.
+                let job = end(jobs::compress(vec![item("one", false)], at(&name))).await;
+                assert!(matches!(*job.state.borrow(), State::Failed(_)));
+                std::fs::write(dir.join(format!("bad.{ending}")), "no archive").unwrap();
+                let job = end(jobs::extract(vec![item(&format!("bad.{ending}"), false), item(&name, false)], at(""))).await;
+                assert!(matches!(&*job.state.borrow(), State::Failed(why) if why.contains("bad.")), "{:?}", job.state.borrow());
+                assert_eq!(std::fs::read_to_string(dir.join("packed/one")).unwrap(), "text");
+                assert_eq!(std::fs::read(dir.join("packed/tree/deep/file")).unwrap().len(), 1 << 20);
+                std::fs::remove_dir_all(dir.join("packed")).unwrap();
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    });
+}
+
+#[test]
 fn copies_on_one_server() {
     let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
         eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");

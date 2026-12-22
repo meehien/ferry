@@ -126,6 +126,7 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         opt!("group", ("files", "group"), "files" / "File Lists", "Group by", "A click on the title of a group closes or opens it", Kind::Choice(|| Group::ALL.iter().map(|(_, id, l)| (id.to_string(), l.to_string())).collect()),
              Views, |s| s.view.group.id().to_string(), |s, v| s.view.group = Group::parse(v)),
         switch!("show-hidden", "places", "files" / "File Lists", "Show hidden files", "Names starting with a dot. Also Ctrl+H", Views, view.show_hidden),
+        switch!("folder-sizes", "files", "files" / "File Lists", "Sizes of folders", "Counts everything in each folder of a list, which takes a while for large ones. A server needs the command du for it", Views, view.folder_sizes),
         switch!("parent-row", "places", "files" / "File Lists", "Show “..”", "A row at the top of each list for the enclosing folder", Browsing, parent_row),
         switch!("relative-dates", "files", "files" / "Dates and Sizes", "Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", Browsing, relative_dates),
         opt!("binary-sizes", ("files", "binary-sizes"), "files" / "Dates and Sizes", "Size units", "", Kind::Choice(|| pairs(&[("false", "KB, MB (1000)"), ("true", "KiB, MiB (1024)")])),
@@ -159,6 +160,8 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         switch!("safe-names", "transfers", "transfers" / "At the Target", "Names that Windows can store", "A downloaded “a:b” becomes “a%3Ab”. For USB sticks and shared folders", Transfers, copying.safe_names),
         text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
               Kind::Text { hint: "VS Code if installed, else the default application", empty: "auto" }, Editing, editor),
+        text!("compare-command", ("editing", "compare"), "editing" / "Editor", "Program to compare two files", crate::edit::COMPARE_HELP,
+              Kind::Text { hint: "The first that is installed: Meld, KDiff3, Kompare, VS Code", empty: "auto" }, Editing, compare),
         opt!("editor-example", ("", ""), "editing" / "Editor", "Example", "", Kind::Example, Editing, |_| crate::edit::example(), |_, _| ()),
         text!("double-click", ("editing", "double-click"), "editing" / "Editor", "Double-click on a file", "Folders always open in the pane",
               Kind::Choice(|| pairs(&[("edit", "Edit in the editor"), ("open", "Open with the default application")])), Editing, double_click),
@@ -412,7 +415,7 @@ pub(crate) fn possible(id: &str, value: &str) -> bool {
 
 // ---- options that a folder can have its own value for (views.rs) ---------------------------------
 
-pub(crate) const VIEW: [&str; 7] = ["view-mode", "sort", "sort-order", "folders-first", "group", "show-hidden", "density"];
+pub(crate) const VIEW: [&str; 8] = ["view-mode", "sort", "sort-order", "folders-first", "group", "show-hidden", "folder-sizes", "density"];
 
 fn general(v: &View) -> Settings {
     Settings { view: v.clone(), ..Settings::default() }

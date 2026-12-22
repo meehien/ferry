@@ -11,3 +11,4 @@ shellship-core = { path = "../shellship-core" }
 anyhow.workspace = true
 tokio.workspace = true
 libc = "0.2"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }

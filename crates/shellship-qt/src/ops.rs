@@ -3,10 +3,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CString, OsStr, c_char};
+use std::ffi::{CString, OsStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use shellship_model::clipboard::{self, Pasted};
 use shellship_model::edit::{Changed, EditUi, With};
 use shellship_model::copying::Form;
 use shellship_model::fileops::{self, Question, Resolve, Start};
@@ -93,7 +94,11 @@ thread_local! {
 /// Queue items into `dest`, refuse (message in `heading`), or ask (question in
 /// `heading`/`body`, answer with shellship_transfer_resolve(*plan, …)).
 unsafe fn transfer_into(items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool, form: Option<&Form>, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
-    match fileops::transfer(items, &dest, taken, is_move, form) {
+    unsafe { answer(fileops::transfer(items, &dest, taken, is_move, form), plan, heading, body) }
+}
+
+unsafe fn answer(start: Start, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+    match start {
         Start::Refuse(why) => {
             unsafe { *heading = out(why) };
             TRANSFER_REFUSED
@@ -239,6 +244,11 @@ pub extern "C" fn shellship_new_folder_name(id: u64) -> *mut c_char {
     out(fileops::new_folder_name(&names(id)))
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_new_file_name(id: u64) -> *mut c_char {
+    out(fileops::new_file_name(&names(id)))
+}
+
 /// What is wrong with `text` as a name in browser `id`'s folder; null if fine.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_name_problem(id: u64, text: *const c_char, initial: *const c_char, rename: bool) -> *mut c_char {
@@ -249,17 +259,123 @@ pub unsafe extern "C" fn shellship_name_problem(id: u64, text: *const c_char, in
     }
 }
 
-/// Create folder `name` in browser `id`'s folder, then select it (or toast the error).
+/// Create `name` in browser `id`'s folder, then select it (or toast the error).
+/// `kind`: 0 a folder, 1 an empty file, 2 a folder that gets the entries `idx`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_make_folder(id: u64, name: *const c_char) {
+pub unsafe extern "C" fn shellship_make(id: u64, kind: i32, name: *const c_char, idx: *const u32, n: u32) {
     let Some(b) = browser(id) else { return };
     let name = unsafe { arg(name) }.trim().to_string();
+    let list = items(id, unsafe { indices(idx, n) });
     shellship_model::exec::spawn_local(async move {
-        match fileops::make_folder(&b.location().join(&name)).await {
+        let dir = b.location();
+        let made = match kind {
+            0 => fileops::make_folder(&dir.join(&name)).await,
+            1 => fileops::make_file(&dir.join(&name)).await,
+            _ => fileops::make_folder_with(&dir, &name, list).await,
+        };
+        match made {
             Ok(()) => b.reload_selecting(&name),
             Err(e) => toast(&format!("Can't create “{name}”: {e}")),
         }
     });
+}
+
+/// Go to what the link `name` of browser `id` leads to.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_show_original(id: u64, name: *const c_char) {
+    let Some(b) = browser(id) else { return };
+    let link = b.location().join(&unsafe { arg(name) });
+    shellship_model::exec::spawn_local(async move {
+        match fileops::original(&link).await {
+            Ok((dir, name)) => b.navigate_selecting(dir, &name),
+            Err(e) => toast(&e),
+        }
+    });
+}
+
+/// Compare two files in the program for it: entries of browser `id` and of the other pane's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_compare(id: u64, idx: *const u32, n: u32, other: u64, other_idx: *const u32, other_n: u32) {
+    let files = |list: Vec<Item>| list.into_iter().filter(|i| !i.is_dir).map(|i| i.src).collect::<Vec<_>>();
+    let (here, there) = unsafe { (files(items(id, indices(idx, n))), files(items(other, indices(other_idx, other_n)))) };
+    let same = |name: &str| browser(other).filter(|b| b.entries().iter().any(|e| e.name == name && !e.is_dir)).map(|b| b.location().join(name));
+    match shellship_model::edit::pair(&here, &there, same) {
+        Ok(two) => {
+            let ui: Rc<dyn EditUi> = Rc::new(Ui);
+            shellship_model::edit::open(&ui, two, With::Compare);
+        }
+        Err(why) => toast(why),
+    }
+}
+
+/// The names, or the URLs, of entries `idx`; of the folder when there are none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_names_text(id: u64, idx: *const u32, n: u32, urls: bool) -> *mut c_char {
+    let Some(b) = browser(id) else { return out("") };
+    let mut all: Vec<Location> = items(id, unsafe { indices(idx, n) }).into_iter().map(|i| i.src).collect();
+    if all.is_empty() {
+        all.push(b.location());
+    }
+    out(all.iter().map(|l| if urls { l.uri() } else { l.name() }).collect::<Vec<_>>().join("\n"))
+}
+
+// ---- the clipboard ----------------------------------------------------------------------------
+
+/// The types that shellship_clipboard_paste reads, separated by FIELD.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_clipboard_forms() -> *mut c_char {
+    out(clipboard::FORMS.join(FIELD))
+}
+
+/// What to put on the clipboard for entries `idx`: for each type, `offer` is called with it and the content.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_clipboard_offer(id: u64, idx: *const u32, n: u32, cut: bool, to: *mut c_void, offer: extern "C" fn(*mut c_void, *const c_char, *const c_char)) {
+    let list = items(id, unsafe { indices(idx, n) });
+    if list.is_empty() {
+        return;
+    }
+    for (form, text) in clipboard::offer(&list, cut) {
+        if let (Ok(form), Ok(text)) = (CString::new(form), CString::new(text)) {
+            offer(to, form.as_ptr(), text.as_ptr());
+        }
+    }
+}
+
+/// Paste into browser `dst`: `contents` has one text for each type of
+/// shellship_clipboard_forms, or null. The result is that of shellship_transfer, and
+/// `*moved` says that these files are moved, so that the clipboard is used up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_clipboard_paste(dst: u64, contents: *const *const c_char, moved: *mut bool, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+    let Some(b) = browser(dst) else { return TRANSFER_NOTHING };
+    let all: Vec<Option<String>> = (0..clipboard::FORMS.len())
+        .map(|i| {
+            let p = unsafe { *contents.add(i) };
+            (!p.is_null()).then(|| unsafe { arg(p) })
+        })
+        .collect();
+    let here = b.location();
+    match clipboard::paste(|f| all[clipboard::FORMS.iter().position(|x| *x == f)?].clone(), &here) {
+        Pasted::Items(list, cut) => {
+            let start = clipboard::insert(list, cut, &here, names(dst));
+            unsafe {
+                *moved = cut && matches!(start, Start::Queued | Start::Ask(_));
+                answer(start, plan, heading, body)
+            }
+        }
+        Pasted::Place(place) => {
+            shellship_model::exec::spawn_local(async move {
+                match clipboard::resolve(place).await {
+                    Ok((dir, name)) => b.navigate_selecting(dir, &name.unwrap_or_default()),
+                    Err(e) => toast(&e),
+                }
+            });
+            TRANSFER_NOTHING
+        }
+        Pasted::Nothing => {
+            toast("The clipboard has no files, path or URL");
+            TRANSFER_NOTHING
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -329,6 +445,8 @@ pub unsafe extern "C" fn shellship_job(i: u32, out_job: *mut ShellShipJob) -> bo
         Op::Move => 1,
         Op::Delete => 2,
         Op::Properties => 3,
+        Op::Compress => 4,
+        Op::Extract => 5,
     };
     unsafe {
         *out_job = ShellShipJob { id: j.id, title: out(format!("{}{}", j.verb(), j.title())), status: out(jobs::status(&j)), fraction: jobs::fraction(&j).unwrap_or(-1.0), state, op, errors: j.errors.borrow().len() as u32, waits: j.waits() };

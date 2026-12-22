@@ -29,6 +29,9 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("win.copy-with-options", "Copy with options for this copy alone"),
         ("win.move-to-other", "Move to the other pane"),
         ("win.new-folder", "New folder"),
+        ("win.new-file", "New file"),
+        ("win.new-folder-with", "New folder with the selected files"),
+        ("win.find", "Find files"),
         ("win.rename", "Rename"),
         ("win.duplicate", "Duplicate"),
         ("win.delete", "Delete (also Delete; Shift+Delete permanently)"),
@@ -70,9 +73,12 @@ pub fn dialog(app: &adw::Application) -> adw::Dialog {
         }
 
         if *title == "Files" {
-            let space = adw::ActionRow::builder().title("Preview").build();
-            space.add_suffix(&gtk::Label::builder().label("Space").css_classes(["dim-label", "monospace"]).build());
-            group.add(&space);
+            // Keys of the list alone, which a text field has for itself.
+            for (label, keys) in [("Preview", "Space"), ("Copy files to the clipboard", "Ctrl+C"), ("Cut files", "Ctrl+X"), ("Paste files, or go to a pasted path or URL", "Ctrl+V")] {
+                let row = adw::ActionRow::builder().title(label).build();
+                row.add_suffix(&gtk::Label::builder().label(keys).css_classes(["dim-label", "monospace"]).build());
+                group.add(&row);
+            }
         }
         page.add(&group);
     }

@@ -12,6 +12,7 @@ use gtk::{gdk, gio, glib};
 use crate::fmt;
 use crate::settings::{self, Change};
 use crate::vfs::{self, FileEntry, Location, Server};
+use shellship_model::sizes::Sizes;
 use shellship_model::views::{self, Group, Groups, Header, View};
 
 /// Window-wide state the panes share.
@@ -93,7 +94,7 @@ impl Ctx {
         self.pane(1 - self.active.get())
     }
 
-    fn all_tabs(&self) -> Vec<Rc<Tab>> {
+    pub fn all_tabs(&self) -> Vec<Rc<Tab>> {
         self.panes.borrow().iter().flat_map(|p| p.tabs.borrow().clone()).collect()
     }
 
@@ -334,6 +335,9 @@ pub struct Tab {
     own: RefCell<views::Tab>,
     /// "..", groups and folders first; before the order of the columns.
     group_sorter: gtk::CustomSorter,
+    sizes: Rc<Sizes>,
+    /// The cells of the column with the sizes.
+    size_cells: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>>,
     /// Header menu actions ("cols.<id>" toggles, "cols.reset").
     col_actions: gio::SimpleActionGroup,
     /// apply_columns() is moving columns: not a user reorder.
@@ -388,7 +392,7 @@ impl Tab {
         // visibility and widths come from the settings (apply_columns).
         let cols: Vec<(&'static str, gtk::ColumnViewColumn)> = vec![
             ("name", name_col.clone()),
-            ("size", text_column("Size", 90, 1.0, |e| if e.is_dir { "—".into() } else { fmt::human_size(e.size) }, &["meta"], Some(|a, b| a.size.cmp(&b.size)))),
+            ("size", text_column("Size", 90, 1.0, FileEntry::size_text, &["meta"], Some(|a, b| a.size.cmp(&b.size)))),
             ("modified", text_column("Modified", 150, 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime)))),
             ("created", text_column("Created", 150, 0.0, |e| fmt::time(e.created), &["meta"], Some(|a, b| a.created.cmp(&b.created)))),
             ("accessed", text_column("Accessed", 150, 0.0, |e| fmt::time(e.accessed), &["meta"], Some(|a, b| a.accessed.cmp(&b.accessed)))),
@@ -404,6 +408,16 @@ impl Tab {
         for (id, c) in &cols {
             cv.append_column(c);
             c.set_header_menu(Some(&columns_menu(id)));
+        }
+
+        let size_cells: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>> = Rc::default();
+        if let Some(f) = cols[1].1.factory().and_downcast::<gtk::SignalListItemFactory>() {
+            let cells = size_cells.clone();
+            f.connect_setup(move |_, item| {
+                let mut cells = cells.borrow_mut();
+                cells.retain(|c| c.upgrade().is_some());
+                cells.extend(item.downcast_ref::<gtk::ListItem>().map(|i| i.downgrade()));
+            });
         }
 
         // Whichever way the clicked column sorts.
@@ -454,6 +468,8 @@ impl Tab {
             look,
             own: RefCell::default(),
             group_sorter,
+            sizes: Rc::default(),
+            size_cells,
             col_actions: gio::SimpleActionGroup::new(),
             applying_columns: Cell::new(false),
             columns_save_pending: Cell::new(false),
@@ -521,13 +537,22 @@ impl Tab {
                     let _ = t.cv.activate_action("win.preview", None);
                     glib::Propagation::Stop
                 }
+                gdk::Key::c | gdk::Key::x | gdk::Key::v if mods.difference(gdk::ModifierType::LOCK_MASK) == gdk::ModifierType::CONTROL_MASK => {
+                    let action = match key {
+                        gdk::Key::c => "win.clipboard-copy",
+                        gdk::Key::x => "win.clipboard-cut",
+                        _ => "win.clipboard-paste",
+                    };
+                    let _ = t.cv.activate_action(action, None);
+                    glib::Propagation::Stop
+                }
                 // The menu for the selection, at the row with the focus.
                 gdk::Key::Menu | gdk::Key::F10 if key == gdk::Key::Menu || mods.contains(gdk::ModifierType::SHIFT_MASK) => {
                     if let Some(view) = keys.widget() {
                         let row = view.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&view));
                         let at = row.and_then(|r| r.compute_point(&view, &gtk::graphene::Point::new(40.0, r.height() as f32)));
                         let (x, y) = at.map_or((40.0, 40.0), |p| (p.x().max(0.0) as f64, p.y().clamp(0.0, view.height() as f32) as f64));
-                        crate::menus::popup_at(&view, &context_menu(!t.selected_entries().is_empty(), t.loc.borrow().server().is_some()), x, y);
+                        crate::menus::popup_at(&view, &context_menu(&t.selected_entries(), t.loc.borrow().server().is_some()), x, y);
                     }
                     glib::Propagation::Stop
                 }
@@ -604,7 +629,6 @@ impl Tab {
                 c.activate(p.index);
             }
             let pos = gesture.widget().and_then(|v| row_at(&v, x, y)).filter(|p| t.header_at(*p).is_none());
-            let on_item = pos.is_some();
             match pos {
                 Some(p) if t.selection.is_selected(p) => {}
                 Some(p) => {
@@ -615,7 +639,7 @@ impl Tab {
                 }
             }
             if let Some(v) = gesture.widget() {
-                crate::menus::popup_at(&v, &context_menu(on_item, t.loc.borrow().server().is_some()), x, y);
+                crate::menus::popup_at(&v, &context_menu(&t.selected_entries(), t.loc.borrow().server().is_some()), x, y);
             }
         });
         view.add_controller(click);
@@ -755,6 +779,11 @@ impl Tab {
         self.load(Some(String::new()));
     }
 
+    /// Something in the folder has changed.
+    fn follow_changes(self: &Rc<Self>) {
+        self.load_with(Some(String::new()), false);
+    }
+
     /// Go to `loc` and select `name` there.
     pub fn navigate_selecting(self: &Rc<Self>, loc: Location, name: &str) {
         self.go_to(loc, Some(name.to_string()));
@@ -825,6 +854,11 @@ impl Tab {
     /// Load the current location. `select`: None = keep nothing, Some("") =
     /// keep the current selection (reload), Some(name) = select that entry.
     fn load(self: &Rc<Self>, select: Option<String>) {
+        self.load_with(select, true);
+    }
+
+    /// `count`: the sizes of all folders again, if they are shown.
+    fn load_with(self: &Rc<Self>, select: Option<String>, count: bool) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         self.update_chrome();
@@ -876,19 +910,20 @@ impl Tab {
             }
             t.loading.set(false);
             match result {
-                Ok(entries) => t.show(entries, &keep),
+                Ok(entries) => t.show(entries, &keep, count),
                 Err(e) => t.show_error(&e, loc.server().is_some()),
             }
         });
     }
 
-    fn show(self: &Rc<Self>, entries: Vec<FileEntry>, keep: &HashSet<String>) {
+    fn show(self: &Rc<Self>, entries: Vec<FileEntry>, keep: &HashSet<String>, count: bool) {
         // ".." first, for the enclosing folder (Settings > Files).
         let parent = (settings::get().parent_row && self.loc.borrow().parent().is_some()).then(FileEntry::parent_row);
         self.apply_view(false);
         let headers = self.headers(entries.iter());
         let objects: Vec<glib::BoxedAnyObject> = parent.into_iter().chain(headers).chain(entries).map(glib::BoxedAnyObject::new).collect();
         self.store.splice(0, self.store.n_items(), &objects);
+        self.count_sizes(count);
         self.selection.unselect_all();
         let mut first = None;
         if !keep.is_empty() {
@@ -913,6 +948,49 @@ impl Tab {
         }
         // Remember the folder for Quick Open.
         crate::favorites::remember_recent(&self.loc.borrow());
+        self.update_status();
+    }
+
+    /// The sizes of the folders, see [`Sizes::begin`].
+    fn count_sizes(self: &Rc<Self>, again: bool) {
+        let loc = self.loc.borrow().clone();
+        let wanted = self.look.view.borrow().counts(loc.server().is_some());
+        let mut entries = self.entries();
+        let weak = Rc::downgrade(self);
+        self.sizes.begin(&loc, wanted, again, &mut entries, move || {
+            if let Some(t) = weak.upgrade() {
+                t.show_sizes();
+            }
+        });
+        self.show_sizes();
+    }
+
+    /// Put the sizes that are known into the list.
+    fn show_sizes(&self) {
+        let mut changed = false;
+        for o in (0..self.store.n_items()).filter_map(|i| self.store.item(i)).filter_map(|o| o.downcast::<glib::BoxedAnyObject>().ok()) {
+            let mut e = o.borrow_mut::<FileEntry>();
+            if e.is_dir && e.is_item() {
+                let size = self.sizes.of(&e.name).filter(|_| !e.is_link);
+                let new = (size.unwrap_or(0), size.is_some());
+                changed |= (e.size, e.counted) != new;
+                (e.size, e.counted) = new;
+            }
+        }
+        if !changed {
+            return;
+        }
+        for item in self.size_cells.borrow().iter().filter_map(|c| c.upgrade()) {
+            if let (Some(o), Some(l)) = (item.item(), item.child().and_downcast::<gtk::Label>())
+                && entry(&o).is_dir
+                && entry(&o).is_item()
+            {
+                l.set_label(&entry(&o).size_text());
+            }
+        }
+        if self.look.view.borrow().sort == "size" {
+            self.group_sorter.changed(gtk::SorterChange::Different);
+        }
         self.update_status();
     }
 
@@ -1037,7 +1115,7 @@ impl Tab {
             glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
                 if let Some(t) = weak.upgrade() {
                     t.reload_pending.set(false);
-                    t.reload();
+                    t.follow_changes();
                 }
             });
         });
@@ -1233,6 +1311,10 @@ impl Tab {
         if changed {
             self.regroup();
         }
+        let remote = self.loc.borrow().server().is_some();
+        if regroup && old.counts(remote) != new.counts(remote) {
+            self.count_sizes(false);
+        }
         let shown = self.views.visible_child_name();
         if shown.as_deref() != Some(new.mode.as_str()) {
             self.set_view(&new.mode);
@@ -1408,7 +1490,7 @@ impl Tab {
             text.push_str(&format!(" ({hidden} hidden)"));
         }
         if selected > 0 {
-            let bytes: u64 = chosen.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
+            let bytes: u64 = chosen.iter().filter(|e| !e.is_dir || e.counted).map(|e| e.size).sum();
             if bytes > 0 {
                 text.push_str(&format!(", {selected} selected ({})", fmt::human_size(bytes)));
             } else {
@@ -1559,24 +1641,53 @@ mod tests {
     }
 }
 
-/// The file list's right-click menu (all entries are window actions).
-fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
+/// The file list's right-click menu for the selected entries, or for the folder
+/// (all entries are window actions).
+fn context_menu(entries: &[FileEntry], remote: bool) -> gio::Menu {
     let menu = gio::Menu::new();
-    let section = |items: &[(&str, &str)]| {
-        let s = gio::Menu::new();
+    let fill = |s: &gio::Menu, items: &[(&str, &str)]| {
         for (label, action) in items {
-            s.append(Some(label), Some(action));
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            // Keys of the list alone, see wire_view.
+            if let Some(keys) = [("win.clipboard-copy", "<Control>c"), ("win.clipboard-cut", "<Control>x"), ("win.clipboard-paste", "<Control>v")].iter().find(|(a, _)| a == action).map(|(_, k)| k) {
+                item.set_attribute_value("accel", Some(&keys.to_variant()));
+            }
+            s.append_item(&item);
+        }
+    };
+    let section = |items: &[(&str, &str)], more: &[(&str, &[(&str, &str)])]| {
+        let s = gio::Menu::new();
+        fill(&s, items);
+        for (label, items) in more {
+            let sub = gio::Menu::new();
+            fill(&sub, items);
+            s.append_submenu(Some(label), &sub);
         }
         menu.append_section(None, &s);
     };
-    if !on_item {
+    if entries.is_empty() {
         crate::viewoptions::add_to(&menu);
-    }
-    if on_item {
-        section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")]);
-        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other")]);
-        section(&[("Rename…", "win.rename"), ("Duplicate", "win.duplicate"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
-        section(&[("Get Info", "win.get-info"), ("Checksums…", "win.checksums"), ("Copy Path", "win.copy-path")]);
+        section(&[], &[("New", &[("Folder…", "win.new-folder"), ("File…", "win.new-file"), ("Symbolic Link…", "win.new-link")])]);
+        section(&[("Paste", "win.clipboard-paste"), ("Find…", "win.find"), ("Reload", "win.reload")], &[]);
+        section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")], &[]);
+        section(&[("Get Info", "win.get-info"), ("Add to Favorites", "win.add-favorite")], &[("Copy as Text", COPY_TEXT)]);
+    } else {
+        section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")], &[]);
+        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other")], &[]);
+        section(&[("Cut", "win.clipboard-cut"), ("Copy", "win.clipboard-copy")], &[("Copy as Text", COPY_TEXT)]);
+        section(&[("Rename…", "win.rename"), ("Duplicate", "win.duplicate"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")], &[]);
+        let mut tools = vec![("New Folder With Selection…", "win.new-folder-with"), ("New Symbolic Link…", "win.new-link")];
+        if let [one] = entries && one.is_link {
+            tools.extend([("Change Target of Link…", "win.change-link"), ("Show Original", "win.show-original")]);
+        }
+        tools.push(("Compress…", "win.compress"));
+        if entries.iter().any(shellship_model::archives::is_archive) {
+            tools.push(("Extract Here", "win.extract"));
+        }
+        if entries.iter().any(|e| !e.is_dir) {
+            tools.extend([("Compare Files", "win.compare"), ("Checksums…", "win.checksums")]);
+        }
+        section(&[("Get Info", "win.get-info")], &[("Tools", &tools)]);
         if !remote {
             let tags = gio::Menu::new();
             for (id, label) in crate::tags::COLOURS {
@@ -1586,16 +1697,14 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
             s.append_submenu(Some("Tags"), &tags);
             menu.append_section(None, &s);
         }
-    } else {
-        section(&[("New Folder…", "win.new-folder"), ("Reload", "win.reload")]);
-        section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")]);
-        section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path"), ("Add to Favorites", "win.add-favorite")]);
     }
     let own = gio::Menu::new();
     own.append_submenu(Some("Commands"), &crate::commands::menu());
     menu.append_section(None, &own);
     menu
 }
+
+const COPY_TEXT: &[(&str, &str)] = &[("Name", "win.copy-name"), ("Path", "win.copy-path"), ("URL", "win.copy-url")];
 
 // ---- icon and column views ----------------------------------------------------------------
 

@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use shellship_core::archive::{self, Format};
 use shellship_core::place::LocalFile;
 use shellship_core::rules::{Replace, Rules};
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
@@ -31,6 +32,17 @@ pub enum Op {
     Delete,
     /// Permissions and owners, of everything in folders too.
     Properties,
+    /// All items into one archive, which is the destination itself.
+    Compress,
+    /// Each item is an archive, and the destination the folder for what is in it.
+    Extract,
+}
+
+impl Op {
+    /// A command does it, which tells little about how far it is.
+    fn archive(self) -> bool {
+        matches!(self, Op::Compress | Op::Extract)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -141,6 +153,7 @@ impl Drop for Relay {
 impl Job {
     pub fn title(&self) -> String {
         match self.items.as_slice() {
+            _ if self.op == Op::Compress => self.dest.as_ref().map(Location::name).unwrap_or_default(),
             [one] => one.target_name.clone(),
             many => format!("{} items", many.len()),
         }
@@ -151,7 +164,7 @@ impl Job {
         let src_dir = self.items.first().and_then(|i| i.src.parent()).map(|l| l.display()).unwrap_or_default();
         match (&self.op, &self.dest) {
             (Op::Delete, _) => format!("from {src_dir}"),
-            (Op::Properties, _) => format!("in {src_dir}"),
+            (Op::Properties | Op::Compress | Op::Extract, _) => format!("in {src_dir}"),
             (_, Some(d)) => match (self.items.first().map(|i| i.src.server().is_some()), d.server().is_some()) {
                 (Some(true), false) => format!("from {src_dir} to {}", d.display()),
                 _ => format!("to {}", d.display()),
@@ -166,6 +179,7 @@ impl Job {
         match self.op {
             Op::Delete => "user-trash-symbolic",
             Op::Properties => "document-properties-symbolic",
+            Op::Compress | Op::Extract => "package-x-generic-symbolic",
             _ if dest_remote && !src_remote => "shellship-upload-symbolic",
             _ if src_remote && !dest_remote => "shellship-download-symbolic",
             Op::Move => "edit-cut-symbolic",
@@ -180,12 +194,14 @@ impl Job {
             Op::Move => "Move · ",
             Op::Delete => "Delete · ",
             Op::Properties => "Permissions · ",
+            Op::Compress => "Compress · ",
+            Op::Extract => "Extract · ",
         }
     }
 
     /// A single command at work on the server goes on or stops.
     pub fn can_pause(&self) -> bool {
-        self.op != Op::Properties
+        !self.op.archive() && self.op != Op::Properties
     }
 
     pub fn bytes(&self) -> u64 {
@@ -221,6 +237,9 @@ impl Job {
 
     /// The speed limit that applies (bytes per second; 0 = none).
     fn limit(&self) -> u64 {
+        if self.op.archive() {
+            return 0;
+        }
         if let Some(kb) = self.own_limit.get() {
             return kb as u64 * 1000;
         }
@@ -243,7 +262,7 @@ impl Job {
 
     /// Locations whose listings change when the job runs.
     fn touched(&self) -> Vec<Location> {
-        let mut out: Vec<Location> = self.dest.iter().cloned().collect();
+        let mut out: Vec<Location> = self.dest.iter().filter_map(|d| if self.op == Op::Compress { d.parent() } else { Some(d.clone()) }).collect();
         if matches!(self.op, Op::Move | Op::Delete | Op::Properties) {
             out.extend(self.items.iter().filter_map(|i| i.src.parent()));
         }
@@ -340,6 +359,16 @@ pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<
 
 pub fn add_with(op: Op, items: Vec<Item>, dest: Location, rules: Rules) -> Rc<Job> {
     enqueue(op, items, Some(dest), false, None, rules)
+}
+
+/// Pack `items`, which are in one folder, into the new file `archive` there.
+pub fn compress(items: Vec<Item>, archive: Location) -> Rc<Job> {
+    enqueue(Op::Compress, items, Some(archive), false, None, Rules::default())
+}
+
+/// Extract these archives into the folder `dest` of the same computer.
+pub fn extract(items: Vec<Item>, dest: Location) -> Rc<Job> {
+    enqueue(Op::Extract, items, Some(dest), false, None, Rules::default())
 }
 
 pub fn add_properties(items: Vec<Item>, properties: Properties) -> Rc<Job> {
@@ -495,8 +524,16 @@ fn write_down(job: &Job, state: &State) {
             }
         }
         State::Stopped => log::transfer(false, format!("Stopped: {what}")),
+        State::Done if job.op == Op::Compress => log::transfer(false, format!("Packed {} into {}", names(&job.items), job.dest.as_ref().map(Location::display).unwrap_or_default())),
         State::Done if job.op == Op::Properties => log::transfer(false, format!("Changed: {what}")),
         _ => {}
+    }
+}
+
+fn names(items: &[Item]) -> String {
+    match items {
+        [one] => one.src.display(),
+        many => format!("{} items", many.len()),
     }
 }
 
@@ -794,7 +831,7 @@ pub fn quit() {
         let _ = write(&queue_text());
     }
     for j in jobs().iter().filter(|j| j.live.get()) {
-        if j.op == Op::Properties {
+        if !j.can_pause() {
             j.progress.borrow().cancel();
         }
         j.progress.borrow().leave();
@@ -903,13 +940,19 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
         let errors = p.run(&progress).await.map_err(fail_all)?;
         return if errors.is_empty() { Ok(()) } else { Err(Failure::Several(errors)) };
     }
+    if job.op == Op::Compress {
+        return compress_all(job, &progress).await;
+    }
     let (done, mut work) = { let d = job.done.borrow(); (d.items, d.again()) };
     work.extend(done..job.items.len());
     // Totals for the progress bar. Items that were moved have no size any more.
     if done == 0 || job.total.get().is_none() {
-        let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some() && d.server().is_some() && i.src.server() != d.server()));
+        // An archive is read once for its list and once to extract it.
+        let twice = job.op == Op::Extract || job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some() && d.server().is_some() && i.src.server() != d.server()));
         let before = job.done.borrow().bytes;
-        job.total.set(size_of(&work.iter().map(|n| job.items[*n].clone()).collect::<Vec<_>>(), &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
+        if job.op != Op::Extract || job.items.iter().all(|i| Format::of(&i.src.name()).is_some_and(|f| f.0.counts())) {
+            job.total.set(size_of(&work.iter().map(|n| job.items[*n].clone()).collect::<Vec<_>>(), &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
+        }
     }
     progress.skip(job.done.borrow().bytes);
     progress.files.fetch_add(job.done.borrow().files, Ordering::Relaxed);
@@ -945,10 +988,45 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     if errors.is_empty() { Ok(()) } else { Err(Failure::Several(errors)) }
 }
 
+/// The server where a job with archives works, and paths there.
+async fn place_of(l: &Location) -> Result<(Option<Arc<crate::conn::Conn>>, PathBuf), Failure> {
+    match l {
+        Location::Local(p) => Ok((None, p.clone())),
+        Location::Remote { server, path } => Ok((Some(connect(server).await?), path.into())),
+    }
+}
+
+async fn compress_all(job: &Job, progress: &Arc<Progress>) -> Result<(), Failure> {
+    let archive = job.dest.as_ref().expect("it has a destination");
+    let format = Format::of(&archive.name()).ok_or_else(|| Failure::Error("This is no name for an archive".into(), false))?.0;
+    if format.counts() {
+        job.total.set(size_of(&job.items, &job.rules).await);
+    }
+    let dir = job.items.first().and_then(|i| i.src.parent()).ok_or_else(|| Failure::Error("There is nothing to pack".into(), false))?;
+    let (conn, dir) = place_of(&dir).await?;
+    let (names, file, progress) = (job.items.iter().map(|i| PathBuf::from(i.src.name())).collect::<Vec<_>>(), PathBuf::from(archive.path_string()), progress.clone());
+    let missing = Work::run(async move {
+        let names: Vec<&Path> = names.iter().map(PathBuf::as_path).collect();
+        archive::pack(conn.as_ref().map(|c| &c.master), &dir, &names, &file, format, &progress).await
+    })
+    .await
+    .map_err(fail_all)?;
+    if missing.is_empty() { Ok(()) } else { Err(Failure::Several(missing)) }
+}
+
+async fn extract_one(item: &Item, dest: &Location, progress: &Arc<Progress>) -> Result<(), Failure> {
+    let name = item.src.name();
+    let Some((format, stem)) = Format::of(&name) else { return Err(Failure::Several(vec!["This is no archive that ShellShip knows".into()])) };
+    let (conn, dir) = place_of(dest).await?;
+    let (file, stem, progress) = (PathBuf::from(item.src.path_string()), stem.to_string(), progress.clone());
+    Work::run(async move { archive::extract(conn.as_ref().map(|c| &c.master), &file, &dir, &stem, format, &progress).await }).await.map_err(fail)
+}
+
 async fn execute_item(job: &Job, n: usize, progress: &Arc<Progress>) -> Result<(), Failure> {
     let item = &job.items[n];
     match job.op {
-        Op::Properties => unreachable!("see execute"),
+        Op::Properties | Op::Compress => unreachable!("see execute"),
+        Op::Extract => extract_one(item, job.dest.as_ref().expect("it has a destination"), progress).await,
         Op::Delete => delete(item, job.trash, progress).await,
         Op::Copy | Op::Move => {
             let dest = job.dest.clone().expect("copy and move have a destination");
@@ -972,6 +1050,7 @@ fn item_text(job: &Job, item: &Item, bytes: u64) -> String {
     let from = item.src.display();
     let size = if bytes > 0 { format!(" ({})", crate::fmt::human_size(bytes)) } else { String::new() };
     match (&job.dest, job.op) {
+        (Some(d), Op::Extract) => format!("Extracted {from} in {}", d.display()),
         (Some(d), Op::Move) => format!("Moved {from} to {}{size}", d.join(&item.target_name).display()),
         (Some(d), _) => format!("Copied {from} to {}{size}", d.join(&item.target_name).display()),
         (None, _) if job.trash => format!("Moved {from} to the trash"),
@@ -1338,6 +1417,8 @@ pub fn status(job: &Job) -> String {
     let bytes = job.there();
     let files = job.files();
     let amount = match job.total.get() {
+        Some(_) if job.op.archive() => format!("{:.0}%", 100.0 * fraction(job).unwrap_or(0.0)),
+        None if job.op.archive() => "Working…".into(),
         Some(t) if t > 0 => format!("{} of {}", crate::fmt::human_size(bytes.min(t)), crate::fmt::human_size(t)),
         _ if job.op == Op::Delete => format!("{files} deleted"),
         _ if job.op == Op::Properties => format!("{files} item{}", if files == 1 { "" } else { "s" }),
@@ -1348,7 +1429,7 @@ pub fn status(job: &Job) -> String {
         State::Queued => "Waiting".into(),
         State::Paused if job.waits() => "Paused".into(),
         State::Running => {
-            if job.op == Op::Properties {
+            if job.op == Op::Properties || job.op.archive() && job.total.get().is_none() {
                 return amount;
             }
             if job.total.get().is_none() && bytes == 0 && job.op != Op::Delete {
@@ -1360,7 +1441,9 @@ pub fn status(job: &Job) -> String {
             let mut s = amount;
             let speed = job.speed.get();
             if speed > 1.0 && job.op != Op::Delete {
-                s.push_str(&format!(" · {}/s", crate::fmt::human_size(speed as u64)));
+                if !job.op.archive() {
+                    s.push_str(&format!(" · {}/s", crate::fmt::human_size(speed as u64)));
+                }
                 if let Some(t) = job.total.get() {
                     s.push_str(&format!(" · {} left", duration(t.saturating_sub(bytes) as f64 / speed)));
                 }
@@ -1379,6 +1462,9 @@ pub fn status(job: &Job) -> String {
                 (Some(a), Some(b)) => format!(" in {}", duration(b.duration_since(a).as_secs_f64())),
                 _ => String::new(),
             };
+            if job.op.archive() {
+                return format!("Done{took}");
+            }
             let what = if matches!(job.op, Op::Delete | Op::Properties) { amount } else { crate::fmt::human_size(bytes) };
             format!("Done · {what}{took}")
         }

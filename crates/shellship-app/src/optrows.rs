@@ -301,7 +301,8 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
                 below(&r.title, &r.help, &entry)
             } else {
                 entry.set_max_width_chars(28);
-                let row = adw::ActionRow::builder().title(title).subtitle(help).activatable_widget(&entry).build();
+                // Tab goes to the field, not to the row first.
+                let row = adw::ActionRow::builder().title(title).subtitle(help).activatable_widget(&entry).focusable(false).build();
                 row.add_suffix(&entry);
                 row.upcast()
             };

@@ -349,6 +349,8 @@ pub fn activity_bar() -> gtk::Box {
                     Op::Move => "Moving",
                     Op::Copy => "Copying",
                     Op::Properties => "Changing permissions of",
+                    Op::Compress => "Compressing",
+                    Op::Extract => "Extracting",
                 };
                 what.set_label(&format!("{verb} {}", j.title()));
                 what.remove_css_class("meta");

@@ -199,6 +199,51 @@ pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progres
     Ok(stream(master, &framed(&[b"echo $$\n{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
 }
 
+/// The same with `sh` on this computer.
+pub(crate) async fn run_here(script: &[u8], progress: &Progress, mut line: impl FnMut(&str)) -> Result<()> {
+    progress.gate().await?;
+    let mut c = std::process::Command::new("sh");
+    // A group of its own, so that Stop also ends what the script started.
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.current_dir("/").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = tokio::process::Command::from(c).spawn().context("starting sh")?;
+    let group = child.id();
+    let (mut stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
+    let input = framed(&[b"{\n", script, b"\n} 2>&1"].concat());
+    let feed = async {
+        let _ = stdin.write_all(&input).await;
+        drop(stdin);
+    };
+    let read = async {
+        let mut lines = tokio::io::BufReader::new(stdout);
+        let mut buf = Vec::new();
+        let mut begun = false;
+        while lines.read_until(b'\n', &mut buf).await? > 0 {
+            if begun && !buf.starts_with(&END[1..]) {
+                line(String::from_utf8_lossy(&buf).trim_end());
+            }
+            begun = begun || buf == BEGIN;
+            buf.clear();
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    let end = tokio::select! {
+        r = async { tokio::join!(feed, read) } => Some(r.1),
+        _ = progress.stopped() => None,
+    };
+    if end.is_none()
+        && let Some(g) = group
+    {
+        end_group(g);
+    }
+    // It tidies up first.
+    child.wait().await?;
+    match end {
+        Some(r) => Ok(r?),
+        None => Err(crate::transfer::Cancelled.into()),
+    }
+}
+
 /// Run a command of the user's in a folder (empty: the login folder), and hand
 /// over each line that it prints. The result is its exit status. Stopping ends
 /// everything that it started and that did not leave its group.
@@ -244,7 +289,7 @@ kill -TERM $all
 }"#;
 
 /// Any text as a word of a shell.
-fn quote_text(text: &[u8]) -> Vec<u8> {
+pub(crate) fn quote_text(text: &[u8]) -> Vec<u8> {
     let mut out = vec![b'\''];
     for &b in text {
         if b == b'\'' { out.extend(br"'\''") } else { out.push(b) }
@@ -593,6 +638,10 @@ impl Shell {
 
     pub(crate) async fn symlink(&self, target: &str, path: &str) -> Result<()> {
         self.run(self.start().add("ln -s -- ").text(target).add(" ").path(path)).await.map(|_| ())
+    }
+
+    pub(crate) async fn make_file(&self, path: &str) -> Result<()> {
+        self.run(self.start().add("set -C; : > ").path(path)).await.map(|_| ())
     }
 
     pub(crate) async fn mkdir(&self, path: &str) -> Result<()> {

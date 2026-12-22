@@ -28,6 +28,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S8 | No dependency has a published vulnerability | `cargo audit` on `Cargo.lock` |
 | S9 | Code that can break a promise is read before it is accepted | `scripts/security/reviewed.txt`, see below |
 | S10 | The log has no passwords, passphrases, keys or texts of your own commands in it, also at its highest level | The integration test `log_without_secrets` logs in with each of them, and looks for them in the log and in the error texts |
+| S11 | An archive writes only inside the new folder that it is extracted to, on this computer and on a server. It never makes a program with the set-user-ID bit | The unit test `what_gets_out`, and the integration test `archives` with archives that have such names, links and modes, on each kind of server |
 
 ## The list of reviewed code
 

@@ -37,6 +37,7 @@ struct FileItem {
     bool hasMode = false;
     bool hasMtime = false;
     bool isDir = false;
+    bool isLink = false;
     bool hidden = false;
     // The ".." row: the enclosing folder (not a file; never selected for operations).
     bool parent = false;
@@ -66,6 +67,8 @@ public:
     // `withParent`: a ".." row first.
     void load(quint64 id, bool remote, const QString &dir, bool withParent);
     void clear();
+    // Folders whose sizes are known now.
+    void updateSizes();
     // The groups, for the files that `shown` takes.
     void group(const std::function<bool(const FileItem &)> &shown);
     // Its group is closed.

@@ -227,6 +227,41 @@ async fn links_in_folders() {
     assert!(st.errors.len() == 1 && st.errors[0].contains("a folder is there"), "{st:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn sizes_of_folders() {
+    let e = need_env!("folder-sizes");
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let s = pool.session(0);
+    let at = |n: &str| format!("{}/{n}", e.dir);
+    // What an earlier run has left.
+    let open = Attrs { permissions: Some(0o755), ..Default::default() };
+    if let Ok(p) = s.send_setstat(&at("big *'/closed"), &open) {
+        let _ = p.wait().await;
+    }
+    fresh_dir(s, &e.dir).await;
+    let src = e.local.join("src");
+    for (f, n) in [("big *'/closed/x", 100_000), ("big *'/open/y", 300_000), ("-small/z", 10)] {
+        std::fs::create_dir_all(src.join(f).parent().unwrap()).unwrap();
+        std::fs::write(src.join(f), pattern(n, 1)).unwrap();
+    }
+    let p = Arc::new(Progress::default());
+    transfer::put_tree(&pool, &src, &e.dir, &Options::default(), &p).await.unwrap();
+    shellship_core::sftp::expect_ok(s.send_setstat(&at("big *'/closed"), &Attrs { permissions: Some(0), ..Default::default() }).unwrap().wait().await.unwrap()).unwrap();
+    let folders = ["big *'", "gone", "-small"].map(at);
+    let mut found = Vec::new();
+    let r = shellship_core::ops::folder_sizes(&e.master, &folders, &p, |i, n| found.push((i, n))).await;
+    let total = shellship_core::ops::remote_size(&e.master, &[at("big *'")]).await;
+    shellship_core::sftp::expect_ok(s.send_setstat(&at("big *'/closed"), &open).unwrap().wait().await.unwrap()).unwrap();
+    if r.is_err() {
+        assert!(found.is_empty() && total.is_none(), "a server without commands");
+        return;
+    }
+    assert!(found.len() == 2 && found[0].0 == 0 && found[1].0 == 2, "{found:?}");
+    // The folders themselves and the blocks count too.
+    assert!((300_000..380_000).contains(&found[0].1) && (10..70_000).contains(&found[1].1), "{found:?}");
+    assert_eq!(total, Some(found[0].1), "counted once, although a part cannot be read");
+}
+
 fn assert_same_tree(a: &Path, b: &Path) {
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -1032,3 +1067,250 @@ async fn copies_on_the_server() {
     fresh_dir(s, &e.dir).await;
     std::fs::remove_dir_all(&e.local).unwrap();
 }
+
+/// Search by name, size, time and text, with and without commands on the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_files() {
+    use shellship_core::find::{self, Query, What};
+    let e = need_env!("find");
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    let src = e.local.join("src");
+    std::fs::create_dir_all(src.join("Sub/deep.log")).unwrap();
+    let long = format!("{}Needle", "x".repeat(300 << 10));
+    for (f, text) in [("a b.LOG", "one needle"), ("-dash.log", "Needle"), ("it's $HOME [x]", "needle"), ("new\nline.log", "a\nNEEDLE"), ("Sub/.hidden.log", "needle"), ("Sub/long", long.as_str()), ("Sub/\u{fc}ber.txt", "nothing")] {
+        std::fs::write(src.join(f), text).unwrap();
+        on_day(&src.join(f), 9000);
+    }
+    on_day(&src.join("a b.LOG"), 9100);
+    let p = Arc::new(Progress::default());
+    let root = format!("{}/tree", e.dir);
+    let st = transfer::put_tree(&pool, &src, &root, &Options::default(), &p).await.unwrap();
+    assert!(st.errors.is_empty(), "{:?}", st.errors);
+    s.symlink("Sub", &format!("{root}/link.log")).await.unwrap();
+    std::os::unix::fs::symlink("Sub", src.join("link.log")).unwrap();
+
+    let all = Query { hidden: true, ..Query::default() };
+    let day = 86_400;
+    for (q, want) in [
+        (Query::default().with_names("*.log"), vec!["-dash.log", "Sub/deep.log", "a b.LOG", "link.log", "new\nline.log"]),
+        (all.clone().with_names("*.log; \u{dc}BER"), vec!["-dash.log", "Sub/.hidden.log", "Sub/deep.log", "Sub/\u{fc}ber.txt", "a b.LOG", "link.log", "new\nline.log"]),
+        (Query { what: What::Folders, ..Query::default() }, vec!["Sub", "Sub/deep.log"]),
+        (Query { what: What::Files, ..Query::default() }.with_names("[x]"), vec!["it's $HOME [x]"]),
+        (Query::default().with_names("[a-c]*.log; [!a-z]dash*"), vec!["-dash.log", "a b.LOG"]),
+        (Query { size: (Some(100), None), ..Query::default() }, vec!["Sub/long"]),
+        (Query { size: (None, Some(6)), ..Query::default() }.with_names("dash; $home"), vec!["-dash.log", "it's $HOME [x]"]),
+        (Query { time: (Some(9100 * day), Some(9101 * day)), what: What::Files, ..Query::default() }.with_names("a b"), vec!["a b.LOG"]),
+        (Query { time: (None, Some(9050 * day)), what: What::Files, ..Query::default() }.with_names("*.log"), vec!["-dash.log", "new\nline.log"]),
+        (Query { text: "needle".into(), ..Query::default() }, vec!["a b.LOG", "it's $HOME [x]"]),
+        (Query { text: "needle".into(), any_case: true, ..all }, vec!["-dash.log", "Sub/.hidden.log", "Sub/long", "a b.LOG", "it's $HOME [x]", "new\nline.log"]),
+        (Query { text: "-e needle'".into(), ..Query::default() }, vec![]),
+        (Query::default().with_names("no such"), vec![]),
+    ] {
+        let (mut there, mut here) = (Vec::new(), Vec::new());
+        let unread = find::remote(&pool.master, s, &root, &q, &p, |f| there.push((f.path[root.len() + 1..].to_string(), f.is_dir, f.size)), || ()).await.unwrap();
+        find::local(&src, &q, &p, |f| here.push((f.path[src.as_os_str().len() + 1..].to_string(), f.is_dir, f.size))).unwrap();
+        there.sort();
+        here.sort();
+        assert_eq!(there.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), want, "{q:?}");
+        assert_eq!((there, unread), (here, 0), "{q:?}");
+    }
+    // A folder that cannot be read is counted, one that is not there is an error or finds nothing.
+    prepare(&e, &format!("chmod 0 '{root}/Sub'")).await;
+    let mut n = 0;
+    let unread = find::remote(&pool.master, s, &root, &Query::default().with_names("*.log"), &p, |_| n += 1, || ()).await.unwrap();
+    assert_eq!((n, unread), (4, 1));
+    prepare(&e, &format!("chmod 700 '{root}/Sub'")).await;
+    match find::remote(&pool.master, s, &format!("{root}/nowhere"), &Query::default(), &p, |_| panic!("nothing is there"), || ()).await {
+        Ok(unread) => assert!(unread > 0),
+        Err(e) => assert!(!e.to_string().is_empty()),
+    }
+    fresh_dir(s, &e.dir).await;
+    std::fs::remove_dir_all(&e.local).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_files_and_links() {
+    use shellship_core::ops;
+    let e = need_env!("made");
+    let s = Session::open(&e.master).await.unwrap();
+    fresh_dir(&s, &e.dir).await;
+    for name in ["new file", "-dash", "it's $HOME", "line\nbreak"] {
+        let f = format!("{}/{name}", e.dir);
+        ops::make_file(&s, &f).await.unwrap();
+        assert_eq!(s.stat(&f).await.unwrap().size, Some(0));
+    }
+    // What is there stays.
+    let f = format!("{}/full", e.dir);
+    std::fs::write(e.local.join("full"), "text").unwrap();
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    transfer::put_file(&pool, &e.local.join("full"), &f, &Options::default(), &Arc::new(Progress::default())).await.unwrap();
+    assert!(ops::make_file(&s, &f).await.is_err());
+    assert_eq!(s.stat(&f).await.unwrap().size, Some(4));
+    let link = format!("{}/link", e.dir);
+    ops::make_link(&s, "new file", &link, false).await.unwrap();
+    assert!(ops::make_link(&s, "full", &link, false).await.is_err());
+    assert_eq!(s.readlink(&link).await.unwrap(), "new file");
+    for target in ["full", "it's $HOME", "/no/where", "-dash", "."] {
+        ops::make_link(&s, target, &link, true).await.unwrap();
+        assert_eq!(s.readlink(&link).await.unwrap(), target);
+    }
+    // It led to a folder, and was changed all the same; nothing is left over.
+    ops::make_link(&s, "full", &link, true).await.unwrap();
+    assert_eq!((s.stat(&link).await.unwrap().size, s.read_dir(&e.dir).await.unwrap().len()), (Some(4), 6));
+    fresh_dir(&s, &e.dir).await;
+    std::fs::remove_dir_all(&e.local).unwrap();
+}
+
+/// Archives of files on the server, and ones that were made to write elsewhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn archives() {
+    use shellship_core::archive::{Format, extract, pack};
+    let e = need_env!("archives");
+    let (m, p) = (&e.master, Arc::new(Progress::default()));
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    let src = e.local.join("src");
+    std::fs::create_dir_all(src.join("it's $HOME [x]/empty")).unwrap();
+    for (f, content) in [("it's $HOME [x]/\u{fc}ber.txt", pattern(3 << 20, 5)), ("it's $HOME [x]/.hidden", b"h".to_vec()), ("-dash.txt", b"d".to_vec()), ("@at", b"a".to_vec())] {
+        std::fs::write(src.join(f), content).unwrap();
+        on_day(&src.join(f), 9000);
+    }
+    let st = transfer::put_tree(&pool, &src, &format!("{}/src", e.dir), &Options::default(), &p).await.unwrap();
+    assert!(st.errors.is_empty(), "{:?}", st.errors);
+    s.symlink(".hidden", &format!("{}/src/it's $HOME [x]/link", e.dir)).await.unwrap();
+    let dir = format!("{}/src", e.dir);
+    let (dir, out) = (Path::new(&dir), format!("{}/out", e.dir));
+    let names: Vec<&Path> = ["it's $HOME [x]", "-dash.txt", "@at"].iter().map(Path::new).collect();
+    let runs_commands = m.script(b":").await.is_ok_and(|o| o.code == 0);
+    let small = std::env::var("SHELLSHIP_TEST_HOST").unwrap().ends_with("busybox");
+    for format in [Format::Tar, Format::Gzip, Format::Bzip2, Format::Xz, Format::Zstd, Format::Zip] {
+        let file = dir.join(format!("a [1] it's{}", format.ending()));
+        let bytes = Arc::new(Progress::default());
+        let packed = pack(Some(m), dir, &names, &file, format, &bytes).await;
+        if !runs_commands {
+            assert!(format!("{:#}", packed.unwrap_err()).contains("Only a server that runs commands"));
+            continue;
+        }
+        // BusyBox extracts xz only, and has no zstd and zip.
+        if small && matches!(format, Format::Xz | Format::Zstd | Format::Zip) {
+            assert!(packed.is_err(), "{format:?}");
+            continue;
+        }
+        assert_eq!(packed.unwrap(), Vec::<String>::new(), "{format:?}");
+        assert_eq!(bytes.bytes.load(std::sync::atomic::Ordering::Relaxed) >= 3 << 20, format.counts(), "{format:?}");
+        fresh_dir(s, &out).await;
+        for _ in 0..2 {
+            extract(Some(m), &file, Path::new(&out), "a [1]", format, &p).await.unwrap();
+        }
+        let mut there: Vec<String> = s.read_dir(&out).await.unwrap().into_iter().map(|e| e.name).collect();
+        there.sort();
+        assert_eq!(there, ["a [1]", "a [1] 2"], "{format:?}");
+        let back = e.local.join("back");
+        let st = transfer::get_tree(&pool, &format!("{out}/a [1] 2"), &back, &Options::default(), &p).await.unwrap();
+        assert!(st.errors.is_empty(), "{:?}", st.errors);
+        assert_same_tree(&src, &back);
+        assert_eq!(s.readlink(&format!("{out}/a [1] 2/it's $HOME [x]/link")).await.unwrap(), ".hidden");
+        assert_eq!(day_of(&back.join("-dash.txt")), 9000);
+        std::fs::remove_dir_all(&back).unwrap();
+        // One item keeps its name.
+        let one = dir.join(format!("one{}", format.ending()));
+        pack(Some(m), dir, &names[1..2], &one, format, &p).await.unwrap();
+        for _ in 0..2 {
+            extract(Some(m), &one, Path::new(&out), "one", format, &p).await.unwrap();
+        }
+        assert_eq!(s.stat(&format!("{out}/-dash 2.txt")).await.unwrap().size, Some(1));
+        // What cannot be read is reported, and the rest is packed.
+        prepare(&e, &format!("cd '{}/src' && rm -f secret && echo x >secret && chmod 0 secret", e.dir)).await;
+        let some = dir.join(format!("some{}", format.ending()));
+        let missing = pack(Some(m), dir, &[names[2], Path::new("nowhere"), Path::new("secret")], &some, format, &p).await.unwrap();
+        assert!(["nowhere", "secret"].iter().all(|n| missing.iter().any(|t| t.contains(n))), "{format:?}: {missing:?}");
+    }
+    if !runs_commands {
+        fresh_dir(s, &e.dir).await;
+        std::fs::remove_dir_all(&e.local).unwrap();
+        return;
+    }
+    // Each would write "attack" into the folder beside the one it is extracted to.
+    let made = std::process::Command::new("python3").arg("-c").arg(ATTACKS).current_dir(&e.local).status().unwrap();
+    assert!(made.success());
+    fresh_dir(s, &out).await;
+    let victim = format!("{}/victim", e.dir);
+    fresh_dir(s, &victim).await;
+    let mut tried = 0;
+    for (name, why) in [
+        ("up.tar", "out of the folder"), ("up.tar.gz", "out of the folder"), ("up.zip", "out of the folder"), ("absolute.tar", "out of the folder"),
+        ("link.tar", "through a link"), ("link.tar.gz", "through a link"), ("link.zip", "through a link"), ("hard.tar", "out of the folder"), ("twice.tar", "second time"),
+    ] {
+        if small && name.ends_with(".zip") {
+            continue;
+        }
+        let there = format!("{}/{name}", e.dir);
+        transfer::put_file(&pool, &e.local.join(name), &there, &Options::default(), &p).await.unwrap();
+        let (format, stem) = Format::of(name).unwrap();
+        let said = extract(Some(m), Path::new(&there), Path::new(&out), stem, format, &p).await.unwrap_err().to_string();
+        assert!(said.contains(why), "{name}: {said}");
+        // The same on this computer.
+        let here = e.local.join("here");
+        std::fs::create_dir_all(&here).unwrap();
+        let said = extract(None, &e.local.join(name), &here, stem, format, &p).await.unwrap_err().to_string();
+        assert!(said.contains(why), "{name}: {said}");
+        assert_eq!(std::fs::read_dir(&here).unwrap().count(), 0, "{name}");
+        tried += 1;
+    }
+    assert!(tried >= 7);
+    // A broken one leaves nothing.
+    let cut = std::fs::read(e.local.join("good.tar.gz")).unwrap();
+    std::fs::write(e.local.join("cut.tar.gz"), &cut[..cut.len() / 2]).unwrap();
+    let there = format!("{}/cut.tar.gz", e.dir);
+    transfer::put_file(&pool, &e.local.join("cut.tar.gz"), &there, &Options::default(), &p).await.unwrap();
+    assert!(extract(Some(m), Path::new(&there), Path::new(&out), "cut", Format::Gzip, &p).await.is_err());
+    assert_eq!((s.read_dir(&out).await.unwrap().len(), s.read_dir(&victim).await.unwrap().len()), (0, 0));
+    // No set-user-ID.
+    let there = format!("{}/good.tar.gz", e.dir);
+    transfer::put_file(&pool, &e.local.join("good.tar.gz"), &there, &Options::default(), &p).await.unwrap();
+    extract(Some(m), Path::new(&there), Path::new(&out), "good", Format::Gzip, &p).await.unwrap();
+    assert_eq!(s.stat(&format!("{out}/good/program")).await.unwrap().permissions.map(|m| m & 0o7000), Some(0));
+    fresh_dir(s, &e.dir).await;
+    std::fs::remove_dir_all(&e.local).unwrap();
+}
+
+const ATTACKS: &str = r#"
+import io, os, tarfile, zipfile
+def tar(name, *members):
+    with tarfile.open(name, 'w:gz' if name.endswith('.gz') else 'w') as t:
+        for path, kind, more in members:
+            i = tarfile.TarInfo(path)
+            i.type = kind
+            i.mode = 0o755
+            if kind == tarfile.REGTYPE:
+                i.size = len(more)
+                t.addfile(i, io.BytesIO(more))
+            else:
+                i.linkname = more
+                t.addfile(i)
+F, L, H = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
+for end in ('.tar', '.tar.gz'):
+    tar('up' + end, ('fine', F, b'x'), ('../victim/attack', F, b'x'))
+    tar('link' + end, ('a', L, '../../../victim'), ('a/attack', F, b'x'))
+tar('absolute.tar', (os.path.abspath('attack'), F, b'x'))
+tar('hard.tar', ('a', H, '../../../victim/x'), ('b', F, b'x'))
+tar('twice.tar', ('a', L, '../../../victim/attack'), ('a', F, b'x'))
+with zipfile.ZipFile('up.zip', 'w') as z:
+    z.writestr('fine', 'x')
+    z.writestr('../victim/attack', 'x')
+with zipfile.ZipFile('link.zip', 'w') as z:
+    i = zipfile.ZipInfo('a')
+    i.create_system = 3
+    i.external_attr = 0o120777 << 16
+    z.writestr(i, '../../../victim')
+    z.writestr('a/attack', 'x')
+with tarfile.open('good.tar.gz', 'w:gz') as t:
+    for n in ('program', 'data'):
+        i = tarfile.TarInfo(n)
+        i.mode = 0o6755
+        i.size = 300000
+        t.addfile(i, io.BytesIO(os.urandom(300000)))
+"#;

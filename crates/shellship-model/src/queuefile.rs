@@ -34,7 +34,7 @@ pub(crate) struct Saved {
     pub error: Option<String>,
 }
 
-const OPS: [(Op, &str); 3] = [(Op::Copy, "copy"), (Op::Move, "move"), (Op::Delete, "delete")];
+const OPS: [(Op, &str); 5] = [(Op::Copy, "copy"), (Op::Move, "move"), (Op::Delete, "delete"), (Op::Compress, "compress"), (Op::Extract, "extract")];
 const REPLACE: [(Replace, &str); 3] = [(Replace::All, "all"), (Replace::Older, "older"), (Replace::Different, "different")];
 
 /// What stays the same while a transfer waits and runs. None: it cannot be

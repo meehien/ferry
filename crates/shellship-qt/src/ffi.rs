@@ -242,6 +242,8 @@ pub const EVENT_MOVED: i32 = 0;
 pub const EVENT_LOADING: i32 = 1;
 pub const EVENT_LOADED: i32 = 2;
 pub const EVENT_FAILED: i32 = 3;
+/// More sizes of folders, see shellship_browser_size.
+pub const EVENT_SIZES: i32 = 4;
 /// For id 0: the transfer queue changed.
 pub const EVENT_JOBS: i32 = 10;
 /// For id 0: a folder changed (text: its encoded location); reload tabs showing it.
@@ -299,6 +301,7 @@ pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
             Event::Moved => (EVENT_MOVED, None),
             Event::Loading => (EVENT_LOADING, None),
             Event::Loaded { select } => (EVENT_LOADED, select),
+            Event::Sizes => (EVENT_SIZES, None),
             Event::Failed { message, .. } => (EVENT_FAILED, Some(message)),
         };
         let text = text.map(|t| CString::new(t.replace('\0', "")).unwrap_or_default());
@@ -439,6 +442,17 @@ pub struct ShellShipEntry {
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_browser_entry_count(id: u64) -> u32 {
     browser(id).map_or(0, |b| b.entries().len() as u32)
+}
+
+/// The text for the size of entry `i`, which a folder can get later, and the bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_browser_size(id: u64, i: u32, bytes: *mut u64) -> *mut c_char {
+    let Some(b) = browser(id) else { return std::ptr::null_mut() };
+    let entries = b.entries();
+    let Some(e) = entries.get(i as usize) else { return std::ptr::null_mut() };
+    // SAFETY: `bytes` is a variable of the caller.
+    unsafe { *bytes = e.size };
+    out(e.size_text())
 }
 
 fn fill(e: &FileEntry) -> ShellShipEntry {

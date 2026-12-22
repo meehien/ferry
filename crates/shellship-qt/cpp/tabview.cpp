@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListView>
@@ -375,6 +376,10 @@ void TabView::applyView() {
         regroup();
         emit changed();
     }
+    if (different({FolderSizes})) {
+        shellship_view_count_sizes(m_id, false);
+        m_model->updateSizes();
+    }
     emit viewChanged();
 }
 
@@ -603,6 +608,7 @@ void TabView::onEvent(int kind, const QString &text) {
     case SHELLSHIP_EVENT_LOADED: {
         m_model->clear();
         applyView();
+        shellship_view_count_sizes(m_id, true);
         m_model->load(m_id, remote(), remote() ? QString() : display(), shellship_setting_bool("parent-row") && !take(shellship_location_parent(u8(encoded()).constData())).isEmpty());
         regroup();
         m_pages->setCurrentIndex(ListPage);
@@ -646,6 +652,9 @@ void TabView::onEvent(int kind, const QString &text) {
         emit changed();
         break;
     }
+    case SHELLSHIP_EVENT_SIZES:
+        m_model->updateSizes();
+        break;
     case SHELLSHIP_EVENT_FAILED:
         m_message->setText(text);
         m_retry->setVisible(true);
@@ -682,6 +691,14 @@ static QString dropPayload(const QMimeData *data) {
     return paths.join(QLatin1Char('\n'));
 }
 
+void TabView::keyboardMenu(QAbstractItemView *view) {
+    emit activated();
+    const QRect all = view->viewport()->rect();
+    const QRect row = view->visualRect(view->currentIndex());
+    const QPoint at(qBound(all.left(), row.left() + 40, all.right()), qBound(all.top(), row.bottom(), all.bottom()));
+    emit contextMenuRequested(view->viewport()->mapToGlobal(at), !selectedIndices().isEmpty());
+}
+
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
@@ -694,8 +711,20 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
+    // From the keyboard the menu is for the selection, wherever the pointer or the middle of the list is.
+    if (event->type() == QEvent::ContextMenu && static_cast<QContextMenuEvent *>(event)->reason() == QContextMenuEvent::Keyboard) {
+        auto *v = view ? view : qobject_cast<QAbstractItemView *>(watched->parent());
+        if (v) {
+            keyboardMenu(v);
+            return true;
+        }
+    }
     if (view && event->type() == QEvent::KeyPress) {
         auto *k = static_cast<QKeyEvent *>(event);
+        if (k->key() == Qt::Key_F10 && k->modifiers() == Qt::ShiftModifier) {
+            keyboardMenu(view);
+            return true;
+        }
         if (k->key() == Qt::Key_Backspace) {
             up();
             return true;

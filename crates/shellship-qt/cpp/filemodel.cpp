@@ -76,6 +76,12 @@ QIcon FileModel::tagDots(const QStringList &tags) {
 
 FileModel::FileModel(QObject *parent) : QAbstractTableModel(parent) {}
 
+static void readSize(quint64 browser, FileItem &it) {
+    uint64_t bytes = 0;
+    it.sizeText = take(shellship_browser_size(browser, it.index, &bytes));
+    it.size = bytes;
+}
+
 void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParent) {
     static QMimeDatabase mimes;
     beginResetModel();
@@ -105,6 +111,7 @@ void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParen
         it.group = QString::fromUtf8(e.group);
         it.tags = QString::fromUtf8(e.tags).split(QLatin1Char(','), Qt::SkipEmptyParts);
         it.isDir = e.is_dir;
+        it.isLink = e.is_link;
         it.hidden = e.hidden;
         it.size = e.size;
         it.hasMtime = e.has_mtime;
@@ -123,7 +130,7 @@ void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParen
             it.kind = tr("Document");
         }
         it.extension = e.is_dir ? QString() : QFileInfo(it.name).suffix().toLower();
-        it.sizeText = e.is_dir ? QStringLiteral("—") : take(shellship_format_size(e.size));
+        readSize(id, it);
         it.timeText = e.has_mtime ? take(shellship_format_time(e.mtime)) : QString();
         it.createdText = e.has_created ? take(shellship_format_time(e.created)) : QString();
         it.accessedText = e.has_accessed ? take(shellship_format_time(e.accessed)) : QString();
@@ -133,6 +140,14 @@ void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParen
         m_items.push_back(std::move(it));
     }
     endResetModel();
+}
+
+void FileModel::updateSizes() {
+    for (FileItem &it : m_items)
+        if (it.isDir && it.isFile())
+            readSize(m_browser, it);
+    if (!m_items.isEmpty())
+        emit dataChanged(index(0, Size), index(m_items.size() - 1, Size), {Qt::DisplayRole});
 }
 
 void FileModel::clear() {

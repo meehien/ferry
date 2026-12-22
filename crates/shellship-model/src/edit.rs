@@ -81,6 +81,32 @@ pub(crate) fn example() -> String {
 pub enum With {
     Editor,
     DefaultApp,
+    /// The program from the settings that compares two files.
+    Compare,
+}
+
+pub(crate) const COMPARE_HELP: &str = "For example meld {files}, or code --diff {files}. Without {files}, the two files are added at the end. A change to a file from a server is uploaded when the program saves it";
+
+/// What compares two files: from the settings, or the first that is installed.
+fn comparer() -> Option<String> {
+    let own = settings::peek(|s| s.compare.trim().to_string());
+    if !own.is_empty() && own != "auto" {
+        return Some(with_file(&own));
+    }
+    let known = ["meld", "kdiff3", "kompare", "bcompare", "code --diff", "codium --diff", "code-oss --diff"];
+    known.into_iter().find(|l| crate::util::find_program(l.split(' ').next().unwrap_or(l)).is_some()).map(with_file)
+}
+
+/// The two files to compare: both of `here`, or one of `here` with the one
+/// selected in the other pane or, if none is, the one that has the same name
+/// there. All of them are files.
+pub fn pair(here: &[Location], there: &[Location], same_name: impl Fn(&str) -> Option<Location>) -> Result<Vec<Location>, &'static str> {
+    match (here, there) {
+        ([a, b], _) => Ok(vec![a.clone(), b.clone()]),
+        ([a], [b]) => Ok(vec![a.clone(), b.clone()]),
+        ([a], []) if let Some(b) = same_name(&a.name()) => Ok(vec![a.clone(), b]),
+        _ => Err("Select two files to compare, or one in each pane"),
+    }
 }
 
 /// A file to open, and what it is a copy of.
@@ -92,7 +118,11 @@ struct Opened {
 fn launch(ui: &Rc<dyn EditUi>, files: Vec<Opened>, with: With) {
     let mut starts: Vec<(Option<String>, Vec<Opened>)> = Vec::new();
     for f in files {
-        let line = if with == With::Editor { editor_for(&f.place.name()) } else { None };
+        let line = match with {
+            With::Editor => editor_for(&f.place.name()),
+            With::Compare => comparer(),
+            With::DefaultApp => None,
+        };
         // One start for all files, where the line has room for them.
         match starts.iter_mut().find(|(l, _)| *l == line && line.as_ref().is_some_and(|l| l.contains("{files}"))) {
             Some((_, all)) => all.push(f),
@@ -101,6 +131,9 @@ fn launch(ui: &Rc<dyn EditUi>, files: Vec<Opened>, with: With) {
     }
     for (line, files) in starts {
         let Some(line) = line else {
+            if with == With::Compare {
+                return ui.toast("No program to compare files was found. Choose one in Settings, Editor and Terminal");
+            }
             files.iter().for_each(|f| ui.open_default(&f.local));
             continue;
         };
@@ -188,10 +221,34 @@ fn hash_file(p: &Path) -> Option<u64> {
     Some(h.finish())
 }
 
+/// Get the server's version again when only that one has changed.
+async fn refresh(s: &Session) {
+    if s.busy.get() || hash_file(&s.local) != Some(s.synced.get()) {
+        return;
+    }
+    let Ok(conn) = crate::conn::get(&s.server).await else { return };
+    let (r, l, old) = (s.remote.clone(), s.local.clone(), s.baseline.get());
+    let new = crate::rt::run(async move {
+        let a = conn.session.stat(&r).await?;
+        if (a.mtime, a.size) != old {
+            let pool = Pool::open(conn.master.clone(), 1).await?;
+            transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;
+        }
+        anyhow::Ok((a.mtime, a.size))
+    });
+    if let Ok(new) = new.await
+        && new != old
+    {
+        s.baseline.set(new);
+        s.synced.set(hash_file(&s.local).unwrap_or(0));
+    }
+}
+
 /// The file's working copy, which is watched from now on.
 async fn session(ui: &Rc<dyn EditUi>, server: &Server, remote: &str) -> Result<Rc<Session>, String> {
     let key = (server.clone(), remote.to_string());
     if let Some(s) = SESSIONS.with(|m| m.borrow().get(&key).cloned()) {
+        refresh(&s).await;
         return Ok(s);
     }
     let local = working_copy(server, remote);

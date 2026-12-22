@@ -24,7 +24,7 @@ typedef struct {
 } ShellShipHost;
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
-enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
+enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_SIZES = 4, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
        SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
        SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19,
        SHELLSHIP_EVENT_ENDED = 20, SHELLSHIP_EVENT_LOG = 21 };
@@ -76,6 +76,8 @@ uint32_t shellship_browser_crumb_count(uint64_t id);
 bool shellship_browser_crumb(uint64_t id, uint32_t index, char **label, char **encoded);
 uint32_t shellship_browser_entry_count(uint64_t id);
 bool shellship_browser_entry(uint64_t id, uint32_t index, ShellShipEntry *entry);
+char *shellship_browser_size(uint64_t id, uint32_t index, uint64_t *bytes);
+void shellship_view_count_sizes(uint64_t id, bool again);
 void shellship_entry_clear(ShellShipEntry *entry);
 
 char *shellship_format_size(uint64_t bytes);
@@ -105,6 +107,25 @@ int32_t shellship_copying_start(uint64_t *plan, char **heading, char **body);
 char *shellship_drag_payload(uint64_t src, const uint32_t *idx, uint32_t n);
 bool shellship_delete_question(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent, char **heading, char **body, char **button);
 void shellship_delete(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent);
+// The window of a tool (shellship_model::tool). One of the first group opens it.
+void shellship_tool_rename(uint64_t id, const uint32_t *idx, uint32_t n);
+void shellship_tool_compress(uint64_t id, const uint32_t *idx, uint32_t n);
+bool shellship_archives(uint64_t id, const uint32_t *idx, uint32_t n, bool extract);
+void shellship_tool_find(uint64_t id);
+void shellship_tool_link(uint64_t id, const char *to);
+void shellship_tool_change_link(uint64_t req, uint64_t id, const char *name); // answered with "" once it is open, or an error
+void shellship_tool_close(void);
+void shellship_tool_wait(uint64_t req); // "changed", "done\x1ffolder\x1fname", "failed\x1ferrors" or "show\x1ffolder\x1fname"
+char *shellship_tool_title(void);
+char *shellship_tool_rows(void);
+char *shellship_tool_row(const char *id);
+void shellship_tool_set(const char *id, const char *value);
+char *shellship_tool_columns(void);
+uint32_t shellship_tool_count(void);
+char *shellship_tool_line(uint32_t n);
+void shellship_tool_open(uint32_t n);
+char *shellship_tool_state(void);
+void shellship_tool_press(void);
 void shellship_duplicate(uint64_t id, const uint32_t *idx, uint32_t n);
 // The checksums window; 0 from shellship_sums_open: nothing to calculate.
 uint64_t shellship_sums_open(uint64_t id, const uint32_t *idx, uint32_t n, uint64_t other);
@@ -120,7 +141,14 @@ char *shellship_sums_compare(uint64_t sheet, const char *sum);
 char *shellship_sums_text(uint64_t sheet);
 char *shellship_new_folder_name(uint64_t id);
 char *shellship_name_problem(uint64_t id, const char *text, const char *initial, bool rename);
-void shellship_make_folder(uint64_t id, const char *name);
+void shellship_make(uint64_t id, int32_t kind, const char *name, const uint32_t *idx, uint32_t n); // 0 folder, 1 file, 2 folder with the entries
+char *shellship_new_file_name(uint64_t id);
+void shellship_show_original(uint64_t id, const char *name);
+void shellship_compare(uint64_t id, const uint32_t *idx, uint32_t n, uint64_t other, const uint32_t *other_idx, uint32_t other_n);
+char *shellship_names_text(uint64_t id, const uint32_t *idx, uint32_t n, bool urls);
+char *shellship_clipboard_forms(void);
+void shellship_clipboard_offer(uint64_t id, const uint32_t *idx, uint32_t n, bool cut, void *to, void (*offer)(void *to, const char *type, const char *content));
+int32_t shellship_clipboard_paste(uint64_t dst, const char *const *contents, bool *moved, uint64_t *plan, char **heading, char **body);
 void shellship_rename(uint64_t id, const char *old_name, const char *new_name);
 
 // The transfer queue.

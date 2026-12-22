@@ -189,11 +189,22 @@ async fn read(s: &Session, path: &str, kind: Kind, progress: &Arc<Progress>) -> 
         let progress = progress.clone();
         return tokio::task::spawn_blocking(move || content(file, kind, &progress)).await?;
     }
-    let h = s.open_file(path, SSH_FXF_READ, &Attrs::default()).await?;
     let mut hasher = Hasher::new(kind);
+    read_all(s, path, progress, |data| {
+        hasher.update(data);
+        true
+    })
+    .await?;
+    Ok(hasher.text())
+}
+
+/// Read a file from its start, until `each` has enough.
+pub(crate) async fn read_all(s: &Session, path: &str, progress: &Progress, mut each: impl FnMut(&[u8]) -> bool) -> Result<()> {
+    let h = s.open_file(path, SSH_FXF_READ, &Attrs::default()).await?;
+    let size = s.fstat(&h).await.ok().and_then(|a| a.size).unwrap_or(0);
     let chunk = s.max_read() as u64;
     let window = (8 << 20) / chunk as usize;
-    let (size, mut next) = (attrs.size.unwrap_or(0), 0);
+    let mut next = 0;
     let mut inflight = VecDeque::new();
     let result = async {
         loop {
@@ -205,17 +216,19 @@ async fn read(s: &Session, path: &str, kind: Kind, progress: &Arc<Progress>) -> 
             }
             let Some((at, len, p)) = inflight.pop_front() else { return Ok(()) };
             let data = expect_data(p.wait().await?, len)?.context("the file became shorter")?;
-            hasher.update(&data);
             let got = data.len() as u64;
             progress.add(got);
+            if !each(&data) {
+                return Ok(());
+            }
             if got < len {
                 inflight.push_front((at + got, len - got, s.send_read(&h, at + got, (len - got) as u32)?));
             }
         }
     };
-    let result: Result<()> = result.await;
+    let result = result.await;
     let _ = s.close(&h).await;
-    result.map(|()| hasher.text())
+    result
 }
 
 /// Compare the copies that were not checked yet with what they came from. The

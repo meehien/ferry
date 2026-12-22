@@ -86,7 +86,12 @@ pub fn transfer(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<
 }
 
 fn start(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool, form: Option<&Form>) {
-    let q = match shellship_model::fileops::transfer(items, &dest, taken, is_move, form) {
+    started(ctx, shellship_model::fileops::transfer(items, &dest, taken, is_move, form));
+}
+
+/// Say why nothing started, or ask about names that are taken.
+fn started(ctx: &Rc<Ctx>, start: Start) {
+    let q = match start {
         Start::Refuse(why) => return ctx.toast(&why),
         Start::Nothing | Start::Queued => return,
         Start::Ask(q) => q,
@@ -188,26 +193,199 @@ async fn ask_name(ctx: &Ctx, heading: &str, button: &str, initial: &str, rename:
 
 /// F7.
 pub fn new_folder(ctx: &Rc<Ctx>) {
+    create(ctx, "New Folder", shellship_model::fileops::new_folder_name, |tab, name| Box::pin(async move { shellship_model::fileops::make_folder(&tab.loc.borrow().join(&name)).await }));
+}
+
+/// Shift+F7.
+pub fn new_file(ctx: &Rc<Ctx>) {
+    create(ctx, "New File", shellship_model::fileops::new_file_name, |tab, name| Box::pin(async move { shellship_model::fileops::make_file(&tab.loc.borrow().join(&name)).await }));
+}
+
+/// Ctrl+Shift+N: the selected files go into a new folder.
+pub fn new_folder_with(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let items = items_of(&tab, &tab.selected_entries());
+    if items.is_empty() {
+        return ctx.toast("Select files or folders first");
+    }
+    create(ctx, "New Folder With Selection", shellship_model::fileops::new_folder_name, move |tab, name| Box::pin(async move { shellship_model::fileops::make_folder_with(&tab.loc.borrow(), &name, items).await }));
+}
+
+type Made = std::pin::Pin<Box<dyn Future<Output = Result<(), String>>>>;
+
+/// Ask for a name in the active folder, and make what has it.
+fn create(ctx: &Rc<Ctx>, heading: &'static str, suggest: fn(&HashSet<String>) -> String, make: impl FnOnce(Rc<Tab>, String) -> Made + 'static) {
     let Some(tab) = ctx.active_tab() else { return };
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
         let taken = tab.all_names();
-        let suggestion = shellship_model::fileops::new_folder_name(&taken);
-        let Some(name) = ask_name(&ctx, "New Folder", "Create", &suggestion, false, false, &taken).await else { return };
-        let loc = tab.loc.borrow().join(&name);
-        match shellship_model::fileops::make_folder(&loc).await {
+        let Some(name) = ask_name(&ctx, heading, "Create", &suggest(&taken), false, false, &taken).await else { return };
+        match make(tab.clone(), name.clone()).await {
             Ok(()) => tab.reload_selecting(&name),
             Err(e) => ctx.toast(&format!("Can't create “{name}”: {e}")),
         }
     });
 }
 
-/// F2: rename the selected item.
+/// A symbolic link in the active folder, to the item if one is selected.
+pub fn new_link(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let dir = tab.loc.borrow().clone();
+    let to = match tab.selected_entries().as_slice() {
+        [one] => Some(dir.join(&one.name)),
+        _ => None,
+    };
+    crate::toolwin::present(ctx, shellship_model::links::Link::new(&dir, to.as_ref(), tab.all_names()));
+}
+
+/// Pack the selected items into an archive.
+pub fn compress(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let entries = tab.selected_entries();
+    if entries.is_empty() {
+        ctx.toast("Select files or folders first");
+        return;
+    }
+    crate::toolwin::present(ctx, shellship_model::archives::Compress::open(&tab.loc.borrow(), entries, tab.all_names()));
+}
+
+/// Extract the selected archives into their folder.
+pub fn extract(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let dir = tab.loc.borrow().clone();
+    if !shellship_model::archives::extract(&dir, &tab.selected_entries()) {
+        ctx.toast("Select an archive first");
+    }
+}
+
+/// The link that is selected alone.
+fn selected_link(ctx: &Rc<Ctx>) -> Option<(Rc<Tab>, String)> {
+    let tab = ctx.active_tab()?;
+    match tab.selected_entries().as_slice() {
+        [one] if one.is_link => Some((tab.clone(), one.name.clone())),
+        _ => {
+            ctx.toast("Select a symbolic link first");
+            None
+        }
+    }
+}
+
+pub fn change_link(ctx: &Rc<Ctx>) {
+    let Some((tab, name)) = selected_link(ctx) else { return };
+    let (ctx, dir) = (ctx.clone(), tab.loc.borrow().clone());
+    glib::spawn_future_local(async move {
+        match shellship_model::fileops::link_target(&dir.join(&name)).await {
+            Ok(target) => crate::toolwin::present(&ctx, shellship_model::links::Link::change(&dir, &name, target)),
+            Err(e) => ctx.toast(&format!("Can't read “{name}”: {e}")),
+        }
+    });
+}
+
+pub fn show_original(ctx: &Rc<Ctx>) {
+    let Some((tab, name)) = selected_link(ctx) else { return };
+    let (ctx, link) = (ctx.clone(), tab.loc.borrow().join(&name));
+    glib::spawn_future_local(async move {
+        match shellship_model::fileops::original(&link).await {
+            Ok((dir, name)) => tab.navigate_selecting(dir, &name),
+            Err(e) => ctx.toast(&e),
+        }
+    });
+}
+
+/// Two files in the program that compares them.
+pub fn compare(ctx: &Rc<Ctx>) {
+    let (Some(a), b) = (ctx.active_tab(), ctx.other().current()) else { return };
+    let files = |t: &Tab| t.selected_entries().iter().filter(|e| !e.is_dir).map(|e| t.loc.borrow().join(&e.name)).collect::<Vec<_>>();
+    let there = b.as_ref().map(|t| files(t)).unwrap_or_default();
+    let same = |name: &str| b.as_ref().filter(|t| t.file_names().contains(name)).map(|t| t.loc.borrow().join(name));
+    match shellship_model::edit::pair(&files(&a), &there, same) {
+        Ok(two) => crate::edit::open(ctx, two, crate::edit::With::Compare),
+        Err(why) => ctx.toast(why),
+    }
+}
+
+fn clipboard() -> gtk::gdk::Clipboard {
+    gtk::gdk::Display::default().expect("display").clipboard()
+}
+
+/// Ctrl+C and Ctrl+X: the selected files, also for other programs.
+pub fn to_clipboard(ctx: &Rc<Ctx>, cut: bool) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let items = items_of(&tab, &tab.selected_entries());
+    if items.is_empty() {
+        return ctx.toast("Select files or folders first");
+    }
+    let all: Vec<_> = shellship_model::clipboard::offer(&items, cut).into_iter().map(|(form, text)| gtk::gdk::ContentProvider::for_bytes(form, &glib::Bytes::from_owned(text.into_bytes()))).collect();
+    if clipboard().set_content(Some(&gtk::gdk::ContentProvider::new_union(&all))).is_ok() {
+        let what = if let [one] = items.as_slice() { format!("“{}”", one.target_name) } else { format!("{} items", items.len()) };
+        ctx.toast(&format!("{} {what}. Paste with Ctrl+V", if cut { "Cut" } else { "Copied" }));
+    }
+}
+
+/// Ctrl+V: files into the active folder, or go to a path or URL.
+pub fn paste(ctx: &Rc<Ctx>) {
+    use shellship_model::clipboard::{FORMS, Pasted};
+    let Some(tab) = ctx.active_tab() else { return };
+    let ctx = ctx.clone();
+    glib::spawn_future_local(async move {
+        let board = clipboard();
+        let mut found = std::collections::HashMap::new();
+        for form in FORMS {
+            let text = if form == "text/plain" {
+                board.read_text_future().await.ok().flatten().map(|t| t.to_string())
+            } else if board.formats().contain_mime_type(form) {
+                match board.read_future(&[form], glib::Priority::DEFAULT).await {
+                    Ok((stream, _)) => read_all(&stream).await,
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            if let Some(t) = text {
+                found.insert(form, t);
+            }
+        }
+        let here = tab.loc.borrow().clone();
+        match shellship_model::clipboard::paste(|f| found.get(f).cloned(), &here) {
+            Pasted::Items(items, cut) => {
+                let start = shellship_model::clipboard::insert(items, cut, &here, tab.all_names());
+                // What was cut is moved once.
+                if cut && matches!(start, Start::Queued | Start::Ask(_)) {
+                    let _ = board.set_content(None::<&gtk::gdk::ContentProvider>);
+                }
+                started(&ctx, start);
+            }
+            Pasted::Place(place) => match shellship_model::clipboard::resolve(place).await {
+                Ok((dir, Some(name))) => tab.navigate_selecting(dir, &name),
+                Ok((dir, None)) => tab.navigate(dir),
+                Err(e) => ctx.toast(&e),
+            },
+            Pasted::Nothing => ctx.toast("The clipboard has no files, path or URL"),
+        }
+    });
+}
+
+async fn read_all(stream: &gtk::gio::InputStream) -> Option<String> {
+    let mut all = Vec::new();
+    loop {
+        let part = stream.read_bytes_future(64 << 10, glib::Priority::DEFAULT).await.ok()?;
+        if part.is_empty() {
+            return String::from_utf8(all).ok();
+        }
+        all.extend_from_slice(&part);
+    }
+}
+
+/// F2: rename the selected item, or several at once.
 pub fn rename(ctx: &Rc<Ctx>) {
     let Some(tab) = ctx.active_tab() else { return };
     let entries = tab.selected_entries();
     let [entry] = entries.as_slice() else {
-        ctx.toast(if entries.is_empty() { "Select a file or folder to rename" } else { "Select one item to rename" });
+        if entries.is_empty() {
+            ctx.toast("Select a file or folder to rename");
+        } else {
+            crate::toolwin::present(ctx, shellship_model::renames::Renames::open(&tab.loc.borrow(), entries, tab.all_names()));
+        }
         return;
     };
     let old = entry.name.clone();

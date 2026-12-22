@@ -80,6 +80,14 @@ impl Location {
         }
     }
 
+    /// Another path on the same computer.
+    pub fn at(&self, path: &str) -> Location {
+        match self {
+            Location::Local(_) => Location::Local(path.into()),
+            Location::Remote { server, .. } => Location::Remote { server: server.clone(), path: path.into() },
+        }
+    }
+
     pub fn join(&self, name: &str) -> Location {
         match self {
             Location::Local(p) => Location::Local(p.join(name)),
@@ -108,6 +116,14 @@ impl Location {
         match self {
             Location::Local(p) => p.display().to_string(),
             Location::Remote { server, path } => format!("{}:{path}", server.label()),
+        }
+    }
+
+    /// file:// or sftp://, which [`Location::from_uri`] reads.
+    pub fn uri(&self) -> String {
+        match self {
+            Location::Local(p) => format!("file://{}", percent_encode(p.as_os_str().as_encoded_bytes())),
+            Location::Remote { server, path } => format!("sftp://{}{}", percent_encode(server.label().as_bytes()), percent_encode(path.as_bytes())),
         }
     }
 
@@ -174,6 +190,14 @@ impl Location {
     }
 }
 
+fn percent_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if b.is_ascii_alphanumeric() || b"-._~/@:".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
+    }
+    out
+}
+
 /// Decode %XX escapes; None for a malformed escape.
 fn percent_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
@@ -214,6 +238,8 @@ pub struct FileEntry {
     pub is_dir: bool,
     pub is_link: bool,
     pub size: u64,
+    /// A folder whose `size` is that of everything in it.
+    pub counted: bool,
     /// Seconds since the epoch.
     pub mtime: Option<i64>,
     pub mode: Option<u32>,
@@ -228,6 +254,10 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    /// For the column with the sizes.
+    pub fn size_text(&self) -> String {
+        if self.is_dir && !self.counted { "—".into() } else { crate::fmt::human_size(self.size) }
+    }
     /// The ".." row at the top of file lists (Settings: parent_row): the
     /// enclosing folder. No real entry has this name.
     pub fn parent_row() -> FileEntry {
@@ -291,7 +321,8 @@ fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
             name,
             is_dir: meta.is_dir(),
             is_link,
-            size: meta.len(),
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            counted: false,
             mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
             mode: Some(meta.permissions().mode() & 0o7777),
             owner: Some(local_names::user(meta.uid())),
@@ -323,7 +354,8 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
             name: e.name,
             is_dir: a.is_dir(),
             is_link: a.is_symlink(),
-            size: a.size.unwrap_or(0),
+            size: if a.is_dir() { 0 } else { a.size.unwrap_or(0) },
+            counted: false,
             mtime: a.mtime.map(i64::from),
             mode: a.permissions.map(|p| p & 0o7777),
         });
