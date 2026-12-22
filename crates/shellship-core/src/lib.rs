@@ -10,6 +10,7 @@
 //! * [`tarstream`]: tar-over-ssh for trees of many small files
 //! * [`serverinfo`]: ciphers, and the server's key
 //! * [`private`]: folders only for the user
+//! * [`log`]: what happened, for the user to read
 //! * [`ops`]: recursive delete and size scans
 
 pub mod agent;
@@ -20,6 +21,7 @@ pub mod rules;
 pub mod shell;
 pub mod codec;
 pub mod keystore;
+pub mod log;
 pub mod native;
 pub mod ops;
 pub mod private;

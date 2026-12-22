@@ -91,6 +91,7 @@ pub struct Progress {
     pub files: AtomicU64,
     paused: AtomicBool,
     cancelled: AtomicBool,
+    leaving: AtomicBool,
     wake: tokio::sync::Notify,
     /// Bytes per second; 0 = unlimited.
     limit: AtomicU64,
@@ -134,6 +135,17 @@ impl Progress {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.wake.notify_waiters();
+    }
+
+    /// ShellShip ends: break off like a lost connection, so that a later transfer
+    /// can go on with what is there.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::SeqCst);
+        self.wake.notify_waiters();
+    }
+
+    pub fn is_leaving(&self) -> bool {
+        self.leaving.load(Ordering::SeqCst)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -183,6 +195,9 @@ impl Progress {
             if self.is_cancelled() {
                 return Err(Cancelled.into());
             }
+            if self.is_leaving() {
+                return Err(SessionEnded::new("ShellShip was closed".into()).into());
+            }
             if !self.is_paused() {
                 match self.throttle() {
                     // Over the speed limit: wait a little, then check again.
@@ -194,7 +209,7 @@ impl Progress {
                 }
             }
             let woken = self.wake.notified();
-            if self.is_paused() && !self.is_cancelled() {
+            if self.is_paused() && !self.is_cancelled() && !self.is_leaving() {
                 woken.await;
             }
         }
@@ -841,6 +856,10 @@ impl Upload {
         };
         if let Some(r) = &self.record {
             if broke_off(&e) {
+                // The connection is still there when ShellShip is the one that ends.
+                if !self.s.is_closed() && self.sync().await.is_ok() {
+                    r.save(&r.done());
+                }
                 r.close();
                 return Err(e);
             }
@@ -851,6 +870,15 @@ impl Upload {
             let _ = self.s.remove(&self.path).await;
         }
         Err(e)
+    }
+
+    /// What the server has acknowledged is on its disk.
+    async fn sync(&self) -> Result<()> {
+        let h = self.s.open_file(&self.path, SSH_FXF_WRITE, &Attrs::default()).await?;
+        if let Some(p) = self.s.send_sync(&h)? {
+            expect_ok(p.wait().await?)?;
+        }
+        self.s.close(&h).await
     }
 
     async fn commit(&self, times: Option<Attrs>) -> Result<()> {

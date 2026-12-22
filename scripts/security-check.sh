@@ -109,8 +109,8 @@ kill $sshd
 unset XDG_RUNTIME_DIR
 
 (ulimit -v 16777216 && SRC=$SRC scripts/test-integration.sh) > "$LOGS/integration" 2>&1
-result "S4-S7 host keys, logins, key store and odd names on real servers" $? "$LOGS/integration"
-for t in unknown_then_known_server untrusted_server changed_server_key key_store; do
+result "S4-S7, S10  host keys, logins, key store, odd names and the log on real servers" $? "$LOGS/integration"
+for t in unknown_then_known_server untrusted_server changed_server_key key_store log_without_secrets; do
     [ "$(grep -c "^test $t \.\.\. ok" "$LOGS/integration")" = 2 ] || result "the test $t ran with both engines" 1
 done
 

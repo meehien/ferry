@@ -8,6 +8,7 @@ crates/shellship-app/src/menus.rs	unsafe: 9
 crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
 crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
+crates/shellship-app/src/transfers.rs	b.set_popover(Some(&gtk::PopoverMenu::from_model(Some(&menu))));
 crates/shellship-app/src/window.rs	unsafe: 3
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
 crates/shellship-cli/src/main.rs	println!("max read {}  max write {}  max packet {}  max handles {}", l.max_read, l.max_write, l.max_packet, l.max_handles);
@@ -57,6 +58,7 @@ crates/shellship-core/src/transfer.rs	None => Upload::begin(&s0, pool, remote, o
 crates/shellship-core/src/transfer.rs	let _ = file.set_permissions(std::fs::Permissions::from_mode(p & 0o777));
 crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
 crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.permissions().mode(), o).await?;
+crates/shellship-model/src/afterwards.rs	let out = crate::rt::run(async move { tokio::process::Command::new(program).arg(word).stdin(std::process::Stdio::null()).output().await }).await;
 crates/shellship-model/src/askpass.rs	println!("{answer}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship askpass: {e}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship: {e}");
@@ -85,8 +87,10 @@ crates/shellship-model/src/keystore.rs	let mut f = std::fs::OpenOptions::new().w
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/keystore.rs	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
+crates/shellship-model/src/log.rs	let made = std::fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(file);
 crates/shellship-model/src/properties.rs	let found = local.iter().map(|p| p.metadata().ok().map(|m| (Some(m.uid()), Some(m.gid()), Some(m.mode()), m.is_dir()))).collect();
 crates/shellship-model/src/proxy.rs	eprintln!("ssh: {}", e.replace(char::is_control, " "));
+crates/shellship-model/src/queuefile.rs	let mut file = File::options().read(true).write(true).create(true).truncate(true).mode(0o600).open(&new)?;
 crates/shellship-model/src/settings.rs	eprintln!("shellship: cannot save {}: {e}", p.display());
 crates/shellship-model/src/sshconfig.rs	let out = tokio::process::Command::new("ssh").arg("-G")
 crates/shellship-model/src/tags.rs	unsafe: 2
@@ -111,8 +115,9 @@ crates/shellship-qt/src/commands.rs	unsafe: 31
 crates/shellship-qt/src/exec.rs	unsafe: 2
 crates/shellship-qt/src/ffi.rs	unsafe: 68
 crates/shellship-qt/src/keys_sync.rs	unsafe: 52
+crates/shellship-qt/src/log.rs	unsafe: 15
 crates/shellship-qt/src/more.rs	unsafe: 80
-crates/shellship-qt/src/ops.rs	unsafe: 107
+crates/shellship-qt/src/ops.rs	unsafe: 112
 crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
 crates/shellship-qt/src/views.rs	unsafe: 25

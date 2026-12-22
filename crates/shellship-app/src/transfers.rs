@@ -8,6 +8,9 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
+use shellship_model::afterwards::{self, Then};
+use gtk::{gio, glib};
+
 use crate::jobs::{self, Job, Op, State, fraction, status};
 
 /// The transfers panel, docked above the activity bar across the full window
@@ -32,6 +35,7 @@ struct Row {
     progress: gtk::ProgressBar,
     status: gtk::Label,
     state: State,
+    waits: bool,
 }
 
 fn state_class(s: &State) -> &'static str {
@@ -61,7 +65,8 @@ fn build_row(job: &Rc<Job>) -> Row {
     let progress = gtk::ProgressBar::builder().margin_top(5).build();
     let status = gtk::Label::builder().xalign(0.0).margin_top(3).wrap(true).css_classes(["meta", "status"]).build();
     status.set_selectable(matches!(state, State::Failed(_)));
-    if matches!(state, State::Running | State::Paused) {
+    let waits = job.waits();
+    if matches!(state, State::Running | State::Paused) && !waits {
         text.append(&progress);
     }
     text.append(&status);
@@ -73,23 +78,31 @@ fn build_row(job: &Rc<Job>) -> Row {
         b.connect_clicked(move |_| f(&j));
         top.append(&b);
     };
+    let more = || top.append(&more_button(job));
     match &state {
         State::Running => {
             if job.can_pause() {
                 add("media-playback-pause-symbolic", "Pause", |j| jobs::pause(j));
             }
+            if !jobs::menu(job).is_empty() {
+                more();
+            }
             add("process-stop-symbolic", "Stop", |j| jobs::stop(j));
         }
-        State::Paused => {
+        State::Paused if !waits => {
             add("media-playback-start-symbolic", "Resume", |j| jobs::resume(j));
+            more();
             add("process-stop-symbolic", "Stop", |j| jobs::stop(j));
         }
-        State::Queued => {
-            add("media-playback-start-symbolic", "Start now", jobs::start_now);
-            add("window-close-symbolic", "Remove from the queue", |j| {
-                jobs::stop(j);
-                jobs::remove(j);
-            });
+        State::Queued | State::Paused => {
+            if state == State::Queued {
+                add("media-playback-start-symbolic", "Start now", jobs::start_now);
+                add("media-playback-pause-symbolic", "Pause", |j| jobs::pause(j));
+            } else {
+                add("media-playback-start-symbolic", "Resume", |j| jobs::resume(j));
+            }
+            more();
+            add("window-close-symbolic", "Remove from the queue", |j| jobs::remove(j));
         }
         State::Done => add("window-close-symbolic", "Remove from the list", |j| jobs::remove(j)),
         State::Failed(_) | State::Stopped => {
@@ -104,9 +117,55 @@ fn build_row(job: &Rc<Job>) -> Row {
         }
     }
     let row = gtk::ListBoxRow::builder().child(&top).activatable(false).css_classes([state_class(&state)]).build();
-    let r = Row { row, progress, status, state };
+    let r = Row { row, progress, status, state, waits };
     update_row(&r, job);
     r
+}
+
+/// The order in the queue, and the speed limit.
+fn more_button(job: &Rc<Job>) -> gtk::MenuButton {
+    let b = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Order and Speed").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+    let group = gio::SimpleActionGroup::new();
+    b.insert_action_group("job", Some(&group));
+    let j = job.clone();
+    // What is possible depends on the queue at that moment.
+    b.set_create_popup_func(move |b| {
+        let (menu, limits) = (gio::Menu::new(), gio::Menu::new());
+        let act = gio::SimpleAction::new("act", Some(glib::VariantTy::STRING));
+        let k = j.clone();
+        act.connect_activate(move |_, v| jobs::act(&k, v.and_then(|v| v.str()).unwrap_or_default()));
+        group.add_action(&act);
+        for e in jobs::menu(&j) {
+            match e.chosen {
+                None => {
+                    let item = gio::MenuItem::new(Some(&e.label), None);
+                    item.set_action_and_target_value(Some("job.act"), Some(&e.id.to_variant()));
+                    menu.append_item(&item);
+                }
+                Some(chosen) => {
+                    if chosen {
+                        let limit = gio::SimpleAction::new_stateful("limit", Some(glib::VariantTy::STRING), &e.id.to_variant());
+                        let k = j.clone();
+                        limit.connect_activate(move |a, v| {
+                            if let Some(v) = v {
+                                a.set_state(v);
+                                jobs::act(&k, v.str().unwrap_or_default());
+                            }
+                        });
+                        group.add_action(&limit);
+                    }
+                    let item = gio::MenuItem::new(Some(&e.label), None);
+                    item.set_action_and_target_value(Some("job.limit"), Some(&e.id.to_variant()));
+                    limits.append_item(&item);
+                }
+            }
+        }
+        if limits.n_items() > 0 {
+            menu.append_submenu(Some("Speed Limit"), &limits);
+        }
+        b.set_popover(Some(&gtk::PopoverMenu::from_model(Some(&menu))));
+    });
+    b
 }
 
 fn update_row(r: &Row, job: &Job) {
@@ -136,6 +195,29 @@ fn panel() -> gtk::Box {
     pause_all.connect_clicked(|_| toggle_all());
     let clear = text_button("edit-clear-all-symbolic", "Clear Finished");
     clear.connect_clicked(|_| jobs::clear_finished());
+    let log = text_button("shellship-log-symbolic", "Log");
+    log.set_tooltip_text(Some("What was copied and what failed (Ctrl+Shift+L)"));
+    log.set_action_name(Some("win.show-log"));
+    head.append(&gtk::Label::builder().label("When all are done").css_classes(["meta"]).valign(gtk::Align::Center).build());
+    let labels = || gtk::StringList::new(&Then::ALL.map(Then::label));
+    let then = gtk::DropDown::builder().model(&labels()).valign(gtk::Align::Center).tooltip_text("For this time only").css_classes(["flat"]).build();
+    then.connect_selected_notify(|d| {
+        if let Some(t) = Then::ALL.get(d.selected() as usize) {
+            afterwards::choose(*t);
+        }
+    });
+    let weak = then.downgrade();
+    crate::settings::listen(move |change| {
+        let Some(d) = weak.upgrade() else { return false };
+        if change == crate::settings::Change::Transfers {
+            let at = d.selected();
+            d.set_model(Some(&labels()));
+            d.set_selected(at);
+        }
+        true
+    });
+    head.append(&then);
+    head.append(&log);
     head.append(&pause_all);
     head.append(&clear);
 
@@ -149,13 +231,23 @@ fn panel() -> gtk::Box {
 
     // Rows by job id: rebuilt when the jobs or their states change, updated in place otherwise.
     let rows: Rc<RefCell<HashMap<u64, Row>>> = Rc::default();
+    let order: RefCell<Vec<u64>> = RefCell::default();
+    let then_w = then.downgrade();
     let (list_w, summary_w, foot_w, pause_w) = (list.downgrade(), summary.downgrade(), foot.downgrade(), pause_all.downgrade());
     let refresh = move || -> bool {
         let (Some(list), Some(summary), Some(foot), Some(pause_all)) = (list_w.upgrade(), summary_w.upgrade(), foot_w.upgrade(), pause_w.upgrade()) else { return false };
-        let all = jobs::jobs();
+        // It is over after one time.
+        if let (Some(d), Some(now)) = (then_w.upgrade(), Then::ALL.iter().position(|t| *t == afterwards::next()))
+            && d.selected() != now as u32
+        {
+            d.set_selected(now as u32);
+        }
+        let all = jobs::shown();
         let mut rows = rows.borrow_mut();
-        let rebuild = rows.len() != all.len() || all.iter().any(|j| rows.get(&j.id).is_none_or(|r| r.state != *j.state.borrow()));
+        let ids: Vec<u64> = all.iter().map(|j| j.id).collect();
+        let rebuild = *order.borrow() != ids || rows.is_empty() || all.iter().any(|j| rows.get(&j.id).is_none_or(|r| r.state != *j.state.borrow() || r.waits != j.waits()));
         if rebuild {
+            *order.borrow_mut() = ids;
             while let Some(c) = list.first_child() {
                 list.remove(&c);
             }
@@ -170,8 +262,7 @@ fn panel() -> gtk::Box {
                     .build();
                 list.append(&gtk::ListBoxRow::builder().child(&empty).activatable(false).build());
             }
-            // Newest first.
-            for j in all.iter().rev() {
+            for j in &all {
                 let r = build_row(j);
                 list.append(&r.row);
                 rows.insert(j.id, r);
@@ -237,7 +328,7 @@ pub fn activity_bar() -> gtk::Box {
         if weak.upgrade().is_none() {
             return false;
         }
-        let all = jobs::jobs();
+        let all = jobs::shown();
         let active: Vec<_> = all.iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Paused)).collect();
         let waiting = all.iter().filter(|j| *j.state.borrow() == State::Queued).count();
         let failed = all.iter().filter(|j| matches!(*j.state.borrow(), State::Failed(_))).count();
@@ -263,11 +354,12 @@ pub fn activity_bar() -> gtk::Box {
                 what.remove_css_class("meta");
                 what.add_css_class("what");
                 progress.set_visible(true);
-                match fraction(j) {
+                pause.set_icon_name(if active.iter().any(|j| *j.state.borrow() == State::Running) { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
+                match fraction(j).or(j.waits().then_some(0.0)) {
                     Some(f) => progress.set_fraction(f),
                     None => progress.pulse(),
                 }
-                let more = if active.len() > 1 { format!("  ·  {} more running", active.len() - 1) } else { String::new() };
+                let more = if active.len() > 1 { format!("  ·  {} more", active.len() - 1) } else { String::new() };
                 meta.set_label(&format!("{}{more}", status(j)));
             }
             None => {
@@ -276,7 +368,9 @@ pub fn activity_bar() -> gtk::Box {
                 progress.set_visible(false);
                 what.remove_css_class("what");
                 what.add_css_class("meta");
-                let last = all.iter().rev().find(|j| j.state.borrow().finished());
+                let last = all.iter().find(|j| j.state.borrow().finished());
+                let failed = last.is_some_and(|j| matches!(*j.state.borrow(), State::Failed(_)));
+                icon.set_icon_name(Some(if failed { "shellship-failed-symbolic" } else { "shellship-done-symbolic" }));
                 what.set_label(&match last {
                     Some(j) => format!("{} · {}", j.title(), status(j)),
                     None => "No transfers".into(),

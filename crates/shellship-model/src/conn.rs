@@ -112,6 +112,8 @@ pub async fn get(server: &Server) -> Outcome {
         Next::Connect => {
             notify(server, Status::Connecting);
             let mut target = target_for(server);
+            let (label, begun) = (server.label(), std::time::Instant::now());
+            crate::log::connection(false, &label, || format!("Connecting with {}", if target.engine.is_built_in() { "the built-in SSH" } else { "OpenSSH" }));
             let key_store = crate::keystore::in_use();
             let result = crate::rt::run(async move {
                 if key_store {
@@ -124,6 +126,10 @@ pub async fn get(server: &Server) -> Outcome {
             })
             .await
             .map_err(|e| format!("{e:#}"));
+            match &result {
+                Ok(c) => crate::log::connection(false, &label, || format!("Connected in {:.1} s: {}, login folder {}", begun.elapsed().as_secs_f32(), c.session.protocol(), c.home)),
+                Err(e) => crate::log::connection(true, &label, || format!("No connection: {e}")),
+            }
             let waiters = SLOTS.with(|m| {
                 let mut m = m.borrow_mut();
                 let waiters = match m.remove(server) {
@@ -156,6 +162,7 @@ pub fn check(server: &Server) {
         dead
     });
     if dead {
+        crate::log::connection(true, &server.label(), || "The connection was lost".into());
         notify(server, Status::Offline);
     }
 }
@@ -164,11 +171,17 @@ pub fn check(server: &Server) {
 pub fn disconnect(server: &Server) {
     let slot = SLOTS.with(|m| m.borrow_mut().remove(server));
     if let Some(Slot::Ready(c)) = slot {
+        crate::log::connection(false, &server.label(), || "Disconnected".into());
         crate::rt::spawn(async move {
             let _ = c.master.close().await;
         });
     }
     notify(server, Status::Offline);
+}
+
+/// Servers with a connection.
+pub fn online() -> Vec<Server> {
+    SLOTS.with(|m| m.borrow().iter().filter(|(_, s)| matches!(s, Slot::Ready(_))).map(|(s, _)| s.clone()).collect())
 }
 
 /// Close every connection, waiting up to two seconds (at quit).

@@ -27,6 +27,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S7 | Sockets, copies on the way between two servers and saved keys are only for the user. A new file is never open for more users than its source, also while it is being written | The unit tests `only_for_the_user` and `private_while_written`, the integration tests `key_store` and `files_are_replaced_in_one_step` |
 | S8 | No dependency has a published vulnerability | `cargo audit` on `Cargo.lock` |
 | S9 | Code that can break a promise is read before it is accepted | `scripts/security/reviewed.txt`, see below |
+| S10 | The log has no passwords, passphrases, keys or texts of your own commands in it, also at its highest level | The integration test `log_without_secrets` logs in with each of them, and looks for them in the log and in the error texts |
 
 ## The list of reviewed code
 
@@ -40,7 +41,7 @@ When the answers are fine, `scripts/security-check.sh accept` writes the new lis
 
 ## When to run it
 
-Before each release, when `Cargo.lock` changes, and after each change in `shellship-core`, `askpass.rs`, `keys.rs`, `keystore.rs`, `jobs.rs` or `edit.rs`. S8 can fail without any change here, because new vulnerabilities are published all the time.
+Before each release, when `Cargo.lock` changes, and after each change in `shellship-core`, `askpass.rs`, `keys.rs`, `keystore.rs`, `jobs.rs`, `log.rs` or `edit.rs`. S8 can fail without any change here, because new vulnerabilities are published all the time.
 
 A security bug gets a check that fails with the bug and passes without it, before the fix is merged. To see that the attacks still find an old bug, run them with an old program: `SHELLSHIP_CLI=/path/to/old/shellship-cli scripts/security-check.sh hostile`.
 

@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QWidget>
 
+class QComboBox;
 class QLabel;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -23,10 +24,15 @@ signals:
 
 private:
     QTreeWidgetItem *rowFor(quint64 id, int op);
+    // The order in the queue, and the speed limit.
+    void showMenu(quint64 id, const QPoint &at);
+    void fillThen();
 
     QTreeWidget *m_list;
     QLabel *m_empty;
     QPushButton *m_pauseAll;
+    QComboBox *m_then;
     QHash<quint64, QTreeWidgetItem *> m_rows;
+    QList<quint64> m_order;
     bool m_paused = false;
 };

@@ -63,6 +63,11 @@ pub fn time(secs: Option<i64>) -> String {
     strftime("%d %b %Y %H:%M", &t)
 }
 
+/// "2026-12-22 17:31:05".
+pub(crate) fn stamp(secs: i64) -> String {
+    local(secs).map(|t| strftime("%Y-%m-%d %H:%M:%S", &t)).unwrap_or_default()
+}
+
 pub(crate) fn binary_sizes() -> bool {
     BINARY_SIZES.with(Cell::get)
 }

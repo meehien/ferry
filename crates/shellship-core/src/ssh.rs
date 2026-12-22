@@ -17,6 +17,7 @@ use anyhow::{Context, Result, bail};
 use tokio::process::Command;
 
 use crate::channel::Channel;
+use crate::log::{CONNECTIONS, Level, log};
 use crate::native::{Native, Request};
 use crate::shell::Caps;
 
@@ -157,11 +158,26 @@ impl Master {
             }
             anyhow::Ok(s)
         };
-        let r = r.await.ok();
-        if r.is_none() {
+        let r = r.await.map_err(|e| log(Level::Detail, &self.label(), || format!("No further connection without a question: {e:#}"))).ok();
+        if r.is_some() {
+            log(Level::Detail, &self.label(), || format!("Connection {} for large files", slot + 1));
+        } else {
             self.no_helpers.store(true, Ordering::Relaxed);
         }
         r
+    }
+
+    /// The server in the log.
+    pub fn label(&self) -> String {
+        match self.target.port {
+            Some(p) => format!("{}:{p}", self.target.host),
+            None => self.target.host.clone(),
+        }
+    }
+
+    /// A command of ShellShip's own goes to the server.
+    pub(crate) fn log_command(&self, command: &[u8]) {
+        log(Level::Detail, &self.label(), || format!("Runs: {}", crate::log::one_line(command)));
     }
 
     pub fn target(&self) -> &Target {
@@ -237,9 +253,11 @@ impl Master {
     /// Start an SFTP subsystem channel. The caller speaks SFTP over stdin/stdout.
     pub async fn open_sftp(&self) -> Result<Channel> {
         if let Some(n) = &self.native {
+            log(Level::Detail, &self.label(), || "Opens an SFTP channel".into());
             return n.open(self.slot, Request::Subsystem("sftp")).await;
         }
-        let mut cmd = self.command();
+        log(Level::Detail, &self.label(), || "Opens an SFTP channel".into());
+        let mut cmd = self.channel_command();
         // -T: no tty even if the config says RequestTTY yes (it would mangle the stream).
         cmd.arg("-T").arg("-s").arg("--").arg(&self.target.host).arg("sftp");
         self.spawn(cmd)
@@ -250,7 +268,7 @@ impl Master {
         if let Some(n) = &self.native {
             return n.open(self.slot, Request::Exec(remote_command)).await;
         }
-        let mut cmd = self.command();
+        let mut cmd = self.channel_command();
         cmd.arg("-T").arg("--").arg(&self.target.host).arg(OsStr::from_bytes(remote_command));
         self.spawn(cmd)
     }
@@ -258,6 +276,7 @@ impl Master {
     /// A remote command that streams file data, and may stand still while a
     /// transfer is paused.
     pub async fn open_bulk(&self, remote_command: &[u8]) -> Result<Channel> {
+        self.log_command(remote_command);
         match &self.native {
             Some(n) => n.open_bulk(self.slot, remote_command).await,
             // OpenSSH gives each channel its own process and buffer.
@@ -270,9 +289,19 @@ impl Master {
         self.native.as_ref()
     }
 
+    fn channel_command(&self) -> Command {
+        let mut cmd = self.command();
+        if CONNECTIONS.wants(Level::Debug) {
+            cmd.arg("-v");
+        }
+        cmd
+    }
+
     fn spawn(&self, mut cmd: Command) -> Result<Channel> {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        Channel::from_child(cmd.spawn().context("starting ssh (is OpenSSH installed?)")?)
+        let mut c = Channel::from_child(cmd.spawn().context("starting ssh (is OpenSSH installed?)")?)?;
+        c.verbose = CONNECTIONS.wants(Level::Debug).then(|| self.label());
+        Ok(c)
     }
 
     /// `path` in the server's file-name encoding.

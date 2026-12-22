@@ -22,6 +22,8 @@ public:
 signals:
     void keysChanged(const QString &text);
     void syncDone(const QString &error);
+    // New lines in a log that is followed: 0 transfers, 1 connections.
+    void logChanged(int which);
     // Which kind: a settings::Change of shellship-model ("Theme", "Browsing", ...).
     void settingsChanged(const QString &kind);
 

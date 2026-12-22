@@ -114,9 +114,10 @@ pub unsafe extern "C" fn shellship_init(h: *const ShellShipHost) {
     crate::ops::start();
 }
 
-/// At quit: close server connections, remove the askpass socket.
+/// At quit: save the queue and break off the transfers, close server connections, remove the askpass socket.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_shutdown() {
+    shellship_model::jobs::quit();
     shellship_model::conn::close_all();
     shellship_model::askpass::remove_socket();
 }
@@ -260,6 +261,11 @@ pub const EVENT_SETTINGS: i32 = 16;
 pub const EVENT_OUTPUT_OPENS: i32 = 17;
 pub const EVENT_OUTPUT: i32 = 18;
 pub const EVENT_OUTPUT_ENDS: i32 = 19;
+/// For id 0: all transfers have ended: "failed (0 or 1)\tthen\ttext", see
+/// `shellship_model::afterwards::Ended`; `then` as in shellship_then.
+pub const EVENT_ENDED: i32 = 20;
+/// For id 0: a log that is followed has new lines (text: which one, 0 or 1).
+pub const EVENT_LOG: i32 = 21;
 
 thread_local! {
     static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());
@@ -268,6 +274,10 @@ thread_local! {
 
 pub(crate) fn browser(id: u64) -> Option<Rc<Browser>> {
     BROWSERS.with(|b| b.borrow().get(&id).cloned())
+}
+
+pub(crate) fn browsers() -> Vec<(u64, Rc<Browser>)> {
+    BROWSERS.with(|b| b.borrow().iter().map(|(id, b)| (*id, b.clone())).collect())
 }
 
 /// A location from its encoded form (null or invalid: the home folder).

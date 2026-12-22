@@ -443,3 +443,37 @@ async fn keys_and_agent_agree_with_openssh() {
     }
     assert!(l.asked().contains(&format!("Bad passphrase, try again for {}: ", l.tmp.join("a").display())), "{}", l.asked());
 }
+
+/// The log at its longest has what a login did, and nothing that the user typed.
+#[tokio::test(flavor = "multi_thread")]
+async fn log_without_secrets() {
+    use shellship_core::log::{CONNECTIONS, Level};
+    CONNECTIONS.set_level(Level::Debug);
+    let from = CONNECTIONS.after(0).last().map_or(0, |l| l.number);
+    let secret = "s3cret-of-the-user";
+    let l = login!("log-password", PASSWORD, &format!("{secret}-wrong\nshellship-test-pw\n")).trusting().option("PubkeyAuthentication=no");
+    let m = l.connect().await.unwrap();
+    m.exec("echo in the log").await.unwrap();
+    let mut lines = 0;
+    let progress = shellship_core::transfer::Progress::default();
+    shellship_core::shell::run_command(&m, "/", &format!("echo {secret}"), &progress, &mut |_| lines += 1).await.unwrap();
+    assert_eq!(lines, 1);
+    l.end(m).await;
+    // An encrypted key, a way there and an SFTP program that have a password in their commands.
+    let mut l = login!("log-key", KEYS, "key pass wrong\nkey pass\n").trusting().key("locked").option(format!("ProxyCommand=sh -c 'x={secret}; exec busybox nc 127.0.0.1 {KEYS}'"));
+    l.target.sftp_server = Some(format!("x={secret} /usr/lib/ssh/sftp-server"));
+    let m = l.connect().await.unwrap();
+    l.end(m).await;
+    let l = login!("log-refused", PASSWORD, &format!("{secret}\n")).trusting().option("PubkeyAuthentication=no").option("NumberOfPasswordPrompts=1");
+    let e = l.connect().await.err().expect("must not log in");
+    CONNECTIONS.set_level(Level::Normal);
+    let text: Vec<String> = CONNECTIONS.after(from).into_iter().map(|l| format!("{} {}", l.server, l.text)).collect();
+    let text = text.join("\n");
+    println!("{text}");
+    for part in ["in the log", "a command of yours", "SFTP server command of this connection", "resolve .", "password", "ProxyCommand"] {
+        assert!(text.contains(part) || part == "ProxyCommand" && text.contains("proxy command"), "{part}: {text}");
+    }
+    for part in [secret, "shellship-test-pw", "key pass", "PRIVATE KEY"] {
+        assert!(!text.contains(part) && !e.contains(part), "{part}: {text}");
+    }
+}

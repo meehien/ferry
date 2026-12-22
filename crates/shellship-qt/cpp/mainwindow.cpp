@@ -32,6 +32,7 @@
 #include "hub.h"
 #include "dialogs.h"
 #include "keyswindow.h"
+#include "logwindow.h"
 #include "messagebox.h"
 #include "optionrow.h"
 #include "syncdialog.h"
@@ -113,6 +114,11 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
     buildToolbar();
     connect(m_transfersButton, &QToolButton::clicked, m_transfersAction, &QAction::trigger);
     restoreSession(open);
+    // The last run left some.
+    if (shellship_job_count() > 0) {
+        m_transfersAction->setChecked(true);
+        m_transfers->update();
+    }
 }
 
 Pane *MainWindow::otherPane() const { return m_active == m_panes[0] ? m_panes[1] : m_panes[0]; }
@@ -177,6 +183,7 @@ void MainWindow::buildActions() {
     act("edit-select", tr("Quick Select…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { if (auto *t = activeTab()) quickSelect(t, this); })->setObjectName(QStringLiteral("quick-select"));
     act("network-server", tr("Connection Settings…"), {}, [this] { connectionSettings(); })->setObjectName(QStringLiteral("connection-settings"));
     act("help-about", tr("Server Information"), {}, [this] { serverInformation(); })->setObjectName(QStringLiteral("server-information"));
+    act("view-list-text", tr("Log"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L)}, [this] { LogWindow::present(this); })->setObjectName(QStringLiteral("show-log"));
     act("help-keyboard-shortcuts", tr("Keyboard Shortcuts"), {QKeySequence(Qt::CTRL | Qt::Key_Question), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question)}, [this] {
         auto *d = new ShortcutsDialog(actions(), this);
         d->setAttribute(Qt::WA_DeleteOnClose);
@@ -370,6 +377,7 @@ void MainWindow::buildToolbar() {
     m_appMenu->addAction(named("quick-select"));
     m_appMenu->addAction(named("connection-settings"));
     m_appMenu->addAction(named("server-information"));
+    m_appMenu->addAction(named("show-log"));
     m_appMenu->addSeparator();
     m_appMenu->addAction(m_menuBarAction);
     m_appMenu->addAction(m_toolbarAction);
@@ -450,6 +458,7 @@ void MainWindow::buildMenuBar() {
     tools->addAction(named("ssh-keys"));
     tools->addAction(named("connection-settings"));
     tools->addAction(named("server-information"));
+    tools->addAction(named("show-log"));
     QMenu *settings = bar->addMenu(tr("&Settings"));
     settings->addAction(m_menuBarAction);
     settings->addAction(m_toolbarAction);
@@ -1181,10 +1190,17 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (!m_quitConfirmed && shellship_jobs_active() > 0 && shellship_setting_bool("confirm-quit")) {
-        const auto answer = MessageBox::question(this, tr("Quit ShellShip?"), tr("Transfers are still running or waiting. Quitting stops them."),
-                                                  QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel);
-        if (answer != QMessageBox::Yes) {
+    const QString question = take(shellship_quit_question());
+    if (!m_quitConfirmed && !question.isEmpty() && shellship_setting_bool("confirm-quit")) {
+        MessageBox box(QMessageBox::Question, QStringLiteral("ShellShip"), QString(), QMessageBox::NoButton, this);
+        box.setHeading(question.section(QChar(0x1f), 0, 0));
+        box.setInformativeText(question.section(QChar(0x1f), 1));
+        QPushButton *keep = box.addButton(tr("Keep Running"), QMessageBox::RejectRole);
+        QPushButton *quit = box.addButton(tr("Quit"), QMessageBox::AcceptRole);
+        box.setDefaultButton(keep);
+        box.setEscapeButton(keep);
+        box.exec();
+        if (box.clickedButton() != quit) {
             event->ignore();
             return;
         }

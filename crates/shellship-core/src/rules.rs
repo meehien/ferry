@@ -134,6 +134,18 @@ impl Masks {
     }
 }
 
+/// The text to [`Masks::parse`].
+impl std::fmt::Display for Masks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, m) in self.0.iter().enumerate() {
+            let pattern: String = m.pattern.iter().collect();
+            let (between, start) = (if i > 0 { "; " } else { "" }, if m.path && !pattern.contains('/') { "/" } else { "" });
+            write!(f, "{between}{start}{pattern}{}", if m.folders { "/" } else { "" })?;
+        }
+        Ok(())
+    }
+}
+
 /// Every pair of positions is looked at once, so no pattern takes long.
 fn wild(pattern: &[char], text: &[char]) -> bool {
     // reached[t]: the pattern so far matches the first t characters.
@@ -213,6 +225,8 @@ mod tests {
         ] {
             assert!(!m.matches(path, folder), "{path}");
         }
+        assert_eq!(Masks::parse(&m.to_string()), m);
+        assert_eq!(Masks::parse("/build/;a/b;*.o").to_string(), "/build/; a/b; *.o");
         assert!(Masks::parse(" ; / ").is_empty());
         assert!(Masks::parse("[!0-9]").matches("a", false) && !Masks::parse("[!0-9]").matches("5", false));
         // No pattern makes it slow.

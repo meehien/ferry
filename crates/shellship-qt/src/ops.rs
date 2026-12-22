@@ -17,7 +17,7 @@ use shellship_model::settings::{self, Change};
 use shellship_model::vfs::{FileEntry, Location};
 
 use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, EVENT_SETTINGS, PROMPT_CHANGED, arg, ask, browser, host, out};
-use crate::options::lines;
+use crate::options::{FIELD, ROW, lines};
 
 pub(crate) fn toast(text: &str) {
     let t = CString::new(text.replace('\0', "")).unwrap_or_default();
@@ -59,6 +59,8 @@ pub(crate) fn start() {
         (host().event)(0, EVENT_REFRESH, enc.as_ptr());
     });
     jobs::watch_settings();
+    crate::log::start();
+    jobs::restore();
     settings::listen(|change| {
         (host().event)(0, EVENT_SETTINGS, CString::new(format!("{change:?}")).unwrap_or_default().as_ptr());
         true
@@ -287,17 +289,33 @@ pub struct ShellShipJob {
     pub op: i32,
     /// How many errors shellship_job_errors has.
     pub errors: u32,
+    /// For its turn (queued) or for the user (paused); nothing of it runs.
+    pub waits: bool,
 }
 
+thread_local! {
+    static SHOWN: RefCell<Vec<Rc<jobs::Job>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The jobs in the order for a list. shellship_job and shellship_job_id read the list
+/// as it was at the last call of this.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_job_count() -> u32 {
-    jobs::jobs().len() as u32
+    let all = jobs::shown();
+    let n = all.len() as u32;
+    SHOWN.set(all);
+    n
+}
+
+/// 0: there is no such job.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_job_id(i: u32) -> u64 {
+    SHOWN.with_borrow(|all| all.get(i as usize).map_or(0, |j| j.id))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_job(i: u32, out_job: *mut ShellShipJob) -> bool {
-    let all = jobs::jobs();
-    let Some(j) = all.get(i as usize) else { return false };
+    let Some(j) = SHOWN.with_borrow(|all| all.get(i as usize).cloned()) else { return false };
     let state = match &*j.state.borrow() {
         State::Queued => 0,
         State::Running => 1,
@@ -313,7 +331,7 @@ pub unsafe extern "C" fn shellship_job(i: u32, out_job: *mut ShellShipJob) -> bo
         Op::Properties => 3,
     };
     unsafe {
-        *out_job = ShellShipJob { id: j.id, title: out(format!("{}{}", j.verb(), j.title())), status: out(jobs::status(j)), fraction: jobs::fraction(j).unwrap_or(-1.0), state, op, errors: j.errors.borrow().len() as u32 };
+        *out_job = ShellShipJob { id: j.id, title: out(format!("{}{}", j.verb(), j.title())), status: out(jobs::status(&j)), fraction: jobs::fraction(&j).unwrap_or(-1.0), state, op, errors: j.errors.borrow().len() as u32, waits: j.waits() };
     }
     true
 }
@@ -360,10 +378,26 @@ pub extern "C" fn shellship_jobs_pause_all(pause: bool) {
     if pause { jobs::pause_all() } else { jobs::resume_all() }
 }
 
-/// Jobs not finished (waiting, running or paused).
+/// What else can be done with a job: id, label, and for a speed limit 1 or 0
+/// (the present one or not).
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_jobs_active() -> u32 {
-    jobs::jobs().iter().filter(|j| !j.state.borrow().finished()).count() as u32
+pub extern "C" fn shellship_job_menu(id: u64) -> *mut c_char {
+    let Some(j) = jobs::jobs().into_iter().find(|j| j.id == id) else { return out("") };
+    let chosen = |c: Option<bool>| c.map_or("", |c| if c { "1" } else { "0" });
+    out(jobs::menu(&j).iter().map(|e| [e.id.as_str(), &e.label, chosen(e.chosen)].join(FIELD)).collect::<Vec<_>>().join(ROW))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_job_act(id: u64, what: *const c_char) {
+    if let Some(j) = jobs::jobs().into_iter().find(|j| j.id == id) {
+        jobs::act(&j, &unsafe { arg(what) });
+    }
+}
+
+/// What to ask before quitting: title and text, or null.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_quit_question() -> *mut c_char {
+    jobs::quit_question().map_or(std::ptr::null_mut(), |(title, text)| out([title, text].join(FIELD)))
 }
 
 // ---- opening and editing -----------------------------------------------------------------------

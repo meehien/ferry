@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstring>
 
+#include "afterwards.h"
 #include "appservice.h"
 #include "bridge.h"
 #include "commands.h"
@@ -72,6 +73,9 @@ void event(uint64_t id, int32_t kind, const char *text) {
     case SHELLSHIP_EVENT_SYNC:
         emit Hub::instance()->syncDone(t);
         return;
+    case SHELLSHIP_EVENT_LOG:
+        emit Hub::instance()->logChanged(t.toInt());
+        return;
     case SHELLSHIP_EVENT_SETTINGS:
         emit Hub::instance()->settingsChanged(t);
         return;
@@ -96,6 +100,9 @@ void event(uint64_t id, int32_t kind, const char *text) {
         window->jobsChanged();
     else if (kind == SHELLSHIP_EVENT_REFRESH)
         window->folderChanged(t);
+    else if (kind == SHELLSHIP_EVENT_ENDED)
+        // "failed\tthen\ttext"
+        Afterwards::of(window)->ended(t.startsWith(QLatin1Char('1')), t.section(QLatin1Char('\t'), 1, 1).toInt(), t.section(QLatin1Char('\t'), 2));
 }
 
 void toast(const char *text) {

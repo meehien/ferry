@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::proto::*;
 use crate::channel::{Channel, Reader, Stderr, Writer};
+use crate::log::{Level, log};
 use crate::shell::{self, Shell};
 use crate::ssh::{Master, Negotiated, Protocol};
 
@@ -27,6 +28,8 @@ struct Shared {
     /// Set when the channel died; later requests fail with this.
     dead: Mutex<Option<Arc<anyhow::Error>>>,
     stderr: Stderr,
+    /// For the log.
+    server: String,
 }
 
 /// Runs the sftp-server program from where systems install it. The marker
@@ -118,6 +121,7 @@ impl Sftp {
         body(&mut b);
         let len = (b.len() - 4) as u32;
         b[..4].copy_from_slice(&len.to_be_bytes());
+        log(Level::Debug, &self.shared.server, || request_text(typ, id, &b[9..]));
         let (tx, rx) = oneshot::channel();
         self.shared.pending.lock().unwrap().insert(id, tx);
         if self.out.send(b.freeze()).is_err() {
@@ -152,7 +156,9 @@ impl Session {
                     return Ok(s);
                 }
                 // Go on when the login worked (the shared connection is up) but SFTP did not.
-                Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {}
+                Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {
+                    log(Level::Normal, &master.label(), || format!("The server's SFTP does not work: {e:#}. Trying its sftp-server program"));
+                }
                 Err(e) => return Err(e),
             }
             // Some servers switch the subsystem off but still have the program.
@@ -164,7 +170,7 @@ impl Session {
                 Err(e) if protocol == Protocol::Sftp => {
                     return Err(e.context("this server has no SFTP. Choose Automatic or SCP as its protocol"));
                 }
-                Err(_) => {}
+                Err(e) => log(Level::Normal, &master.label(), || format!("The program does not work: {e:#}. Trying SCP and shell commands")),
             }
         }
         let s = Self::shell_session(master, None).await.map_err(|e| match protocol {
@@ -185,6 +191,7 @@ impl Session {
         let own = master.target().sftp_server.as_ref().map(|c| {
             format!("exec sh -c {}", crate::ssh::shell_quote(&format!("printf \"SHELLSHIP-BEGIN\\n\"; {c}")))
         });
+        log(Level::Detail, &master.label(), || if own.is_some() { "Runs the SFTP server command of this connection" } else { "Runs sftp-server" }.into());
         Self::open_on(master, master.open_exec(own.as_deref().unwrap_or(SFTP_SERVER).as_bytes()).await?, true).await
     }
 
@@ -248,7 +255,9 @@ impl Session {
             extensions.push(name);
         }
 
-        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), dead: Mutex::new(None), stderr });
+        let server = master.label();
+        log(Level::Detail, &server, || format!("SFTP version {server_version} with {}", if extensions.is_empty() { "no extensions".into() } else { extensions.join(", ") }));
+        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), dead: Mutex::new(None), stderr, server });
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(writer(stdin, rx, shared.clone()));
         tokio::spawn(reader(stdout, shared.clone()));
@@ -672,6 +681,11 @@ async fn reader(stdout: Reader, shared: Arc<Shared>) {
             let id = u32::from_be_bytes(body[1..5].try_into().unwrap());
             let _ = body.split_to(5);
             let reply = Response::decode(typ, body).map_err(Arc::new);
+            if let Ok(Response::Status { code, message }) = &reply
+                && !matches!(code, StatusCode::Ok | StatusCode::Eof)
+            {
+                log(Level::Debug, &shared.server, || format!("#{id}: {code:?} {message}"));
+            }
             if let Some(tx) = shared.pending.lock().unwrap().remove(&id) {
                 let _ = tx.send(reply);
             }
@@ -685,7 +699,29 @@ async fn reader(stdout: Reader, shared: Arc<Shared>) {
     }
 }
 
+/// For the log: requests with a name. Those for the data of a file are many.
+fn request_text(typ: u8, id: u32, body: &[u8]) -> String {
+    let name = match typ {
+        SSH_FXP_OPEN => "open",
+        SSH_FXP_OPENDIR => "list",
+        SSH_FXP_REMOVE => "remove",
+        SSH_FXP_MKDIR => "make folder",
+        SSH_FXP_RMDIR => "remove folder",
+        SSH_FXP_STAT => "stat",
+        SSH_FXP_LSTAT => "lstat",
+        SSH_FXP_SETSTAT => "set attributes",
+        SSH_FXP_RENAME => "rename",
+        SSH_FXP_REALPATH => "resolve",
+        SSH_FXP_READLINK => "read link",
+        SSH_FXP_EXTENDED => "extension",
+        _ => return String::new(),
+    };
+    let first = get_string(&mut Bytes::copy_from_slice(body)).unwrap_or_default();
+    format!("#{id}: {name} {}", String::from_utf8_lossy(&first))
+}
+
 fn fail_all(shared: &Shared, e: anyhow::Error) {
+    log(Level::Detail, &shared.server, || format!("The SFTP channel ended: {e:#}"));
     let e = Arc::new(e);
     *shared.dead.lock().unwrap() = Some(e.clone());
     for (_, tx) in shared.pending.lock().unwrap().drain() {

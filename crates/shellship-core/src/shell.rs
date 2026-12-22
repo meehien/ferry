@@ -16,6 +16,7 @@ use bytes::Bytes;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
+use crate::log::{Level, log};
 use crate::channel::{Channel, Output, Reader, Stderr, Writer};
 use crate::sftp::{Attrs, DirEntry, SessionEnded, StatusCode, status_error};
 use crate::place::TempName;
@@ -183,6 +184,7 @@ fn framed(script: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output> {
+    master.log_command(script);
     finished(master.open_exec(b"exec sh").await?.output(&framed(script)).await?)
 }
 
@@ -190,6 +192,7 @@ pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output>
 /// (errors too) as it comes. Stopping ends it on the server. The result is the
 /// reason why it could not run at all, if so.
 pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
+    master.log_command(script);
     Ok(stream(master, &framed(&[b"echo $$\n{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
 }
 
@@ -197,6 +200,8 @@ pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progres
 /// over each line that it prints. The result is its exit status. Stopping ends
 /// everything that it started and that did not leave its group.
 pub async fn run_command(master: &Master, dir: &str, text: &str, progress: &Progress, line: &mut (dyn FnMut(&str) + Send)) -> Result<i32> {
+    // Its text can have a password in it.
+    log(Level::Detail, &master.label(), || "Runs a command of yours".into());
     let mut input = b"printf 'SHELLSHIP-BEGIN\n%s\n' \"$$\"\n{ ".to_vec();
     if !dir.is_empty() {
         input.extend([b"cd ".as_slice(), &master.quote(dir), b" && "].concat());
@@ -744,7 +749,9 @@ impl Shell {
 
     /// The same on this session's own connection.
     pub(crate) async fn transfer_here(&self, path: &str, body: &str) -> Result<Transfer> {
-        let channel = self.master.open_exec(&command_line(&self.master.encode(path), body)).await?;
+        let command = command_line(&self.master.encode(path), body);
+        self.master.log_command(&command);
+        let channel = self.master.open_exec(&command).await?;
         self.begin(channel).await
     }
 

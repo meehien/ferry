@@ -184,3 +184,107 @@ fn copies_on_one_server() {
         std::fs::remove_dir_all(&base).unwrap();
     });
 }
+
+/// Quitting (or a crash) in the middle: the next start has the transfers
+/// again, paused and in their order, and goes on with them.
+#[test]
+fn after_a_restart() {
+    let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");
+        return;
+    };
+    if let Ok(phase) = std::env::var("SHELLSHIP_TEST_PHASE") {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, one_run(&phase, &host, &PathBuf::from(there).join("restart")));
+        return;
+    }
+    let base = std::env::temp_dir().join(format!("shellship-queue-restart-{}", std::process::id()));
+    let to = PathBuf::from(there).join("restart");
+    for end in ["quit", "crash"] {
+        for d in [&base, &to] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let data: Vec<u8> = (0..150u32 << 18).flat_map(|n| n.wrapping_mul(0x9E37_79B1).to_le_bytes()).collect();
+        std::fs::create_dir_all(base.join("from/tree")).unwrap();
+        std::fs::write(base.join("from/large"), &data).unwrap();
+        for f in 0..300 {
+            std::fs::write(base.join(format!("from/tree/{f}")), &data[f * 100..f * 700]).unwrap();
+        }
+        std::fs::write(base.join("from/second; one"), "2").unwrap();
+        for phase in [end, "next"] {
+            let me = std::env::current_exe().unwrap();
+            let run = std::process::Command::new(me).args(["after_a_restart", "--exact", "--nocapture"]).env("SHELLSHIP_TEST_PHASE", phase).env("XDG_STATE_HOME", base.join("state")).env("SHELLSHIP_TEST_FROM", base.join("from")).output().unwrap();
+            println!("{end}, {phase}: {}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert_eq!(run.status.success(), phase != "crash");
+        }
+        assert_same(&base.join("from"), &to);
+        let left: Vec<_> = std::fs::read_dir(base.join("state/shellship/queue")).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+    std::fs::remove_dir_all(base).unwrap();
+    std::fs::remove_dir_all(to).unwrap();
+}
+
+async fn one_run(phase: &str, host: &str, to: &Path) {
+    exec::install(TestLoop);
+    let to = Location::Remote { server: Server::new(host), path: to.to_string_lossy().into_owned() };
+    let waits = Duration::from_millis(5);
+    let names = || jobs::shown().iter().map(|j| j.title()).collect::<Vec<_>>();
+    let found = jobs::restore();
+    if phase != "next" {
+        assert_eq!(found, 0);
+        let from = PathBuf::from(std::env::var("SHELLSHIP_TEST_FROM").unwrap());
+        shellship_model::settings::update(shellship_model::settings::Change::Transfers, |s| s.transfers_at_once = 1);
+        let add = |name: &str, is_dir: bool| {
+            let src = Location::Local(from.join(name));
+            jobs::add(Op::Copy, vec![Item { src, is_dir, size: 150 << 20, target_name: name.into() }], Some(to.clone()), false)
+        };
+        let (large, tree, second) = (add("large", false), add("tree", true), add("second; one", false));
+        jobs::act(&large, "limit:50000");
+        jobs::act(&second, "up");
+        assert_eq!(names(), ["large", "second; one", "tree"]);
+        assert_eq!(jobs::menu(&tree).iter().take(3).map(|e| e.id.as_str()).collect::<Vec<_>>(), ["first", "up", "limit:"]);
+        // At a crash: when there is a record of what is safe on the disk.
+        let parts = PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap()).join("shellship/parts");
+        let recorded = || std::fs::read_dir(&parts).into_iter().flatten().flatten().any(|f| std::fs::read_to_string(f.path()).unwrap_or_default().matches("\ndone ").count() > 1);
+        while large.bytes() < 80 << 20 || phase == "crash" && !recorded() {
+            assert!(!large.state.borrow().finished(), "{:?}", large.state.borrow());
+            tokio::time::sleep(waits).await;
+        }
+        assert!(jobs::quit_question().unwrap().0.contains("3 Transfers"));
+        if phase == "crash" {
+            std::process::abort();
+        }
+        let begun = std::time::Instant::now();
+        jobs::quit();
+        println!("quit in {:?}", begun.elapsed());
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        shellship_model::conn::close_all();
+        return;
+    }
+    assert_eq!((found, names()), (3, vec!["large".into(), "second; one".into(), "tree".into()]));
+    assert!(jobs::jobs().iter().all(|j| *j.state.borrow() == State::Paused) && jobs::quit_question().is_none());
+    assert_eq!(jobs::menu(&jobs::jobs()[0]).iter().find(|e| e.id == "limit:50000").unwrap().chosen, Some(true));
+    let ended = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let e = ended.clone();
+    shellship_model::afterwards::listen(move |now| *e.borrow_mut() = Some(now.clone()));
+    let large = jobs::jobs()[0].clone();
+    jobs::act(&large, "limit:");
+    jobs::resume_all();
+    while ended.borrow().is_none() {
+        tokio::time::sleep(waits).await;
+    }
+    assert_eq!(ended.borrow().as_ref().unwrap().text, "3 transfers done");
+    let again = large.bytes() >> 20;
+    println!("{again} MiB of the large file in the second run");
+    assert!(again <= 100, "it did not go on");
+    let log = shellship_model::log::text(shellship_model::log::Kind::Transfers);
+    assert!(log.lines().count() == 3 && log.contains("Copied ") && log.contains("second; one"), "{log}");
+    // The file goes when nothing is left; it is written in the background.
+    let queue = PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap()).join("shellship/queue");
+    while std::fs::read_dir(&queue).unwrap().next().is_some() {
+        tokio::time::sleep(waits).await;
+    }
+    shellship_model::conn::close_all();
+}

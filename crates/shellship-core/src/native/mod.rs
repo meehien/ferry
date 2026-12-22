@@ -28,6 +28,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use crate::channel::Channel;
+use crate::log::{Level, log};
 use crate::serverinfo::Security;
 use crate::ssh::Target;
 use auth::Secrets;
@@ -74,6 +75,7 @@ impl client::Handler for Client {
             let mut s = self.state.lock().unwrap();
             s.key_seen = true;
             s.security.fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+            log(Level::Normal, &self.c.label(), || format!("The server's key: {} {}", known_hosts::type_name(&key.algorithm()), s.security.fingerprint));
         }
         if let PublicKeyOrCertificate::Certificate(cert) = shown {
             if known_hosts::check_certificate(&self.c, cert) {
@@ -93,6 +95,7 @@ impl client::Handler for Client {
         s.key = names.key.as_str().into();
         s.mac = if cipher.contains("gcm") || cipher.contains("poly1305") { String::new() } else { names.server_mac.as_ref().into() };
         s.cipher = cipher;
+        log(Level::Detail, &self.c.label(), || format!("{} with {}, {}, {}", s.software, s.kex, s.key, s.cipher));
         s.compression = if matches!(names.server_compression, russh::compression::Compression::None) { "none" } else { "zlib" }.into();
         Ok(())
     }
@@ -102,6 +105,7 @@ impl client::Handler for Client {
             DisconnectReason::ReceivedDisconnect(d) => (format!("the server ended the connection: {}", auth::printable(d.message.trim())), Ok(())),
             DisconnectReason::Error(e) => (format!("{e:#}"), Err(e)),
         };
+        log(Level::Detail, &self.c.label(), || format!("The connection ended: {text}"));
         self.state.lock().unwrap().ended.get_or_insert(text);
         result
     }
@@ -372,6 +376,11 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
         if depth > MAX_JUMPS {
             bail!("ssh: too many jump hosts");
         }
+        log(Level::Detail, &c.label(), || match &c.proxy {
+            Proxy::None => "Connecting".into(),
+            Proxy::Command(_) => "Connecting through the ProxyCommand".into(),
+            Proxy::Jump(hosts) => format!("Connecting through {}", hosts.join(", ")),
+        });
         let (mut jump, mut child) = (None, None);
         let stream: Box<dyn Stream> = match &c.proxy {
             Proxy::None => Box::new(tcp(&c).await?),

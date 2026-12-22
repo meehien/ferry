@@ -71,6 +71,13 @@ pub struct HostConfig {
     pub compression: bool,
 }
 
+impl HostConfig {
+    /// The server in the log.
+    pub fn label(&self) -> String {
+        format!("{}:{}", self.hostname, self.port)
+    }
+}
+
 /// Read the configuration for `target`. It may run commands (`Match exec`).
 pub fn resolve(target: &Target) -> Result<HostConfig> {
     let home = home();

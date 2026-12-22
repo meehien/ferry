@@ -26,7 +26,8 @@ typedef struct {
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
 enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
        SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
-       SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19 };
+       SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19,
+       SHELLSHIP_EVENT_ENDED = 20, SHELLSHIP_EVENT_LOG = 21 };
 enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3, SHELLSHIP_TRANSFER_ASK_OLDER = 4 };
 
 typedef struct {
@@ -118,15 +119,36 @@ typedef struct {
     int32_t state;   // 0 queued, 1 running, 2 paused, 3 done, 4 failed, 5 stopped
     int32_t op;      // 0 copy, 1 move, 2 delete, 3 permissions and owners
     uint32_t errors; // for shellship_job_errors
+    bool waits;      // for its turn (queued) or for the user (paused)
 } ShellShipJob;
-uint32_t shellship_job_count(void);
+uint32_t shellship_job_count(void); // first: the others read the list as it was then
+uint64_t shellship_job_id(uint32_t index);
 bool shellship_job(uint32_t index, ShellShipJob *job);
 void shellship_job_clear(ShellShipJob *job);
 char *shellship_job_errors(uint64_t id);
 void shellship_job_action(uint64_t id, int32_t action); // 0 pause, 1 resume, 2 stop, 3 retry, 4 remove, 5 start now
 void shellship_jobs_clear_finished(void);
 void shellship_jobs_pause_all(bool pause);
-uint32_t shellship_jobs_active(void);
+char *shellship_job_menu(uint64_t id);
+void shellship_job_act(uint64_t id, const char *what);
+char *shellship_quit_question(void);
+
+// When all transfers are done (`n`: the place in shellship_then_labels), see log.rs.
+char *shellship_then_labels(void);
+int32_t shellship_then(void);
+void shellship_then_choose(int32_t n);
+uint32_t shellship_then_seconds(int32_t n);
+char *shellship_then_question(int32_t n, uint32_t left);
+void shellship_then_do(int32_t n);
+
+// The logs: 0 transfers, 1 connections.
+char *shellship_log_lines(int32_t which, uint64_t after);
+char *shellship_log_text(int32_t which);
+bool shellship_log_is_empty(int32_t which);
+char *shellship_log_note(int32_t which);
+void shellship_log_clear(int32_t which);
+char *shellship_log_save(int32_t which, const char *file);
+void shellship_log_follow(int32_t which, bool on);
 
 // Opening and editing.
 void shellship_open_file(const char *encoded, bool editor);

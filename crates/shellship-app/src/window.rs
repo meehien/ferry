@@ -9,6 +9,7 @@ use gtk::{gio, glib};
 use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
+use shellship_model::afterwards::{self, Ended, Then};
 use shellship_model::views::Group;
 
 pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
@@ -103,26 +104,26 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         }
     });
 
+    let (w, c) = (window.downgrade(), Rc::downgrade(&ctx));
+    shellship_model::afterwards::listen(move |ended| {
+        if let (Some(w), Some(c)) = (w.upgrade(), c.upgrade()) {
+            all_done(&w, &c, ended);
+        }
+    });
+
     let c = ctx.clone();
     // Quitting: ask while transfers run (if wanted), then save the tabs and
     // close the server connections.
     let confirmed = Rc::new(std::cell::Cell::new(false));
     window.connect_close_request(move |w| {
-        let busy = crate::jobs::jobs().iter().filter(|j| !j.state.borrow().finished() && *j.state.borrow() != crate::jobs::State::Stopped).count();
-        if busy > 0 && settings::get().confirm_quit && !confirmed.get() {
+        let question = crate::jobs::quit_question().filter(|_| settings::get().confirm_quit && !confirmed.get());
+        if let Some((heading, body)) = question {
             let (w, confirmed) = (w.clone(), confirmed.clone());
             glib::spawn_future_local(async move {
-                let d = adw::AlertDialog::builder()
-                    .heading(format!("Stop {busy} Transfer{} and Quit?", if busy == 1 { "" } else { "s" }))
-                    .body("Unfinished files are left partly copied.")
-                    .build();
-                d.add_responses(&[("cancel", "Keep Running"), ("quit", "Stop and Quit")]);
-                d.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
+                let d = adw::AlertDialog::builder().heading(heading).body(body).build();
+                d.add_responses(&[("cancel", "Keep Running"), ("quit", "Quit")]);
                 d.set_close_response("cancel");
                 if d.choose_future(Some(&w)).await == "quit" {
-                    for j in crate::jobs::jobs() {
-                        crate::jobs::stop(&j);
-                    }
                     confirmed.set(true);
                     w.close();
                 }
@@ -142,6 +143,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             s.session = session;
             s.active_pane = active;
         });
+        crate::jobs::quit();
         crate::conn::close_all();
         crate::askpass::remove_socket();
         glib::Propagation::Proceed
@@ -149,6 +151,56 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let c = ctx.clone();
     glib::idle_add_local_once(move || c.active_pane().focus());
     window
+}
+
+/// The last transfer has ended.
+fn all_done(window: &adw::ApplicationWindow, ctx: &Rc<Ctx>, ended: &Ended) {
+    if !ended.text.is_empty() && !window.is_active() {
+        let n = gio::Notification::new("ShellShip");
+        n.set_body(Some(&ended.text));
+        if ended.failed {
+            n.set_priority(gio::NotificationPriority::High);
+        }
+        if let Some(app) = window.application() {
+            app.send_notification(Some("transfers"), &n);
+        }
+    }
+    if ended.then == Then::Disconnect {
+        for s in crate::conn::online() {
+            ctx.disconnect(&s);
+        }
+    }
+    if !ended.then.waits() {
+        return;
+    }
+    let (then, w, c) = (ended.then, window.clone(), ctx.clone());
+    glib::spawn_future_local(async move {
+        let (heading, body, now) = then.question(afterwards::SECONDS);
+        let d = adw::AlertDialog::new(Some(&heading), Some(&body));
+        d.add_responses(&[("cancel", "Cancel"), ("now", now)]);
+        d.set_close_response("cancel");
+        let left = std::cell::Cell::new(afterwards::SECONDS);
+        let weak = d.downgrade();
+        let timer = glib::timeout_add_seconds_local(1, move || {
+            let Some(d) = weak.upgrade() else { return glib::ControlFlow::Continue };
+            left.set(left.get().saturating_sub(1));
+            d.set_body(&then.question(left.get()).1);
+            if left.get() == 0 {
+                // As if "now" was pressed.
+                d.emit_by_name::<()>("response", &[&"now"]);
+                d.force_close();
+                return glib::ControlFlow::Continue;
+            }
+            glib::ControlFlow::Continue
+        });
+        let answer = d.choose_future(Some(&w)).await;
+        timer.remove();
+        if answer == "now"
+            && let Err(e) = afterwards::power(then).await
+        {
+            c.toast(&e);
+        }
+    });
 }
 
 /// Tabs from the last run, or the home folder in both panes.
@@ -202,7 +254,10 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let s = sidebar.clone();
     window.add_action(&toggle_action("show-sidebar", false, move |v| s.set_visible(v)));
     let t = transfers.clone();
-    window.add_action(&toggle_action("show-transfers", false, move |v| t.set_reveal_child(v)));
+    // Shown at once when the last run left some.
+    let left = !crate::jobs::jobs().is_empty();
+    transfers.set_reveal_child(left);
+    window.add_action(&toggle_action("show-transfers", left, move |v| t.set_reveal_child(v)));
     let c = ctx.clone();
     let hidden = toggle_action("show-hidden", true, move |on| c.change_view(|v| v.show_hidden = on));
     window.add_action(&hidden);
@@ -480,6 +535,10 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     window.add_action(&qo);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
     add(window, ctx, "workspaces", crate::workspaces::dialog);
+    let w = window.clone();
+    add(window, ctx, "show-log", move |_| crate::logwin::show(&w));
+    let w = window.clone();
+    add(window, ctx, "quit", move |_| w.close());
     let (w, a) = (window.clone(), app.clone());
     add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog(&a).present(Some(&w)));
 
@@ -509,9 +568,11 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.get-info", &["<Control>i"]),
         ("win.sync", &["<Control><Shift>y"]),
         ("win.shortcuts", &["<Control>question"]),
+        ("win.quit", &["<Control>q"]),
         ("win.quick-open", &["<Control>p"]),
         ("win.quick-select", &["<Control><Shift>s"]),
         ("win.workspaces", &["<Control><Alt>w"]),
+        ("win.show-log", &["<Control><Shift>l"]),
         ("win.sync-browsing", &["<Control><Shift>b"]),
         ("win.copy-path", &["<Control><Shift>c"]),
         ("win.terminal", &["<Control><Alt>t"]),

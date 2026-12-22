@@ -357,6 +357,11 @@ pub struct Settings {
     pub transfers_at_once: u32,
     /// Automatic retries after a dropped connection.
     pub transfer_retries: u32,
+    /// When all transfers are done (afterwards.rs).
+    pub notify_after: bool,
+    pub disconnect_after: bool,
+    /// How much of the connections goes in the log (log.rs).
+    pub log_level: String,
     /// Send folders as one tar stream (fastest for many small files; needs tar on the server).
     pub tar_folders: bool,
     /// Write a file under another name until it is complete.
@@ -421,6 +426,9 @@ impl Default for Settings {
             servers: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
+            notify_after: true,
+            disconnect_after: false,
+            log_level: "normal".into(),
             tar_folders: false,
             temporary_names: true,
             copying: Default::default(),

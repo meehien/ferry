@@ -42,8 +42,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("win.sync", "Compare and sync"),
         ("win.ssh-keys", "SSH keys"),
         ("win.workspaces", "Workspaces"),
+        ("win.show-log", "Log of the transfers and connections"),
         ("win.preferences", "Settings"),
         ("win.shortcuts", "Keyboard shortcuts"),
+        ("win.quit", "Quit"),
     ]),
 ];
 

@@ -12,6 +12,7 @@ mod filetype;
 mod info;
 mod keyring;
 mod keysui;
+mod logwin;
 mod menus;
 mod optrows;
 mod pane;
@@ -71,6 +72,8 @@ fn main() -> glib::ExitCode {
         });
         askpass::start();
         jobs::watch_settings();
+        shellship_model::log::start();
+        jobs::restore();
     });
     app.connect_activate(|app| {
         let window = main_window(app);

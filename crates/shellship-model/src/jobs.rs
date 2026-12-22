@@ -2,7 +2,7 @@
 //! pause/resume, stop, retry (automatic for dropped connections) and live
 //! progress. The transfers panel and the activity bar show it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,10 @@ use shellship_core::place::LocalFile;
 use shellship_core::rules::{Replace, Rules};
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
 
+use crate::afterwards;
+use crate::log;
 use crate::properties::Properties;
+use crate::queuefile;
 use crate::settings;
 use crate::vfs::Location;
 
@@ -78,6 +81,12 @@ pub struct Job {
     pub finished: Cell<Option<Instant>>,
     /// Smoothed bytes per second, and the last sample it was computed from.
     pub speed: Cell<f64>,
+    /// A task is at work on it. A paused job without one waits for the user.
+    live: Cell<bool>,
+    /// KB/s for this job alone; 0: none. None: as in the settings.
+    own_limit: Cell<Option<u32>>,
+    /// For the queue's file, see [`queuefile::fixed`].
+    text: OnceCell<Option<String>>,
     done: RefCell<Done>,
     sample: Cell<Option<(Instant, u64)>>,
 }
@@ -193,6 +202,9 @@ impl Job {
 
     /// The speed limit that applies (bytes per second; 0 = none).
     fn limit(&self) -> u64 {
+        if let Some(kb) = self.own_limit.get() {
+            return kb as u64 * 1000;
+        }
         let s = settings::get();
         let src_remote = self.items.first().is_some_and(|i| i.src.server().is_some());
         let dest_remote = self.dest.as_ref().is_some_and(|d| d.server().is_some());
@@ -204,6 +216,12 @@ impl Job {
         };
         kb as u64 * 1000
     }
+
+    /// Waiting for its turn or for the user.
+    pub fn waits(&self) -> bool {
+        !self.live.get() && matches!(*self.state.borrow(), State::Queued | State::Paused)
+    }
+
     /// Locations whose listings change when the job runs.
     fn touched(&self) -> Vec<Location> {
         let mut out: Vec<Location> = self.dest.iter().cloned().collect();
@@ -226,10 +244,27 @@ thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
     static REFRESH: RefCell<Option<Refresher>> = const { RefCell::new(None) };
+    /// The queue is kept for the next start.
+    static KEPT: Cell<bool> = const { Cell::new(false) };
+    static SAVING: Cell<bool> = const { Cell::new(false) };
+    /// It changed since it was saved.
+    static UNSAVED: Cell<bool> = const { Cell::new(false) };
+    static SAVED: Cell<u64> = const { Cell::new(0) };
+    static CLOSING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn jobs() -> Vec<Rc<Job>> {
     JOBS.with(|j| j.borrow().clone())
+}
+
+/// In the order for a list: at work, waiting (the next one first), finished
+/// (the last one first).
+pub fn shown() -> Vec<Rc<Job>> {
+    let (waiting, rest): (Vec<_>, Vec<_>) = jobs().into_iter().partition(|j| j.waits());
+    let (finished, mut all): (Vec<_>, Vec<_>) = rest.into_iter().partition(|j| j.state.borrow().finished());
+    all.extend(waiting);
+    all.extend(finished.into_iter().rev());
+    all
 }
 
 /// Call `f` whenever jobs are added, removed or change state, and every
@@ -238,7 +273,13 @@ pub fn listen(f: impl Fn() -> bool + 'static) {
     LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
 }
 
+/// Something changed that the next start should know.
 fn changed() {
+    save();
+    announce();
+}
+
+fn announce() {
     let listeners = LISTENERS.with(|l| std::mem::take(&mut *l.borrow_mut()));
     let kept: Vec<Listener> = listeners.into_iter().filter(|l| l()).collect();
     LISTENERS.with(|l| {
@@ -287,12 +328,20 @@ pub fn add_properties(items: Vec<Item>, properties: Properties) -> Rc<Job> {
 }
 
 fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>, rules: Rules) -> Rc<Job> {
+    let job = new_job(op, items, dest, trash, properties, rules);
+    JOBS.with(|j| j.borrow_mut().push(job.clone()));
+    changed();
+    schedule();
+    job
+}
+
+fn new_job(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>, rules: Rules) -> Rc<Job> {
     let id = NEXT_ID.with(|n| {
         let id = n.get();
         n.set(id + 1);
         id
     });
-    let job = Rc::new(Job {
+    Rc::new(Job {
         id,
         op,
         items,
@@ -308,17 +357,16 @@ fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, proper
         started: Cell::new(None),
         finished: Cell::new(None),
         speed: Cell::new(0.0),
+        live: Cell::new(false),
+        own_limit: Cell::new(None),
+        text: OnceCell::new(),
         done: RefCell::default(),
         sample: Cell::new(None),
-    });
-    JOBS.with(|j| j.borrow_mut().push(job.clone()));
-    changed();
-    schedule();
-    job
+    })
 }
 
 fn running() -> usize {
-    jobs().iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Paused)).count()
+    jobs().iter().filter(|j| j.live.get()).count()
 }
 
 /// Start queued jobs while fewer than the limit run.
@@ -332,6 +380,10 @@ fn schedule() {
 }
 
 fn start(job: &Rc<Job>) {
+    if CLOSING.get() {
+        return;
+    }
+    job.live.set(true);
     *job.state.borrow_mut() = State::Running;
     *job.progress.borrow_mut() = Arc::new(Progress::default());
     job.progress.borrow().set_limit(job.limit());
@@ -347,6 +399,10 @@ fn start(job: &Rc<Job>) {
     let job = job.clone();
     crate::exec::spawn_local(async move {
         let result = execute(&job).await;
+        job.live.set(false);
+        if CLOSING.get() {
+            return;
+        }
         let retries = settings::get().transfer_retries;
         let state = match result {
             Ok(()) => State::Done,
@@ -365,6 +421,7 @@ fn start(job: &Rc<Job>) {
                 }
                 if retryable && job.attempts.get() <= retries && *job.state.borrow() != State::Stopped {
                     // Dropped connections are worth another try, after a pause.
+                    log::transfer(true, format!("Lost the connection, and tries again: {}{} {}\n{e}", job.verb(), job.title(), job.route()));
                     *job.state.borrow_mut() = State::Queued;
                     changed();
                     crate::exec::sleep(Duration::from_secs(2 * job.attempts.get() as u64)).await;
@@ -379,6 +436,12 @@ fn start(job: &Rc<Job>) {
         if !matches!(state, State::Failed(_)) {
             job.done.take();
         }
+        write_down(&job, &state);
+        let failed = match state {
+            State::Failed(_) => Some(true),
+            State::Stopped => None,
+            _ => Some(false),
+        };
         *job.state.borrow_mut() = state;
         job.finished.set(Some(Instant::now()));
         REFRESH.with(|r| {
@@ -390,7 +453,37 @@ fn start(job: &Rc<Job>) {
         });
         changed();
         schedule();
+        afterwards::count(failed, busy() == 0);
     });
+}
+
+/// The user took the last job out of the queue: nothing follows.
+fn none_left() {
+    if busy() == 0 {
+        afterwards::count(None, true);
+    }
+}
+
+/// How a job ended, for the log. Items that went well have their own lines.
+fn write_down(job: &Job, state: &State) {
+    let what = format!("{}{} {}", job.verb(), job.title(), job.route());
+    match state {
+        State::Failed(e) => {
+            let errors = job.errors.borrow();
+            log::transfer(true, format!("Failed: {what}\n{e}"));
+            for e in errors.iter().skip(1) {
+                log::transfer(true, e.clone());
+            }
+        }
+        State::Stopped => log::transfer(false, format!("Stopped: {what}")),
+        State::Done if job.op == Op::Properties => log::transfer(false, format!("Changed: {what}")),
+        _ => {}
+    }
+}
+
+/// Jobs that run, or wait for their turn.
+pub fn busy() -> usize {
+    jobs().iter().filter(|j| j.live.get() || *j.state.borrow() == State::Queued).count()
 }
 
 /// While anything runs, tell the listeners a few times a second.
@@ -405,7 +498,7 @@ fn tick() {
                 j.sample_speed();
             }
         }
-        changed();
+        announce();
         if active {
             true
         } else {
@@ -418,15 +511,24 @@ fn tick() {
 // ---- controls ------------------------------------------------------------------------
 
 pub fn pause(job: &Job) {
-    if *job.state.borrow() == State::Running && job.can_pause() {
-        job.progress.borrow().pause();
-        *job.state.borrow_mut() = State::Paused;
-        changed();
+    let state = job.state.borrow().clone();
+    match state {
+        State::Running if job.can_pause() => job.progress.borrow().pause(),
+        State::Queued => {}
+        _ => return,
     }
+    *job.state.borrow_mut() = State::Paused;
+    changed();
+    schedule();
+    none_left();
 }
 
 pub fn resume(job: &Job) {
-    if *job.state.borrow() == State::Paused {
+    if job.waits() {
+        *job.state.borrow_mut() = State::Queued;
+        changed();
+        schedule();
+    } else if *job.state.borrow() == State::Paused {
         job.progress.borrow().resume();
         *job.state.borrow_mut() = State::Running;
         job.sample.set(None);
@@ -438,11 +540,13 @@ pub fn resume(job: &Job) {
 pub fn stop(job: &Job) {
     let st = job.state.borrow().clone();
     match st {
-        State::Running | State::Paused => job.progress.borrow().cancel(),
-        State::Queued => {
+        State::Running | State::Paused if job.live.get() => job.progress.borrow().cancel(),
+        State::Queued | State::Paused => {
             *job.state.borrow_mut() = State::Stopped;
             job.done.take();
             changed();
+            schedule();
+            none_left();
         }
         _ => {}
     }
@@ -459,14 +563,17 @@ pub fn retry(job: &Rc<Job>) {
 
 /// Start a waiting job now, even above the limit.
 pub fn start_now(job: &Rc<Job>) {
-    if *job.state.borrow() == State::Queued {
+    if job.waits() {
         start(job);
         tick();
     }
 }
 
 pub fn remove(job: &Job) {
-    if job.state.borrow().finished() || *job.state.borrow() == State::Queued {
+    if job.waits() {
+        stop(job);
+    }
+    if job.state.borrow().finished() || *job.state.borrow() == State::Stopped {
         JOBS.with(|j| j.borrow_mut().retain(|x| x.id != job.id));
         changed();
     }
@@ -487,6 +594,231 @@ pub fn resume_all() {
 pub fn clear_finished() {
     JOBS.with(|j| j.borrow_mut().retain(|x| !x.state.borrow().finished()));
     changed();
+}
+
+// ---- a waiting job's menu --------------------------------------------------------------
+
+/// Limits to choose from, in KB/s.
+const LIMITS: [u32; 8] = [100, 500, 1000, 2000, 5000, 10_000, 50_000, 0];
+
+/// An entry of a job's menu.
+#[derive(Debug, PartialEq)]
+pub struct Entry {
+    /// For [`act`]. Those that begin with "limit:" belong in a submenu "Speed Limit".
+    pub id: String,
+    pub label: String,
+    /// One of the limits: is it the present one?
+    pub chosen: Option<bool>,
+}
+
+/// What can be done with a job besides the buttons of its row.
+pub fn menu(job: &Job) -> Vec<Entry> {
+    let mut all = Vec::new();
+    if job.waits() {
+        let (before, after) = beside(job);
+        for (id, label, possible) in [("first", "Move to the Top", before.is_some()), ("up", "Move Up", before.is_some()), ("down", "Move Down", after.is_some()), ("last", "Move to the Bottom", after.is_some())] {
+            if possible {
+                all.push(Entry { id: id.into(), label: label.into(), chosen: None });
+            }
+        }
+    }
+    let far = job.items.iter().map(|i| &i.src).chain(&job.dest).any(|l| l.server().is_some());
+    if far && matches!(job.op, Op::Copy | Op::Move) && !job.state.borrow().finished() {
+        let now = job.own_limit.get();
+        all.push(Entry { id: "limit:".into(), label: "As in the Settings".into(), chosen: Some(now.is_none()) });
+        all.extend(LIMITS.map(|kb| Entry { id: format!("limit:{kb}"), label: limit_label(kb), chosen: Some(now == Some(kb)) }));
+    }
+    all
+}
+
+fn limit_label(kb: u32) -> String {
+    match kb {
+        0 => "No Limit".into(),
+        kb if kb >= 1000 => format!("{} MB/s", kb / 1000),
+        kb => format!("{kb} KB/s"),
+    }
+}
+
+/// The places in the queue of the waiting jobs before and after this one.
+fn beside(job: &Job) -> (Option<usize>, Option<usize>) {
+    let all = jobs();
+    let Some(at) = all.iter().position(|j| j.id == job.id) else { return (None, None) };
+    (all[..at].iter().rposition(|j| j.waits()), all[at + 1..].iter().position(|j| j.waits()).map(|n| at + 1 + n))
+}
+
+pub fn act(job: &Job, id: &str) {
+    if let Some(kb) = id.strip_prefix("limit:") {
+        job.own_limit.set(kb.parse().ok());
+        job.progress.borrow().set_limit(job.limit());
+        changed();
+        return;
+    }
+    let (before, after) = beside(job);
+    if !job.waits() {
+        return;
+    }
+    JOBS.with(|all| {
+        let mut all = all.borrow_mut();
+        let Some(at) = all.iter().position(|j| j.id == job.id) else { return };
+        let to = match id {
+            "first" => Some(0),
+            "up" => before,
+            "down" => after,
+            "last" => Some(all.len() - 1),
+            _ => None,
+        };
+        if let Some(to) = to {
+            let j = all.remove(at);
+            all.insert(to, j);
+        }
+    });
+    changed();
+}
+
+// ---- from one start to the next ---------------------------------------------------------
+
+/// Take over what an earlier ShellShip left, paused, and keep the queue for the
+/// next one from now on. Returns how many there are. (Once, at startup.)
+pub fn restore() -> usize {
+    let (saved, left) = queuefile::take_over();
+    let count = saved.len();
+    for s in saved {
+        let mut rules = s.rules;
+        // What the last run has copied is there with its size and time. (On one
+        // server a command copies, which knows no such rule.)
+        let one_server = s.dest.as_ref().and_then(Location::server).is_some_and(|d| s.items.iter().any(|i| i.src.server() == Some(d)));
+        if s.begun && s.op != Op::Delete && !one_server && rules.replace == Replace::All {
+            rules.replace = Replace::Different;
+        }
+        let job = new_job(s.op, s.items, s.dest, s.trash, None, rules);
+        job.own_limit.set(s.limit);
+        job.done.borrow_mut().items = s.done;
+        *job.state.borrow_mut() = s.error.map_or(State::Paused, State::Failed);
+        JOBS.with(|j| j.borrow_mut().push(job));
+    }
+    KEPT.set(true);
+    if count > 0 && write(&queue_text()).is_ok() {
+        left.forget();
+        announce();
+    }
+    count
+}
+
+/// All that is not finished, for the file. Changes of permissions are left out:
+/// what they had done cannot be told later.
+fn queue_text() -> String {
+    let mut out = String::new();
+    for (n, j) in jobs().iter().enumerate() {
+        let state = j.state.borrow().clone();
+        if matches!(state, State::Done | State::Stopped) || j.op == Op::Properties {
+            continue;
+        }
+        let Some(fixed) = j.text.get_or_init(|| queuefile::fixed(j.op, &j.items, j.dest.as_ref(), j.trash, &j.rules)) else { continue };
+        let error = if let State::Failed(e) = &state { Some(e.as_str()) } else { None };
+        // It may have begun in an earlier run, too.
+        let begun = j.attempts.get() > 0 || j.done.borrow().items > 0 || j.rules.replace == Replace::Different;
+        out.push_str(&format!("[{n}]\n{fixed}{}\n", queuefile::changing(j.done.borrow().items, begun, j.own_limit.get(), error)));
+    }
+    out
+}
+
+fn next_number() -> u64 {
+    SAVED.set(SAVED.get() + 1);
+    SAVED.get()
+}
+
+fn write(text: &str) -> std::io::Result<()> {
+    queuefile::write(next_number(), text)
+}
+
+/// One write at a time; what changes meanwhile goes in the next one.
+fn save() {
+    if !KEPT.get() {
+        return;
+    }
+    UNSAVED.set(true);
+    if SAVING.replace(true) {
+        return;
+    }
+    crate::exec::spawn_local(async {
+        while UNSAVED.replace(false) && KEPT.get() {
+            let (number, text) = (next_number(), queue_text());
+            if let Err(e) = crate::rt::blocking(move || queuefile::write(number, &text)).await {
+                log::transfer(true, format!("The queue was not saved: {e}"));
+            }
+        }
+        SAVING.set(false);
+    });
+}
+
+/// What to ask before quitting: a title and a text. None: nothing runs or waits.
+pub fn quit_question() -> Option<(String, String)> {
+    let n = busy();
+    let properties = jobs().iter().filter(|j| j.op == Op::Properties && (j.live.get() || *j.state.borrow() == State::Queued)).count();
+    let kept = "At the next start they are in the transfers again, paused.";
+    let text = match properties {
+        _ if !KEPT.get() => "They will be stopped.".into(),
+        0 => kept.into(),
+        p if p == n => "Changes of permissions and owners are stopped, and not done again.".into(),
+        _ => format!("{kept} Changes of permissions and owners are stopped, and not done again."),
+    };
+    (n > 0).then(|| (format!("Quit During {n} Transfer{}?", if n == 1 { "" } else { "s" }), text))
+}
+
+/// At quit: save the queue, then let the transfers break off, so that large
+/// files can go on from there. Waits up to two seconds for them.
+pub fn quit() {
+    if CLOSING.replace(true) {
+        return;
+    }
+    if KEPT.replace(false) {
+        let _ = write(&queue_text());
+    }
+    for j in jobs().iter().filter(|j| j.live.get()) {
+        if j.op == Op::Properties {
+            j.progress.borrow().cancel();
+        }
+        j.progress.borrow().leave();
+    }
+    let at_work = WORK.0.lock().unwrap();
+    let _ = WORK.1.wait_timeout_while(at_work, Duration::from_secs(2), |n| *n > 0);
+}
+
+/// Parts of transfers that run now.
+static WORK: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+struct Work;
+
+impl Work {
+    fn begin() -> Work {
+        *WORK.0.lock().unwrap() += 1;
+        Work
+    }
+
+    /// Like [`crate::rt::run`].
+    async fn run<T: Send + 'static>(f: impl Future<Output = T> + Send + 'static) -> T {
+        crate::rt::run(async move {
+            let _work = Work::begin();
+            f.await
+        })
+        .await
+    }
+
+    /// Like [`crate::rt::blocking`].
+    async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        crate::rt::blocking(move || {
+            let _work = Work::begin();
+            f()
+        })
+        .await
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        *WORK.0.lock().unwrap() -= 1;
+        WORK.1.notify_all();
+    }
 }
 
 // ---- running a job -------------------------------------------------------------------
@@ -539,13 +871,15 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     }
     // Totals for the progress bar. Items that were moved have no size any more.
     let done = job.done.borrow().items;
-    if done == 0 {
+    if done == 0 || job.total.get().is_none() {
         let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| relayed(job, i, d)));
-        job.total.set(size_of(&job.items, &job.rules).await.map(|t| if twice { 2 * t } else { t }));
+        let before = job.done.borrow().bytes;
+        job.total.set(size_of(&job.items[done..], &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
     }
     progress.skip(job.done.borrow().bytes);
     progress.files.fetch_add(job.done.borrow().files, Ordering::Relaxed);
     for item in &job.items[done..] {
+        let before = job.there();
         // (The gate itself runs on the I/O runtime: its speed limit sleeps on a tokio timer.)
         if progress.is_cancelled() {
             return Err(Failure::Stopped);
@@ -563,10 +897,24 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
                 }
             }
         }
+        log::transfer(false, item_text(job, item, job.there() - before));
+        save();
         let mut d = job.done.borrow_mut();
         *d = Done { items: d.items + 1, bytes: job.there(), files: job.files(), skipped: d.skipped, ..Done::default() };
     }
     Ok(())
+}
+
+/// An item that is done, for the log.
+fn item_text(job: &Job, item: &Item, bytes: u64) -> String {
+    let from = item.src.display();
+    let size = if bytes > 0 { format!(" ({})", crate::fmt::human_size(bytes)) } else { String::new() };
+    match (&job.dest, job.op) {
+        (Some(d), Op::Move) => format!("Moved {from} to {}{size}", d.join(&item.target_name).display()),
+        (Some(d), _) => format!("Copied {from} to {}{size}", d.join(&item.target_name).display()),
+        (None, _) if job.trash => format!("Moved {from} to the trash"),
+        (None, _) => format!("Deleted {from}"),
+    }
 }
 
 /// Does an item go through this computer, from server to server? On one server
@@ -648,7 +996,7 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
     match &item.src {
         Location::Local(p) => {
             let (p, progress) = (p.clone(), progress.clone());
-            crate::rt::blocking(move || -> anyhow::Result<()> {
+            Work::blocking(move || -> anyhow::Result<()> {
                 if trash {
                     crate::platform::get().trash(&p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
                 } else if p.symlink_metadata()?.is_dir() {
@@ -665,7 +1013,7 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
         Location::Remote { server, path } => {
             let conn = connect(server).await?;
             let (path, progress) = (path.clone(), progress.clone());
-            crate::rt::run(async move { shellship_core::ops::remove_tree(&conn.session, &path, &progress).await }).await.map_err(fail)
+            Work::run(async move { shellship_core::ops::remove_tree(&conn.session, &path, &progress).await }).await.map_err(fail)
         }
     }
 }
@@ -703,12 +1051,12 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
     match (&item.src, target) {
         (Location::Local(src), Location::Local(dst)) => {
             let (src, dst, progress) = (src.clone(), dst.clone(), progress.clone());
-            crate::rt::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &o.rules, &progress)).await.map_err(fail)
+            Work::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &o.rules, &progress)).await.map_err(fail)
         }
         (Location::Local(src), Location::Remote { server, path }) => {
             let pool = pool_for(server).await?;
             let (src, path, progress2, dir) = (src.clone(), path.clone(), progress.clone(), item.is_dir);
-            crate::rt::run(async move {
+            Work::run(async move {
                 if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
                 } else if dir {
@@ -727,7 +1075,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
         (Location::Remote { server, path }, Location::Local(dst)) => {
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
-            crate::rt::run(async move {
+            Work::run(async move {
                 if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
                 } else if dir {
@@ -746,7 +1094,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
         (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) if a == b => {
             let conn = connect(a).await?;
             let (from, to, older) = (from.clone(), to.clone(), rules.replace == Replace::Older);
-            crate::rt::run(async move {
+            Work::run(async move {
                 if is_move {
                     conn.session.rename(&from, &to).await
                 } else {
@@ -796,7 +1144,7 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, ru
 
 /// Wait while the job is paused; Err when it is stopped.
 pub(crate) fn gate(progress: &Arc<Progress>) -> anyhow::Result<()> {
-    if progress.is_paused() || progress.is_cancelled() {
+    if progress.is_paused() || progress.is_cancelled() || progress.is_leaving() {
         let p = progress.clone();
         crate::rt::block_on(async move { p.gate().await })?;
     }
@@ -909,6 +1257,7 @@ pub fn status(job: &Job) -> String {
     match &*job.state.borrow() {
         State::Queued if job.attempts.get() > 0 => format!("Waiting to retry (attempt {} failed)", job.attempts.get()),
         State::Queued => "Waiting".into(),
+        State::Paused if job.waits() => "Paused".into(),
         State::Running => {
             if job.op == Op::Properties {
                 return amount;
@@ -926,6 +1275,9 @@ pub fn status(job: &Job) -> String {
             }
             if files > 1 {
                 s.push_str(&format!(" · {files} files"));
+            }
+            if let Some(kb) = job.own_limit.get().filter(|kb| *kb > 0) {
+                s.push_str(&format!(" · limited to {}", limit_label(kb)));
             }
             s
         }

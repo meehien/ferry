@@ -7,6 +7,7 @@
 //! loop) and a [`platform::Platform`] (desktop services such as the trash).
 //! Model state lives on that UI thread; network and disk work runs on [`rt`].
 
+pub mod afterwards;
 pub mod askpass;
 pub mod browser;
 pub mod cmdline;
@@ -26,6 +27,7 @@ pub mod jobs;
 pub mod keyfile;
 pub mod keys;
 pub mod keystore;
+pub mod log;
 pub mod options;
 pub mod places;
 pub mod platform;
@@ -33,6 +35,7 @@ pub mod preview;
 pub mod properties;
 pub mod protocol;
 pub mod proxy;
+mod queuefile;
 pub mod quickopen;
 pub mod rt;
 pub mod secrets;

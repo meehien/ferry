@@ -45,6 +45,11 @@ pub fn data_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share")
 }
 
+/// `$XDG_STATE_HOME`, or ~/.local/state.
+pub fn state_dir() -> PathBuf {
+    xdg("XDG_STATE_HOME", ".local/state")
+}
+
 /// The full path of `program`: itself if it contains a slash, otherwise the
 /// first executable match in $PATH.
 pub fn find_program(program: &str) -> Option<PathBuf> {

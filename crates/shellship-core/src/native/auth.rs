@@ -14,6 +14,7 @@ use russh::{MethodKind, MethodSet};
 use zeroize::Zeroizing;
 
 use super::Client;
+use crate::log::{Level, log};
 use super::config::{HostConfig, uid};
 use super::prompt::{Prompter, Secret};
 
@@ -60,6 +61,7 @@ pub async fn login(handle: &mut Handle<Client>, c: &HostConfig, ask: &Prompter, 
         Outcome::In => return Ok(()),
         Outcome::Partly(m) | Outcome::Refused(m) => m,
     };
+    log(Level::Normal, &c.label(), || format!("Logging in as {}; the server takes {}", c.user, open.iter().map(<&str>::from).collect::<Vec<_>>().join(", ")));
     let mut l = Login { handle, c, ask, secrets, offered: Vec::new(), notes: Vec::new(), rsa: None };
     let mut done: Vec<MethodKind> = Vec::new();
     'again: loop {
@@ -74,6 +76,11 @@ pub async fn login(handle: &mut Handle<Client>, c: &HostConfig, ask: &Prompter, 
                 MethodKind::Password => l.password(&open).await?,
                 _ => continue,
             };
+            log(Level::Normal, &c.label(), || format!("{method}: {}", match &outcome {
+                Outcome::In => "accepted",
+                Outcome::Partly(_) => "accepted, the server wants more",
+                Outcome::Refused(_) => "refused",
+            }));
             match outcome {
                 Outcome::In => return Ok(()),
                 Outcome::Partly(m) => {
@@ -186,6 +193,7 @@ impl Login<'_> {
     fn new_offer(&mut self, what: String) -> bool {
         let new = !self.offered.contains(&what);
         if new {
+            log(Level::Detail, &self.c.label(), || format!("Offers the key {what}"));
             self.offered.push(what);
         }
         new
