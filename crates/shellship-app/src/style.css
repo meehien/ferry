@@ -201,6 +201,16 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
     border-top: 1px solid var(--shellship-line);
 }
 
+/* Mark Differences. */
+label.marked { font-weight: 600; }
+label.marked.only { color: #57ab5a; }
+label.marked.newer { color: #539bf5; }
+label.marked.older { color: #e0823d; }
+label.marked.size { color: #d4a72c; }
+row:selected label.marked, child:selected label.marked { color: inherit; }
+
+.shellship-filter > revealer > box { padding: 4px 8px; background-color: var(--shellship-bar); border-bottom: 1px solid var(--shellship-line); }
+
 /* ---- activity bar -------------------------------------------------------- */
 .activitybar {
     min-height: 34px;

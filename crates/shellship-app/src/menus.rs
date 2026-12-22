@@ -47,6 +47,7 @@ pub fn install_popover_fixes() {
             if let Some(p) = popover_of(n, params) {
                 let popover: gtk::Popover = glib::translate::from_glib_none(p);
                 fit_to_content(&popover);
+                keep_arrows_inside(&popover);
             }
         }
         glib::ffi::GTRUE
@@ -67,6 +68,33 @@ pub fn install_popover_fixes() {
             }
         }
     }
+}
+
+/// GTK moves the focus in a menu by way of the window, and the tab bar of
+/// libadwaita does not lead it back into the menu of a tab: the arrow keys
+/// went to buttons of the window instead.
+fn keep_arrows_inside(popover: &gtk::Popover) {
+    const NAME: &str = "shellship-arrows";
+    let controllers = popover.observe_controllers();
+    let has = controllers.iter::<glib::Object>().flatten().filter_map(|o| o.downcast::<gtk::EventController>().ok()).any(|c| c.name().as_deref() == Some(NAME));
+    if has || popover.ancestor(adw::TabBar::static_type()).is_none() {
+        return;
+    }
+    let keys = gtk::EventControllerKey::builder().name(NAME).propagation_phase(gtk::PropagationPhase::Capture).build();
+    let weak = popover.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let to = match key {
+            gdk::Key::Down | gdk::Key::KP_Down => gtk::DirectionType::Down,
+            gdk::Key::Up | gdk::Key::KP_Up => gtk::DirectionType::Up,
+            gdk::Key::Tab => gtk::DirectionType::TabForward,
+            gdk::Key::ISO_Left_Tab => gtk::DirectionType::TabBackward,
+            _ => return glib::Propagation::Proceed,
+        };
+        let Some(p) = weak.upgrade() else { return glib::Propagation::Proceed };
+        p.child_focus(to);
+        glib::Propagation::Stop
+    });
+    popover.add_controller(keys);
 }
 
 /// For the first frames after opening, grow the popup to its content.

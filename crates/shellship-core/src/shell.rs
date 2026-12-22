@@ -573,6 +573,12 @@ impl Shell {
         self.parse(&out).into_iter().next().map(|e| e.attrs).context("unexpected output from stat")
     }
 
+    /// Bytes that are free where `path` is, as `df` says.
+    pub(crate) async fn free_space(&self, path: &str) -> Result<Option<u64>> {
+        let out = self.run_any(self.start().add("df -Pk ").path(path).add(" 2>/dev/null")).await?;
+        Ok(parse_df(&String::from_utf8_lossy(&out.stdout)))
+    }
+
     /// Attributes of what each path leads to (None: a broken link).
     pub(crate) async fn stat_many(&self, paths: &[String]) -> Result<Vec<Option<Attrs>>> {
         let mut found = std::collections::HashMap::new();
@@ -1230,6 +1236,14 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1)
 }
 
+/// "Filesystem 1024-blocks Used Available Capacity Mounted on" and a line of it.
+fn parse_df(out: &str) -> Option<u64> {
+    let words: Vec<&str> = out.lines().nth(1)?.split_whitespace().collect();
+    // The name before it can have spaces.
+    let percent = words.iter().position(|w| w.strip_suffix('%').is_some_and(|n| n.parse::<u32>().is_ok())).filter(|i| *i >= 4)?;
+    words[percent - 1].parse::<u64>().ok()?.checked_mul(1024)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1355,5 +1369,13 @@ mod tests {
         assert!(c.iter().all(|c| c.len() <= 3));
         assert!(chunks(&Vec::<String>::new(), |s| s.len()).is_empty());
         assert_eq!(chunks(&["x".repeat(100_000)], |s| s.len()).len(), 1);
+    }
+
+    #[test]
+    fn free_space_in_df() {
+        let head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+        assert_eq!(parse_df(&format!("{head}/dev/sda1 100 40 60 40% /\n")), Some(60 << 10));
+        assert_eq!(parse_df(&format!("{head}my share 100 40 7 40% /a 5% b\n")), Some(7 << 10));
+        assert_eq!((parse_df(""), parse_df(head), parse_df(&format!("{head}none - - - - /x\n"))), (None, None, None));
     }
 }

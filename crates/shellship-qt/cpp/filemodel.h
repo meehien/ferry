@@ -46,6 +46,8 @@ struct FileItem {
     bool open = true;
     // The group's place in the list.
     quint32 place = 0;
+    // How it differs from the other pane, see shellship_mark.
+    quint8 mark = 0;
     bool isFile() const { return !parent && !header; }
     // Index in the model's listing (shellship_browser_open takes it).
     quint32 index = 0;
@@ -69,6 +71,8 @@ public:
     void clear();
     // Folders whose sizes are known now.
     void updateSizes();
+    // Mark what differs from the list of browser `other`; 0: nothing.
+    void setMarks(quint64 other);
     // The groups, for the files that `shown` takes.
     void group(const std::function<bool(const FileItem &)> &shown);
     // Its group is closed.
@@ -110,7 +114,9 @@ public:
     void setFoldersFirst(bool first);
     void setTag(const QString &tag);
     void setShowParent(bool show);
-    // Not hidden, and with the tag; its group can still be closed.
+    // Only names with this text; empty: all.
+    void setText(const QString &text);
+    // Not hidden, and with the tag and text; its group can still be closed.
     bool shows(const FileItem &it) const;
 
 protected:
@@ -120,6 +126,7 @@ protected:
 private:
     QCollator m_collator;
     QString m_tag;
+    QByteArray m_text;
     bool m_showHidden = true;
     bool m_foldersFirst = true;
     bool m_showParent = true;

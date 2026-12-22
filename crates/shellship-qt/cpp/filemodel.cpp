@@ -24,6 +24,24 @@ QIcon iconFor(const QMimeType &mime, bool isDir) {
         icon = QIcon::fromTheme(mime.genericIconName(), QIcon::fromTheme(QStringLiteral("text-x-generic")));
     return icon;
 }
+
+struct Mark {
+    QString sign;
+    QString text;
+    QColor colour;
+};
+
+const Mark &markOf(quint8 n) {
+    static const QVector<Mark> all = [] {
+        QVector<Mark> v(1);
+        for (const QColor &c : {QColor(0x57ab5a), QColor(0x539bf5), QColor(0xe0823d), QColor(0xd4a72c)}) {
+            const QStringList f = take(shellship_mark(v.size())).split(QChar(0x1f));
+            v << Mark{f.value(0), f.value(1), c};
+        }
+        return v;
+    }();
+    return all[n < all.size() ? n : 0];
+}
 } // namespace
 
 const char *FileModel::columnId(int column) { return column >= 0 && column < ColumnCount ? IDS[column] : ""; }
@@ -150,6 +168,16 @@ void FileModel::updateSizes() {
         emit dataChanged(index(0, Size), index(m_items.size() - 1, Size), {Qt::DisplayRole});
 }
 
+void FileModel::setMarks(quint64 other) {
+    QVector<quint8> marks(shellship_browser_entry_count(m_browser), 0);
+    if (other)
+        shellship_marks(m_browser, other, marks.data(), marks.size());
+    for (FileItem &it : m_items)
+        it.mark = it.isFile() ? marks.value(int(it.index)) : 0;
+    if (!m_items.isEmpty())
+        emit dataChanged(index(0, Name), index(m_items.size() - 1, Name), {Qt::DisplayRole, Qt::ForegroundRole, Qt::ToolTipRole});
+}
+
 void FileModel::clear() {
     beginResetModel();
     m_items.clear();
@@ -210,7 +238,7 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
     switch (role) {
     case Qt::DisplayRole:
         switch (index.column()) {
-        case Name: return it.name;
+        case Name: return it.mark ? it.name + QStringLiteral("  ") + markOf(it.mark).sign : it.name;
         case Size: return it.sizeText;
         case Modified: return it.timeText;
         case Created: return it.createdText;
@@ -237,9 +265,13 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
         break;
     case Qt::ToolTipRole:
         if (index.column() == Name)
-            return it.name;
+            return it.mark ? it.name + QLatin1Char('\n') + markOf(it.mark).text : it.name;
         if (index.column() == Tags)
             return it.tags.join(QStringLiteral(", "));
+        break;
+    case Qt::ForegroundRole:
+        if (it.mark && index.column() == Name)
+            return markOf(it.mark).colour;
         break;
     case Qt::UserRole + 10: // tags, for NameDelegate
         return it.tags;
@@ -318,6 +350,12 @@ void FileSortProxy::setTag(const QString &tag) {
     endFilterChange(Direction::Rows);
 }
 
+void FileSortProxy::setText(const QString &text) {
+    beginFilterChange();
+    m_text = text.toUtf8();
+    endFilterChange(Direction::Rows);
+}
+
 void FileSortProxy::setShowParent(bool show) {
     beginFilterChange();
     m_showParent = show;
@@ -335,12 +373,12 @@ bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex &) const {
     if (it.header)
         return true;
     if (it.parent)
-        return m_showParent && m_tag.isEmpty();
+        return m_showParent && m_tag.isEmpty() && m_text.isEmpty();
     return shows(it) && !m->closed(it);
 }
 
 bool FileSortProxy::shows(const FileItem &it) const {
-    return (m_showHidden || !it.hidden) && (m_tag.isEmpty() || it.tags.contains(m_tag));
+    return (m_showHidden || !it.hidden) && (m_tag.isEmpty() || it.tags.contains(m_tag)) && (m_text.isEmpty() || shellship_filter_fits(m_text.constData(), it.name.toUtf8().constData()));
 }
 
 bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {

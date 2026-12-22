@@ -20,9 +20,12 @@ signals:
     void finished(const QString &folder, const QString &name);
     // Go to this folder and select the name.
     void wanted(const QString &folder, const QString &name);
+    // Call shellship_tool_transfer.
+    void transferWanted();
 
 private:
     void refresh();
+    void reloadOptions();
     void wait();
     void news(const QString &text);
 

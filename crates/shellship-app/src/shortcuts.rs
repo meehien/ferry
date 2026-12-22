@@ -16,6 +16,11 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     ("Tabs and Panes", &[
         ("win.new-tab", "New tab"),
         ("win.close-tab", "Close tab"),
+        ("win.open-in-new-tab", "Open the folder in a new tab"),
+        ("win.open-in-other", "Open the folder in the other pane"),
+        ("win.swap-panes", "Swap the panes"),
+        ("win.mark-differences", "Mark what differs between the panes"),
+        ("win.filter", "Show only names with a text"),
         ("win.show-sidebar", "Sidebar"),
         ("win.show-transfers", "Transfers"),
         ("win.show-hidden", "Hidden files"),
@@ -28,6 +33,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("win.copy-to-other", "Copy to the other pane"),
         ("win.copy-with-options", "Copy with options for this copy alone"),
         ("win.move-to-other", "Move to the other pane"),
+        ("win.copy-to", "Copy to a folder"),
+        ("win.move-to", "Move to a folder"),
         ("win.new-folder", "New folder"),
         ("win.new-file", "New file"),
         ("win.new-folder-with", "New folder with the selected files"),
@@ -39,6 +46,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("win.checksums", "Checksums"),
         ("win.copy-path", "Copy path"),
         ("win.quick-select", "Select by pattern"),
+        ("win.select-invert", "Invert the selection"),
         ("win.add-favorite", "Add folder to Favorites"),
     ]),
     ("Servers and Tools", &[

@@ -22,12 +22,15 @@ public:
     TabView *openTab(const QString &encoded);
     void closeTab(int index);
     void closeCurrent();
+    // All but the one in front and those that are pinned.
+    void closeOthers();
     void setActive(bool active);
     bool isActive() const { return m_active; }
     // Open `encoded` here: in the current tab when it is on the same device,
     // otherwise in a new tab (so open connections stay).
     void openLocation(const QString &encoded);
-    QStringList tabLocations() const;
+    // For the session and workspaces.
+    QStringList storedTabs() const;
     int currentIndex() const;
     void setCurrentTab(int index);
     // Replace all tabs (opening a workspace).
@@ -43,9 +46,13 @@ signals:
     void tabShown();
     // A new tab: the window connects to its signals.
     void tabCreated(TabView *view);
+    // Right-click on a tab, which is in front now.
+    void tabMenuRequested(const QPoint &globalPos);
+    void message(const QString &text);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     void updateTab(TabView *view);

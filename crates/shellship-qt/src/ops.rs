@@ -38,7 +38,7 @@ pub(crate) unsafe fn chosen(id: u64, idx: *const u32, n: u32) -> Vec<FileEntry> 
 }
 
 /// Items for entries `idx` of browser `id`.
-fn items(id: u64, idx: &[u32]) -> Vec<Item> {
+pub(crate) fn items(id: u64, idx: &[u32]) -> Vec<Item> {
     let Some(b) = browser(id) else { return Vec::new() };
     let entries = b.entries();
     let chosen: Vec<_> = idx.iter().filter_map(|&i| entries.get(i as usize).cloned()).collect();
@@ -97,7 +97,7 @@ unsafe fn transfer_into(items: Vec<Item>, dest: Location, taken: HashSet<String>
     unsafe { answer(fileops::transfer(items, &dest, taken, is_move, form), plan, heading, body) }
 }
 
-unsafe fn answer(start: Start, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+pub(crate) unsafe fn answer(start: Start, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
     match start {
         Start::Refuse(why) => {
             unsafe { *heading = out(why) };

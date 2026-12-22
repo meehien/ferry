@@ -262,6 +262,17 @@ async fn sizes_of_folders() {
     assert_eq!(total, Some(found[0].1), "counted once, although a part cannot be read");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn free_space() {
+    let e = need_env!("space");
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    // Every server of these tests can tell it, with an extension of SFTP or with df.
+    assert!(s.free_space(&e.dir).await.unwrap().is_some_and(|n| n > 1 << 20));
+    assert!(!matches!(s.free_space(&format!("{}/it's not there", e.dir)).await, Ok(Some(_))));
+}
+
 fn assert_same_tree(a: &Path, b: &Path) {
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {

@@ -8,6 +8,7 @@ crates/shellship-app/src/menus.rs	unsafe: 9
 crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
 crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
+crates/shellship-app/src/toolbar.rs	let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/transfers.rs	b.set_popover(Some(&gtk::PopoverMenu::from_model(Some(&menu))));
 crates/shellship-app/src/window.rs	unsafe: 3
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
@@ -103,6 +104,7 @@ crates/shellship-model/src/terminal_relay.rs	Err(e) => return eprintln!("shellsh
 crates/shellship-model/src/terminal_relay.rs	unsafe: 9
 crates/shellship-model/src/util.rs	let runnable = |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
 crates/shellship-model/src/vfs.rs	mode: Some(meta.permissions().mode() & 0o7777),
+crates/shellship-model/src/vfs.rs	unsafe: 1
 crates/shellship-qt/cpp/dialogs.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/dialogs.cpp	n->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/mainwindow.cpp	box.setTextFormat(Qt::RichText);
@@ -122,7 +124,8 @@ crates/shellship-qt/src/more.rs	unsafe: 80
 crates/shellship-qt/src/ops.rs	unsafe: 134
 crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/sums.rs	unsafe: 18
+crates/shellship-qt/src/tabs.rs	unsafe: 23
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
-crates/shellship-qt/src/tools.rs	unsafe: 32
+crates/shellship-qt/src/tools.rs	unsafe: 35
 crates/shellship-qt/src/views.rs	unsafe: 26
 crates/shellship-qt/src/watch.rs	unsafe: 7

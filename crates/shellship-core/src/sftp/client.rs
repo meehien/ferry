@@ -463,6 +463,28 @@ impl Session {
         expect_attrs(p.wait().await?).with_context(|| format!("stat {path}"))
     }
 
+    /// Bytes that this user can still store where `path` is. None: the server can't tell.
+    pub async fn free_space(&self, path: &str) -> Result<Option<u64>> {
+        if let Some(sh) = self.shell() {
+            return sh.free_space(path).await;
+        }
+        if !self.has_extension("statvfs@openssh.com") {
+            return Ok(None);
+        }
+        let p = self.send(SSH_FXP_EXTENDED, |b| {
+            put_string(b, b"statvfs@openssh.com");
+            put_string(b, &self.enc(path));
+        })?;
+        Ok(match p.wait().await? {
+            // The sizes of a block and of a fragment, then blocks: all, free, and free for this user.
+            Response::ExtendedReply(d) if d.len() >= 40 => {
+                let n = |i: usize| u64::from_be_bytes(d[i * 8..][..8].try_into().expect("8 bytes"));
+                Some(n(1).saturating_mul(n(4)))
+            }
+            _ => None,
+        })
+    }
+
     /// [`Session::stat`] of several paths together; None where it fails.
     pub async fn stat_many(&self, paths: &[String]) -> Result<Vec<Option<Attrs>>> {
         if let Some(sh) = self.shell() {

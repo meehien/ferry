@@ -18,6 +18,7 @@ mod more;
 mod ops;
 mod options;
 mod sums;
+mod tabs;
 mod toolbar;
 mod tools;
 mod views;

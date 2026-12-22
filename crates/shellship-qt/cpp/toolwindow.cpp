@@ -1,12 +1,13 @@
 #include "toolwindow.h"
 
 #include <QAbstractTableModel>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyledItemDelegate>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -14,6 +15,7 @@
 #include "dialogs.h"
 #include "hub.h"
 #include "optionrow.h"
+#include "style.h"
 
 namespace {
 constexpr QChar RowEnd(0x1e);
@@ -71,6 +73,20 @@ private:
     mutable QStringList m_line;
 };
 
+// Rows as high as those of a pane, where the icon sets the height.
+class LineDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem o = option;
+        initStyleOption(&o, index);
+        o.features |= QStyleOptionViewItem::HasDecoration;
+        const QStyle *style = o.widget ? o.widget->style() : QApplication::style();
+        return style->sizeFromContents(QStyle::CT_ItemViewItem, &o, QSize(), o.widget);
+    }
+};
+
 ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(take(shellship_tool_title()));
@@ -87,8 +103,7 @@ ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
             first = row->control();
         connect(row, &OptionRow::edited, this, [this] {
             // One option can change another one.
-            for (OptionRow *r : findChildren<OptionRow *>())
-                r->reload();
+            reloadOptions();
             refresh();
         });
         rows->addWidget(row);
@@ -101,7 +116,12 @@ ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
         view->setModel(m_lines);
         view->setRootIsDecorated(false);
         view->setUniformRowHeights(true);
-        view->setAlternatingRowColors(true);
+        const int icon = rowIconSize(take(shellship_setting("density")));
+        view->setIconSize(QSize(icon, icon));
+        view->setItemDelegate(new LineDelegate(view));
+        view->setItemsExpandable(false);
+        view->setAllColumnsShowFocus(true);
+        view->setAlternatingRowColors(shellship_setting_bool("zebra"));
         view->setTextElideMode(Qt::ElideMiddle);
         view->header()->setSectionResizeMode(QHeaderView::Stretch);
         connect(view, &QTreeView::activated, this, [](const QModelIndex &i) { shellship_tool_open(i.row()); });
@@ -134,6 +154,11 @@ void ToolWindow::wait() {
     shellship_tool_wait(Hub::instance()->request(this, [this](const QString &text) { news(text); }));
 }
 
+void ToolWindow::reloadOptions() {
+    for (OptionRow *r : findChildren<OptionRow *>())
+        r->reload();
+}
+
 void ToolWindow::news(const QString &text) {
     const QStringList f = text.split(FieldEnd);
     if (f[0] == QLatin1String("done")) {
@@ -146,6 +171,14 @@ void ToolWindow::news(const QString &text) {
         close();
         return;
     }
+    if (f[0] == QLatin1String("transfer") || f[0] == QLatin1String("close")) {
+        close();
+        if (f[0] == QLatin1String("transfer"))
+            emit transferWanted();
+        return;
+    }
+    if (f[0] == QLatin1String("options"))
+        reloadOptions();
     if (f[0] == QLatin1String("failed"))
         showErrors(f.value(1), parentWidget());
     refresh();

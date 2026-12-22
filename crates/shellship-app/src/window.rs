@@ -10,6 +10,7 @@ use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
 use shellship_model::afterwards::{self, Ended, Then};
+use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::views::Group;
 
 pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
@@ -31,19 +32,10 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx::new(&toasts);
     let s = settings::get();
     crate::fmt::apply(&s);
-    let left = Pane::new(&ctx, 0);
-    let right = Pane::new(&ctx, 1);
+    Pane::new(&ctx);
+    Pane::new(&ctx);
     restore_session(&ctx, &s);
-
-    let split = gtk::Paned::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .start_child(&left.root)
-        .end_child(&right.root)
-        .resize_start_child(true)
-        .resize_end_child(true)
-        .css_classes(["shellship-panes"])
-        .build();
-    equal_split(&split);
+    ctx.arrange();
 
     // The sidebar (favorites, servers, devices) is hidden by default: the
     // window is the two panes. win.show-sidebar (F9) shows it.
@@ -52,7 +44,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let main = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
         .start_child(&sidebar)
-        .end_child(&split)
+        .end_child(ctx.split())
         .resize_start_child(false)
         .shrink_start_child(false)
         .position(230)
@@ -208,13 +200,9 @@ fn restore_session(ctx: &Rc<Ctx>, s: &settings::Settings) {
     for i in 0..2 {
         let pane = ctx.pane(i);
         let (tabs, selected) = if s.restore_session { s.session.get(i).cloned().unwrap_or_default() } else { Default::default() };
-        let locations: Vec<Location> = tabs.iter().filter_map(|t| Location::decode(t)).collect();
-        if locations.is_empty() {
+        if !pane.open_stored(&tabs) {
             pane.open_tab(Location::home());
             continue;
-        }
-        for loc in locations {
-            pane.open_tab(loc);
         }
         if selected < pane.view.n_pages() as u32 {
             pane.view.set_selected_page(&pane.view.nth_page(selected as i32));
@@ -285,7 +273,17 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             t.sort_by(&t.view().sort, id == "descending");
         }
     });
-    ctx.follow(move |v| {
+    let pinned = toggle_action("pin-tab", false, {
+        let c = ctx.clone();
+        move |on| {
+            if let Some(t) = c.active_tab() {
+                t.set_tab_look(Look { pinned: on, ..t.tab_look() });
+            }
+        }
+    });
+    window.add_action(&pinned);
+    ctx.follow(move |v, tab| {
+        pinned.set_state(&tab.pinned.to_variant());
         hidden.set_state(&v.show_hidden.to_variant());
         for (a, now) in [(&mode, v.mode.as_str()), (&group, v.group.id()), (&sort, &v.sort), (&order, if v.descending { "descending" } else { "ascending" })] {
             a.set_state(&now.to_variant());
@@ -293,6 +291,24 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     });
     let w = window.clone();
     add(window, ctx, "view-options", with_tab(move |t| crate::viewoptions::dialog(t).present(Some(&w))));
+
+    // Where the panes are.
+    let layout = choice("panes", |_, id| {
+        if settings::get().panes != id {
+            settings::update(Change::Layout, |s| s.panes = id.into());
+        }
+    });
+    layout.set_state(&settings::get().panes.to_variant());
+    settings::listen(move |change| {
+        if change == Change::Layout {
+            layout.set_state(&settings::get().panes.to_variant());
+        }
+        true
+    });
+    add(window, ctx, "swap-panes", |c| c.swap());
+    let c = ctx.clone();
+    window.add_action(&toggle_action("mark-differences", false, move |on| c.mark_differences(on)));
+    add(window, ctx, "filter", with_tab(|t| t.toggle_filter()));
 
     // Toolbar label style, shared by the right-click menu and the settings.
     let style = gio::SimpleAction::new_stateful("toolbar-style", Some(glib::VariantTy::STRING), &settings::get().toolbar.style.id().to_variant());
@@ -326,6 +342,40 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         c.active_pane().open_tab(loc);
     });
     add(window, ctx, "close-tab", |c| c.active_pane().close_current());
+    add(window, ctx, "close-other-tabs", |c| c.active_pane().close_others());
+    add(window, ctx, "duplicate-tab", |c| {
+        if let Some(t) = c.active_tab() {
+            let loc = t.loc.borrow().clone();
+            c.active_pane().open_tab_as(Look { pinned: false, ..t.tab_look() }, loc);
+        }
+    });
+    add(window, ctx, "tab-options", |c| {
+        if let Some(t) = c.active_tab() {
+            let loc = t.loc.borrow().clone();
+            crate::toolwin::present(c, TabOptions::open(&loc, t.tab_look(), move |look| t.set_tab_look(look)));
+        }
+    });
+    add(window, ctx, "tab-to-other", |c| {
+        if let Some(t) = c.active_tab() {
+            let loc = t.loc.borrow().clone();
+            c.other().open_tab(loc);
+        }
+    });
+    // The selected folders, or this one.
+    add(window, ctx, "open-in-new-tab", |c| {
+        for to in folders(c) {
+            c.active_pane().open_tab(to);
+        }
+    });
+    add(window, ctx, "open-in-other", |c| {
+        let mut all = folders(c).into_iter();
+        if let (Some(to), Some(t)) = (all.next(), c.other().current()) {
+            t.navigate(to);
+        }
+        for to in all {
+            c.other().open_tab(to);
+        }
+    });
     let open = gio::SimpleAction::new("open-location", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
     open.connect_activate(move |_, v| {
@@ -434,6 +484,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "copy-to-other", |c| crate::fileops::copy_to_other(c, false));
     add(window, ctx, "copy-with-options", crate::fileops::copy_with_options);
     add(window, ctx, "move-to-other", |c| crate::fileops::copy_to_other(c, true));
+    add(window, ctx, "copy-to", |c| crate::fileops::copy_to(c, false));
+    add(window, ctx, "move-to", |c| crate::fileops::copy_to(c, true));
+    add(window, ctx, "open-with", crate::fileops::open_with);
     add(window, ctx, "delete", |c| crate::fileops::delete(c, false));
     add(window, ctx, "new-folder", crate::fileops::new_folder);
     add(window, ctx, "rename", crate::fileops::rename);
@@ -550,7 +603,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let c = ctx.clone();
     filter_tag.connect_activate(move |_, v| {
         let tag = v.and_then(|v| v.str().map(String::from));
-        let same = c.active_tab().is_some_and(|t| *t.tag_filter.borrow() == tag);
+        let same = c.active_tab().is_some_and(|t| t.narrow.borrow().tag == tag);
         let label = tag.as_deref().and_then(|t| crate::tags::COLOURS.iter().find(|(id, _)| *id == t)).map(|(_, l)| *l).unwrap_or("");
         if same || tag.is_none() {
             c.set_tag_filter(None);
@@ -570,6 +623,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     qo.connect_activate(move |_, v| crate::quickopen::open(&c, v.and_then(|v| v.str()).unwrap_or("")));
     window.add_action(&qo);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
+    add(window, ctx, "select-invert", with_tab(|t| t.invert_selection()));
     add(window, ctx, "workspaces", crate::workspaces::dialog);
     let w = window.clone();
     add(window, ctx, "show-log", move |_| crate::logwin::show(&w));
@@ -588,6 +642,14 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.reload", &["<Control>r"]),
         ("win.new-tab", &["<Control>t"]),
         ("win.close-tab", &["<Control>w"]),
+        ("win.open-in-new-tab", &["<Control>Return"]),
+        ("win.open-in-other", &["<Control><Shift>o"]),
+        ("win.swap-panes", &["<Control>u"]),
+        ("win.mark-differences", &["<Control><Shift>m"]),
+        ("win.filter", &["<Control><Shift>f"]),
+        ("win.select-invert", &["<Control><Shift>a"]),
+        ("win.copy-to", &["<Control>F5"]),
+        ("win.move-to", &["<Control>F6"]),
         ("win.connect", &["<Control>k"]),
         ("win.ssh-keys", &["<Control><Shift>k"]),
         ("win.back", &["<Alt>Left"]),
@@ -626,22 +688,38 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     crate::commands::install_shortcuts(app);
 }
 
+/// The selected folders of the active tab, or its own.
+fn folders(ctx: &Rc<Ctx>) -> Vec<Location> {
+    let Some(t) = ctx.active_tab() else { return Vec::new() };
+    let here = t.loc.borrow().clone();
+    let all: Vec<Location> = t.selected_entries().iter().filter(|e| e.is_dir).map(|e| here.join(&e.name)).collect();
+    if all.is_empty() { vec![here] } else { all }
+}
+
+/// What divides the two panes.
+pub fn panes() -> gtk::Paned {
+    let split = gtk::Paned::builder().resize_start_child(true).resize_end_child(true).css_classes(["shellship-panes"]).build();
+    equal_split(&split);
+    split
+}
+
 /// Two equal panes are the default view: split 50/50 once the window has its
 /// size, re-centre on a double-click on the divider, and snap to the middle
-/// when dragged near it.
+/// when dragged near it. The same when they come to be one above the other.
 fn equal_split(split: &gtk::Paned) {
-    let done = Rc::new(std::cell::Cell::new(false));
+    let done = Rc::new(std::cell::Cell::new(None));
     split.connect_notify_local(Some("max-position"), move |p, _| {
-        if !done.get() && p.max_position() > 0 {
-            done.set(true);
+        if done.get() != Some(p.orientation()) && p.max_position() > 0 {
+            done.set(Some(p.orientation()));
             p.set_position(p.max_position() / 2);
         }
     });
     let click = gtk::GestureClick::new();
-    click.connect_pressed(|gesture, n, x, _| {
+    click.connect_pressed(|gesture, n, x, y| {
         let Some(p) = gesture.widget().and_downcast::<gtk::Paned>() else { return };
         // Only the handle area: within a few pixels of the current position.
-        if n == 2 && (x - p.position() as f64).abs() <= 6.0 {
+        let at = if p.orientation() == gtk::Orientation::Vertical { y } else { x };
+        if n == 2 && (at - p.position() as f64).abs() <= 6.0 {
             p.set_position(p.max_position() / 2);
         }
     });

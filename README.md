@@ -13,6 +13,13 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **View options (Ctrl+J):** view, order, groups, folders first, hidden files, sizes of folders, row height and columns. They are the same for all folders until a folder gets its own, with or without its subfolders. A button returns it to the general options, and Apply to All Folders makes the options of this folder the general ones. A click on a header changes the order only in that tab.
 - **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour and a colour editor (GTK).
 - **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). Both front ends share the layout.
+- **Panes and tabs:**
+  - the panes are side by side, one above the other, or only one is shown (View > Panes, or Settings > Appearance). Swap Panes (Ctrl+U) exchanges them;
+  - a tab can have a name, a colour and a pin (right-click on it), and the session and workspaces keep them. A pinned tab can't be closed;
+  - folders open in a new tab (Ctrl+Return) or in the other pane (Ctrl+Shift+O), and the back and forward buttons of a mouse work;
+  - Mark Differences (Ctrl+Shift+M) shows in both lists which files are newer, older, of another size, or not in the other pane;
+  - the line under a pane has the free space, also for servers that can tell it.
+- **Typing in a list** shows only the names with that text (or with a pattern like `*.log`), and Escape shows all of them again. Settings > File Lists can make it jump to the name instead.
 - **Settings (Ctrl+,):** pages at the left with a search over all of them. Each option that differs from its default has a reset button, and changes are active at once. They are the general options and the defaults for all connections. All settings can be exported to a file and imported on another computer.
 - **Connections (Ctrl+K):** one window lists the saved connections, in groups and with colours, and the hosts from `~/.ssh/config`. Everything about a server is set there:
   - name, address, user, key file, note, and the folders that open on the server and in the other pane;
@@ -40,6 +47,8 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **Checksums** (Ctrl+Shift+I): SHA-256, SHA-512, SHA-1 or MD5 of the selected files, beside those of the files with the same names in the other pane, and a field to compare with a sum from elsewhere. The server calculates them if it has a command for it. Otherwise the files are read, which takes as long as a download.
   - Check each copy (Settings > Transfers, a connection, or one copy) compares the sums of both sides after each copy, and lists the files that differ as failed.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Replace Older / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
+- **Copy To and Move To** (Ctrl+F5, Ctrl+F6): into a folder that you type or choose from open tabs, favorites and recent folders. One file can get a new name on the way.
+- **Open With** lists the programs of this computer that can open the file, or takes a command. Files from a server are uploaded again when they are saved.
 - **Sizes of folders** in the list (Settings > File Lists, or the view options of one folder). They come in after the list, and the order by size uses them. On a server they need one that runs commands.
 - **Rename Many** (F2 with several files): find and replace (also with a regular expression), text before and after, a number, upper or lower case and the date. The window shows the new names before anything is renamed, and the ones that are taken.
 - **Find Files** (Ctrl+F): by name pattern, text in the file, size, date and kind, below the folder of the pane. On a server that runs commands `find` and `grep` do it there. A result opens in its folder.

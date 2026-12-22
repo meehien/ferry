@@ -24,7 +24,7 @@ typedef struct {
 } ShellShipHost;
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
-enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_SIZES = 4, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
+enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_SIZES = 4, SHELLSHIP_EVENT_LOOK = 5, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
        SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
        SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19,
        SHELLSHIP_EVENT_ENDED = 20, SHELLSHIP_EVENT_LOG = 21 };
@@ -79,6 +79,17 @@ bool shellship_browser_entry(uint64_t id, uint32_t index, ShellShipEntry *entry)
 char *shellship_browser_size(uint64_t id, uint32_t index, uint64_t *bytes);
 void shellship_view_count_sizes(uint64_t id, bool again);
 void shellship_entry_clear(ShellShipEntry *entry);
+// What a tab has of its own, marks, filter and free space (tabs.rs).
+char *shellship_tab_stored(uint64_t id);
+char *shellship_tab_copy(uint64_t id);
+char *shellship_tab_title(uint64_t id);
+bool shellship_tab_pinned(uint64_t id);
+void shellship_tab_pin(uint64_t id, bool on);
+bool shellship_tab_badge(uint64_t id, uint32_t size, uint8_t *pixels);
+bool shellship_filter_fits(const char *text, const char *name);
+void shellship_marks(uint64_t id, uint64_t other, uint8_t *marks, uint32_t n);
+char *shellship_mark(uint8_t n);
+void shellship_free_space(uint64_t req, uint64_t id);
 
 char *shellship_format_size(uint64_t bytes);
 char *shellship_format_time(int64_t secs);
@@ -114,8 +125,12 @@ bool shellship_archives(uint64_t id, const uint32_t *idx, uint32_t n, bool extra
 void shellship_tool_find(uint64_t id);
 void shellship_tool_link(uint64_t id, const char *to);
 void shellship_tool_change_link(uint64_t req, uint64_t id, const char *name); // answered with "" once it is open, or an error
+void shellship_tool_tab_options(uint64_t id);
+void shellship_tool_copy_to(uint64_t id, const uint32_t *idx, uint32_t n, const char *tabs, bool is_move);
+void shellship_tool_open_with(uint64_t id, const uint32_t *idx, uint32_t n);
+int32_t shellship_tool_transfer(uint64_t *plan, char **heading, char **body);
 void shellship_tool_close(void);
-void shellship_tool_wait(uint64_t req); // "changed", "done\x1ffolder\x1fname", "failed\x1ferrors" or "show\x1ffolder\x1fname"
+void shellship_tool_wait(uint64_t req); // "changed", "done\x1ffolder\x1fname", "failed\x1ferrors", "show\x1ffolder\x1fname", "options", "transfer" or "close"
 char *shellship_tool_title(void);
 char *shellship_tool_rows(void);
 char *shellship_tool_row(const char *id);

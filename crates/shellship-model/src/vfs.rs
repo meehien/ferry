@@ -251,9 +251,15 @@ pub struct FileEntry {
     pub accessed: Option<i64>,
     /// Colour and other tags (local files only).
     pub tags: Vec<String>,
+    /// How it differs from the other pane, while differences are marked.
+    pub mark: Option<crate::marks::Mark>,
 }
 
 impl FileEntry {
+    /// The name in a list, with the sign of its mark.
+    pub fn title(&self) -> String {
+        self.mark.map_or_else(|| self.name.clone(), |m| format!("{}  {}", self.name, m.sign()))
+    }
     /// For the column with the sizes.
     pub fn size_text(&self) -> String {
         if self.is_dir && !self.counted { "—".into() } else { crate::fmt::human_size(self.size) }
@@ -307,6 +313,33 @@ pub async fn list(loc: &Location) -> Result<Vec<FileEntry>, String> {
     }
 }
 
+/// Bytes that this user can still store in the folder, if that is known.
+pub async fn free_space(loc: &Location) -> Option<u64> {
+    match loc {
+        Location::Local(p) => {
+            let p = p.clone();
+            crate::rt::blocking(move || local_space(&p)).await
+        }
+        Location::Remote { path, .. } if path.is_empty() => None,
+        Location::Remote { server, path } => {
+            let conn = crate::conn::get(server).await.ok()?;
+            let path = path.clone();
+            crate::rt::run(async move { conn.session.free_space(&path).await }).await.ok()?
+        }
+    }
+}
+
+fn local_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `dir` ends with 0, and `s` is only read when the call has filled it.
+    let s = unsafe { (libc::statvfs(dir.as_ptr(), s.as_mut_ptr()) == 0).then(|| s.assume_init()) }?;
+    // The types of these differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    Some((s.f_frsize as u64).saturating_mul(s.f_bavail as u64))
+}
+
 fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -323,6 +356,7 @@ fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
             is_link,
             size: if meta.is_dir() { 0 } else { meta.len() },
             counted: false,
+            mark: None,
             mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
             mode: Some(meta.permissions().mode() & 0o7777),
             owner: Some(local_names::user(meta.uid())),
@@ -356,6 +390,7 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
             is_link: a.is_symlink(),
             size: if a.is_dir() { 0 } else { a.size.unwrap_or(0) },
             counted: false,
+            mark: None,
             mtime: a.mtime.map(i64::from),
             mode: a.permissions.map(|p| p & 0o7777),
         });

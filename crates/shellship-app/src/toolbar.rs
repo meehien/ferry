@@ -71,6 +71,9 @@ pub static ITEMS: &[Item] = &[
     item("info", "Get Info", "document-properties-symbolic", "Size, permissions and owner (Ctrl+I)", Kind::Action("get-info"), false),
     item("hidden", "Hidden Files", "view-reveal-symbolic", "Show hidden files (Ctrl+H)", Kind::Toggle("show-hidden"), false),
     item("sync-browsing", "Sync Browsing", "insert-link-symbolic", "Sync Browsing: enter folders in both panes at once", Kind::Toggle("sync-browsing"), false),
+    item("mark-differences", "Differences", "view-dual-symbolic", "Mark what differs between the panes (Ctrl+Shift+M)", Kind::Toggle("mark-differences"), false),
+    item("swap-panes", "Swap Panes", "object-flip-horizontal-symbolic", "Swap the panes (Ctrl+U)", Kind::Action("swap-panes"), false),
+    item("filter", "Filter", "edit-find-symbolic", "Show only names with a text (Ctrl+Shift+F)", Kind::Action("filter"), false),
     item("reload", "Reload", "view-refresh-symbolic", "Reload (Ctrl+R)", Kind::Action("reload"), false),
     item("new-tab", "New Tab", "tab-new-symbolic", "New tab (Ctrl+T)", Kind::Action("new-tab"), false),
     item("transfers", "Transfers", "shellship-activities-symbolic", "Transfers (Ctrl+Shift+T)", Kind::Toggle("show-transfers"), false),
@@ -288,10 +291,26 @@ fn main_menu() -> gtk::MenuButton {
     a.append(Some("Connect to Server…"), Some("win.connect"));
     a.append(Some("Quick Open…"), Some("win.quick-open"));
     a.append(Some("Select by Pattern…"), Some("win.quick-select"));
+    a.append(Some("Invert Selection"), Some("win.select-invert"));
     a.append(Some("Workspaces…"), Some("win.workspaces"));
     a.append(Some("Compare and Sync…"), Some("win.sync"));
     menu.append_section(None, &a);
     crate::viewoptions::add_to(&menu);
+    let panes = gio::Menu::new();
+    let where_ = gio::Menu::new();
+    for (id, label) in [("side", "Side by Side"), ("stacked", "One Above the Other"), ("one", "Only One")] {
+        where_.append(Some(label), Some(&format!("win.panes::{id}")));
+    }
+    panes.append_section(None, &where_);
+    let more = gio::Menu::new();
+    more.append(Some("Swap"), Some("win.swap-panes"));
+    more.append(Some("Mark Differences"), Some("win.mark-differences"));
+    more.append(Some("Sync Browsing"), Some("win.sync-browsing"));
+    panes.append_section(None, &more);
+    let p = gio::Menu::new();
+    p.append(Some("Filter Names"), Some("win.filter"));
+    p.append_submenu(Some("Panes"), &panes);
+    menu.append_section(None, &p);
     let b = gio::Menu::new();
     b.append(Some("SSH Keys"), Some("win.ssh-keys"));
     b.append(Some("Install SSH Key on This Server…"), Some("win.install-key"));
@@ -308,7 +327,9 @@ fn main_menu() -> gtk::MenuButton {
     c.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     c.append(Some("About ShellShip"), Some("win.about"));
     menu.append_section(None, &c);
-    gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).css_classes(["flat"]).primary(true).build()
+    // Submenus open beside it, as in the other menus.
+    let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
+    gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").popover(&popover).css_classes(["flat"]).primary(true).build()
 }
 
 /// Put the toolbar on `view` and keep it current: rebuilt when the toolbar

@@ -142,6 +142,11 @@ pub fn open(loc: &Location) -> Result<(), String> {
     start(loc, &dir, cmd)
 }
 
+/// Open a terminal on this computer that runs `cmd`.
+pub(crate) fn run(dir: &str, cmd: Vec<String>) -> Result<(), String> {
+    start(&Location::Local(dir.into()), dir, cmd)
+}
+
 /// Start the terminal program with `cmd` in it.
 fn start(loc: &Location, dir: &str, cmd: Vec<String>) -> Result<(), String> {
     let login = settings::peek(|s| cmdline::needs_login(&line(s)));

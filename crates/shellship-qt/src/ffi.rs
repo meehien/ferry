@@ -244,6 +244,8 @@ pub const EVENT_LOADED: i32 = 2;
 pub const EVENT_FAILED: i32 = 3;
 /// More sizes of folders, see shellship_browser_size.
 pub const EVENT_SIZES: i32 = 4;
+/// The name, colour or pin of the tab.
+pub const EVENT_LOOK: i32 = 5;
 /// For id 0: the transfer queue changed.
 pub const EVENT_JOBS: i32 = 10;
 /// For id 0: a folder changed (text: its encoded location); reload tabs showing it.
@@ -287,7 +289,7 @@ unsafe fn location(enc: *const c_char) -> Location {
     Location::decode(&unsafe { arg(enc) }).unwrap_or_else(Location::home)
 }
 
-/// A browser at `encoded` (null: home). Nothing loads until `shellship_browser_reload`.
+/// A browser at `encoded` (null: home), which can be a stored tab. Nothing loads until `shellship_browser_reload`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
     let id = NEXT_BROWSER.with(|n| {
@@ -295,7 +297,10 @@ pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
         n.set(i + 1);
         i
     });
-    let b = Browser::new(unsafe { location(encoded) });
+    let text = unsafe { arg(encoded) };
+    let (look, at) = shellship_model::tablook::split(&text);
+    crate::tabs::start(id, look);
+    let b = Browser::new(Location::decode(at).unwrap_or_else(Location::home));
     b.listen(move |e| {
         let (kind, text) = match e {
             Event::Moved => (EVENT_MOVED, None),
@@ -315,6 +320,7 @@ pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
 pub extern "C" fn shellship_browser_free(id: u64) {
     BROWSERS.with(|m| m.borrow_mut().remove(&id));
     crate::views::forget(id);
+    crate::tabs::forget(id);
 }
 
 #[unsafe(no_mangle)]

@@ -8,10 +8,12 @@
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -26,6 +28,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "style.h"
 
 QHash<quint64, TabView *> TabView::s_tabs;
 
@@ -58,6 +61,32 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     barLayout->addWidget(crumbHolder);
     barLayout->addStretch(1);
     layout->addWidget(m_pathBar);
+
+    m_filterBar = new QWidget(this);
+    auto *filterLayout = new QHBoxLayout(m_filterBar);
+    filterLayout->setContentsMargins(6, 2, 6, 2);
+    m_filter = new QLineEdit(m_filterBar);
+    m_filter->setPlaceholderText(tr("Text in the name, or a pattern like *.log"));
+    m_filter->addAction(QIcon::fromTheme(QStringLiteral("view-filter")), QLineEdit::LeadingPosition);
+    m_filter->installEventFilter(this);
+    filterLayout->addWidget(m_filter);
+    auto *filterClose = new QToolButton(m_filterBar);
+    filterClose->setIcon(QIcon::fromTheme(QStringLiteral("dialog-close")));
+    filterClose->setToolTip(tr("Show everything again (Escape)"));
+    filterClose->setAutoRaise(true);
+    filterLayout->addWidget(filterClose);
+    m_filterBar->hide();
+    layout->addWidget(m_filterBar);
+    connect(filterClose, &QToolButton::clicked, this, [this] {
+        closeFilter();
+        focusList();
+    });
+    connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_proxy->setText(text);
+        regroup();
+        emit changed();
+    });
+    connect(m_filter, &QLineEdit::returnPressed, this, &TabView::focusFirst);
 
     m_pages = new QStackedWidget(this);
     m_model = new FileModel(this);
@@ -188,7 +217,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_pages, 1);
 
     setActive(false);
-    m_location = encoded;
+    m_location = this->encoded();
     applyView();
     shellship_browser_reload(m_id);
 }
@@ -318,19 +347,79 @@ void TabView::setTag(const QString &tag) {
 
 void TabView::selectAll() { m_view->selectAll(); }
 
+void TabView::invertSelection() {
+    QItemSelection all;
+    for (int r = 0; r < m_proxy->rowCount(); ++r)
+        if (const QModelIndex i = m_proxy->index(r, 0); m_model->item(m_proxy->mapToSource(i).row()).isFile())
+            all.select(i, i);
+    m_view->selectionModel()->select(all, QItemSelectionModel::Toggle | QItemSelectionModel::Rows);
+}
+
+void TabView::toggleFilter() {
+    if (m_filterBar->isVisible()) {
+        closeFilter();
+        focusList();
+    } else {
+        m_filterBar->show();
+        m_filter->setFocus();
+    }
+}
+
+void TabView::closeFilter() {
+    m_filterBar->hide();
+    m_filter->clear();
+}
+
+// The first file gets the focus and is selected.
+void TabView::focusFirst() {
+    focusList();
+    for (int r = 0; r < m_proxy->rowCount(); ++r) {
+        const QModelIndex i = m_proxy->index(r, 0);
+        if (!m_model->item(m_proxy->mapToSource(i).row()).isFile())
+            continue;
+        m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        break;
+    }
+}
+
+void TabView::setMarks(const TabView *other) { m_model->setMarks(other ? other->id() : 0); }
+
+void TabView::askFree() {
+    const QString asked = m_location;
+    shellship_free_space(Hub::instance()->request(this, [this, asked](const QString &free) {
+        if (asked == m_location && m_free != free) {
+            m_free = free;
+            emit changed();
+        }
+    }), m_id);
+}
+
 QString TabView::encoded() const { return take(shellship_browser_encoded(m_id)); }
 QString TabView::device() const { return take(shellship_browser_device(m_id)); }
 QString TabView::display() const { return take(shellship_browser_display(m_id)); }
 bool TabView::remote() const { return shellship_browser_remote(m_id); }
 
 QString TabView::status() const {
-    int shown = 0;
+    int shown = 0, hidden = 0;
     for (int r = 0; r < m_model->rowCount(); ++r)
-        shown += m_model->item(r).isFile() && m_proxy->shows(m_model->item(r));
-    const int selected = selectedIndices().size();
+        if (m_model->item(r).isFile())
+            ++(m_proxy->shows(m_model->item(r)) ? shown : hidden);
+    int selected = 0;
+    quint64 bytes = 0;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.isFile()) {
+            ++selected;
+            bytes += it.size;
+        }
     QString s = shown == 1 ? tr("1 item") : tr("%1 items").arg(shown);
+    if (hidden > 0)
+        s += tr(" (%1 hidden)").arg(hidden);
     if (selected > 0)
         s += tr(", %1 selected").arg(selected);
+    if (bytes > 0)
+        s += QStringLiteral(" (%1)").arg(take(shellship_format_size(bytes)));
+    if (!m_free.isEmpty())
+        s += tr(" — %1 available").arg(m_free);
     return s;
 }
 
@@ -558,8 +647,7 @@ void TabView::fillColumns() {
 
 void TabView::applyLook() {
     // The icon sets the height of a row (Breeze draws small ones monochrome).
-    const QString density = viewOption(RowHeight);
-    const int icon = density == QLatin1String("compact") ? 16 : density == QLatin1String("large") ? 32 : 22;
+    const int icon = rowIconSize(viewOption(RowHeight));
     const bool zebra = shellship_setting_bool("zebra");
     for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_view), static_cast<QAbstractItemView *>(m_parentList), static_cast<QAbstractItemView *>(m_currentList),
                                  static_cast<QAbstractItemView *>(m_childList)})
@@ -596,6 +684,8 @@ void TabView::onEvent(int kind, const QString &text) {
         const QString now = encoded();
         if (now != m_location) {
             const QString from = std::exchange(m_location, now);
+            m_free.clear();
+            closeFilter();
             emit moved(from, now);
         }
         rebuildPathBar();
@@ -606,6 +696,8 @@ void TabView::onEvent(int kind, const QString &text) {
         m_pages->setCurrentIndex(LoadingPage);
         break;
     case SHELLSHIP_EVENT_LOADED: {
+        m_listed = true;
+        askFree();
         m_model->clear();
         applyView();
         shellship_view_count_sizes(m_id, true);
@@ -629,6 +721,7 @@ void TabView::onEvent(int kind, const QString &text) {
             if (current.isValid())
                 m_view->selectionModel()->setCurrentIndex(current, QItemSelectionModel::NoUpdate);
             emit changed();
+            emit loaded();
             break;
         }
         if (!text.isEmpty()) {
@@ -650,16 +743,24 @@ void TabView::onEvent(int kind, const QString &text) {
         if (m_mode == Columns)
             fillColumns();
         emit changed();
+        emit loaded();
         break;
     }
     case SHELLSHIP_EVENT_SIZES:
         m_model->updateSizes();
         break;
     case SHELLSHIP_EVENT_FAILED:
+        m_listed = false;
+        m_free.clear();
         m_message->setText(text);
         m_retry->setVisible(true);
         m_pages->setCurrentIndex(MessagePage);
         emit changed();
+        emit loaded();
+        break;
+    case SHELLSHIP_EVENT_LOOK:
+        emit changed();
+        emit viewChanged();
         break;
     }
 }
@@ -699,9 +800,40 @@ void TabView::keyboardMenu(QAbstractItemView *view) {
     emit contextMenuRequested(view->viewport()->mapToGlobal(at), !selectedIndices().isEmpty());
 }
 
+// The buttons for back and forward.
+bool TabView::mouseButton(QMouseEvent *event) {
+    if (event->button() == Qt::BackButton)
+        back();
+    else if (event->button() == Qt::ForwardButton)
+        forward();
+    else
+        return false;
+    return true;
+}
+
+void TabView::mousePressEvent(QMouseEvent *event) {
+    emit activated();
+    if (!mouseButton(event))
+        QWidget::mousePressEvent(event);
+}
+
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
+    if (event->type() == QEvent::MouseButtonPress && mouseButton(static_cast<QMouseEvent *>(event)))
+        return true;
+    if (watched == m_filter && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key == Qt::Key_Escape) {
+            closeFilter();
+            focusList();
+            return true;
+        }
+        if (key == Qt::Key_Down) {
+            focusFirst();
+            return true;
+        }
+    }
     auto *view = qobject_cast<QAbstractItemView *>(watched);
     // Space is also the key of the preview: on the title of a group it is ours.
     if (view && event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space) {
@@ -729,12 +861,25 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
             up();
             return true;
         }
+        if (k->key() == Qt::Key_Escape && m_filterBar->isVisible()) {
+            closeFilter();
+            return true;
+        }
         const QModelIndex i = view->currentIndex();
         if (i.isValid() && (k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter || k->key() == Qt::Key_Space)) {
             if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.header) {
                 toggleGroup(it.place);
                 return true;
             }
+        }
+        // Otherwise the list goes to the name that is typed.
+        const QString typed = k->text();
+        if (!typed.isEmpty() && typed.at(0).isPrint() && !typed.at(0).isSpace() && !(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+            && take(shellship_setting("typing")) == QLatin1String("filter")) {
+            m_filterBar->show();
+            m_filter->setFocus();
+            m_filter->insert(typed);
+            return true;
         }
     }
     QWidget *viewport = nullptr;

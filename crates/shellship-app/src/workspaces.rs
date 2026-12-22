@@ -7,14 +7,10 @@ use gtk::glib;
 
 use crate::pane::Ctx;
 use crate::settings::{self, Change, Workspace};
-use crate::vfs::Location;
 
 pub fn open_workspace(ctx: &Rc<Ctx>, ws: &Workspace) {
     for (i, (tabs, selected)) in ws.panes.iter().enumerate().take(2) {
-        let locs: Vec<Location> = tabs.iter().filter_map(|t| Location::decode(t)).collect();
-        if !locs.is_empty() {
-            ctx.pane(i).replace_tabs(locs, *selected);
-        }
+        ctx.pane(i).replace_tabs(tabs, *selected);
     }
     ctx.activate(ws.active as usize);
     ctx.toast(&format!("Opened workspace “{}”", ws.name));
@@ -31,7 +27,7 @@ fn fill(ctx: &Rc<Ctx>, group: &adw::PreferencesGroup, dialog: &adw::Dialog, rows
         rows.borrow_mut().push(r.upcast());
     }
     for ws in all {
-        let summary: Vec<String> = ws.panes.iter().flat_map(|(t, _)| t.iter().filter_map(|x| Location::decode(x)).map(|l| l.display())).take(4).collect();
+        let summary: Vec<String> = ws.panes.iter().flat_map(|(t, _)| t.iter().filter_map(|x| shellship_model::tablook::location(x)).map(|l| l.display())).take(4).collect();
         let n: usize = ws.panes.iter().map(|(t, _)| t.len()).sum();
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&ws.name)).subtitle(glib::markup_escape_text(&format!("{n} tabs: {}", summary.join(", ")))).activatable(true).build();
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete").valign(gtk::Align::Center).css_classes(["flat"]).build();

@@ -22,6 +22,8 @@ pub enum Change {
     Browsing,
     /// How folders are shown, all or some (views.rs).
     Views,
+    /// Where the panes are.
+    Layout,
     /// The user's own commands, and editors for file types.
     Commands,
     /// Open tabs and other window state, saved at close; nothing listens.
@@ -341,6 +343,10 @@ pub struct Settings {
     /// Tabs per pane (encoded locations) and the selected tab, from the last run.
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
+    /// "side" by side, "stacked" one above the other, or only "one" of the panes.
+    pub panes: String,
+    /// What typing in a list does: "filter" it, or "jump" to a name.
+    pub typing: String,
     /// How folders are shown that have no options of their own.
     pub view: View,
     /// Folders that have.
@@ -420,6 +426,8 @@ impl Default for Settings {
             favorite_names: BTreeMap::new(),
             session: Vec::new(),
             active_pane: 0,
+            panes: "side".into(),
+            typing: "filter".into(),
             view: View::default(),
             folders: Folders::new(),
             parent_row: true,
@@ -773,7 +781,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);
-    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Views] {
+    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Views, Change::Layout] {
         update(change, |_| {});
     }
     Ok(())

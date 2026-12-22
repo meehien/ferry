@@ -8,6 +8,7 @@
 #include "tabview.h"
 
 class QAction;
+class QActionGroup;
 class QLabel;
 class QSplitter;
 class QToolButton;
@@ -89,6 +90,17 @@ private:
     QString askName(TabView *view, const QString &title, const QString &button, const QString &initial, bool rename, bool selectStem);
     void contextMenu(TabView *view, const QPoint &pos, bool onItem);
     void fillFavoritesMenu();
+    void tabMenu(const QPoint &pos);
+    // The selected folders, or that of the tab.
+    QStringList chosenFolders() const;
+    void openInOther();
+    void copyTo(bool move);
+    void openWith();
+    // Put the panes where the settings say.
+    void arrange();
+    void swapPanes();
+    // Mark Differences, for the two tabs in front.
+    void markDifferences();
     void quickOpen(const QString &initial = QString());
     void showSettings(const QString &page = QString());
     void settingsChanged(const QString &kind);
@@ -113,7 +125,9 @@ private:
     void showView();
     void buildViewMenus();
 
+    // The left or upper one first.
     Pane *m_panes[2];
+    QSplitter *m_split;
     Pane *m_active = nullptr;
     QSplitter *m_vertical;
     Sidebar *m_sidebar;
@@ -135,5 +149,8 @@ private:
     QList<QAction *> m_viewActions;
     bool m_quitConfirmed = false;
     QAction *m_syncBrowsing;
+    QAction *m_marking = nullptr;
+    QMenu *m_panesMenu = nullptr;
+    QActionGroup *m_layouts = nullptr;
     QString m_tag;
 };

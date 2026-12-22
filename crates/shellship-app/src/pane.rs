@@ -12,7 +12,9 @@ use gtk::{gdk, gio, glib};
 use crate::fmt;
 use crate::settings::{self, Change};
 use crate::vfs::{self, FileEntry, Location, Server};
+use shellship_model::history::{Narrow, TypeAhead};
 use shellship_model::sizes::Sizes;
+use shellship_model::tablook::{self, Look as TabLook};
 use shellship_model::views::{self, Group, Groups, Header, View};
 
 /// Window-wide state the panes share.
@@ -21,14 +23,29 @@ pub struct Ctx {
     /// Sync Browsing: entering or leaving a folder in one pane does the same in the other.
     pub sync_browsing: Cell<bool>,
     /// Shows the options of the active tab's folder in the menus and buttons.
-    follow: RefCell<Option<Box<dyn Fn(&View)>>>,
+    follow: RefCell<Option<Follower>>,
     active: Cell<usize>,
+    /// The left or upper one first.
     panes: RefCell<Vec<Rc<Pane>>>,
+    split: gtk::Paned,
+    /// Mark Differences is on.
+    marking: Cell<bool>,
 }
+
+/// Gets the options of the active tab's folder, and the look of the tab.
+type Follower = Box<dyn Fn(&View, &TabLook)>;
 
 impl Ctx {
     pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
-        let ctx = Rc::new(Ctx { toasts: toasts.clone(), sync_browsing: Cell::new(false), follow: RefCell::default(), active: Cell::new(0), panes: RefCell::new(Vec::new()) });
+        let ctx = Rc::new(Ctx { toasts: toasts.clone(), sync_browsing: Cell::new(false), follow: RefCell::default(), active: Cell::new(0), panes: RefCell::default(), split: crate::window::panes(), marking: Cell::new(false) });
+        let weak = Rc::downgrade(&ctx);
+        settings::listen(move |change| {
+            let Some(ctx) = weak.upgrade() else { return false };
+            if change == Change::Layout {
+                ctx.arrange();
+            }
+            true
+        });
         let weak = Rc::downgrade(&ctx);
         crate::conn::watch(move |server, status| {
             let Some(ctx) = weak.upgrade() else { return false };
@@ -59,7 +76,9 @@ impl Ctx {
     }
 
     pub fn activate(&self, index: usize) {
-        self.active.set(index);
+        if self.active.replace(index) != index && settings::get().panes == "one" {
+            self.arrange();
+        }
         for (i, p) in self.panes.borrow().iter().enumerate() {
             if i == index {
                 p.root.add_css_class("active");
@@ -71,15 +90,72 @@ impl Ctx {
     }
 
     /// Call `f` with the options of the active tab's folder, now and after each change.
-    pub fn follow(&self, f: impl Fn(&View) + 'static) {
+    pub fn follow(&self, f: impl Fn(&View, &TabLook) + 'static) {
         *self.follow.borrow_mut() = Some(Box::new(f));
         self.show_state();
     }
 
     fn show_state(&self) {
         if let (Some(f), Some(t)) = (&*self.follow.borrow(), self.active_tab()) {
-            f(&t.view());
+            f(&t.view(), &t.tab_look());
         }
+    }
+
+    pub fn split(&self) -> &gtk::Paned {
+        &self.split
+    }
+
+    /// Put the panes where the settings say.
+    pub fn arrange(&self) {
+        let how = settings::get().panes;
+        let panes = self.panes.borrow().clone();
+        let [first, second] = panes.as_slice() else { return };
+        if self.split.start_child().as_ref() != Some(first.root.upcast_ref()) {
+            self.split.set_start_child(None::<&gtk::Widget>);
+            self.split.set_end_child(None::<&gtk::Widget>);
+            self.split.set_start_child(Some(&first.root));
+            self.split.set_end_child(Some(&second.root));
+        }
+        self.split.set_orientation(if how == "stacked" { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        for (i, p) in panes.iter().enumerate() {
+            p.root.set_visible(how != "one" || i == self.active.get());
+        }
+    }
+
+    /// The left pane goes to the right, and the active one stays active.
+    pub fn swap(&self) {
+        self.panes.borrow_mut().swap(0, 1);
+        self.active.set(1 - self.active.get());
+        self.arrange();
+        self.activate(self.active.get());
+        self.active_pane().focus();
+    }
+
+    pub fn mark_differences(&self, on: bool) {
+        self.marking.set(on);
+        if !on {
+            self.all_tabs().iter().for_each(|t| t.set_marks(&HashMap::new()));
+        }
+        self.compare();
+    }
+
+    /// Mark what differs between the two tabs that are shown.
+    fn compare(&self) {
+        if !self.marking.get() {
+            return;
+        }
+        let panes = self.panes.borrow().clone();
+        let tabs: Vec<_> = panes.iter().filter_map(|p| p.current()).collect();
+        let [a, b] = tabs.as_slice() else { return };
+        // A list that is not there yet, or can't be read, says nothing about the other.
+        if !a.listed() || !b.listed() {
+            a.set_marks(&HashMap::new());
+            b.set_marks(&HashMap::new());
+            return;
+        }
+        let (here, there) = (a.all_entries(), b.all_entries());
+        a.set_marks(&shellship_model::marks::compare(&here, &there));
+        b.set_marks(&shellship_model::marks::compare(&there, &here));
     }
 
     /// Change how the active tab's folder is shown, and those with the same options.
@@ -101,7 +177,7 @@ impl Ctx {
     /// Show only items tagged `tag` in the active tab (None shows everything).
     pub fn set_tag_filter(&self, tag: Option<String>) {
         if let Some(t) = self.active_tab() {
-            *t.tag_filter.borrow_mut() = tag;
+            t.narrow.borrow_mut().tag = tag;
             t.regroup();
             t.update_empty();
             t.update_status();
@@ -143,7 +219,7 @@ impl Ctx {
             .borrow()
             .iter()
             .map(|p| {
-                let tabs = p.tabs_in_order().iter().map(|t| t.loc.borrow().encode()).collect();
+                let tabs = p.tabs_in_order().iter().map(|t| t.tab_look().join(&t.loc.borrow().encode())).collect();
                 let selected = p.view.selected_page().map(|pg| p.view.page_position(&pg) as u32).unwrap_or(0);
                 (tabs, selected)
             })
@@ -162,12 +238,11 @@ pub struct Pane {
     pub view: adw::TabView,
     status: gtk::Label,
     tabs: RefCell<Vec<Rc<Tab>>>,
-    index: usize,
     ctx: Weak<Ctx>,
 }
 
 impl Pane {
-    pub fn new(ctx: &Rc<Ctx>, index: usize) -> Rc<Pane> {
+    pub fn new(ctx: &Rc<Ctx>) -> Rc<Pane> {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-pane"]).width_request(320).build();
         let view = adw::TabView::new();
         let bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(false).build();
@@ -186,7 +261,7 @@ impl Pane {
         root.append(&bar);
         root.append(&view);
         root.append(&status);
-        let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), index, ctx: Rc::downgrade(ctx) });
+        let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), ctx: Rc::downgrade(ctx) });
 
         // "+" after the tabs: favorites and New Connection…, each opening a new
         // tab in this pane (clicking makes it the active pane first).
@@ -219,13 +294,36 @@ impl Pane {
         // A click anywhere makes this the active pane.
         let click = gtk::GestureClick::new();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (c, i) = (Rc::downgrade(ctx), index);
+        let weak = Rc::downgrade(&pane);
         click.connect_pressed(move |_, _, _, _| {
-            if let Some(c) = c.upgrade() {
-                c.activate(i);
+            if let Some(p) = weak.upgrade() {
+                p.activate();
             }
         });
         pane.root.add_controller(click);
+        // The buttons for back and forward of a mouse.
+        let click = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak = Rc::downgrade(&pane);
+        click.connect_pressed(move |g, _, _, _| {
+            let button = g.current_button();
+            if let (8 | 9, Some(p)) = (button, weak.upgrade()) {
+                p.activate();
+                if let Some(t) = p.current() {
+                    if button == 8 { t.go_back() } else { t.go_forward() }
+                }
+            }
+        });
+        pane.root.add_controller(click);
+
+        // The menu of a tab is for the tab under the pointer, which becomes the active one.
+        pane.view.set_menu_model(Some(&tab_menu()));
+        let weak = Rc::downgrade(&pane);
+        pane.view.connect_setup_menu(move |view, page| {
+            if let (Some(p), Some(page)) = (weak.upgrade(), page) {
+                view.set_selected_page(page);
+                p.activate();
+            }
+        });
 
         let weak = Rc::downgrade(&pane);
         pane.view.connect_selected_page_notify(move |_| {
@@ -234,44 +332,65 @@ impl Pane {
                     t.update_status();
                     if let Some(c) = p.ctx.upgrade() {
                         c.show_state();
+                        c.compare();
                     }
                 }
         });
         let weak = Rc::downgrade(&pane);
         pane.view.connect_close_page(move |view, page| {
+            let Some(p) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let pinned = p.tab_of(page).is_some_and(|t| t.tab_look().pinned);
+            if pinned && let Some(c) = p.ctx.upgrade() {
+                c.toast("This tab is pinned");
+            }
             // Keep at least one tab per pane.
-            let last = view.n_pages() <= 1;
-            view.close_page_finish(page, !last);
-            if !last
-                && let Some(p) = weak.upgrade() {
-                    p.tabs.borrow_mut().retain(|t| t.root.clone().upcast::<gtk::Widget>() != page.child());
-                }
+            let close = view.n_pages() > 1 && !pinned;
+            view.close_page_finish(page, close);
+            if close {
+                p.tabs.borrow_mut().retain(|t| t.root.clone().upcast::<gtk::Widget>() != page.child());
+            }
             glib::Propagation::Stop
         });
         ctx.panes.borrow_mut().push(pane.clone());
         pane
     }
 
+    /// Its place among the panes.
+    fn index(&self) -> usize {
+        self.ctx.upgrade().and_then(|c| c.panes.borrow().iter().position(|p| std::ptr::eq(&**p, self))).unwrap_or(0)
+    }
+
+    fn activate(&self) {
+        if let Some(c) = self.ctx.upgrade() {
+            c.activate(self.index());
+        }
+    }
 
     /// The selected tab.
     pub fn current(&self) -> Option<Rc<Tab>> {
-        let page = self.view.selected_page()?;
+        self.tab_of(&self.view.selected_page()?)
+    }
+
+    fn tab_of(&self, page: &adw::TabPage) -> Option<Rc<Tab>> {
         let child = page.child();
         self.tabs.borrow().iter().find(|t| t.root.clone().upcast::<gtk::Widget>() == child).cloned()
     }
 
     fn tabs_in_order(&self) -> Vec<Rc<Tab>> {
         (0..self.view.n_pages())
-            .filter_map(|i| {
-                let child = self.view.nth_page(i).child();
-                self.tabs.borrow().iter().find(|t| t.root.clone().upcast::<gtk::Widget>() == child).cloned()
-            })
+            .filter_map(|i| self.tab_of(&self.view.nth_page(i)))
             .collect()
     }
 
     /// Open `loc` in a new tab (selected).
     pub fn open_tab(self: &Rc<Self>, loc: Location) -> Rc<Tab> {
+        self.open_tab_as(TabLook::default(), loc)
+    }
+
+    /// The same for a tab that has a look.
+    pub fn open_tab_as(self: &Rc<Self>, look: TabLook, loc: Location) -> Rc<Tab> {
         let tab = Tab::new(self, loc);
+        *tab.tab_look.borrow_mut() = look;
         let page = self.view.append(&tab.root);
         *tab.page.borrow_mut() = Some(page.clone());
         self.tabs.borrow_mut().push(tab.clone());
@@ -281,14 +400,20 @@ impl Pane {
         tab
     }
 
+    /// Open the stored tabs; false if there are none.
+    pub fn open_stored(self: &Rc<Self>, tabs: &[String]) -> bool {
+        let all = tabs.iter().filter_map(|t| Some((tablook::split(t).0, tablook::location(t)?)));
+        all.map(|(look, loc)| self.open_tab_as(look, loc)).count() > 0
+    }
+
     /// Replace all tabs (opening a workspace).
-    pub fn replace_tabs(self: &Rc<Self>, locs: Vec<Location>, selected: u32) {
+    pub fn replace_tabs(self: &Rc<Self>, tabs: &[String], selected: u32) {
         let old: Vec<adw::TabPage> = (0..self.view.n_pages()).map(|i| self.view.nth_page(i)).collect();
-        for l in locs {
-            self.open_tab(l);
-        }
-        if self.view.n_pages() as usize > old.len() {
+        if self.open_stored(tabs) {
             for p in old {
+                if let Some(t) = self.tab_of(&p) {
+                    t.tab_look.borrow_mut().pinned = false;
+                }
                 self.view.close_page(&p);
             }
         }
@@ -303,9 +428,19 @@ impl Pane {
         }
     }
 
+    pub fn close_others(&self) {
+        if let Some(page) = self.view.selected_page() {
+            for t in self.tabs_in_order().iter().filter(|t| !t.tab_look().pinned) {
+                if let Some(p) = t.page.borrow().clone().filter(|p| *p != page) {
+                    self.view.close_page(&p);
+                }
+            }
+        }
+    }
+
     pub fn focus(&self) {
         if let Some(t) = self.current() {
-            t.cv.grab_focus();
+            t.focus();
         }
     }
 }
@@ -337,7 +472,7 @@ pub struct Tab {
     group_sorter: gtk::CustomSorter,
     sizes: Rc<Sizes>,
     /// The cells of the column with the sizes.
-    size_cells: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>>,
+    size_cells: Cells,
     /// Header menu actions ("cols.<id>" toggles, "cols.reset").
     col_actions: gio::SimpleActionGroup,
     /// apply_columns() is moving columns: not a user reorder.
@@ -359,12 +494,33 @@ pub struct Tab {
     column_cache: RefCell<HashMap<String, Vec<FileEntry>>>,
     /// Parent listings being fetched (so each is fetched once).
     column_pending: RefCell<HashSet<String>>,
-    pub tag_filter: Rc<RefCell<Option<String>>>,
+    pub narrow: Rc<RefCell<Narrow>>,
+    /// The bar with the text that the list is narrowed to.
+    filter_bar: gtk::SearchBar,
+    filter_text: gtk::SearchEntry,
+    ahead: RefCell<TypeAhead>,
+    /// The folder that was loaded last.
+    loaded: RefCell<Option<Location>>,
+    /// Name, colour and pin of the tab.
+    tab_look: RefCell<TabLook>,
+    /// The cells with names.
+    name_cells: Cells,
+    /// Free bytes in the folder, if they are known.
+    free: Cell<Option<u64>>,
     current_column: gtk::ListView,
     /// Contents of the selected subfolder (column view's last column).
     preview_store: gio::ListStore,
     page: RefCell<Option<adw::TabPage>>,
     pane: Weak<Pane>,
+}
+
+/// Cells of a list whose content can change while they are shown.
+type Cells = Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>>;
+
+fn keep_cell(cells: &Cells, item: &gtk::ListItem) {
+    let mut cells = cells.borrow_mut();
+    cells.retain(|c| c.upgrade().is_some());
+    cells.push(item.downgrade());
 }
 
 fn entry(obj: &glib::Object) -> std::cell::Ref<'_, FileEntry> {
@@ -376,18 +532,18 @@ impl Tab {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let view = View::default();
         let look = Rc::new(Look { groups: RefCell::new(Groups::new(&view)), view: RefCell::new(view), closed: RefCell::default() });
-        // Show only items with this tag (sidebar Tags), per tab.
-        let tag_filter: Rc<RefCell<Option<String>>> = Rc::default();
-        let (tf, lk) = (tag_filter.clone(), look.clone());
+        let narrow: Rc<RefCell<Narrow>> = Rc::default();
+        let (nw, lk) = (narrow.clone(), look.clone());
         let filter = gtk::CustomFilter::new(move |o| {
             let e = entry(o);
-            shellship_model::history::visible(&e, lk.view.borrow().show_hidden, tf.borrow().as_deref())
+            shellship_model::history::visible(&e, lk.view.borrow().show_hidden, &nw.borrow())
                 && (!e.is_item() || lk.closed.borrow().is_empty() || !lk.closed.borrow().contains(&lk.groups.borrow().place(&e)))
         });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
 
         let cv = gtk::ColumnView::builder().show_column_separators(false).show_row_separators(false).reorderable(true).build();
-        let name_col = name_column();
+        let name_cells = Cells::default();
+        let name_col = name_column(&name_cells);
         // Every column, by id (settings::ColumnLayout::ALL); their order,
         // visibility and widths come from the settings (apply_columns).
         let cols: Vec<(&'static str, gtk::ColumnViewColumn)> = vec![
@@ -410,13 +566,13 @@ impl Tab {
             c.set_header_menu(Some(&columns_menu(id)));
         }
 
-        let size_cells: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>> = Rc::default();
+        let size_cells = Cells::default();
         if let Some(f) = cols[1].1.factory().and_downcast::<gtk::SignalListItemFactory>() {
             let cells = size_cells.clone();
             f.connect_setup(move |_, item| {
-                let mut cells = cells.borrow_mut();
-                cells.retain(|c| c.upgrade().is_some());
-                cells.extend(item.downcast_ref::<gtk::ListItem>().map(|i| i.downgrade()));
+                if let Some(i) = item.downcast_ref() {
+                    keep_cell(&cells, i);
+                }
             });
         }
 
@@ -436,8 +592,8 @@ impl Tab {
         let pathbar = gtk::Box::builder().spacing(2).css_classes(["pathbar"]).build();
         let stack = gtk::Stack::builder().vexpand(true).transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
         // The three views share one selection model: list, icons, columns.
-        let grid = gtk::GridView::builder().model(&selection).factory(&icon_factory()).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["shellship-grid"]).build();
-        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory()).css_classes(["shellship-column"]).width_request(260).build();
+        let grid = gtk::GridView::builder().model(&selection).factory(&icon_factory(&name_cells)).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["shellship-grid"]).build();
+        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory(Some(&name_cells))).css_classes(["shellship-column"]).width_request(260).build();
         let preview_store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let columns = gtk::Box::builder().css_classes(["shellship-columns"]).build();
         let views = gtk::Stack::builder().build();
@@ -454,6 +610,10 @@ impl Tab {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).vexpand(true).build();
         // Long paths scroll sideways instead of widening the pane.
         root.append(&gtk::ScrolledWindow::builder().child(&pathbar).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).build());
+        let filter_text = gtk::SearchEntry::builder().placeholder_text("Text in the name, or a pattern like *.log").hexpand(true).build();
+        let filter_bar = gtk::SearchBar::builder().child(&filter_text).show_close_button(true).css_classes(["shellship-filter"]).build();
+        filter_bar.connect_entry(&filter_text);
+        root.append(&filter_bar);
         root.append(&stack);
 
         let tab = Rc::new(Tab {
@@ -485,7 +645,14 @@ impl Tab {
             columns,
             column_cache: RefCell::default(),
             column_pending: RefCell::default(),
-            tag_filter,
+            narrow,
+            filter_bar,
+            filter_text,
+            ahead: RefCell::default(),
+            loaded: RefCell::default(),
+            tab_look: RefCell::default(),
+            name_cells,
+            free: Cell::new(None),
             current_column,
             preview_store,
             page: RefCell::default(),
@@ -516,6 +683,7 @@ impl Tab {
 
         self.wire_view(self.cv.clone().upcast());
         self.wire_views();
+        self.wire_filter();
         self.wire_rest();
     }
 
@@ -528,6 +696,10 @@ impl Tab {
         keys.connect_key_pressed(move |keys, key, _, mods| {
             let Some(t) = weak.upgrade() else { return glib::Propagation::Proceed };
             match key {
+                gdk::Key::Escape if mods.is_empty() && t.filter_bar.is_search_mode() => {
+                    t.filter_bar.set_search_mode(false);
+                    glib::Propagation::Stop
+                }
                 gdk::Key::space if mods.is_empty() => {
                     let row = keys.widget().and_then(|v| position_of(&v, v.root()?.focus()));
                     if let Some(h) = row.and_then(|p| t.header_at(p)) {
@@ -564,6 +736,13 @@ impl Tab {
                     }
                     glib::Propagation::Stop
                 }
+                _ if mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty() && settings::get().typing == "jump" => match key.to_unicode().filter(|c| !c.is_control()) {
+                    Some(c) => {
+                        t.jump(c);
+                        glib::Propagation::Stop
+                    }
+                    None => glib::Propagation::Proceed,
+                },
                 _ => glib::Propagation::Proceed,
             }
         });
@@ -573,10 +752,9 @@ impl Tab {
         let focus = gtk::EventControllerFocus::new();
         let weak = Rc::downgrade(self);
         focus.connect_enter(move |_| {
-            if let Some(t) = weak.upgrade()
-                && let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
-                    c.activate(p.index);
-                }
+            if let Some(p) = weak.upgrade().and_then(|t| t.pane.upgrade()) {
+                p.activate();
+            }
         });
         view.add_controller(focus);
 
@@ -625,8 +803,8 @@ impl Tab {
         click.connect_pressed(move |gesture, _, x, y| {
             let Some(t) = weak.upgrade() else { return };
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            if let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
-                c.activate(p.index);
+            if let Some(p) = t.pane.upgrade() {
+                p.activate();
             }
             let pos = gesture.widget().and_then(|v| row_at(&v, x, y)).filter(|p| t.header_at(*p).is_none());
             match pos {
@@ -716,7 +894,7 @@ impl Tab {
     fn mirror(self: &Rc<Self>, from: &Location) {
         use shellship_model::history::{Mirror, mirror_step};
         let (Some(ctx), Some(pane)) = (self.ctx(), self.pane.upgrade()) else { return };
-        if !ctx.sync_browsing.get() || ctx.active_index() != pane.index {
+        if !ctx.sync_browsing.get() || ctx.active_index() != pane.index() {
             return;
         }
         let Some(other) = ctx.other().current() else { return };
@@ -809,6 +987,15 @@ impl Tab {
         n
     }
 
+    pub fn invert_selection(&self) {
+        let bits = self.selection.selection();
+        for i in 0..self.selection.n_items() {
+            if self.selection.item(i).is_some_and(|o| entry(&o).is_item()) {
+                if bits.contains(i) { self.selection.unselect_item(i) } else { self.selection.select_item(i, false) };
+            }
+        }
+    }
+
     /// Every visible entry.
     pub fn entries(&self) -> Vec<FileEntry> {
         (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).filter(FileEntry::is_item).collect()
@@ -861,6 +1048,11 @@ impl Tab {
     fn load_with(self: &Rc<Self>, select: Option<String>, count: bool) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
+        let loc = self.loc.borrow().clone();
+        if self.loaded.replace(Some(loc.clone())).is_some_and(|l| l != loc) {
+            self.free.set(None);
+            self.filter_bar.set_search_mode(false);
+        }
         self.update_chrome();
 
         let keep: HashSet<String> = match &select {
@@ -949,6 +1141,10 @@ impl Tab {
         // Remember the folder for Quick Open.
         crate::favorites::remember_recent(&self.loc.borrow());
         self.update_status();
+        self.ask_free();
+        if let Some(c) = self.ctx() {
+            c.compare();
+        }
     }
 
     /// The sizes of the folders, see [`Sizes::begin`].
@@ -1071,7 +1267,11 @@ impl Tab {
         self.error.set_child(Some(&buttons));
         self.store.remove_all();
         self.stack.set_visible_child_name("error");
+        self.free.set(None);
         self.update_status();
+        if let Some(c) = self.ctx() {
+            c.compare();
+        }
     }
 
     /// Show the empty page when nothing is visible (an empty folder, or only hidden files).
@@ -1087,7 +1287,9 @@ impl Tab {
             return;
         }
         if let Some(status) = self.stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
-            status.set_description(if hidden > 0 { Some(format!("{hidden} hidden item{}. Ctrl+H shows them.", if hidden == 1 { "" } else { "s" })) } else { None }.as_deref());
+            let narrowed = !self.narrow.borrow().text.is_empty();
+            status.set_title(if narrowed { "Nothing Found" } else { "Empty Folder" });
+            status.set_description(if narrowed { Some("Escape shows everything again.".to_string()) } else if hidden > 0 { Some(format!("{hidden} hidden item{}. Ctrl+H shows them.", if hidden == 1 { "" } else { "s" })) } else { None }.as_deref());
         }
         self.stack.set_visible_child_name("empty");
     }
@@ -1330,8 +1532,8 @@ impl Tab {
     fn headers<'a>(&self, entries: impl Iterator<Item = &'a FileEntry>) -> Vec<FileEntry> {
         let view = self.look.view.borrow();
         let groups = Groups::new(&view);
-        let tag = self.tag_filter.borrow();
-        let shown = entries.filter(|e| shellship_model::history::visible(e, view.show_hidden, tag.as_deref()));
+        let narrow = self.narrow.borrow();
+        let shown = entries.filter(|e| shellship_model::history::visible(e, view.show_hidden, &narrow));
         let headers = groups.headers(&self.loc.borrow(), shown);
         *self.look.closed.borrow_mut() = headers.iter().filter(|h| !h.open).map(|h| h.place).collect();
         *self.look.groups.borrow_mut() = groups;
@@ -1387,18 +1589,195 @@ impl Tab {
         }
     }
 
+    // ---- filter, marks and free space ----------------------------------------------
+
+    fn wire_filter(self: &Rc<Self>) {
+        // Letters typed in the list open the bar and go into it.
+        let bar = self.filter_bar.clone();
+        let list = self.stack.clone();
+        let capture = move || bar.set_key_capture_widget(Some(&list).filter(|_| settings::get().typing == "filter"));
+        capture();
+        let weak = Rc::downgrade(self);
+        settings::listen(move |change| {
+            if weak.upgrade().is_none() {
+                return false;
+            }
+            if change == Change::Session {
+                capture();
+            }
+            true
+        });
+        let weak = Rc::downgrade(self);
+        self.filter_text.connect_changed(move |e| {
+            if let Some(t) = weak.upgrade() {
+                let text = e.text().to_string();
+                if t.narrow.borrow().text != text {
+                    t.narrow.borrow_mut().text = text;
+                    t.regroup();
+                }
+            }
+        });
+        // Enter and Down go on in the list.
+        let weak = Rc::downgrade(self);
+        self.filter_text.connect_activate(move |_| {
+            if let Some(t) = weak.upgrade() {
+                t.focus_first();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| match (key, weak.upgrade()) {
+            (gdk::Key::Down, Some(t)) => {
+                t.focus_first();
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        self.filter_text.add_controller(keys);
+        let weak = Rc::downgrade(self);
+        self.filter_bar.connect_search_mode_enabled_notify(move |b| {
+            if let Some(t) = weak.upgrade()
+                && !b.is_search_mode()
+            {
+                t.filter_text.set_text("");
+                t.focus();
+            }
+        });
+    }
+
+    /// Open the bar for the text, or close it.
+    pub fn toggle_filter(&self) {
+        let on = !self.filter_bar.is_search_mode();
+        self.filter_bar.set_search_mode(on);
+        if on {
+            self.filter_text.grab_focus();
+        }
+    }
+
+    /// The view that shows the files.
+    fn list(&self) -> gtk::Widget {
+        match self.look.view.borrow().mode.as_str() {
+            "icons" => self.grid.clone().upcast(),
+            "columns" => self.current_column.clone().upcast(),
+            _ => self.cv.clone().upcast(),
+        }
+    }
+
+    pub fn focus(&self) {
+        self.list().grab_focus();
+    }
+
+    /// Focus on an entry, which becomes the only selected one.
+    fn focus_on(&self, i: u32) {
+        let how = gtk::ListScrollFlags::FOCUS;
+        self.focus();
+        self.selection.select_item(i, true);
+        match self.look.view.borrow().mode.as_str() {
+            "icons" => self.grid.scroll_to(i, how, None),
+            "columns" => self.current_column.scroll_to(i, how, None),
+            _ => self.cv.scroll_to(i, None, how, None),
+        }
+    }
+
+    fn focus_first(&self) {
+        let first = (0..self.selection.n_items()).find(|&i| self.selection.item(i).is_some_and(|o| entry(&o).is_item()));
+        if let Some(i) = first {
+            self.focus_on(i);
+        }
+    }
+
+    /// Go to the name that begins with what is typed.
+    fn jump(&self, c: char) {
+        let shown: Vec<(u32, String)> = (0..self.selection.n_items()).filter_map(|i| self.selection.item(i).filter(|o| entry(o).is_item()).map(|o| (i, entry(&o).name.clone()))).collect();
+        let bits = self.selection.selection();
+        let now = (bits.size() > 0).then(|| bits.minimum()).and_then(|b| shown.iter().position(|(i, _)| *i == b));
+        let names: Vec<String> = shown.iter().map(|(_, n)| n.clone()).collect();
+        let to = self.ahead.borrow_mut().typed(c, &names, now);
+        if let Some(i) = to {
+            self.focus_on(shown[i].0);
+        }
+    }
+
+    /// The list of the folder is there.
+    fn listed(&self) -> bool {
+        !self.loading.get() && matches!(self.stack.visible_child_name().as_deref(), Some("list" | "empty"))
+    }
+
+    /// Every entry, hidden ones included.
+    fn all_entries(&self) -> Vec<FileEntry> {
+        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).map(|o| entry(&o).clone()).filter(FileEntry::is_item).collect()
+    }
+
+    fn set_marks(&self, marks: &HashMap<String, shellship_model::marks::Mark>) {
+        let mut changed = false;
+        for o in (0..self.store.n_items()).filter_map(|i| self.store.item(i)).filter_map(|o| o.downcast::<glib::BoxedAnyObject>().ok()) {
+            let mut e = o.borrow_mut::<FileEntry>();
+            let new = marks.get(&e.name).copied().filter(|_| e.is_item());
+            changed |= e.mark != new;
+            e.mark = new;
+        }
+        if !changed {
+            return;
+        }
+        for item in self.name_cells.borrow().iter().filter_map(|c| c.upgrade()) {
+            if let (Some(o), Some(b)) = (item.item(), item.child().and_downcast::<gtk::Box>())
+                && let Some(image) = b.first_child().and_downcast::<gtk::Image>()
+                && let Some(label) = image.next_sibling().and_downcast::<gtk::Label>()
+            {
+                show_entry(&entry(&o), &b, &image, &label);
+            }
+        }
+    }
+
+    fn ask_free(self: &Rc<Self>) {
+        let (weak, loc) = (Rc::downgrade(self), self.loc.borrow().clone());
+        glib::spawn_future_local(async move {
+            let free = vfs::free_space(&loc).await;
+            if let Some(t) = weak.upgrade()
+                && *t.loc.borrow() == loc
+                && t.listed()
+            {
+                t.free.set(free);
+                t.update_status();
+            }
+        });
+    }
+
+    // ---- look of the tab ------------------------------------------------------------
+
+    pub fn tab_look(&self) -> TabLook {
+        self.tab_look.borrow().clone()
+    }
+
+    pub fn set_tab_look(self: &Rc<Self>, look: TabLook) {
+        *self.tab_look.borrow_mut() = look;
+        self.show_tab();
+        if let Some(c) = self.ctx() {
+            c.show_state();
+        }
+    }
+
+    fn show_tab(&self) {
+        let (loc, look) = (self.loc.borrow(), self.tab_look.borrow());
+        if let Some(page) = self.page.borrow().as_ref() {
+            page.set_title(&look.title(&loc));
+            page.set_tooltip(&glib::markup_escape_text(&loc.display()));
+            page.set_icon(Some(&gio::ThemedIcon::new(if loc.server().is_some() { "network-server-symbolic" } else { "computer-symbolic" })));
+            const SIZE: usize = 32;
+            let badge = look.badge(SIZE).map(|rgba| gdk::MemoryTexture::new(SIZE as i32, SIZE as i32, gdk::MemoryFormat::R8g8b8a8Premultiplied, &glib::Bytes::from_owned(rgba), SIZE * 4));
+            page.set_indicator_icon(badge.as_ref());
+            page.set_indicator_tooltip(if look.pinned { "Pinned" } else { "" });
+        }
+    }
+
     // ---- chrome -----------------------------------------------------------------
 
     fn update_chrome(self: &Rc<Self>) {
         let loc = self.loc.borrow().clone();
-        let remote = loc.server().is_some();
         // The tab names the device (this computer or the server); the path bar
         // below shows where on it.
-        if let Some(page) = self.page.borrow().as_ref() {
-            page.set_title(&device_name(&loc));
-            page.set_tooltip(&glib::markup_escape_text(&loc.display()));
-            page.set_icon(Some(&gio::ThemedIcon::new(if remote { "network-server-symbolic" } else { "computer-symbolic" })));
-        }
+        self.show_tab();
         self.build_pathbar(&loc);
     }
 
@@ -1481,7 +1860,7 @@ impl Tab {
         let extra = self.extra_rows();
         // The files of a closed group count.
         let grouped = (self.look.groups.borrow().by() != Group::None).then(|| (0..extra).filter_map(|i| self.store.item(i)).filter_map(|o| Header::of(&entry(&o))).map(|h| h.count).sum());
-        let shown = grouped.unwrap_or_else(|| self.selection.n_items().saturating_sub(extra));
+        let shown = grouped.unwrap_or_else(|| self.selection.n_items() - u32::from(self.selection.item(0).is_some_and(|o| entry(&o).is_parent_row())));
         let hidden = (self.store.n_items() - extra).saturating_sub(shown);
         let chosen = self.selected_entries();
         let selected = chosen.len();
@@ -1497,10 +1876,9 @@ impl Tab {
                 text.push_str(&format!(", {selected} selected"));
             }
         }
-        if let Location::Local(p) = &*self.loc.borrow()
-            && let Ok(info) = gio::File::for_path(p).query_filesystem_info("filesystem::free", None::<&gio::Cancellable>) {
-                text.push_str(&format!(" — {} available", fmt::human_size(info.attribute_uint64("filesystem::free"))));
-            }
+        if let Some(free) = self.free.get() {
+            text.push_str(&format!(" — {} available", fmt::human_size(free)));
+        }
         pane.status.set_label(&text);
     }
 
@@ -1508,10 +1886,12 @@ impl Tab {
 
 // ---- columns ---------------------------------------------------------------------
 
-fn name_column() -> gtk::ColumnViewColumn {
+fn name_column(cells: &Cells) -> gtk::ColumnViewColumn {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
+    let cells = cells.clone();
+    factory.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        keep_cell(&cells, item);
         let b = gtk::Box::builder().spacing(8).build();
         b.append(&gtk::Image::builder().pixel_size(22).build());
         b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
@@ -1529,7 +1909,6 @@ fn name_column() -> gtk::ColumnViewColumn {
         let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
         let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
         show_entry(&e, &b, &image, &label);
-        label.set_tooltip_text(if e.is_link { Some("Symbolic link") } else { None });
         // Colour tags as dots after the name.
         if let Some(dots) = label.next_sibling().and_downcast::<gtk::Box>() {
             while let Some(c) = dots.first_child() {
@@ -1672,8 +2051,16 @@ fn context_menu(entries: &[FileEntry], remote: bool) -> gio::Menu {
         section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")], &[]);
         section(&[("Get Info", "win.get-info"), ("Add to Favorites", "win.add-favorite")], &[("Copy as Text", COPY_TEXT)]);
     } else {
-        section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")], &[]);
-        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other")], &[]);
+        let mut open = vec![("Open", "win.open-selected")];
+        if entries.iter().any(|e| e.is_dir) {
+            open.extend([("Open in New Tab", "win.open-in-new-tab"), ("Open in the Other Pane", "win.open-in-other")]);
+        }
+        if entries.iter().any(|e| !e.is_dir) {
+            open.extend([("Open With…", "win.open-with"), ("Edit", "win.edit")]);
+        }
+        open.push(("Preview", "win.preview"));
+        section(&open, &[]);
+        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other"), ("Copy To…", "win.copy-to"), ("Move To…", "win.move-to")], &[]);
         section(&[("Cut", "win.clipboard-cut"), ("Copy", "win.clipboard-copy")], &[("Copy as Text", COPY_TEXT)]);
         section(&[("Rename…", "win.rename"), ("Duplicate", "win.duplicate"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")], &[]);
         let mut tools = vec![("New Folder With Selection…", "win.new-folder-with"), ("New Symbolic Link…", "win.new-link")];
@@ -1704,6 +2091,16 @@ fn context_menu(entries: &[FileEntry], remote: bool) -> gio::Menu {
     menu
 }
 
+fn tab_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for items in [&[("Duplicate Tab", "win.duplicate-tab"), ("Open in the Other Pane", "win.tab-to-other")][..], &[("Pinned", "win.pin-tab"), ("Tab Options…", "win.tab-options")], &[("Close Tab", "win.close-tab"), ("Close Other Tabs", "win.close-other-tabs")]] {
+        let s = gio::Menu::new();
+        items.iter().for_each(|(label, action)| s.append(Some(label), Some(action)));
+        menu.append_section(None, &s);
+    }
+    menu
+}
+
 const COPY_TEXT: &[(&str, &str)] = &[("Name", "win.copy-name"), ("Path", "win.copy-path"), ("URL", "win.copy-url")];
 
 // ---- icon and column views ----------------------------------------------------------------
@@ -1730,7 +2127,9 @@ fn show_entry(e: &FileEntry, b: &gtk::Box, image: &gtk::Image, label: &gtk::Labe
         None => crate::filetype::icon_for(&e.name, false, e.executable()).to_string(),
     };
     image.set_icon_name(Some(&icon));
-    label.set_label(&header.as_ref().map_or(e.name.clone(), Header::text));
+    label.set_label(&header.as_ref().map_or(e.title(), Header::text));
+    label.set_tooltip_text(e.mark.map(|m| m.text()).or(e.is_link.then_some("Symbolic link")));
+    label.set_css_classes(&e.mark.map(|m| ["marked", m.id()]).unwrap_or_default().into_iter().filter(|c| !c.is_empty()).collect::<Vec<_>>());
     if header.is_some() { b.add_css_class("group-title") } else { b.remove_css_class("group-title") }
     if b.is_mapped() {
         mark_row(b);
@@ -1768,10 +2167,12 @@ fn position_of(view: &gtk::Widget, widget: Option<gtk::Widget>) -> Option<u32> {
 }
 
 /// Big icon above the name (icon view).
-fn icon_factory() -> gtk::SignalListItemFactory {
+fn icon_factory(cells: &Cells) -> gtk::SignalListItemFactory {
     let f = gtk::SignalListItemFactory::new();
-    f.connect_setup(|_, item| {
+    let cells = cells.clone();
+    f.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        keep_cell(&cells, item);
         let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(104).css_classes(["shellship-icon-item"]).build();
         b.append(&gtk::Image::builder().pixel_size(56).build());
         b.append(&gtk::Label::builder().wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(2).ellipsize(gtk::pango::EllipsizeMode::Middle).justify(gtk::Justification::Center).max_width_chars(14).build());
@@ -1789,10 +2190,14 @@ fn icon_factory() -> gtk::SignalListItemFactory {
 }
 
 /// Small icon, name, and a chevron for folders (column view).
-fn name_factory() -> gtk::SignalListItemFactory {
+fn name_factory(cells: Option<&Cells>) -> gtk::SignalListItemFactory {
     let f = gtk::SignalListItemFactory::new();
-    f.connect_setup(|_, item| {
+    let cells = cells.cloned();
+    f.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
+        if let Some(c) = &cells {
+            keep_cell(c, item);
+        }
         let b = gtk::Box::builder().spacing(8).build();
         b.append(&gtk::Image::builder().pixel_size(18).build());
         b.append(&gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
@@ -1863,7 +2268,7 @@ impl Tab {
                 }
             }
         }
-        let list = gtk::ListView::builder().model(&sel).factory(&name_factory()).single_click_activate(true).css_classes(["shellship-column"]).build();
+        let list = gtk::ListView::builder().model(&sel).factory(&name_factory(None)).single_click_activate(true).css_classes(["shellship-column"]).build();
         list.connect_activate(move |l, pos| {
             if let Some(o) = l.model().and_then(|m| m.item(pos)) {
                 on_pick(&entry(&o));
@@ -2076,12 +2481,4 @@ fn columns_menu(id: &str) -> gio::Menu {
     more.append(Some("Reset Columns"), Some("cols.reset"));
     menu.append_section(None, &more);
     menu
-}
-
-/// A tab's title: this computer's name, or the server's.
-fn device_name(loc: &Location) -> String {
-    match loc.server() {
-        Some(s) => shellship_model::sites::title(s),
-        None => glib::host_name().to_string(),
-    }
 }

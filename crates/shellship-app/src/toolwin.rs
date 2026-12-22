@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use shellship_model::options::Row;
+use shellship_model::settings;
 use shellship_model::tool::{Line, Mark, News, Tell, Tool};
 use gtk::glib;
 
@@ -29,73 +30,68 @@ impl Form for Options {
     }
 }
 
-fn show_line(labels: &gtk::Box, line: &Line) {
-    let mut at = labels.first_child();
-    for text in &line.cells {
-        let Some(l) = at.and_downcast::<gtk::Label>() else { return };
-        l.set_label(text);
-        l.set_css_classes(match line.mark {
-            Mark::None => &[],
-            Mark::Dim => &["dim-label"],
+/// A cell of the table: its line is where the list item is.
+struct Cell {
+    label: gtk::Label,
+    column: usize,
+    /// Its text is a name, not a detail.
+    name: bool,
+}
+
+impl Cell {
+    fn show(&self, line: &Line) {
+        self.label.set_label(line.cells.get(self.column).map_or("", String::as_str));
+        self.label.set_css_classes(match line.mark {
+            Mark::None if self.name => &[],
+            Mark::None | Mark::Dim => &["meta"],
             Mark::Problem => &["error"],
         });
-        at = l.next_sibling();
+        self.label.set_tooltip_text(Some(line.hint.as_str()).filter(|h| !h.is_empty()));
     }
-    labels.set_tooltip_text(Some(line.hint.as_str()).filter(|h| !h.is_empty()));
 }
 
-/// One line of labels of the same width.
-fn cells(n: usize) -> gtk::Box {
-    let b = gtk::Box::builder().homogeneous(true).spacing(12).margin_start(6).margin_end(6).build();
-    for _ in 0..n {
-        b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
-    }
-    b
-}
-
-/// The table, and what shows its present lines.
+/// The table, which looks like the list of a pane, and what shows its present lines.
 fn table(tool: &Rc<dyn Tool>, tell: Tell) -> (gtk::Widget, Rc<dyn Fn()>) {
-    let heads = tool.columns();
     // The items are only places in the table.
     let model = gtk::StringList::new(&[]);
-    let shown: Rc<RefCell<HashMap<gtk::ListItem, gtk::Box>>> = Rc::default();
-    let factory = gtk::SignalListItemFactory::new();
-    let (s, n) = (shown.clone(), heads.len());
-    factory.connect_setup(move |_, item| {
-        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-            let b = cells(n);
-            item.set_child(Some(&b));
-            s.borrow_mut().insert(item.clone(), b);
+    let shown: Rc<RefCell<HashMap<gtk::ListItem, Cell>>> = Rc::default();
+    let selection = gtk::SingleSelection::builder().model(&model).autoselect(false).can_unselect(true).build();
+    let list = gtk::ColumnView::builder().model(&selection).reorderable(false).build();
+    let names = tool.names();
+    for (column, title) in tool.columns().into_iter().enumerate() {
+        let factory = gtk::SignalListItemFactory::new();
+        let s = shown.clone();
+        factory.connect_setup(move |_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                let label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+                item.set_child(Some(&label));
+                s.borrow_mut().insert(item.clone(), Cell { label, column, name: column < names });
+            }
+        });
+        let (s, t) = (shown.clone(), Rc::downgrade(tool));
+        factory.connect_bind(move |_, item| {
+            if let (Some(item), Some(t)) = (item.downcast_ref::<gtk::ListItem>(), t.upgrade())
+                && let Some(c) = s.borrow().get(item)
+            {
+                c.show(&t.line(item.position() as usize));
+            }
+        });
+        let s = shown.clone();
+        factory.connect_teardown(move |_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                s.borrow_mut().remove(item);
+            }
+        });
+        // The same least width and a share of the rest: columns of the same width.
+        list.append_column(&gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(80).expand(true).resizable(true).build());
+    }
+    let t = Rc::downgrade(tool);
+    list.connect_activate(move |_, n| {
+        if let Some(t) = t.upgrade() {
+            t.open(n as usize, &tell);
         }
     });
-    let (s, t) = (shown.clone(), tool.clone());
-    factory.connect_bind(move |_, item| {
-        if let Some(item) = item.downcast_ref::<gtk::ListItem>()
-            && let Some(b) = s.borrow().get(item)
-        {
-            show_line(b, &t.line(item.position() as usize));
-        }
-    });
-    let s = shown.clone();
-    factory.connect_teardown(move |_, item| {
-        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-            s.borrow_mut().remove(item);
-        }
-    });
-    let list = gtk::ListView::builder().model(&gtk::SingleSelection::builder().model(&model).autoselect(false).can_unselect(true).build()).factory(&factory).css_classes(["rich-list"]).build();
-    let t = tool.clone();
-    list.connect_activate(move |_, n| t.open(n as usize, &tell));
-    let head = cells(heads.len());
-    head.set_margin_top(6);
-    head.set_margin_bottom(6);
-    // As far in as the rows of the list.
-    head.set_margin_start(18);
-    head.set_margin_end(18);
-    head.add_css_class("heading");
-    show_line(&head, &Line { cells: heads.iter().map(|h| h.to_string()).collect(), ..Line::default() });
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).overflow(gtk::Overflow::Hidden).build();
-    b.append(&head);
-    b.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card", settings::get().view.density.css_class()]).overflow(gtk::Overflow::Hidden).build();
     b.append(&gtk::ScrolledWindow::builder().child(&list).vexpand(true).min_content_height(160).build());
     let tool = Rc::downgrade(tool);
     let refresh = move || {
@@ -106,9 +102,9 @@ fn table(tool: &Rc<dyn Tool>, tell: Tell) -> (gtk::Widget, Rc<dyn Fn()>) {
         } else if now > was {
             model.splice(was, 0, &vec![""; (now - was) as usize]);
         }
-        for (item, b) in shown.borrow().iter() {
+        for (item, cell) in shown.borrow().iter() {
             if item.position() < now {
-                show_line(b, &tool.line(item.position() as usize));
+                cell.show(&tool.line(item.position() as usize));
             }
         }
     };
@@ -133,18 +129,39 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
 
     // What the window shows changes in one place, which the table needs to exist.
     let update: Rc<RefCell<Rc<dyn Fn()>>> = Rc::new(RefCell::new(Rc::new(|| {})));
+    let form: Rc<RefCell<Option<Rows>>> = Rc::default();
     let tell: Tell = {
-        let (update, weak, ctx) = (Rc::downgrade(&update), dialog.downgrade(), ctx.clone());
+        let (update, weak, ctx, form) = (Rc::downgrade(&update), dialog.downgrade(), ctx.clone(), form.clone());
+        let show = move || {
+            if let Some(f) = update.upgrade().map(|u| u.borrow().clone()) {
+                f();
+            }
+        };
+        let close = move || {
+            if let Some(d) = weak.upgrade() {
+                d.force_close();
+            }
+        };
         Rc::new(move |news| match news {
-            News::Changed => {
-                if let Some(f) = update.upgrade().map(|u| u.borrow().clone()) {
-                    f();
+            News::Changed => show(),
+            News::Options => {
+                let rows = form.borrow().clone();
+                if let Some(r) = rows {
+                    r.reload();
                 }
+                show();
+            }
+            News::Close => close(),
+            News::Transfer { items, dest, taken, is_move } => {
+                close();
+                crate::fileops::transfer(&ctx, items, dest, taken, is_move);
+            }
+            News::Open(files, with) => {
+                close();
+                crate::edit::open(&ctx, files, with);
             }
             News::Done(dir, name) => {
-                if let Some(d) = weak.upgrade() {
-                    d.force_close();
-                }
+                close();
                 for t in ctx.all_tabs().into_iter().filter(|t| *t.loc.borrow() == dir) {
                     match &name {
                         Some(n) if ctx.active_tab().is_some_and(|a| Rc::ptr_eq(&a, &t)) => t.reload_selecting(n),
@@ -154,9 +171,7 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
             }
             News::Failed(errors) => crate::info::show_errors(&errors, ctx.toasts.root().as_ref()),
             News::Show(dir, name) => {
-                if let Some(d) = weak.upgrade() {
-                    d.close();
-                }
+                close();
                 if let Some(t) = ctx.active_tab() {
                     t.navigate_selecting(dir, &name);
                 }
@@ -167,17 +182,18 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
         let tell = tell.clone();
         move || tell(News::Changed)
     });
+    *form.borrow_mut() = Some(rows.clone());
     let group = adw::PreferencesGroup::new();
     let all = tool.rows();
     let first = all.first().map(|r| r.id.clone());
     for r in all {
         group.add(&rows.row(&r));
     }
-    let form = gtk::ScrolledWindow::builder().child(&group).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+    let scroll = gtk::ScrolledWindow::builder().child(&group).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build();
     if has_table {
-        form.set_max_content_height(330);
+        scroll.set_max_content_height(330);
     }
-    body.append(&form);
+    body.append(&scroll);
     let show_table: Rc<dyn Fn()> = if has_table {
         let (w, show) = table(&tool, tell.clone());
         body.append(&w);
@@ -209,6 +225,7 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
     // The update lives as long as the window.
     dialog.connect_closed(move |_| {
         tool.close();
+        form.borrow_mut().take();
         *update.borrow_mut() = Rc::new(|| {});
     });
     dialog.present(ctx.toasts.root().as_ref());

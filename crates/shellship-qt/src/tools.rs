@@ -2,19 +2,23 @@
 //! There is one at a time.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::c_char;
 use std::rc::Rc;
 
 use shellship_model::finder::Finder;
 use shellship_model::archives::{self, Compress};
+use shellship_model::edit::EditUi;
+use shellship_model::fileops;
+use shellship_model::jobs::Item;
 use shellship_model::links::Link;
 use shellship_model::renames::Renames;
 use shellship_model::tool::{Mark, News, Tell, Tool};
+use shellship_model::vfs::Location;
 
 use crate::ffi::{arg, browser, out};
 use crate::more::done;
-use crate::ops::chosen;
+use crate::ops::{TRANSFER_NOTHING, answer, chosen};
 use crate::options::{FIELD, ROW, lines};
 
 /// The open tool, and what its window was not told yet.
@@ -24,7 +28,16 @@ struct Open {
     waiting: Cell<Option<u64>>,
 }
 
+/// What a tool wants to copy or move, until its window asks for it.
+struct Wanted {
+    items: Vec<Item>,
+    dest: Location,
+    taken: HashSet<String>,
+    is_move: bool,
+}
+
 thread_local! {
+    static WANTED: RefCell<Option<Wanted>> = const { RefCell::new(None) };
     static OPEN: RefCell<Option<Rc<Open>>> = const { RefCell::new(None) };
 }
 
@@ -32,7 +45,7 @@ fn now() -> Option<Rc<Open>> {
     OPEN.with(|o| o.borrow().clone())
 }
 
-fn open(tool: Rc<dyn Tool>) {
+pub(crate) fn open(tool: Rc<dyn Tool>) {
     OPEN.with(|o| *o.borrow_mut() = Some(Rc::new(Open { tool, news: RefCell::default(), waiting: Cell::new(None) })));
 }
 
@@ -45,6 +58,17 @@ impl Open {
                 News::Changed => "changed".to_string(),
                 News::Done(dir, name) => format!("done{FIELD}{}{FIELD}{}", dir.encode(), name.unwrap_or_default()),
                 News::Failed(errors) => format!("failed{FIELD}{}", errors.join("\n")),
+                News::Options => "options".to_string(),
+                News::Close => "close".to_string(),
+                News::Transfer { items, dest, taken, is_move } => {
+                    WANTED.with(|w| *w.borrow_mut() = Some(Wanted { items, dest, taken, is_move }));
+                    "transfer".to_string()
+                }
+                News::Open(files, with) => {
+                    let ui: Rc<dyn EditUi> = crate::ops::ui();
+                    shellship_model::edit::open(&ui, files, with);
+                    "close".to_string()
+                }
                 News::Show(dir, name) => format!("show{FIELD}{}{FIELD}{name}", dir.encode()),
             };
             // One change is as good as many.
@@ -131,7 +155,14 @@ pub extern "C" fn shellship_tool_close() {
     }
 }
 
-/// `req` is answered with the next news: changed, done, failed or show.
+/// Start what the news "transfer" is about; the result is that of shellship_transfer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_transfer(plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+    let Some(w) = WANTED.with(|w| w.borrow_mut().take()) else { return TRANSFER_NOTHING };
+    unsafe { answer(fileops::transfer(w.items, &w.dest, w.taken, w.is_move, None), plan, heading, body) }
+}
+
+/// `req` is answered with the next news: changed, options, done, failed, show, transfer or close.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_tool_wait(req: u64) {
     if let Some(o) = now() {

@@ -5,7 +5,9 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
@@ -62,6 +64,15 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
         updateStatus();
         emit tabShown();
     });
+    m_tabs->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tabs, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const int i = m_tabs->tabAt(pos);
+        if (i < 0)
+            return;
+        m_tabs->setCurrentIndex(i);
+        emit activated(this);
+        emit tabMenuRequested(m_tabs->mapToGlobal(pos));
+    });
     connect(m_tabs, &QTabBar::tabCloseRequested, this, &Pane::closeTab);
     connect(m_tabs, &QTabBar::tabMoved, this, [] {});
     connect(m_tabs, &QTabBar::tabBarDoubleClicked, this, [this](int i) {
@@ -100,6 +111,10 @@ void Pane::closeTab(int index) {
     if (m_tabs->count() <= 1)
         return;
     auto *v = qobject_cast<TabView *>(m_tabs->tabData(index).value<QObject *>());
+    if (v && shellship_tab_pinned(v->id())) {
+        emit message(tr("This tab is pinned"));
+        return;
+    }
     m_tabs->removeTab(index);
     if (v) {
         m_stack->removeWidget(v);
@@ -111,8 +126,25 @@ void Pane::updateTab(TabView *view) {
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (m_tabs->tabData(i).value<QObject *>() != view)
             continue;
-        m_tabs->setTabText(i, view->device());
+        m_tabs->setTabText(i, take(shellship_tab_title(view->id())).replace(QLatin1Char('&'), QLatin1String("&&")));
         m_tabs->setTabToolTip(i, view->display());
+        // The colour or pin is on the side without the button that closes the tab.
+        const auto side = QTabBar::ButtonPosition(m_tabs->style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, m_tabs));
+        if (QWidget *close = m_tabs->tabButton(i, side))
+            close->setVisible(!shellship_tab_pinned(view->id()));
+        const int size = qRound(14 * devicePixelRatioF());
+        QImage badge(size, size, QImage::Format_RGBA8888_Premultiplied);
+        QLabel *sign = nullptr;
+        if (shellship_tab_badge(view->id(), size, badge.bits())) {
+            badge.setDevicePixelRatio(devicePixelRatioF());
+            sign = new QLabel(m_tabs);
+            sign->setPixmap(QPixmap::fromImage(badge));
+        }
+        const auto other = side == QTabBar::LeftSide ? QTabBar::RightSide : QTabBar::LeftSide;
+        QWidget *before = m_tabs->tabButton(i, other);
+        if (before || sign)
+            m_tabs->setTabButton(i, other, sign);
+        delete before;
         m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
     }
 }
@@ -138,11 +170,11 @@ void Pane::openLocation(const QString &encoded) {
         openTab(encoded);
 }
 
-QStringList Pane::tabLocations() const {
+QStringList Pane::storedTabs() const {
     QStringList out;
     for (int i = 0; i < m_tabs->count(); ++i)
         if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>()))
-            out << v->encoded();
+            out << take(shellship_tab_stored(v->id()));
     return out;
 }
 
@@ -187,7 +219,25 @@ bool Pane::eventFilter(QObject *watched, QEvent *event) {
     return QWidget::eventFilter(watched, event);
 }
 
+// Tabs that were added while the pane was hidden have places for a bar without
+// a width. Their texts make the bar arrange them again.
+void Pane::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    QTimer::singleShot(0, this, [this] {
+        for (TabView *t : tabs())
+            updateTab(t);
+    });
+}
+
 void Pane::closeCurrent() { closeTab(m_tabs->currentIndex()); }
+
+void Pane::closeOthers() {
+    for (int i = m_tabs->count() - 1; i >= 0; --i) {
+        auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>());
+        if (i != m_tabs->currentIndex() && !(v && shellship_tab_pinned(v->id())))
+            closeTab(i);
+    }
+}
 
 int Pane::currentIndex() const { return m_tabs->currentIndex(); }
 

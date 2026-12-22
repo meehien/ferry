@@ -2,8 +2,11 @@
 //! a line about it and a button. The front ends draw any of them in the same
 //! way; what each does is in its own module.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::edit::With;
+use crate::jobs::Item;
 use crate::options::{Row, Shape};
 use crate::vfs::Location;
 
@@ -34,6 +37,14 @@ pub enum News {
     Failed(Vec<String>),
     /// Go to this folder, and select the name in it.
     Show(Location, String),
+    /// Values of the options are different, too.
+    Options,
+    /// Copy or move these into the folder `dest`, which has the names `taken`.
+    Transfer { items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool },
+    /// Open these files.
+    Open(Vec<Location>, With),
+    /// Nothing more to do: close.
+    Close,
 }
 
 pub type Tell = Rc<dyn Fn(News)>;
@@ -52,6 +63,11 @@ pub trait Tool {
     /// The heads of the table; without any there is no table.
     fn columns(&self) -> Vec<&'static str> {
         Vec::new()
+    }
+
+    /// So many of the first columns are names; the others are details about them.
+    fn names(&self) -> usize {
+        1
     }
 
     fn count(&self) -> usize {

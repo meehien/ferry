@@ -9,6 +9,7 @@
 #include "filemodel.h"
 
 class QLabel;
+class QLineEdit;
 class QListView;
 class QListWidget;
 class QPushButton;
@@ -22,7 +23,7 @@ class TabView : public QWidget {
 public:
     enum ViewMode { List, Icons, Columns };
 
-    // `encoded`: the location (empty: home).
+    // `encoded`: the location (empty: home), or a stored tab.
     explicit TabView(const QString &encoded, QWidget *parent = nullptr);
     ~TabView() override;
 
@@ -65,6 +66,13 @@ public:
     void applyLook();
     void focusList();
     void selectAll();
+    void invertSelection();
+    // The line with the text that names must have.
+    void toggleFilter();
+    // Its folder was read.
+    bool listed() const { return m_listed; }
+    // Mark what differs from the list of `other`; null: nothing.
+    void setMarks(const TabView *other);
 
     // Events from Rust, by browser id.
     static void dispatch(quint64 id, int kind, const char *text);
@@ -84,14 +92,21 @@ signals:
     void dropped(const QString &payload, bool move);
     // The folder is shown in another way (menus, buttons).
     void viewChanged();
+    // The folder was read, or could not be.
+    void loaded();
 
 protected:
     void keyboardMenu(QAbstractItemView *view);
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
     // A new highlight colour (Settings, or the desktop's): tint the path bar again.
     void changeEvent(QEvent *event) override;
 
 private:
+    bool mouseButton(QMouseEvent *event);
+    void closeFilter();
+    void focusFirst();
+    void askFree();
     void onEvent(int kind, const QString &text);
     void rebuildPathBar();
     void setViewMode(ViewMode mode);
@@ -121,6 +136,11 @@ private:
     FileModel *m_model = nullptr;
     FileSortProxy *m_proxy = nullptr;
     QLabel *m_message = nullptr;
+    QWidget *m_filterBar = nullptr;
+    QLineEdit *m_filter = nullptr;
+    bool m_listed = false;
+    // Free space in the folder, empty if it is not known.
+    QString m_free;
     QPushButton *m_retry = nullptr;
     QStringList m_keep;
     QHash<QString, int> m_pendingWidths;

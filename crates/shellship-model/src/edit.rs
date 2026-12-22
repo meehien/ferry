@@ -77,12 +77,14 @@ pub(crate) fn example() -> String {
 
 /// What opens a file: the editor from Settings > Editor and Terminal, or the desktop's
 /// default application for its type.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum With {
     Editor,
     DefaultApp,
     /// The program from the settings that compares two files.
     Compare,
+    /// One that the user has chosen (programs.rs), in a terminal if it needs one.
+    Program { line: String, terminal: bool },
 }
 
 pub(crate) const COMPARE_HELP: &str = "For example meld {files}, or code --diff {files}. Without {files}, the two files are added at the end. A change to a file from a server is uploaded when the program saves it";
@@ -118,10 +120,11 @@ struct Opened {
 fn launch(ui: &Rc<dyn EditUi>, files: Vec<Opened>, with: With) {
     let mut starts: Vec<(Option<String>, Vec<Opened>)> = Vec::new();
     for f in files {
-        let line = match with {
+        let line = match &with {
             With::Editor => editor_for(&f.place.name()),
             With::Compare => comparer(),
             With::DefaultApp => None,
+            With::Program { line, .. } => Some(line.clone()),
         };
         // One start for all files, where the line has room for them.
         match starts.iter_mut().find(|(l, _)| *l == line && line.as_ref().is_some_and(|l| l.contains("{files}"))) {
@@ -137,16 +140,16 @@ fn launch(ui: &Rc<dyn EditUi>, files: Vec<Opened>, with: With) {
             files.iter().for_each(|f| ui.open_default(&f.local));
             continue;
         };
-        let ui = ui.clone();
+        let (ui, terminal) = (ui.clone(), matches!(with, With::Program { terminal: true, .. }));
         crate::exec::spawn_local(async move {
-            if let Err(e) = start(&line, &files).await {
+            if let Err(e) = start(&line, &files, terminal).await {
                 ui.toast(&e);
             }
         });
     }
 }
 
-async fn start(line: &str, files: &[Opened]) -> Result<(), String> {
+async fn start(line: &str, files: &[Opened], terminal: bool) -> Result<(), String> {
     let Some(first) = files.first() else { return Ok(()) };
     let mut v = crate::commands::for_place(&first.place)?;
     if let Some(server) = first.place.server().filter(|_| cmdline::needs_login(line)) {
@@ -154,10 +157,13 @@ async fn start(line: &str, files: &[Opened]) -> Result<(), String> {
     }
     v.files = files.iter().map(|f| f.local.display().to_string()).collect();
     v.dir = first.local.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let argv = cmdline::arguments(line, &v).map_err(|e| format!("Editor command: {e}"))?;
+    let argv = cmdline::arguments(line, &v).map_err(|e| format!("The command for the file: {e}"))?;
     let program = &argv[0];
     if crate::util::find_program(program).is_none() {
         return Err(format!("Can't start {program}: not found"));
+    }
+    if terminal {
+        return crate::terminal::run(&v.dir, argv);
     }
     crate::util::app_command(program).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
 }

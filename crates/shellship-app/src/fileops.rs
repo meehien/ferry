@@ -80,6 +80,27 @@ pub fn copy_with_options(ctx: &Rc<Ctx>) {
     d.present(window(ctx).as_ref());
 }
 
+/// Ctrl+F5, Ctrl+F6: into a folder that is typed or chosen.
+pub fn copy_to(ctx: &Rc<Ctx>, is_move: bool) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let items = items_of(&tab, &tab.selected_entries());
+    if items.is_empty() {
+        return ctx.toast("Select files or folders first");
+    }
+    let tabs = ctx.other().current().into_iter().chain(ctx.all_tabs()).map(|t| t.loc.borrow().clone()).collect();
+    crate::toolwin::present(ctx, shellship_model::copyto::CopyTo::open(&tab.loc.borrow(), items, tabs, is_move));
+}
+
+/// Choose the program for the selected files.
+pub fn open_with(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let files: Vec<_> = tab.selected_entries().iter().filter(|e| !e.is_dir).map(|e| tab.loc.borrow().join(&e.name)).collect();
+    if files.is_empty() {
+        return ctx.toast("Select a file first");
+    }
+    crate::toolwin::present(ctx, shellship_model::programs::OpenWith::open(files));
+}
+
 /// Copy or move `items` into `dest`, asking first about names already there.
 pub fn transfer(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool) {
     start(ctx, items, dest, taken, is_move, None);

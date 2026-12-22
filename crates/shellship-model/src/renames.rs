@@ -321,6 +321,10 @@ impl Tool for Renames {
         self.files.len()
     }
 
+    fn names(&self) -> usize {
+        2
+    }
+
     fn line(&self, n: usize) -> Line {
         let p = self.preview.borrow();
         let Some(r) = p.rows.get(n) else { return Line::default() };
