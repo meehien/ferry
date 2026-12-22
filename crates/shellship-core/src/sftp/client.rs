@@ -62,6 +62,18 @@ struct Sftp {
     limits: Limits,
 }
 
+/// The session is over, with what is known about the cause.
+#[derive(Debug)]
+pub struct SessionEnded(String);
+
+impl std::fmt::Display for SessionEnded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SessionEnded {}
+
 /// A request that has been sent; await its reply with [`Pending::wait`].
 pub struct Pending(oneshot::Receiver<Reply>);
 
@@ -76,8 +88,8 @@ impl Pending {
     pub async fn wait(self) -> Result<Response> {
         match self.0.await {
             Ok(Ok(r)) => Ok(r),
-            Ok(Err(e)) => Err(anyhow!("{e:#}")),
-            Err(_) => bail!("SFTP channel closed"),
+            Ok(Err(e)) => Err(SessionEnded(format!("{e:#}")).into()),
+            Err(_) => Err(SessionEnded("SFTP channel closed".into()).into()),
         }
     }
 }
@@ -90,7 +102,7 @@ impl Sftp {
     /// Encode and queue a request; returns immediately.
     fn send(&self, typ: u8, body: impl FnOnce(&mut BytesMut)) -> Result<Pending> {
         if let Some(e) = self.shared.dead.lock().unwrap().as_ref() {
-            bail!("SFTP channel closed: {e:#}");
+            return Err(SessionEnded(format!("SFTP channel closed: {e:#}")).into());
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut b = BytesMut::with_capacity(64);
@@ -104,7 +116,7 @@ impl Sftp {
         self.shared.pending.lock().unwrap().insert(id, tx);
         if self.out.send(b.freeze()).is_err() {
             self.shared.pending.lock().unwrap().remove(&id);
-            bail!("SFTP channel closed");
+            return Err(SessionEnded("SFTP channel closed".into()).into());
         }
         Ok(Pending(rx))
     }
@@ -363,6 +375,18 @@ impl Session {
         self.send(SSH_FXP_CLOSE, |b| put_string(b, &h.0))
     }
 
+    /// Have the file written to the server's disk. None: the server can't.
+    pub fn send_sync(&self, h: &Handle) -> Result<Option<Pending>> {
+        if !self.has_extension("fsync@openssh.com") {
+            return Ok(None);
+        }
+        self.send(SSH_FXP_EXTENDED, |b| {
+            put_string(b, b"fsync@openssh.com");
+            put_string(b, &h.0);
+        })
+        .map(Some)
+    }
+
     pub fn send_remove(&self, path: &str) -> Result<Pending> {
         if let Some(sh) = self.shell().cloned() {
             let path = path.to_owned();
@@ -507,6 +531,21 @@ impl Session {
             })?
         };
         expect_ok(p.wait().await?).with_context(|| format!("rename {from} -> {to}"))
+    }
+
+    /// Put a complete file in the place of `to`, which `exists` or not.
+    pub(crate) async fn replace(&self, from: &str, to: &str, exists: bool) -> Result<()> {
+        if exists && self.shell().is_none() && !self.has_extension("posix-rename@openssh.com") {
+            // This server renames only to names that are free.
+            let old = format!("{from}-old");
+            self.rename(to, &old).await?;
+            if let Err(e) = self.rename(from, to).await {
+                self.rename(&old, to).await.with_context(|| format!("the old file is now {old}"))?;
+                return Err(e);
+            }
+            return self.remove(&old).await;
+        }
+        self.rename(from, to).await
     }
 
     pub async fn readlink(&self, path: &str) -> Result<String> {

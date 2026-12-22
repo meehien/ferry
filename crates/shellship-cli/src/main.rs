@@ -51,6 +51,9 @@ struct Tune {
     /// TCP connections for one large file.
     #[arg(long, default_value_t = 4)]
     connections: usize,
+    /// Write over old files instead of replacing them with the complete new ones.
+    #[arg(long)]
+    in_place: bool,
 }
 
 #[derive(Subcommand)]
@@ -86,7 +89,7 @@ enum Cmd {
 
 impl Tune {
     fn options(&self) -> Options {
-        Options { requests: self.requests, chunk: self.chunk, channels: self.channels, connections: self.connections, files: self.files, ..Default::default() }
+        Options { requests: self.requests, chunk: self.chunk, channels: self.channels, connections: self.connections, files: self.files, temporary: !self.in_place, ..Default::default() }
     }
     fn sessions(&self) -> usize {
         self.channels.max(1)
@@ -103,6 +106,18 @@ async fn main() -> Result<()> {
     target.options = cli.ssh_options.clone();
     let master = Master::new(target)?;
     let progress = Arc::new(Progress::default());
+    // Ctrl+C: the transfer removes what is not complete. A second one ends at once.
+    tokio::spawn({
+        let p = progress.clone();
+        async move {
+            while tokio::signal::ctrl_c().await.is_ok() {
+                if p.is_cancelled() {
+                    std::process::exit(130);
+                }
+                p.cancel();
+            }
+        }
+    });
     let start = Instant::now();
     if cli.stats {
         // Log in first, so that the speed is the transfer's.
@@ -174,6 +189,10 @@ async fn main() -> Result<()> {
     if cli.stats {
         let secs = start.elapsed().as_secs_f64();
         let b = progress.bytes.load(Ordering::Relaxed);
+        let there = progress.skipped.load(Ordering::Relaxed);
+        if there > 0 {
+            eprintln!("{:.1} MiB were there from an earlier transfer", mib(there));
+        }
         eprintln!("{:.1} MiB in {:.2} s = {:.1} MiB/s ({} files)", mib(b), secs, mib(b) / secs, progress.files.load(Ordering::Relaxed));
     }
     Ok(())

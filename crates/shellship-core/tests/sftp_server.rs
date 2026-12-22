@@ -337,6 +337,167 @@ async fn several_connections() {
     shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await.unwrap();
 }
 
+/// A file is replaced in one step, and keeps what belongs to it. Where that is
+/// not possible, it is written in place.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_replaced_in_one_step() {
+    let e = need_env!("replace");
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let s = pool.session(0).clone();
+    // After a run that failed.
+    let _ = e.master.exec(e.master.command_on("chmod 755", &[format!("{}/closed", e.dir)])).await;
+    fresh_dir(&s, &e.dir).await;
+    let at = |n: &str| format!("{}/{n}", e.dir);
+    let sh = |script: &str| {
+        let (m, script) = (e.master.clone(), format!("cd {}\n{script}", shellship_core::ssh::shell_quote(&e.dir)));
+        async move { String::from_utf8(m.exec(&script).await.unwrap()).unwrap().trim().to_string() }
+    };
+    let src = e.local.join("new");
+    let data = pattern(1 << 20, 3);
+    std::fs::write(&src, &data).unwrap();
+    let (o, p) = (Options::default(), Arc::new(Progress::default()));
+    let in_place = Options { temporary: false, ..o.clone() };
+    let inode = "ls -di file | awk '{ print $1 }'";
+    sh("echo old >file; chmod 640 file; ln file second; ln -s file link; echo old >alone; chmod 604 alone; mkdir closed; echo old >closed/file; chmod 555 closed").await;
+
+    // A new file, and no part of its name is left.
+    let before = sh("ls -di alone | awk '{ print $1 }'").await;
+    transfer::put_file(&pool, &src, &at("alone"), &o, &p).await.unwrap();
+    assert_ne!(sh("ls -di alone | awk '{ print $1 }'").await, before, "replaced, not overwritten");
+    assert_eq!(s.stat(&at("alone")).await.unwrap().permissions.unwrap() & 0o7777, 0o604);
+    let before = sh("ls -di alone | awk '{ print $1 }'").await;
+    transfer::put_file(&pool, &src, &at("alone"), &in_place, &p).await.unwrap();
+    assert_eq!(sh("ls -di alone | awk '{ print $1 }'").await, before, "the option for this");
+
+    // Several names, a link, and a folder without new files.
+    let before = sh(inode).await;
+    transfer::put_file(&pool, &src, &at("file"), &o, &p).await.unwrap();
+    assert_eq!(sh(inode).await, before);
+    assert_eq!(s.stat(&at("second")).await.unwrap().size, Some(data.len() as u64));
+    std::fs::write(&src, &data[..1000]).unwrap();
+    transfer::put_file(&pool, &src, &at("link"), &o, &p).await.unwrap();
+    assert!(s.lstat(&at("link")).await.unwrap().is_symlink());
+    assert_eq!(s.stat(&at("second")).await.unwrap().size, Some(1000));
+    transfer::put_file(&pool, &src, &at("closed/file"), &o, &p).await.unwrap();
+    assert_eq!(s.stat(&at("closed/file")).await.unwrap().size, Some(1000));
+    // The same within a tree.
+    let tree = e.local.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    for n in ["file", "alone", "fresh"] {
+        std::fs::write(tree.join(n), &data[..2000]).unwrap();
+    }
+    let up = transfer::put_tree(&pool, &tree, &e.dir, &o, &p).await.unwrap();
+    assert!(up.errors.is_empty() && up.files == 3, "{:?}", up.errors);
+    assert_eq!(sh(inode).await, before);
+    assert_eq!(s.stat(&at("second")).await.unwrap().size, Some(2000));
+    assert_eq!(s.stat(&at("alone")).await.unwrap().permissions.unwrap() & 0o7777, 0o604);
+    assert_eq!(sh("ls -A . closed | grep -c shellship-part || :").await, "0");
+    sh("chmod 755 closed").await;
+
+    // Stopped: the old file is still there, and nothing else.
+    std::fs::write(&src, pattern(24 << 20, 8)).unwrap();
+    for upload in [true, false] {
+        let p = Arc::new(Progress::default());
+        p.set_limit(1 << 20);
+        let target = e.local.join("target");
+        std::fs::write(&target, "old").unwrap();
+        if !upload {
+            transfer::put_file(&pool, &src, &at("large"), &o, &Arc::new(Progress::default())).await.unwrap();
+        }
+        let job = tokio::spawn({
+            let (pool, src, target, o, p, remote) = (pool.clone(), src.clone(), target.clone(), o.clone(), p.clone(), if upload { at("alone") } else { at("large") });
+            async move { if upload { transfer::put_file(&pool, &src, &remote, &o, &p).await } else { transfer::get_file(&pool, &remote, &target, &o, &p).await } }
+        });
+        while p.bytes.load(std::sync::atomic::Ordering::Relaxed) == 0 && !job.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        if upload {
+            let open = sh("find . -name '*.shellship-part' ! -perm 604 ! -perm 600").await;
+            assert!(open.is_empty(), "open for more users than the old file: {open}");
+        }
+        p.cancel();
+        assert!(transfer::is_cancelled(&job.await.unwrap().unwrap_err()));
+        assert_eq!(s.stat(&at("alone")).await.unwrap().size, Some(2000));
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(!std::fs::read_dir(&e.local).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().ends_with("shellship-part")));
+        if e.master.exec("true").await.is_ok() && s.protocol() == "SFTP" {
+            assert_eq!(sh("ls -A | grep -c shellship-part || :").await, "0");
+        }
+    }
+    shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await.unwrap();
+}
+
+/// Has a transfer with a file in `local` written down what it has done?
+fn part_is_recorded(local: &Path) -> bool {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap()).join(".local/state"));
+    std::fs::read_dir(state.join("shellship/parts")).into_iter().flatten().flatten().any(|f| {
+        let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+        text.lines().next().is_some_and(|key| key.contains(&*local.to_string_lossy())) && text.lines().any(|l| l.starts_with("done 0-"))
+    })
+}
+
+/// After the end of the connection a transfer goes on with what is there,
+/// unless the source has changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn broken_transfers_go_on() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let e = need_env!("resume");
+    let first = Pool::open(e.master.clone(), 2).await.unwrap();
+    fresh_dir(first.session(0), &e.dir).await;
+    let size = (240 << 20) + 4321;
+    let data = pattern(size, 21);
+    let src = e.local.join("src");
+    std::fs::write(&src, &data).unwrap();
+    let large = format!("{}/large", e.dir);
+    transfer::put_file(&first, &src, &large, &Options::default(), &Arc::new(Progress::default())).await.unwrap();
+    let o = Options { connections: 3, ..Default::default() };
+    let run = |upload: bool, pool: Pool, p: Arc<Progress>| {
+        let (src, back, o, from, to) = (src.clone(), e.local.join("back"), o.clone(), large.clone(), format!("{}/copy", e.dir));
+        tokio::spawn(async move { if upload { transfer::put_file(&pool, &src, &to, &o, &p).await } else { transfer::get_file(&pool, &from, &back, &o, &p).await } })
+    };
+    for upload in [true, false] {
+        for changed in [false, true] {
+            // Its own connection, which then ends.
+            let env = env("resume-x").unwrap();
+            let pool = Pool::open(env.master.clone(), 2).await.unwrap();
+            let p = Arc::new(Progress::default());
+            p.set_limit(80 << 20);
+            let job = run(upload, pool.clone(), p.clone());
+            // Only what is on the disk for certain is used again.
+            while !part_is_recorded(&e.local) {
+                assert!(!job.is_finished(), "{:?}", job.await);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            env.master.close().await.unwrap();
+            let error = job.await.unwrap().unwrap_err();
+            assert!(!transfer::is_cancelled(&error));
+            if changed {
+                let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+                if upload {
+                    std::fs::File::options().write(true).open(&src).unwrap().set_modified(when).unwrap();
+                } else {
+                    e.master.exec(e.master.command_on("touch -t 201801010101", &[&large])).await.unwrap();
+                }
+            }
+            let pool = Pool::open(env.master.clone(), 2).await.unwrap();
+            let p = Arc::new(Progress::default());
+            assert_eq!(run(upload, pool.clone(), p.clone()).await.unwrap().unwrap(), size as u64, "after: {error:#}");
+            let (moved, skipped) = (p.bytes.load(Relaxed), p.skipped.load(Relaxed));
+            println!("upload {upload}, changed {changed}: {} MiB moved, {} MiB there ({error:#})", moved >> 20, skipped >> 20);
+            assert_eq!(skipped > 0, !changed);
+            assert!(moved + skipped >= size as u64 && moved + skipped < (size + (64 << 20)) as u64);
+            assert!(!part_is_recorded(&e.local));
+            if upload {
+                transfer::get_file(&pool, &format!("{}/copy", e.dir), &e.local.join("back"), &o, &Arc::new(Progress::default())).await.unwrap();
+            }
+            assert!(std::fs::read(e.local.join("back")).unwrap() == data, "data differs");
+            let left = pool.session(0).read_dir(&e.dir).await.unwrap().into_iter().map(|e| e.name).filter(|n| n.contains("shellship-part")).collect::<Vec<_>>();
+            assert!(left.is_empty(), "{left:?}");
+        }
+    }
+    shellship_core::ops::remove_tree(&Session::open(&e.master).await.unwrap(), &e.dir, &Progress::default()).await.unwrap();
+}
+
 /// Pause, resume and stop act in the middle of a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn pause_and_stop() {

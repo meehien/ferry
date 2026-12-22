@@ -258,10 +258,10 @@ async fn sync(ui: &Rc<dyn EditUi>, s: &Rc<Session>) {
             }
         }
     let (c, r, l) = (conn.clone(), s.remote.clone(), s.local.clone());
+    // Keep the server file's permissions: upload without preserving local ones.
+    let o = Options { preserve: false, temporary: crate::options::on_server(Some(&s.server), "temporary-names"), ..Options::default() };
     let result = crate::rt::run(async move {
         let pool = Pool::open(c.master.clone(), 1).await?;
-        // Keep the server file's permissions: upload without preserving local ones.
-        let o = Options { preserve: false, ..Options::default() };
         transfer::put_file(&pool, &l, &r, &o, &std::sync::Arc::new(Progress::default())).await?;
         let a = c.session.stat(&r).await?;
         anyhow::Ok((a.mtime, a.size))

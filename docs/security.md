@@ -24,7 +24,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S4 | A server whose key changed is refused. An unknown one is refused until the user accepts it | Integration tests `changed_server_key`, `untrusted_server`, `unknown_then_known_server` |
 | S5 | File names never run as commands on the server | The unit test `command_lines_in_a_shell`, and the integration tests with odd names on five kinds of servers |
 | S6 | Passphrases are never in the arguments of a program, where other users can read them | A wrapper writes down the arguments of each `ssh-keygen` during the unit tests; `passphrases_without_arguments` |
-| S7 | Sockets, copies on the way between two servers and saved keys are only for the user | The unit test `only_for_the_user`, the integration test `key_store` |
+| S7 | Sockets, copies on the way between two servers and saved keys are only for the user. A new file is never open for more users than its source, also while it is being written | The unit tests `only_for_the_user` and `private_while_written`, the integration tests `key_store` and `files_are_replaced_in_one_step` |
 | S8 | No dependency has a published vulnerability | `cargo audit` on `Cargo.lock` |
 | S9 | Code that can break a promise is read before it is accepted | `scripts/security/reviewed.txt`, see below |
 

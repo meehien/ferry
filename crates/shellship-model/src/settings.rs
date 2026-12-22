@@ -318,6 +318,8 @@ pub struct Settings {
     pub transfer_retries: u32,
     /// Send folders as one tar stream (fastest for many small files; needs tar on the server).
     pub tar_folders: bool,
+    /// Write a file under another name until it is complete.
+    pub temporary_names: bool,
     /// Ask before deleting.
     pub confirm_delete: bool,
     /// Reopen the last tabs at start (else the home folder in both panes).
@@ -378,6 +380,7 @@ impl Default for Settings {
             transfers_at_once: 3,
             transfer_retries: 3,
             tar_folders: false,
+            temporary_names: true,
             confirm_delete: true,
             restore_session: true,
             confirm_quit: true,

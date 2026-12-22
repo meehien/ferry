@@ -6,6 +6,9 @@
 //! socket buffers (Linux: 4 MiB) and by one CPU core at each end. So the blocks
 //! of a large file go over several channels and several connections; each takes
 //! the next block when it has room.
+//!
+//! A file is written under a temporary name first (see [`crate::place`]), and
+//! a large one goes on where an earlier transfer broke off (see [`crate::parts`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -13,15 +16,17 @@ use std::future::Future;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
-use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE};
-use crate::sftp::{Attrs, Handle, Pending, Session, StatusCode, expect_data, expect_handle, expect_ok};
+use crate::parts::{self, Left, Ranges, Record, Source};
+use crate::place::{LocalFile, TempName};
+use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_EXCL, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE};
+use crate::sftp::{Attrs, DirEntry, Handle, Pending, Session, SessionEnded, StatusCode, StatusError, expect_data, expect_handle, expect_ok};
 use crate::ssh::Master;
 
 /// Tuning knobs. The defaults are what ShellShip uses unless told otherwise.
@@ -40,11 +45,35 @@ pub struct Options {
     pub files: usize,
     /// Keep modification times (and permissions for new files).
     pub preserve: bool,
+    /// Write under a temporary name and rename the complete file. Needed to go
+    /// on with a transfer that broke off.
+    pub temporary: bool,
+    /// Files of a tree that an earlier try has finished.
+    pub finished: Option<Arc<Finished>>,
+}
+
+/// The files that a tree transfer has finished, each by its source's path with
+/// the size and time it had then.
+#[derive(Debug, Default)]
+pub struct Finished(Mutex<HashMap<String, (u64, Option<u32>)>>);
+
+impl Finished {
+    fn add(&self, path: &str, size: u64, mtime: Option<u32>) {
+        self.0.lock().unwrap().insert(path.into(), (size, mtime));
+    }
+
+    fn has(&self, path: &str, size: u64, mtime: Option<u32>) -> bool {
+        mtime.is_some() && self.0.lock().unwrap().get(path) == Some(&(size, mtime))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true }
+        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true, temporary: true, finished: None }
     }
 }
 
@@ -54,6 +83,8 @@ impl Default for Options {
 #[derive(Debug, Default)]
 pub struct Progress {
     pub bytes: AtomicU64,
+    /// Bytes that were there from an earlier try.
+    pub skipped: AtomicU64,
     pub files: AtomicU64,
     paused: AtomicBool,
     cancelled: AtomicBool,
@@ -79,6 +110,11 @@ impl std::error::Error for Cancelled {}
 impl Progress {
     pub(crate) fn add(&self, n: u64) {
         self.bytes.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// These need no transfer any more.
+    pub fn skip(&self, n: u64) {
+        self.skipped.fetch_add(n, Ordering::Relaxed);
     }
 
     pub fn pause(&self) {
@@ -164,6 +200,8 @@ pub struct Pool {
     sessions: Vec<Session>,
     next: Arc<AtomicUsize>,
     helpers: Arc<Mutex<HashMap<usize, watch::Receiver<Helper>>>>,
+    /// The number of the login's user, once a file of it was seen.
+    uid: Arc<OnceLock<u32>>,
 }
 
 /// A further connection: None while it logs in, Some(None) if it can't.
@@ -203,7 +241,7 @@ impl Pool {
         while let Some(s) = more.join_next().await {
             sessions.push(s??);
         }
-        Ok(Self { master, sessions, next: Default::default(), helpers: Default::default() })
+        Ok(Self { master, sessions, next: Default::default(), helpers: Default::default(), uid: Default::default() })
     }
 
     pub fn len(&self) -> usize {
@@ -216,6 +254,11 @@ impl Pool {
 
     pub fn session(&self, i: usize) -> &Session {
         &self.sessions[i % self.sessions.len()]
+    }
+
+    /// The connection is gone.
+    fn is_closed(&self) -> bool {
+        self.sessions.iter().any(Session::is_closed)
     }
 
     /// See [`Session::prefers_tar`].
@@ -291,27 +334,46 @@ const MIN_BYTES_PER_CHANNEL: u64 = 16 << 20;
 
 /// The blocks of a file, taken by whichever channel has room for the next.
 struct Blocks {
-    next: AtomicU64,
+    /// What nobody has taken, the first part last.
+    todo: Mutex<Vec<(u64, u64)>>,
+    size: u64,
     /// Lowered when the file turns out to be shorter.
     end: AtomicU64,
     chunk: u64,
     /// Nothing is left for a channel that starts now.
     taken: watch::Sender<bool>,
+    record: Option<Arc<Record>>,
 }
 
 impl Blocks {
-    fn new(size: u64, chunk: u64) -> Arc<Blocks> {
-        Arc::new(Blocks { next: AtomicU64::new(0), end: AtomicU64::new(size), chunk, taken: watch::Sender::new(false) })
+    /// Those that the record does not have yet.
+    fn new(size: u64, chunk: u64, record: Option<Arc<Record>>) -> Arc<Blocks> {
+        let mut todo = record.as_ref().map_or_else(Ranges::default, |r| r.done()).missing(size);
+        todo.reverse();
+        Arc::new(Blocks { todo: Mutex::new(todo), size, end: AtomicU64::new(size), chunk, taken: watch::Sender::new(false), record })
     }
 
     fn take(&self) -> Option<(u64, u64)> {
-        let at = self.next.fetch_add(self.chunk, Ordering::Relaxed);
-        let end = self.end.load(Ordering::Relaxed);
-        if at >= end {
-            self.taken.send_if_modified(|t| !std::mem::replace(t, true));
-            return None;
+        let mut todo = self.todo.lock().unwrap();
+        while let Some((start, stop)) = todo.last_mut() {
+            let (at, stop) = (*start, (*stop).min(self.end()));
+            if at >= stop {
+                todo.pop();
+                continue;
+            }
+            let len = self.chunk.min(stop - at);
+            *start += len;
+            return Some((at, len));
         }
-        Some((at, self.chunk.min(end - at)))
+        self.taken.send_if_modified(|t| !std::mem::replace(t, true));
+        None
+    }
+
+    /// This part is written.
+    fn wrote(&self, at: u64, len: u64) {
+        if let Some(r) = &self.record {
+            r.add(at, len);
+        }
     }
 
     fn end_at(&self, at: u64) {
@@ -335,7 +397,7 @@ where
     }
     // Resolves to the session or to nothing; its work starts below.
     let mut helpers = JoinSet::new();
-    for slot in 1..connections_for(blocks.end(), o) {
+    for slot in 1..connections_for(blocks.size, o) {
         let (pool, remote, blocks) = (pool.clone(), remote.to_owned(), blocks.clone());
         helpers.spawn(async move {
             let mut taken = blocks.taken.subscribe();
@@ -352,7 +414,11 @@ where
                     tasks.spawn(work(s, true));
                 }
             }
-            Some(r) = tasks.join_next() => r??,
+            Some(r) = tasks.join_next() => if let Err(e) = r.map_err(Into::into).flatten() {
+                // The others let go of the file before anything else happens to it.
+                tasks.shutdown().await;
+                return Err(e);
+            },
             else => return Ok(()),
         }
     }
@@ -365,7 +431,127 @@ fn channels_for(size: u64, wanted: usize, available: usize) -> usize {
 
 // ---- download ----------------------------------------------------------------
 
-/// Download one remote file. Returns the number of bytes written.
+/// A file here for a download, and its record when it is a large one.
+struct Download {
+    local: LocalFile,
+    record: Option<Arc<Record>>,
+}
+
+impl Download {
+    fn new(pool: &Pool, remote: &str, target: &Path, attrs: &Attrs, o: &Options, progress: &Progress) -> Result<Download> {
+        let size = attrs.size.unwrap_or(0);
+        let record = attrs.mtime.filter(|_| o.temporary && size >= parts::MIN_SIZE).and_then(|t| {
+            let key = format!("down\0{}\0{remote}\0{}", server_id(&pool.master), target.display());
+            Record::open(&key, Source { size, mtime: (t as i64, 0) })
+        });
+        let Some((record, left)) = record else { return Ok(Download { local: LocalFile::create(target, o.temporary, mode_of(attrs))?, record: None }) };
+        match left {
+            Left::Part { temp, done } => match LocalFile::go_on(target, Path::new(&temp), done.end()) {
+                Some(local) => {
+                    progress.skip(done.total());
+                    record.start(&temp, done)?;
+                    return Ok(Download { local, record: Some(Arc::new(record)) });
+                }
+                None => remove_part(Path::new(&temp)),
+            },
+            Left::Stale { temp } => remove_part(Path::new(&temp)),
+            Left::Nothing => {}
+        }
+        let mut local = LocalFile::create(target, true, mode_of(attrs))?;
+        // A name that is not text can't be found again.
+        let temp = local.path().to_str().filter(|_| local.is_temporary()).map(String::from);
+        let started = temp.is_some_and(|t| record.start(&t, Ranges::default()).is_ok());
+        if !started {
+            record.remove();
+        }
+        local.keep(started);
+        Ok(Download { local, record: started.then(|| Arc::new(record)) })
+    }
+
+    /// `result`: of writing the file. It gets its name, or what is there of it
+    /// waits for the next try, or it goes away.
+    async fn finish<T>(self, result: Result<T>) -> Result<T> {
+        let Download { mut local, record } = self;
+        let e = match result {
+            Ok(v) => {
+                let r = tokio::task::spawn_blocking(move || {
+                    let r = local.finish();
+                    // Also after an error: its cause is not the connection.
+                    if let Some(r) = record {
+                        r.remove();
+                    }
+                    r
+                });
+                return r.await?.map(|()| v);
+            }
+            Err(e) => e,
+        };
+        if let Some(r) = record {
+            if broke_off(&e) {
+                let file = local.file.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    save_local(&r, &r.done(), &file);
+                    r.close();
+                }).await;
+                return Err(e);
+            }
+            r.remove();
+        }
+        local.keep(false);
+        if is_cancelled(&e) {
+            local.discard();
+        }
+        Err(e)
+    }
+}
+
+/// Only a temporary file of ours.
+fn remove_part(temp: &Path) {
+    if temp.to_string_lossy().ends_with(crate::place::SUFFIX) {
+        let _ = std::fs::remove_file(temp);
+    }
+}
+
+fn save_local(record: &Record, done: &Ranges, file: &File) {
+    if file.sync_data().is_ok() {
+        record.save(done);
+    }
+}
+
+/// When it is time: make sure that what was written survives a crash.
+pub(crate) fn checkpoint(record: Option<&Arc<Record>>, file: &Arc<File>) {
+    if let Some(r) = record
+        && let Some(done) = r.due()
+    {
+        let (r, file) = (r.clone(), file.clone());
+        tokio::task::spawn_blocking(move || save_local(&r, &done, &file));
+    }
+}
+
+/// The connection ended, or the program did. Otherwise the same would happen again.
+pub fn broke_off(e: &anyhow::Error) -> bool {
+    !e.chain().any(|c| c.is::<Cancelled>() || c.is::<StatusError>() || (c.is::<std::io::Error>() && !is_lost(c)))
+}
+
+/// Does this error say that the connection ended?
+pub fn has_lost(e: &anyhow::Error) -> bool {
+    e.chain().any(is_lost)
+}
+
+fn is_lost(cause: &(dyn std::error::Error + 'static)) -> bool {
+    use std::io::ErrorKind::*;
+    cause.is::<SessionEnded>() || cause.downcast_ref::<std::io::Error>().is_some_and(|e| {
+        matches!(e.kind(), BrokenPipe | UnexpectedEof | ConnectionReset | ConnectionAborted | NotConnected | TimedOut | HostUnreachable | NetworkUnreachable)
+    })
+}
+
+/// Which server a record is about.
+fn server_id(m: &Master) -> String {
+    let t = m.target();
+    format!("{}@{}:{}", t.user.as_deref().unwrap_or(""), t.host, t.port.map(|p| p.to_string()).unwrap_or_default())
+}
+
+/// Download one remote file. Returns its size.
 pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     let s0 = pool.session(0).clone();
     let attrs = s0.stat(remote).await?;
@@ -373,43 +559,46 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
         bail!("{remote} is a directory");
     }
     let size = attrs.size.unwrap_or(0);
-    let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
-    if let Some(shell) = s0.shell() {
-        let connections = connections_for(size, o);
-        let got = if connections > 1 && shell.has_ranges() {
-            let file = Arc::new(file);
-            let got = crate::ranges::get(pool, shell, remote, file.clone(), &attrs, connections, progress).await?;
-            file.set_len(got)?;
-            got
+    let connections = connections_for(size, o);
+    // One stream can't go on in the middle of a file.
+    let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
+    let down = if s0.shell().is_some() && ranges.is_none() {
+        Download { local: LocalFile::create(local, o.temporary, mode_of(&attrs))?, record: None }
+    } else {
+        Download::new(pool, remote, local, &attrs, o, progress)?
+    };
+    let file = down.local.file.clone();
+    let work = async {
+        let got = if let Some(shell) = s0.shell() {
+            match ranges {
+                Some(_) => crate::ranges::get(pool, remote, file.clone(), &attrs, connections, down.record.clone(), progress).await?,
+                None => shell.get(remote, &file, progress).await?,
+            }
         } else {
-            shell.get(remote, &file, progress).await?
+            file.set_len(size)?;
+            let n = channels_for(size, o.channels, pool.len());
+            read_file(pool, (0..n).map(|i| pool.session(i).clone()).collect(), remote, &attrs, &file, down.record.clone(), o, progress).await?
         };
-        if o.preserve {
-            set_local_times(local, &attrs);
+        if got < size {
+            // The file shrank while we read it.
+            file.set_len(got)?;
         }
-        progress.files.fetch_add(1, Ordering::Relaxed);
-        return Ok(got);
-    }
-    file.set_len(size)?;
-    let file = Arc::new(file);
-
-    let n = channels_for(size, o.channels, pool.len());
-    let got = read_file(pool, (0..n).map(|i| pool.session(i).clone()).collect(), remote, &attrs, &file, o, progress).await?;
-    if got < size {
-        // The file shrank while we read it.
-        file.set_len(got)?;
-    }
-    if o.preserve {
-        set_local_times(local, &attrs);
-    }
+        if o.preserve {
+            set_times(&file, &attrs);
+        }
+        Ok(got)
+    };
+    let r = work.await;
+    let got = down.finish(r).await?;
     progress.files.fetch_add(1, Ordering::Relaxed);
     Ok(got)
 }
 
 /// Read a file of a known size; returns where it really ended.
-async fn read_file(pool: &Pool, own: Vec<Session>, remote: &str, attrs: &Attrs, file: &Arc<File>, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
+#[allow(clippy::too_many_arguments)]
+async fn read_file(pool: &Pool, own: Vec<Session>, remote: &str, attrs: &Attrs, file: &Arc<File>, record: Option<Arc<Record>>, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     let size = attrs.size.unwrap_or(0);
-    let blocks = Blocks::new(size, chunk_for_read(&own[0], o) as u64);
+    let blocks = Blocks::new(size, chunk_for_read(&own[0], o) as u64, record);
     let same = SameFile::Unchanged { size, mtime: attrs.mtime };
     on_all(pool, own, remote, same, &blocks, o, |s, helper| {
         let (path, file, blocks, o, progress) = (remote.to_owned(), file.clone(), blocks.clone(), o.clone(), progress.clone());
@@ -429,7 +618,7 @@ async fn read_file(pool: &Pool, own: Vec<Session>, remote: &str, attrs: &Attrs, 
 }
 
 /// Read blocks into `file` until none is left, keeping several in flight.
-async fn read_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
+async fn read_blocks(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
     let window = window_for(blocks.chunk, o);
     let mut inflight: VecDeque<(u64, u64, Pending)> = VecDeque::with_capacity(window);
     loop {
@@ -445,6 +634,8 @@ async fn read_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &
                 file.write_all_at(&data, off)?;
                 let got = data.len() as u64;
                 progress.add(got);
+                blocks.wrote(off, got);
+                checkpoint(blocks.record.as_ref(), file);
                 if got < len {
                     // Short read: ask for the rest (rare once chunk <= server max).
                     let rest = s.send_read(h, off + got, (len - got) as u32)?;
@@ -459,41 +650,289 @@ async fn read_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &
 
 // ---- upload ------------------------------------------------------------------
 
-/// Upload one local file. Returns the number of bytes sent.
+/// What an upload replaces.
+#[derive(Clone)]
+struct Old {
+    attrs: Attrs,
+    /// How many names the file has, where the server tells.
+    names: Option<u32>,
+    /// It has an access list, which a new file would not have.
+    access_list: bool,
+}
+
+impl Old {
+    /// The entry of a listing.
+    fn listed(e: &DirEntry) -> Old {
+        let (names, access_list) = links_of(&e.long_name);
+        Old { attrs: e.attrs.clone(), names, access_list }
+    }
+
+    /// None: nothing is there.
+    async fn find(s: &Session, pool: &Pool, remote: &str) -> Result<Option<Old>> {
+        let attrs = match s.lstat(remote).await {
+            Ok(a) => a,
+            Err(e) if is_not_found(&e) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut old = Old { attrs, names: None, access_list: false };
+        if old.attrs.is_file() {
+            // SFTP itself has the number of names only in the text of a listing.
+            match pool.master.exec(pool.master.command_on("LC_ALL=C ls -ldn", &[remote])).await {
+                Ok(line) => (old.names, old.access_list) = links_of(&String::from_utf8_lossy(&line)),
+                Err(e) if s.is_closed() => return Err(e),
+                Err(_) => {
+                    let (dir, name) = split_remote(remote);
+                    if let Some(e) = s.read_dir(dir).await.ok().and_then(|l| l.into_iter().find(|e| e.name == name)) {
+                        old = Old::listed(&e);
+                    }
+                }
+            }
+        }
+        Ok(Some(old))
+    }
+
+    /// A new file can take its place (the owner is checked with the new file).
+    fn can_go(&self, me: Option<&u32>) -> bool {
+        self.attrs.is_file() && self.names.is_none_or(|n| n == 1) && !self.access_list && (me.is_none() || self.attrs.uid.as_ref() == me)
+    }
+}
+
+/// From a line of `ls -l`: the number of names, and whether there is an access list.
+fn links_of(line: &str) -> (Option<u32>, bool) {
+    let mut words = line.split_whitespace();
+    let mode = words.next().unwrap_or_default();
+    (words.next().and_then(|w| w.parse().ok()).filter(|n| *n > 0), mode.len() == 11 && mode.ends_with('+'))
+}
+
+/// The folder of a remote path, and the name in it.
+pub(crate) fn split_remote(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some(("", name)) => ("/", name),
+        Some(parts) => parts,
+        None => (".", path),
+    }
+}
+
+/// `name` in the folder of the remote file `path`.
+pub(crate) fn beside(path: &str, name: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{name}"),
+        None => name.into(),
+    }
+}
+
+/// An upload over SFTP: the open file, and what makes it the target.
+struct Upload {
+    s: Session,
+    target: String,
+    /// The same as `target` in place.
+    path: String,
+    _name: Option<TempName>,
+    old: Option<Old>,
+    /// The mode that the new file has to get.
+    mode: Option<u32>,
+    record: Option<Arc<Record>>,
+}
+
+impl Upload {
+    async fn begin(s: &Session, pool: &Pool, target: &str, old: Option<Old>, mode: u32, o: &Options) -> Result<(Upload, Handle)> {
+        let up = |path: String, name, mode| Upload { s: s.clone(), target: target.into(), path, _name: name, old: old.clone(), mode, record: None };
+        if o.temporary && old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) {
+            let (dir, base) = split_remote(target);
+            let name = TempName::new(&format!("{}\0{dir}", server_id(&pool.master)), base);
+            let path = beside(target, &name.name);
+            // Never open for more users than the file it replaces. Without the
+            // set-user-ID bit, which writing in place takes away too.
+            let old_mode = old.as_ref().and_then(|x| x.attrs.permissions).map(|m| m & 0o777);
+            let first = Attrs { permissions: Some(old_mode.unwrap_or(mode & 0o7777)), ..Default::default() };
+            let mut h = s.open_file(&path, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_EXCL, &first).await;
+            if h.is_err() && !s.is_closed() && s.remove(&path).await.is_ok() {
+                // An earlier try had left it.
+                h = s.open_file(&path, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_EXCL, &first).await;
+            }
+            match h {
+                Ok(h) => match Upload::take_over(s, pool, &h, &path, old.as_ref()).await {
+                    Ok(change) => return Ok((up(path, Some(name), change.then_some(old_mode).flatten()), h)),
+                    Err(e) if s.is_closed() => return Err(e),
+                    Err(_) => {
+                        let _ = s.close(&h).await;
+                        let _ = s.remove(&path).await;
+                    }
+                },
+                Err(e) if s.is_closed() => return Err(e),
+                // No new files in this folder, or no such long names.
+                Err(_) => {}
+            }
+        }
+        let mode = Attrs { permissions: Some(mode & 0o7777), ..Default::default() };
+        let h = s.open_file(target, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode).await?;
+        Ok((up(target.into(), None, None), h))
+    }
+
+    /// Give the new file the group of the old one. An error: it can't be like
+    /// that. True: it still needs its mode.
+    async fn take_over(s: &Session, pool: &Pool, h: &Handle, path: &str, old: Option<&Old>) -> Result<bool> {
+        let Some(old) = old.map(|o| &o.attrs) else { return Ok(false) };
+        let now = s.fstat(h).await?;
+        if let Some(u) = now.uid {
+            let _ = pool.uid.set(u);
+        }
+        if now.uid != old.uid {
+            bail!("another owner");
+        }
+        if now.gid != old.gid {
+            expect_ok(s.send_setstat(path, &Attrs { uid: old.uid, gid: old.gid, ..Default::default() })?.wait().await?)?;
+        }
+        Ok(now.permissions.map(|p| p & 0o777) != old.permissions.map(|p| p & 0o777))
+    }
+
+    /// Go on with what an earlier upload left.
+    async fn go_on(s: &Session, target: &str, old: Option<Old>, temp: String, end: u64) -> Option<(Upload, Handle)> {
+        if split_remote(&temp).0 != split_remote(target).0 || !temp.ends_with(crate::place::SUFFIX) {
+            return None;
+        }
+        let there = s.lstat(&temp).await.ok()?;
+        if !there.is_file() || there.size < Some(end) {
+            return None;
+        }
+        let h = s.open_file(&temp, SSH_FXF_WRITE, &Attrs::default()).await.ok()?;
+        let mode = old.as_ref().and_then(|x| x.attrs.permissions).map(|m| m & 0o777);
+        Some((Upload { s: s.clone(), target: target.into(), path: temp, _name: None, old, mode, record: None }, h))
+    }
+
+    fn is_temporary(&self) -> bool {
+        self.path != self.target
+    }
+
+    /// `result`: of writing the file. It gets its time and name, or what is
+    /// there of it waits for the next try, or it goes away.
+    async fn finish(self, result: Result<()>, times: Option<Attrs>) -> Result<()> {
+        let e = match result {
+            Ok(()) => match self.commit(times).await {
+                Ok(()) => {
+                    if let Some(r) = &self.record {
+                        r.remove();
+                    }
+                    return Ok(());
+                }
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        if let Some(r) = &self.record {
+            if broke_off(&e) {
+                r.close();
+                return Err(e);
+            }
+            r.remove();
+        }
+        // In place only what was not there before, and only when stopped.
+        if !self.s.is_closed() && (self.is_temporary() || (is_cancelled(&e) && self.old.is_none())) {
+            let _ = self.s.remove(&self.path).await;
+        }
+        Err(e)
+    }
+
+    async fn commit(&self, times: Option<Attrs>) -> Result<()> {
+        let s = &self.s;
+        if let Some(m) = self.mode {
+            let a = Attrs { permissions: Some(m), ..Default::default() };
+            expect_ok(s.send_setstat(&self.path, &a)?.wait().await?).with_context(|| format!("the permissions of {}", self.target))?;
+        }
+        // Sent together. A time that can't be set is no failure.
+        let time = times.map(|t| s.send_setstat(&self.path, &t)).transpose()?;
+        let renamed = if self.is_temporary() { s.replace(&self.path, &self.target, self.old.is_some()).await } else { Ok(()) };
+        if let Some(t) = time {
+            let _ = t.wait().await;
+        }
+        renamed
+    }
+}
+
+/// Upload one local file. Returns its size.
 pub async fn put_file(pool: &Pool, local: &Path, remote: &str, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
+    put_from(pool, pool.session(0).clone(), local, remote, o, progress).await
+}
+
+/// The same, beginning on this session of the pool.
+async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     let file = Arc::new(File::open(local).with_context(|| format!("opening {}", local.display()))?);
     let meta = file.metadata()?;
     if meta.is_dir() {
         bail!("{} is a directory", local.display());
     }
     let size = meta.len();
-    let s0 = pool.session(0).clone();
+    let connections = connections_for(size, o);
+    let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
+    // An earlier transfer of the same file.
+    let record = (o.temporary && size >= parts::MIN_SIZE && (s0.shell().is_none() || ranges.is_some())).then(|| {
+        let key = format!("up\0{}\0{}\0{remote}", server_id(&pool.master), local.display());
+        use std::os::unix::fs::MetadataExt;
+        Record::open(&key, Source { size, mtime: (meta.mtime(), meta.mtime_nsec() as u32) })
+    });
+    let record = record.flatten();
     if let Some(shell) = s0.shell() {
-        let (mode, mtime, connections) = (meta.permissions().mode(), mtime_of(&meta, o), connections_for(size, o));
+        let (mode, mtime) = (meta.permissions().mode(), mtime_of(&meta, o));
         let attrs = Attrs { size: Some(size), permissions: Some(mode), mtime, ..Default::default() };
-        if connections > 1 && shell.has_ranges() {
-            crate::ranges::put(pool, shell, file, &attrs, remote, connections, progress).await?;
-        } else {
-            shell.put(&file, size, mode, mtime, remote, progress).await?;
+        match ranges {
+            Some(_) => crate::ranges::put(pool, shell, file, &attrs, remote, connections, o.temporary, record, progress).await?,
+            None => shell.put(&file, size, mode, mtime, remote, o.temporary, progress).await?,
         }
         progress.files.fetch_add(1, Ordering::Relaxed);
         return Ok(size);
     }
-    let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
-    // Create/truncate once, then every channel writes blocks of it.
-    let h = s0.open_file(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode).await?;
-    let n = channels_for(size, o.channels, pool.len());
-    write_file(pool, ((0..n).map(|i| pool.session(i).clone()).collect(), h), remote, &file, size, o, progress).await?;
-    if o.preserve {
-        let _ = s0.send_setstat(remote, &times_of(&meta))?.wait().await;
+    let old = Old::find(&s0, pool, remote).await?;
+    let mut started = None;
+    if let Some((record, left)) = record {
+        let mut done = Ranges::default();
+        let mut up = None;
+        match left {
+            Left::Part { temp, done: d } if old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) => {
+                up = Upload::go_on(&s0, remote, old.clone(), temp.clone(), d.end()).await;
+                if up.is_some() {
+                    done = d;
+                } else {
+                    remove_remote_part(&s0, &temp).await;
+                }
+            }
+            Left::Part { temp, .. } | Left::Stale { temp } => remove_remote_part(&s0, &temp).await,
+            Left::Nothing => {}
+        }
+        let (mut up, h) = match up {
+            Some(up) => up,
+            None => Upload::begin(&s0, pool, remote, old.clone(), meta.permissions().mode(), o).await?,
+        };
+        progress.skip(done.total());
+        if up.is_temporary() && record.start(&up.path, done).is_ok() {
+            up.record = Some(Arc::new(record));
+        } else {
+            record.remove();
+        }
+        started = Some((up, h));
     }
+    let (up, h) = match started {
+        Some(s) => s,
+        None => Upload::begin(&s0, pool, remote, old, meta.permissions().mode(), o).await?,
+    };
+    let n = channels_for(size, o.channels, pool.len());
+    let own = if n == 1 { vec![s0] } else { (0..n).map(|i| pool.session(i).clone()).collect() };
+    let r = write_file(pool, (own, h), &up.path, &file, size, up.record.clone(), o, progress).await;
+    up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
     progress.files.fetch_add(1, Ordering::Relaxed);
     Ok(size)
 }
 
-/// Write a file that the first of these channels has just created.
-async fn write_file(pool: &Pool, (own, first): (Vec<Session>, Handle), remote: &str, file: &Arc<File>, size: u64, o: &Options, progress: &Arc<Progress>) -> Result<()> {
-    let blocks = Blocks::new(size, chunk_for_write(&own[0], o) as u64);
+/// Only a temporary file of ours.
+pub(crate) async fn remove_remote_part(s: &Session, temp: &str) {
+    if temp.ends_with(crate::place::SUFFIX) {
+        let _ = s.remove(temp).await;
+    }
+}
+
+/// Write a file that the first of these channels has open.
+#[allow(clippy::too_many_arguments)]
+async fn write_file(pool: &Pool, (own, first): (Vec<Session>, Handle), remote: &str, file: &Arc<File>, size: u64, record: Option<Arc<Record>>, o: &Options, progress: &Arc<Progress>) -> Result<()> {
+    let blocks = Blocks::new(size, chunk_for_write(&own[0], o) as u64, record);
     let same = SameFile::WrittenSince(match connections_for(size, o) {
         1 => None,
         _ => own[0].stat(remote).await?.mtime,
@@ -520,9 +959,16 @@ async fn write_file(pool: &Pool, (own, first): (Vec<Session>, Handle), remote: &
     .await
 }
 
+/// A request on its way that belongs to an upload.
+enum Sent {
+    Block(u64, u64, Pending),
+    /// These parts are on the server's disk with its answer.
+    Sync(Ranges, Pending),
+}
+
 async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
     let window = window_for(blocks.chunk, o);
-    let mut inflight: VecDeque<(u64, Pending)> = VecDeque::with_capacity(window);
+    let mut inflight: VecDeque<Sent> = VecDeque::with_capacity(window);
     let mut buf = vec![0u8; blocks.chunk as usize];
     loop {
         progress.gate().await?;
@@ -531,11 +977,31 @@ async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: 
         {
             let data = &mut buf[..len as usize];
             file.read_exact_at(data, at)?;
-            inflight.push_back((len, s.send_write(h, at, data)?));
+            inflight.push_back(Sent::Block(at, len, s.send_write(h, at, data)?));
         }
-        let Some((len, p)) = inflight.pop_front() else { return Ok(()) };
-        expect_ok(p.wait().await?)?;
-        progress.add(len);
+        let Some(sent) = inflight.pop_front() else { return Ok(()) };
+        match sent {
+            Sent::Block(at, len, p) => {
+                expect_ok(p.wait().await?)?;
+                progress.add(len);
+                blocks.wrote(at, len);
+                if let Some(r) = &blocks.record
+                    && let Some(done) = r.due()
+                {
+                    match s.send_sync(h)? {
+                        Some(p) => inflight.push_back(Sent::Sync(done, p)),
+                        // This server does not say when: what it has acknowledged has to do.
+                        None => r.save(&done),
+                    }
+                }
+            }
+            Sent::Sync(done, p) => {
+                let synced = expect_ok(p.wait().await?).is_ok();
+                if let Some(r) = &blocks.record {
+                    r.save(if synced { &done } else { const { &Ranges::none() } });
+                }
+            }
+        }
     }
 }
 
@@ -579,6 +1045,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         let (rel, entries) = r?;
         let entries = match entries {
             Ok(e) => e,
+            Err(e) if pool.is_closed() => return Err(e),
             Err(e) => {
                 stats.errors.push(format!("{}: {e:#}", join_remote(remote_dir, &rel)));
                 continue;
@@ -590,6 +1057,9 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
                 std::fs::create_dir_all(local_dir.join(&child))?;
                 stats.dirs += 1;
                 spawn_list(&mut listing, child);
+            } else if o.finished.as_ref().is_some_and(|f| f.has(&join_remote(remote_dir, &child), e.attrs.size.unwrap_or(0), e.attrs.mtime)) {
+                progress.skip(e.attrs.size.unwrap_or(0));
+                stats.files += 1;
             } else if e.attrs.is_symlink() {
                 stats.skipped_links += 1;
             } else {
@@ -607,19 +1077,22 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &f.rel);
         let local = local_dir.join(&f.rel);
-        let (pool, o, progress) = (pool.clone(), o.clone(), progress.clone());
+        let (p, o, progress) = (pool.clone(), o.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            let r = get_one(&pool, &s, &remote, &local, &f.attrs, &o, &progress).await;
-            r.map_err(|e| format!("{remote}: {e:#}"))
+            let r = get_one(&p, &s, &remote, &local, &f.attrs, &o, &progress).await;
+            if let (Ok(_), Some(done)) = (&r, &o.finished) {
+                done.add(&remote, f.attrs.size.unwrap_or(0), f.attrs.mtime);
+            }
+            r.map_err(|e| e.context(remote))
         });
         // Reap finished tasks as we go to keep memory flat.
         while let Some(r) = tasks.try_join_next() {
-            tally(&mut stats, r?);
+            tally(&mut stats, r?, pool)?;
         }
     }
     while let Some(r) = tasks.join_next().await {
-        tally(&mut stats, r?);
+        tally(&mut stats, r?, pool)?;
     }
     if progress.is_cancelled() {
         return Err(Cancelled.into());
@@ -627,83 +1100,90 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     Ok(stats)
 }
 
-fn tally(stats: &mut TreeStats, r: Result<u64, String>) {
+/// An error of one file does not stop the others, the end of the connection does.
+fn tally(stats: &mut TreeStats, r: Result<u64>, pool: &Pool) -> Result<()> {
     match r {
         Ok(n) => {
             stats.files += 1;
             stats.bytes += n;
         }
-        Err(e) => stats.errors.push(e),
+        // One file can see the end before the session does.
+        Err(e) if pool.is_closed() || has_lost(&e) => return Err(e),
+        Err(e) => stats.errors.push(format!("{e:#}")),
     }
+    Ok(())
 }
 
 /// One file of a tree: OPEN, then all READs and the CLOSE sent together.
 async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
-    if let Some(shell) = s.shell() {
-        let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
-        let got = shell.get(remote, &file, progress).await?;
-        drop(file);
-        keep_attributes(local, attrs, o);
-        progress.files.fetch_add(1, Ordering::Relaxed);
-        return Ok(got);
-    }
     let size = attrs.size.unwrap_or(0);
-    let chunk = chunk_for_read(s, o) as u64;
-    let reached = if size <= chunk * window_for(chunk, o) as u64 {
-        let h = expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?;
-        let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
-        // Small file: every read plus the close in one round trip.
-        let mut reads = Vec::new();
-        let mut off = 0;
-        while off < size.max(1) {
-            let len = chunk.min(size.max(1) - off);
-            reads.push((off, len, s.send_read(&h, off, len as u32)?));
-            off += len;
+    let small = s.shell().is_none().then(|| chunk_for_read(s, o) as u64).filter(|chunk| size <= chunk * window_for(*chunk, o) as u64);
+    let opened = match small {
+        Some(_) => Some(expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?),
+        None => None,
+    };
+    let down = match s.shell() {
+        Some(_) => Download { local: LocalFile::create(local, o.temporary, mode_of(attrs))?, record: None },
+        None => Download::new(pool, remote, local, attrs, o, progress)?,
+    };
+    let file = down.local.file.clone();
+    let work = async {
+        let reached = match (s.shell(), opened) {
+            (Some(shell), _) => shell.get(remote, &file, progress).await?,
+            (None, Some(h)) => read_small(pool, s, h, remote, &file, attrs, o, progress).await?,
+            (None, None) => read_file(pool, vec![s.clone()], remote, attrs, &file, down.record.clone(), o, progress).await?,
+        };
+        if s.shell().is_none() {
+            file.set_len(reached)?;
         }
-        let close = s.send_close(&h)?;
-        let (mut reached, mut got) = (0, 0);
-        for (off, len, p) in reads {
-            if let Some(data) = expect_data(p.wait().await?, len)? {
-                got += data.len() as u64;
-                file.write_all_at(&data, off)?;
-                progress.add(data.len() as u64);
-                reached = reached.max(off + data.len() as u64);
+        if o.preserve {
+            set_times(&file, attrs);
+            // Without set-user-ID and the like: a server does not decide that here.
+            if let Some(p) = attrs.permissions {
+                let _ = file.set_permissions(std::fs::Permissions::from_mode(p & 0o777));
             }
         }
-        expect_ok(close.wait().await?)?;
-        if got < size {
-            // The server sent less than asked, or the file shrank: read it
-            // with a request for each missing part, up to its real end.
-            progress.bytes.fetch_sub(got, Ordering::Relaxed);
-            let file = Arc::new(file);
-            reached = read_file(pool, vec![s.clone()], remote, attrs, &file, o, progress).await?;
-            file.set_len(reached)?;
-        } else {
-            file.set_len(reached)?;
-        }
-        // A tree copy works from the listing's snapshot (like rsync): a file
-        // that grew meanwhile is copied up to its listed size.
-        reached
-    } else {
-        let file = Arc::new(File::create(local).with_context(|| format!("creating {}", local.display()))?);
-        let reached = read_file(pool, vec![s.clone()], remote, attrs, &file, o, progress).await?;
-        file.set_len(reached)?;
-        reached
+        Ok(reached)
     };
-    keep_attributes(local, attrs, o);
+    let r = work.await;
+    let reached = down.finish(r).await?;
     progress.files.fetch_add(1, Ordering::Relaxed);
     Ok(reached)
 }
 
-fn keep_attributes(local: &Path, attrs: &Attrs, o: &Options) {
-    if o.preserve {
-        set_local_times(local, attrs);
-        // Without set-user-ID and the like: a server does not decide that here.
-        if let Some(p) = attrs.permissions {
-            let _ = std::fs::set_permissions(local, std::fs::Permissions::from_mode(p & 0o777));
+/// Every read plus the close in one round trip.
+#[allow(clippy::too_many_arguments)]
+async fn read_small(pool: &Pool, s: &Session, h: Handle, remote: &str, file: &Arc<File>, attrs: &Attrs, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
+    let size = attrs.size.unwrap_or(0);
+    let chunk = chunk_for_read(s, o) as u64;
+    let mut reads = Vec::new();
+    let mut off = 0;
+    while off < size.max(1) {
+        let len = chunk.min(size.max(1) - off);
+        reads.push((off, len, s.send_read(&h, off, len as u32)?));
+        off += len;
+    }
+    let close = s.send_close(&h)?;
+    let (mut reached, mut got) = (0, 0);
+    for (off, len, p) in reads {
+        if let Some(data) = expect_data(p.wait().await?, len)? {
+            got += data.len() as u64;
+            file.write_all_at(&data, off)?;
+            progress.add(data.len() as u64);
+            reached = reached.max(off + data.len() as u64);
         }
     }
+    expect_ok(close.wait().await?)?;
+    if got < size {
+        // The server sent less than asked, or the file shrank: read it
+        // with a request for each missing part, up to its real end.
+        progress.bytes.fetch_sub(got, Ordering::Relaxed);
+        reached = read_file(pool, vec![s.clone()], remote, attrs, file, None, o, progress).await?;
+    }
+    // A tree copy works from the listing's snapshot (like rsync): a file
+    // that grew meanwhile is copied up to its listed size.
+    Ok(reached)
 }
 
 /// Upload a local directory tree into `remote_dir` (created if needed).
@@ -746,6 +1226,8 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         dirs.clear();
     }
     let mut mkdirs = Vec::new();
+    // Folders that were there: their files may have to be replaced.
+    let mut there = Vec::new();
     for rel in &dirs {
         let path = join_remote(remote_dir, rel);
         mkdirs.push((path.clone(), s0.send_mkdir(&path, &Attrs::default())?));
@@ -754,33 +1236,42 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         if let Err(e) = expect_ok(p.wait().await?) {
             // "Failure" usually means it already exists.
             match s0.stat(&path).await {
-                Ok(a) if a.is_dir() => {}
+                Ok(a) if a.is_dir() => there.push(path),
                 _ => bail!("mkdir {path}: {e:#}"),
             }
         }
         stats.dirs += 1;
     }
     stats.dirs = stats.dirs.saturating_sub(1); // the root itself
+    let old = Arc::new(list_files(pool, there, o).await?);
 
     let slots = Arc::new(Semaphore::new(o.files.max(1)));
     let mut tasks = JoinSet::new();
     for rel in files {
         let s = pool.any().clone();
         progress.gate().await?;
-        let permit = slots.clone().acquire_owned().await?;
         let local = local_dir.join(&rel);
+        if let Some(done) = o.finished.as_ref().filter(|f| !f.is_empty())
+            && let Ok(m) = local.metadata()
+            && done.has(&local.to_string_lossy(), m.len(), times_of(&m).mtime)
+        {
+            progress.skip(m.len());
+            stats.files += 1;
+            continue;
+        }
+        let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &rel);
-        let (pool, o, progress) = (pool.clone(), o.clone(), progress.clone());
+        let (p, o, progress, old) = (pool.clone(), o.clone(), progress.clone(), old.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            put_one(&pool, &s, &local, &remote, &o, &progress).await.map_err(|e| format!("{}: {e:#}", local.display()))
+            put_one(&p, &s, &local, &remote, old.get(&remote), &o, &progress).await.with_context(|| local.display().to_string())
         });
         while let Some(r) = tasks.try_join_next() {
-            tally(&mut stats, r?);
+            tally(&mut stats, r?, pool)?;
         }
     }
     while let Some(r) = tasks.join_next().await {
-        tally(&mut stats, r?);
+        tally(&mut stats, r?, pool)?;
     }
     if progress.is_cancelled() {
         return Err(Cancelled.into());
@@ -788,44 +1279,85 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     Ok(stats)
 }
 
-/// One file of a tree: OPEN, then all WRITEs, CLOSE and SETSTAT sent together.
-async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
+/// The files in these remote folders, by their paths.
+async fn list_files(pool: &Pool, dirs: Vec<String>, o: &Options) -> Result<HashMap<String, Old>> {
+    let mut out = HashMap::new();
+    if !o.temporary {
+        return Ok(out);
+    }
+    let slots = Arc::new(Semaphore::new(o.files.max(1)));
+    let mut listing = JoinSet::new();
+    for dir in dirs {
+        let (s, slots) = (pool.any().clone(), slots.clone());
+        listing.spawn(async move {
+            let _slot = slots.acquire_owned().await;
+            let list = s.read_dir(&dir).await;
+            (dir, list)
+        });
+    }
+    while let Some(r) = listing.join_next().await {
+        let (dir, list) = r?;
+        let list = match list {
+            Ok(l) => l,
+            Err(e) if pool.is_closed() => return Err(e),
+            // A folder that can be written and not read.
+            Err(_) => continue,
+        };
+        for e in list {
+            if !e.attrs.is_dir() {
+                out.insert(join_remote(&dir, Path::new(&e.name)), Old::listed(&e));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One file of a tree: OPEN, then all WRITEs and the CLOSE sent together, then
+/// SETSTAT and RENAME.
+async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Option<&Old>, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
     let file = File::open(local)?;
     let meta = file.metadata()?;
     let size = meta.len();
     if let Some(shell) = s.shell() {
-        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, progress).await?;
+        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, o.temporary, progress).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
-        return Ok(size);
+    } else if size >= parts::MIN_SIZE {
+        // On its own it can go on after a break.
+        put_from(pool, s.clone(), local, remote, &Options { channels: 1, ..o.clone() }, progress).await?;
+    } else {
+        let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.permissions().mode(), o).await?;
+        let r = write_small(pool, s, h, &up.path, file, size, o, progress).await;
+        up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
+        progress.files.fetch_add(1, Ordering::Relaxed);
     }
-    let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
-    let h = expect_handle(s.send_open(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode)?.wait().await?)?;
+    if let Some(done) = &o.finished {
+        done.add(&local.to_string_lossy(), size, times_of(&meta).mtime);
+    }
+    Ok(size)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn write_small(pool: &Pool, s: &Session, h: Handle, path: &str, file: File, size: u64, o: &Options, progress: &Arc<Progress>) -> Result<()> {
     let chunk = chunk_for_write(s, o) as u64;
     if size > chunk * window_for(chunk, o) as u64 {
-        write_file(pool, (vec![s.clone()], h), remote, &Arc::new(file), size, o, progress).await?;
-    } else {
-        let mut writes = Vec::new();
-        let mut buf = vec![0u8; chunk as usize];
-        let mut off = 0;
-        while off < size {
-            let len = chunk.min(size - off) as usize;
-            file.read_exact_at(&mut buf[..len], off)?;
-            writes.push((len as u64, s.send_write(&h, off, &buf[..len])?));
-            off += len as u64;
-        }
-        let close = s.send_close(&h)?;
-        for (len, p) in writes {
-            expect_ok(p.wait().await?)?;
-            progress.add(len);
-        }
-        expect_ok(close.wait().await?)?;
+        return write_file(pool, (vec![s.clone()], h), path, &Arc::new(file), size, None, o, progress).await;
     }
-    if o.preserve {
-        let _ = s.send_setstat(remote, &times_of(&meta))?.wait().await;
+    let mut writes = Vec::new();
+    let mut buf = vec![0u8; chunk as usize];
+    let mut off = 0;
+    while off < size {
+        let len = chunk.min(size - off) as usize;
+        file.read_exact_at(&mut buf[..len], off)?;
+        writes.push((len as u64, s.send_write(&h, off, &buf[..len])?));
+        off += len as u64;
     }
-    progress.files.fetch_add(1, Ordering::Relaxed);
-    Ok(size)
+    let close = s.send_close(&h)?;
+    for (len, p) in writes {
+        expect_ok(p.wait().await?)?;
+        progress.add(len);
+    }
+    expect_ok(close.wait().await?)
 }
 
 // ---- helpers -----------------------------------------------------------------
@@ -855,11 +1387,14 @@ fn mtime_of(meta: &std::fs::Metadata, o: &Options) -> Option<u32> {
     o.preserve.then(|| times_of(meta).mtime).flatten()
 }
 
-fn set_local_times(path: &Path, attrs: &Attrs) {
-    if let Some(m) = attrs.mtime
-        && let Ok(f) = File::options().write(true).open(path)
-    {
-        let _ = f.set_modified(UNIX_EPOCH + Duration::from_secs(m as u64));
+/// For a new local file.
+fn mode_of(attrs: &Attrs) -> u32 {
+    attrs.permissions.unwrap_or(0o666)
+}
+
+fn set_times(file: &File, attrs: &Attrs) {
+    if let Some(m) = attrs.mtime {
+        let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(m as u64));
     }
 }
 
@@ -874,18 +1409,31 @@ mod tests {
 
     #[test]
     fn blocks_of_a_file() {
-        let b = Blocks::new(25, 10);
+        let b = Blocks::new(25, 10, None);
         assert_eq!([b.take(), b.take(), b.take()], [Some((0, 10)), Some((10, 10)), Some((20, 5))]);
         assert!(!*b.taken.borrow());
         assert!(b.take().is_none() && *b.taken.borrow());
         // It was shorter.
-        let b = Blocks::new(100, 10);
+        let b = Blocks::new(100, 10, None);
         b.take();
         b.end_at(10);
         b.end_at(20);
         assert!(b.take().is_none());
         assert_eq!(b.end(), 10);
-        assert!(Blocks::new(0, 10).take().is_none());
+        assert!(Blocks::new(0, 10, None).take().is_none());
+    }
+
+    #[test]
+    fn what_is_replaced() {
+        assert_eq!(links_of("-rw-r--r--    1 u        g    12 Jan  1 00:00 a"), (Some(1), false));
+        assert_eq!(links_of("-rw-rw-r--+ 2 1000 1000 12 Jan 1 00:00 a"), (Some(2), true));
+        assert_eq!(links_of("-rw-r--r--. 1 0 0 1 x"), (Some(1), false));
+        assert_eq!((links_of("rw a b c"), links_of("")), ((None, false), (None, false)));
+        let old = |mode, names| Old { attrs: Attrs { permissions: Some(mode), uid: Some(5), ..Default::default() }, names, access_list: false };
+        assert!(old(0o100644, Some(1)).can_go(None) && old(0o100644, None).can_go(Some(&5)));
+        assert!(!old(0o100644, Some(1)).can_go(Some(&0)) && !old(0o100644, Some(2)).can_go(None) && !old(0o120777, Some(1)).can_go(None));
+        assert_eq!((split_remote("/a"), split_remote("/a/b"), split_remote("b")), (("/", "a"), ("/a", "b"), (".", "b")));
+        assert_eq!((beside("/a", "x"), beside("/a/b", "x"), beside("b", "x")), ("/x".into(), "/a/x".into(), "x".into()));
     }
 
     #[test]

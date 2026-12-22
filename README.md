@@ -26,6 +26,10 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
   - servers without the SFTP subsystem are reached through their `sftp-server` program.
 - **SCP for servers without SFTP** (small routers, BusyBox with Dropbear, stripped-down sshd): `scp` or `cat` moves the files and shell commands list, rename and delete them. ShellShip changes to it by itself. Each connection can also be set to SFTP or SCP.
 - **Fast transfers:** pipelined requests, files of 64 MiB or more spread over up to 4 SSH connections (with SFTP and with SCP, and only where the further logins need no question), many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
+- **Safe transfers:** a file has a hidden temporary name (`.name.….shellship-part`) in the same folder until it is complete, and only then takes the place of the old one. So a transfer that breaks leaves the old file as it was.
+  - After a lost connection ShellShip connects again and goes on with what is already there. It does the same for files of 16 MiB or more when it was closed or killed, if the source still has the same size and time;
+  - links, files with several names (hard links), files of another owner and files in a folder where you can't create new ones are written in place, because a replacement would break them;
+  - Settings > Transfers turns the temporary names off, and each connection can have its own choice.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Compare and sync** two folders: mirror in either direction or both ways.
 - **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editor and Terminal, to open it with the default application). **Open in VS Code** uses Remote-SSH.
@@ -58,7 +62,7 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store (a folder of OpenSSH keys). `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh. `serverinfo`: ciphers and server key of a connection |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store (a folder of OpenSSH keys). `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `place`: temporary names and what a new file takes over from the old one. `parts`: records of unfinished transfers, in `~/.local/state/shellship/parts`. `tarstream`: tar over ssh. `serverinfo`: ciphers and server key of a connection |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), saved connections and their import, shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
@@ -77,7 +81,7 @@ The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
     build-qt/shellship-qt
 
-`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, `--engine` for OpenSSH or the built-in SSH, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
+`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, `--engine` for OpenSSH or the built-in SSH, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`, `--in-place`).
 
 ## Tests and benchmarks
     docker build -t shellship-dev docker/
@@ -102,6 +106,7 @@ Benchmark results are in `docs/bench/`. If the processors at both ends have AES 
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
 | M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
+| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor, commands for editors and terminals, grouping |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

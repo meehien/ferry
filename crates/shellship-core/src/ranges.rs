@@ -1,26 +1,34 @@
 //! One large file over several `cat` and `dd` streams, for servers without
 //! SFTP. The first stream takes the whole file; each further connection, once
 //! it has logged in, takes over half of what the slowest one still has to do.
+//! After a break only the parts that are missing are moved.
 
 use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+use sha1::{Digest, Sha1};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::parts::{Left, Ranges, Record};
 use crate::sftp::{Attrs, Session};
 use crate::shell::{BLOCK, Shell, Transfer};
-use crate::transfer::{Pool, Progress, SameFile};
+use crate::transfer::{Pool, Progress, SameFile, broke_off, checkpoint, remove_remote_part};
 
 /// `dd` seeks in these.
 const UNIT: u64 = 1 << 20;
 /// A rest shorter than two of these is not worth another stream.
 const MIN_PART: u64 = 16 << 20;
+/// Units with one checksum.
+const CHECKED: u64 = 16;
 
 struct Part {
     at: u64,
     end: u64,
+    /// A stream moves it.
+    taken: bool,
 }
 
 /// Who moves which bytes.
@@ -33,21 +41,27 @@ struct Board {
 }
 
 impl Board {
-    fn new(size: u64) -> Board {
-        Board { parts: Mutex::new(vec![Part { at: 0, end: size }]), ended: Mutex::new(size), full: watch::Sender::new(false) }
+    /// `missing`: what is to be moved of a file of this size.
+    fn new(size: u64, missing: Vec<(u64, u64)>) -> Board {
+        let parts = missing.into_iter().map(|(at, end)| Part { at, end, taken: false }).collect();
+        Board { parts: Mutex::new(parts), ended: Mutex::new(size), full: watch::Sender::new(false) }
     }
 
-    /// Take half of the largest rest: the new part and its start.
+    /// Take a part that nobody has, else half of the largest rest: the part
+    /// and its start.
     fn split(&self) -> Option<(usize, u64)> {
         let mut parts = self.parts.lock().unwrap();
-        let p = parts.iter_mut().max_by_key(|p| p.end - p.at)?;
-        let middle = (p.at + (p.end - p.at) / 2).next_multiple_of(UNIT);
-        if p.end - p.at < 2 * MIN_PART {
+        if let Some(n) = parts.iter().position(|p| !p.taken) {
+            parts[n].taken = true;
+            return Some((n, parts[n].at));
+        }
+        let Some(p) = parts.iter_mut().max_by_key(|p| p.end - p.at).filter(|p| p.end - p.at >= 2 * MIN_PART) else {
             self.full.send_replace(true);
             return None;
-        }
+        };
+        let middle = (p.at + (p.end - p.at) / 2).next_multiple_of(UNIT);
         let end = std::mem::replace(&mut p.end, middle);
-        parts.push(Part { at: middle, end });
+        parts.push(Part { at: middle, end, taken: true });
         Some((parts.len() - 1, middle))
     }
 
@@ -74,6 +88,7 @@ struct Job {
     remote: String,
     file: Arc<File>,
     size: u64,
+    record: Option<Arc<Record>>,
     progress: Arc<Progress>,
     upload: bool,
 }
@@ -86,6 +101,10 @@ impl Job {
                 self.progress.gate().await?;
                 let Some((at, n)) = self.board.take(part) else { break };
                 let got = t.receive_block(&self.file, at, n, &self.progress).await?;
+                if let Some(r) = &self.record {
+                    r.add(at, got as u64);
+                }
+                checkpoint(self.record.as_ref(), &self.file);
                 if got < n {
                     self.board.source_ended(at + got as u64);
                 }
@@ -106,6 +125,13 @@ impl Job {
             while let Some((at, n)) = self.board.take(part) {
                 self.progress.gate().await?;
                 t.send_block(&self.file, at, n, &self.progress).await?;
+                if let Some(r) = &self.record {
+                    r.add(at, n as u64);
+                    // What has arrived is checked before it is used.
+                    if let Some(done) = r.due() {
+                        r.save(&done);
+                    }
+                }
             }
             Ok(())
         }
@@ -117,32 +143,30 @@ impl Job {
         if self.upload { self.send(t, part).await } else { self.receive(t, part).await }
     }
 
-    /// Help as long as there is something left.
-    async fn help(&self, shell: &Shell) -> Result<()> {
+    /// Move parts as long as there is something left.
+    async fn work(&self, shell: &Shell, main: bool) -> Result<()> {
         while let Some((part, start)) = self.board.split() {
             let start = start / UNIT;
-            let command = if self.upload { write_from(start) } else { format!("exec dd if=\"$p\" bs={UNIT} skip={start}") };
-            let t = shell.transfer_here(&self.remote, &command).await?;
+            let command = match self.upload {
+                true => format!("exec dd of=\"$p\" ibs=65536 obs={UNIT} seek={start} conv=notrunc"),
+                false if start == 0 => "exec cat \"$p\"".into(),
+                false => format!("exec dd if=\"$p\" bs={UNIT} skip={start}"),
+            };
+            // The main connection is for browsing too.
+            let t = if main { shell.transfer(&self.remote, &command).await? } else { shell.transfer_here(&self.remote, &command).await? };
             self.stream(t, part).await?;
         }
         Ok(())
     }
 }
 
-/// Write stdin into the file from `start` on.
-fn write_from(start: u64) -> String {
-    format!("exec dd of=\"$p\" ibs=65536 obs={UNIT} seek={start} conv=notrunc")
-}
-
-async fn run(pool: &Pool, first: Transfer, job: Job, same: SameFile, connections: usize) -> Result<u64> {
+async fn run(pool: &Pool, job: Job, same: SameFile, connections: usize) -> Result<u64> {
     let job = Arc::new(job);
     let mut tasks = JoinSet::new();
-    let j = job.clone();
-    let shell = pool.session(0).clone();
+    let (j, first) = (job.clone(), pool.session(0).clone());
     tasks.spawn(async move {
-        j.stream(first, 0).await?;
-        match shell.shell() {
-            Some(s) => j.help(s).await,
+        match first.shell() {
+            Some(s) => j.work(s, true).await,
             None => Ok(()),
         }
     });
@@ -155,50 +179,129 @@ async fn run(pool: &Pool, first: Transfer, job: Job, same: SameFile, connections
                 _ = full.wait_for(|f| *f) => None,
             };
             match helper.as_ref().and_then(Session::shell) {
-                Some(s) => j.help(s).await,
+                Some(s) => j.work(s, false).await,
                 None => Ok(()),
             }
         });
     }
     while let Some(r) = tasks.join_next().await {
-        r??;
+        if let Err(e) = r.map_err(Into::into).flatten() {
+            // The others let go of the file before anything else happens to it.
+            tasks.shutdown().await;
+            return Err(e);
+        }
     }
     Ok(job.board.ended())
 }
 
+/// The parts that are missing, from whole units on: `dd` starts there.
+fn missing(record: Option<&Arc<Record>>, size: u64) -> Vec<(u64, u64)> {
+    let mut out = Ranges::none();
+    for (at, end) in record.map(|r| r.done()).unwrap_or_default().missing(size) {
+        out.add(at / UNIT * UNIT, end);
+    }
+    out.iter().collect()
+}
+
 /// Download; returns the size.
-pub(crate) async fn get(pool: &Pool, shell: &Shell, remote: &str, file: Arc<File>, attrs: &Attrs, connections: usize, progress: &Arc<Progress>) -> Result<u64> {
+pub(crate) async fn get(pool: &Pool, remote: &str, file: Arc<File>, attrs: &Attrs, connections: usize, record: Option<Arc<Record>>, progress: &Arc<Progress>) -> Result<u64> {
     let size = attrs.size.unwrap_or(0);
-    let first = shell.transfer(remote, "exec cat \"$p\"").await?;
-    let job = Job { board: Board::new(size), remote: remote.into(), file, size, progress: progress.clone(), upload: false };
-    run(pool, first, job, SameFile::Unchanged { size, mtime: attrs.mtime }, connections).await
+    let board = Board::new(size, missing(record.as_ref(), size));
+    let job = Job { board, remote: remote.into(), file, size, record, progress: progress.clone(), upload: false };
+    run(pool, job, SameFile::Unchanged { size, mtime: attrs.mtime }, connections).await
 }
 
 /// Upload with the mode an scp server would give the file.
-pub(crate) async fn put(pool: &Pool, shell: &Shell, file: Arc<File>, attrs: &Attrs, remote: &str, connections: usize, progress: &Arc<Progress>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn put(pool: &Pool, shell: &Shell, file: Arc<File>, attrs: &Attrs, remote: &str, connections: usize, temporary: bool, record: Option<(Record, Left)>, progress: &Arc<Progress>) -> Result<()> {
     let (size, mode) = (attrs.size.unwrap_or(0), attrs.permissions.unwrap_or(0o600));
-    // Empty before anybody writes, and never readable for more users than at the end.
-    let body = format!(
-        "n=; [ -e \"$p\" ] || n=1; m=$(umask); [ -z \"$n\" ] || umask 077; : >\"$p\" || exit 1; \
-         [ -z \"$n\" ] || chmod $(printf %o $((0{:o} & ~$m))) \"$p\"; printf k; {}",
-        mode & 0o777,
-        write_from(0)
-    );
-    let mut first = shell.transfer(remote, &body).await?;
-    if let Err(e) = first.ready().await {
-        return first.finish(Err(e)).await;
+    let (record, left) = match record {
+        Some((r, l)) => (Some(r), l),
+        None => (None, Left::Nothing),
+    };
+    let mut place = None;
+    match left {
+        Left::Part { temp, done } => match arrived(shell, &file, &temp, &done).await {
+            Ok(Some(done)) => place = Some((temp, done)),
+            // Checked in vain because the connection broke again: next time.
+            Err(e) if shell.is_closed() => return Err(e),
+            _ => remove_remote_part(pool.session(0), &temp).await,
+        },
+        Left::Stale { temp } => remove_remote_part(pool.session(0), &temp).await,
+        Left::Nothing => {}
     }
-    let since = shell.stat(remote, true).await?.mtime;
-    let job = Job { board: Board::new(size), remote: remote.into(), file, size, progress: progress.clone(), upload: true };
-    run(pool, first, job, SameFile::WrittenSince(since), connections).await?;
-    if shell.stat(remote, true).await?.size != Some(size) {
-        bail!("the server's copy of {remote} is incomplete");
+    let (path, _name, done) = match place {
+        Some((path, done)) => (path, None, done),
+        None => {
+            let (path, name) = shell.prepare(remote, mode, temporary).await?;
+            (path, name, Ranges::none())
+        }
+    };
+    progress.skip(done.total());
+    let record = record.and_then(|r| {
+        let ok = path != remote && r.start(&path, done).is_ok();
+        if !ok {
+            r.remove();
+        }
+        ok.then(|| Arc::new(r))
+    });
+    let work = async {
+        let since = shell.stat(&path, true).await?.mtime;
+        let board = Board::new(size, missing(record.as_ref(), size));
+        let job = Job { board, remote: path.clone(), file, size, record: record.clone(), progress: progress.clone(), upload: true };
+        run(pool, job, SameFile::WrittenSince(since), connections).await?;
+        shell.commit(&path, remote, size, mode, attrs.mtime).await
+    };
+    let r = work.await;
+    if let Err(e) = &r {
+        if record.is_some() && broke_off(e) {
+            if let Some(r) = &record {
+                r.save(&r.done());
+                r.close();
+            }
+            return Err(r.unwrap_err());
+        }
+        if path != remote && !shell.is_closed() {
+            remove_remote_part(pool.session(0), &path).await;
+        }
     }
-    if attrs.mtime.is_some() {
-        // Like the plain upload: a time that can't be set is no failure.
-        let _ = shell.setstat(remote, &Attrs { mtime: attrs.mtime, ..Default::default() }).await;
+    if let Some(r) = &record {
+        r.remove();
     }
-    Ok(())
+    r
+}
+
+/// The parts that the server really has of those that were sent, from their
+/// checksums. None: nothing can be used.
+async fn arrived(shell: &Shell, file: &Arc<File>, temp: &str, sent: &Ranges) -> Result<Option<Ranges>> {
+    if !temp.ends_with(crate::place::SUFFIX) {
+        return Ok(None);
+    }
+    let units: Vec<(u64, u64)> = sent.iter().flat_map(|(at, end)| {
+        let (first, last) = (at.div_ceil(UNIT), end / UNIT);
+        (first..last).step_by(CHECKED as usize).map(move |u| (u, CHECKED.min(last - u)))
+    }).collect();
+    let theirs = shell.sums(temp, &units).await?;
+    if theirs.len() != units.len() {
+        return Ok(None);
+    }
+    let file = file.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut done = Ranges::none();
+        let mut buf = vec![0; UNIT as usize];
+        for ((at, n), theirs) in units.into_iter().zip(theirs) {
+            let mut sum = Sha1::new();
+            for u in at..at + n {
+                file.read_exact_at(&mut buf, u * UNIT)?;
+                sum.update(&buf);
+            }
+            if sum.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == theirs {
+                done.add(at * UNIT, (at + n) * UNIT);
+            }
+        }
+        Ok(Some(done).filter(|d| d.total() > 0))
+    })
+    .await?
 }
 
 #[cfg(test)]
@@ -208,7 +311,8 @@ mod tests {
     #[test]
     fn every_byte_once() {
         let size = 100 * UNIT + 5;
-        let b = Board::new(size);
+        let b = Board::new(size, vec![(0, size)]);
+        assert_eq!(b.split(), Some((0, 0)));
         let mut seen = vec![b.take(0).unwrap()];
         let mut starts = vec![0];
         while let Some((part, start)) = b.split() {
@@ -233,5 +337,9 @@ mod tests {
         b.source_ended(7);
         b.source_ended(9);
         assert_eq!(b.ended(), 7);
+        // Only what is missing: each part to one stream.
+        let b = Board::new(size, vec![(UNIT, 2 * UNIT), (90 * UNIT, size)]);
+        assert_eq!([b.split(), b.split(), b.split()], [Some((0, UNIT)), Some((1, 90 * UNIT)), None]);
+        assert!(Board::new(size, Vec::new()).split().is_none());
     }
 }

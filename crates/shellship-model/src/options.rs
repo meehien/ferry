@@ -129,6 +129,8 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=10 step 1, "", "None", transfer_retries),
         number!("upload-limit", "transfers" / "Speed Limits", "Uploads", "Also applies to running transfers", 0..=10_000_000 step 500, "KB/s", "No limit", upload_limit),
         number!("download-limit", "transfers" / "Speed Limits", "Downloads", "Also applies to running transfers", 0..=10_000_000 step 500, "KB/s", "No limit", download_limit),
+        switch!("temporary-names", "transfers", "transfers" / "Files", "Replace a file only when the new one is complete",
+                "Until then it has a hidden temporary name in the same folder. Needed to go on with a large file after a lost connection", Transfers, temporary_names),
         switch!("tar-folders", "transfers", "transfers" / "Folders", "Send folders as a tar stream",
                 "Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream", Transfers, tar_folders),
         text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", "For example kate {file}. Without {file}, the file is added at the end. A terminal editor needs a terminal: konsole -e nvim {file}",

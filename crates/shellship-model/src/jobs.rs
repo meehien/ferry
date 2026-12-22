@@ -3,13 +3,17 @@
 //! progress. The transfers panel and the activity bar show it.
 
 use std::cell::{Cell, RefCell};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use shellship_core::transfer::{self, Options, Pool, Progress};
+use anyhow::Context;
+use shellship_core::place::LocalFile;
+use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
 
 use crate::settings;
 use crate::vfs::Location;
@@ -64,9 +68,36 @@ pub struct Job {
     pub finished: Cell<Option<Instant>>,
     /// Smoothed bytes per second, and the last sample it was computed from.
     pub speed: Cell<f64>,
-    /// Index of the item being worked on (its partial file is removed on Stop).
-    current: Cell<usize>,
+    done: RefCell<Done>,
     sample: Cell<Option<(Instant, u64)>>,
+}
+
+/// What the next try of a job does not need to do again.
+#[derive(Default)]
+struct Done {
+    /// So many items, with their bytes and files.
+    items: usize,
+    bytes: u64,
+    files: u64,
+    /// Files within the folder being transferred.
+    within: Arc<Finished>,
+    /// What the last try began with.
+    skipped: u64,
+    /// The item on its way from one server to another.
+    relay: Option<Relay>,
+}
+
+/// The copy on this computer; removed when this is dropped.
+struct Relay {
+    folder: PathBuf,
+    /// It is complete.
+    fetched: bool,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
 }
 
 impl Job {
@@ -104,6 +135,11 @@ impl Job {
 
     pub fn bytes(&self) -> u64 {
         self.progress.borrow().bytes.load(Ordering::Relaxed)
+    }
+
+    /// With what earlier tries have left.
+    fn there(&self) -> u64 {
+        self.bytes() + self.progress.borrow().skipped.load(Ordering::Relaxed)
     }
 
     pub fn files(&self) -> u64 {
@@ -224,7 +260,7 @@ pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<
         started: Cell::new(None),
         finished: Cell::new(None),
         speed: Cell::new(0.0),
-        current: Cell::new(0),
+        done: RefCell::default(),
         sample: Cell::new(None),
     });
     JOBS.with(|j| j.borrow_mut().push(job.clone()));
@@ -251,7 +287,9 @@ fn start(job: &Rc<Job>) {
     *job.state.borrow_mut() = State::Running;
     *job.progress.borrow_mut() = Arc::new(Progress::default());
     job.progress.borrow().set_limit(job.limit());
-    job.started.set(Some(Instant::now()));
+    if job.attempts.get() == 0 {
+        job.started.set(Some(Instant::now()));
+    }
     job.finished.set(None);
     job.speed.set(0.0);
     job.sample.set(None);
@@ -263,11 +301,13 @@ fn start(job: &Rc<Job>) {
         let retries = settings::get().transfer_retries;
         let state = match result {
             Ok(()) => State::Done,
-            Err(Failure::Stopped) => {
-                remove_partial(&job).await;
-                State::Stopped
-            }
+            Err(Failure::Stopped) => State::Stopped,
             Err(Failure::Error(e, retryable)) => {
+                // Only tries that came no further count.
+                let skipped = job.progress.borrow().skipped.load(Ordering::Relaxed);
+                if skipped > std::mem::replace(&mut job.done.borrow_mut().skipped, skipped) {
+                    job.attempts.set(1);
+                }
                 if retryable && job.attempts.get() <= retries && *job.state.borrow() != State::Stopped {
                     // Dropped connections are worth another try, after a pause.
                     *job.state.borrow_mut() = State::Queued;
@@ -281,6 +321,9 @@ fn start(job: &Rc<Job>) {
                 State::Failed(e)
             }
         };
+        if !matches!(state, State::Failed(_)) {
+            job.done.take();
+        }
         *job.state.borrow_mut() = state;
         job.finished.set(Some(Instant::now()));
         REFRESH.with(|r| {
@@ -343,6 +386,7 @@ pub fn stop(job: &Job) {
         State::Running | State::Paused => job.progress.borrow().cancel(),
         State::Queued => {
             *job.state.borrow_mut() = State::Stopped;
+            job.done.take();
             changed();
         }
         _ => {}
@@ -403,22 +447,40 @@ fn fail(e: anyhow::Error) -> Failure {
         return Failure::Stopped;
     }
     let msg = format!("{e:#}");
-    let lower = msg.to_ascii_lowercase();
-    let retryable = ["connection", "broken pipe", "closed", "timed out", "reset"].iter().any(|w| lower.contains(w));
+    let retryable = (transfer::has_lost(&e) || is_lost(&msg)) && transfer::broke_off(&e) && !e.chain().any(|c| c.is::<FileErrors>());
     Failure::Error(msg, retryable)
 }
 
-fn options() -> Options {
-    Options { files: 128, ..Options::default() }
+/// Does this say that the connection was lost, or that the network is away?
+fn is_lost(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    let denied = ["permission denied", "host key", "cancelled"].iter().any(|w| m.contains(w));
+    !denied && ["connection", "broken pipe", "closed", "timed out", "reset", "unreachable", "no route", "resolve"].iter().any(|w| m.contains(w))
+}
+
+/// The server's connection; it is opened again when it was lost.
+async fn connect(server: &crate::vfs::Server) -> Result<Arc<crate::conn::Conn>, Failure> {
+    crate::conn::get(server).await.map_err(|e| {
+        let lost = is_lost(&e);
+        Failure::Error(e, lost)
+    })
+}
+
+fn options(server: Option<&crate::vfs::Server>, within: &Arc<Finished>) -> Options {
+    Options { files: 128, temporary: crate::options::on_server(server, "temporary-names"), finished: Some(within.clone()), ..Options::default() }
 }
 
 async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     let progress = job.progress.borrow().clone();
-    // Totals for the progress bar.
-    let total = size_of(&job.items).await;
-    job.total.set(total);
-    for (n, item) in job.items.iter().enumerate() {
-        job.current.set(n);
+    // Totals for the progress bar. Items that were moved have no size any more.
+    let done = job.done.borrow().items;
+    if done == 0 {
+        let twice = job.dest.as_ref().and_then(Location::server).is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some_and(|s| s != d)));
+        job.total.set(size_of(&job.items).await.map(|t| if twice { 2 * t } else { t }));
+    }
+    progress.skip(job.done.borrow().bytes);
+    progress.files.fetch_add(job.done.borrow().files, Ordering::Relaxed);
+    for item in &job.items[done..] {
         // (The gate itself runs on the I/O runtime: its speed limit sleeps on a tokio timer.)
         if progress.is_cancelled() {
             return Err(Failure::Stopped);
@@ -428,32 +490,42 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
             Op::Copy | Op::Move => {
                 let dest = job.dest.clone().expect("copy and move have a destination");
                 let target = dest.join(&item.target_name);
-                transfer_item(item, &target, job.op == Op::Move, &progress).await?;
+                match (item.src.server(), target.server()) {
+                    (Some(a), Some(b)) if a != b => relay(job, item, &target, &progress).await?,
+                    _ => transfer_item(item, &target, job.op == Op::Move, &job.done.borrow().within.clone(), &progress).await?,
+                }
             }
         }
+        let mut d = job.done.borrow_mut();
+        *d = Done { items: d.items + 1, bytes: job.there(), files: job.files(), skipped: d.skipped, ..Done::default() };
     }
     Ok(())
 }
 
-
-/// After Stop: remove the half-written copy of the file that was being
-/// transferred. Folders are left as they are (their finished files are fine).
-async fn remove_partial(job: &Job) {
-    let (Some(dest), Some(item)) = (&job.dest, job.items.get(job.current.get())) else { return };
-    if item.is_dir || (job.op == Op::Move && item.src.server() == dest.server()) {
-        return;
+/// Between two servers: through a temporary folder on this computer.
+async fn relay(job: &Job, item: &Item, target: &Location, progress: &Arc<Progress>) -> Result<(), Failure> {
+    if job.done.borrow().relay.is_none() {
+        let folder = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail(e.into()))?;
+        job.done.borrow_mut().relay = Some(Relay { folder, fetched: false });
     }
-    match dest.join(&item.target_name) {
-        Location::Local(p) => {
-            let _ = std::fs::remove_file(p);
-        }
-        Location::Remote { server, path } => {
-            if let Ok(c) = crate::conn::get(&server).await {
-                let _ = crate::rt::run(async move { c.session.remove(&path).await }).await;
-            }
+    let (folder, fetched) = job.done.borrow().relay.as_ref().map(|r| (r.folder.clone(), r.fetched)).expect("set above");
+    let within = job.done.borrow().within.clone();
+    let here = Item { src: Location::Local(folder.join(item.src.name())), ..item.clone() };
+    if fetched {
+        progress.skip(size_of(std::slice::from_ref(&here)).await.unwrap_or(0));
+    } else {
+        transfer_item(item, &here.src, false, &within, progress).await?;
+        if let Some(r) = &mut job.done.borrow_mut().relay {
+            r.fetched = true;
         }
     }
+    transfer_item(&here, target, false, &within, progress).await?;
+    if job.op == Op::Move {
+        delete(item, false, progress).await?;
+    }
+    Ok(())
 }
+
 async fn size_of(items: &[Item]) -> Option<u64> {
     let mut total = 0u64;
     let mut local: Vec<PathBuf> = Vec::new();
@@ -494,7 +566,7 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
             .map_err(fail)
         }
         Location::Remote { server, path } => {
-            let conn = crate::conn::get(server).await.map_err(|e| Failure::Error(e, true))?;
+            let conn = connect(server).await?;
             let (path, progress) = (path.clone(), progress.clone());
             crate::rt::run(async move { shellship_core::ops::remove_tree(&conn.session, &path, &progress).await }).await.map_err(fail)
         }
@@ -502,26 +574,38 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
 }
 
 async fn pool_for(server: &crate::vfs::Server) -> Result<Pool, Failure> {
-    let conn = crate::conn::get(server).await.map_err(|e| Failure::Error(e, true))?;
+    let conn = connect(server).await?;
     crate::rt::run(async move { Pool::open(conn.master.clone(), 4).await }).await.map_err(fail)
 }
 
-fn tree_result(stats: anyhow::Result<transfer::TreeStats>) -> anyhow::Result<()> {
-    let stats = stats?;
-    match stats.errors.as_slice() {
-        [] => Ok(()),
-        [one] => anyhow::bail!("{one}"),
-        [first, rest @ ..] => anyhow::bail!("{first} (and {} more errors)", rest.len()),
+/// What went wrong with single files of a folder.
+#[derive(Debug)]
+struct FileErrors(Vec<String>);
+
+impl std::fmt::Display for FileErrors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.as_slice() {
+            [first, rest @ ..] if !rest.is_empty() => write!(f, "{first} (and {} more errors)", rest.len()),
+            errors => f.write_str(&errors.concat()),
+        }
     }
 }
 
-async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: &Arc<Progress>) -> Result<(), Failure> {
-    let o = options();
-    let tar = crate::options::on_server(item.src.server().or(target.server()), "tar-folders");
+impl std::error::Error for FileErrors {}
+
+fn tree_result(stats: anyhow::Result<transfer::TreeStats>) -> anyhow::Result<()> {
+    let errors = stats?.errors;
+    if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
+}
+
+async fn transfer_item(item: &Item, target: &Location, is_move: bool, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
+    let server = item.src.server().or(target.server());
+    let o = options(server, within);
+    let tar = crate::options::on_server(server, "tar-folders");
     match (&item.src, target) {
         (Location::Local(src), Location::Local(dst)) => {
             let (src, dst, progress) = (src.clone(), dst.clone(), progress.clone());
-            crate::rt::blocking(move || local_copy_or_move(&src, &dst, is_move, &progress)).await.map_err(fail)
+            crate::rt::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &progress)).await.map_err(fail)
         }
         (Location::Local(src), Location::Remote { server, path }) => {
             let pool = pool_for(server).await?;
@@ -562,7 +646,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
             Ok(())
         }
         (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) if a == b => {
-            let conn = crate::conn::get(a).await.map_err(|e| Failure::Error(e, true))?;
+            let conn = connect(a).await?;
             let (from, to) = (from.clone(), to.clone());
             crate::rt::run(async move {
                 if is_move {
@@ -580,29 +664,12 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
             }
             Ok(())
         }
-        (Location::Remote { .. }, Location::Remote { .. }) => {
-            // Between two servers: through a temporary local folder.
-            let tmp = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail(e.into()))?;
-            let local = Location::Local(tmp.join(&item.target_name));
-            let hop = Item { src: item.src.clone(), is_dir: item.is_dir, size: item.size, target_name: item.target_name.clone() };
-            let r = async {
-                Box::pin(transfer_item(&hop, &local, false, progress)).await?;
-                let back = Item { src: local.clone(), ..hop.clone() };
-                Box::pin(transfer_item(&back, target, false, progress)).await?;
-                if is_move {
-                    delete(item, false, progress).await?;
-                }
-                Ok(())
-            }
-            .await;
-            let _ = std::fs::remove_dir_all(&tmp);
-            r
-        }
+        (Location::Remote { .. }, Location::Remote { .. }) => unreachable!("see relay"),
     }
 }
 
 /// Copy (or move) a local file or tree, keeping times and permissions.
-fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, progress: &Progress) -> anyhow::Result<()> {
+fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
     if is_move {
         match std::fs::rename(src, dst) {
             Ok(()) => return Ok(()),
@@ -611,7 +678,7 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, progress: &Progress
             Err(e) => return Err(anyhow::anyhow!("{}: {e}", src.display())),
         }
     }
-    copy_tree(src, dst, progress)?;
+    copy_tree(src, dst, temporary, progress)?;
     if is_move {
         if src.symlink_metadata()?.is_dir() {
             std::fs::remove_dir_all(src)?;
@@ -622,14 +689,17 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, progress: &Progress
     Ok(())
 }
 
-fn copy_tree(src: &Path, dst: &Path, progress: &Progress) -> anyhow::Result<()> {
-    // Pause and stop between files (blocking code cannot await the gate).
-    while progress.is_paused() && !progress.is_cancelled() {
-        std::thread::sleep(Duration::from_millis(100));
+/// Wait while the job is paused; Err when it is stopped.
+fn gate(progress: &Arc<Progress>) -> anyhow::Result<()> {
+    if progress.is_paused() || progress.is_cancelled() {
+        let p = progress.clone();
+        crate::rt::block_on(async move { p.gate().await })?;
     }
-    if progress.is_cancelled() {
-        return Err(transfer::Cancelled.into());
-    }
+    Ok(())
+}
+
+fn copy_tree(src: &Path, dst: &Path, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
+    gate(progress)?;
     let meta = src.symlink_metadata().map_err(|e| anyhow::anyhow!("{}: {e}", src.display()))?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
@@ -639,18 +709,48 @@ fn copy_tree(src: &Path, dst: &Path, progress: &Progress) -> anyhow::Result<()> 
         std::fs::create_dir_all(dst)?;
         for e in std::fs::read_dir(src)? {
             let e = e?;
-            copy_tree(&e.path(), &dst.join(e.file_name()), progress)?;
+            copy_tree(&e.path(), &dst.join(e.file_name()), temporary, progress)?;
         }
         std::fs::set_permissions(dst, meta.permissions())?;
     } else {
-        let n = std::fs::copy(src, dst).map_err(|e| anyhow::anyhow!("{} → {}: {e}", src.display(), dst.display()))?;
-        progress.bytes.fetch_add(n, Ordering::Relaxed);
+        copy_file(src, dst, &meta, temporary, progress).with_context(|| format!("{} → {}", src.display(), dst.display()))?;
         progress.files.fetch_add(1, Ordering::Relaxed);
-        if let Ok(t) = meta.modified() {
-            let _ = std::fs::File::options().write(true).open(dst).and_then(|f| f.set_modified(t));
-        }
     }
     Ok(())
+}
+
+fn copy_file(src: &Path, dst: &Path, meta: &std::fs::Metadata, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
+    anyhow::ensure!(meta.is_file(), "not a file, folder or link");
+    let from = std::fs::File::open(src)?;
+    if let Ok(there) = dst.metadata() {
+        anyhow::ensure!((there.dev(), there.ino()) != (meta.dev(), meta.ino()), "the same file");
+    }
+    let new = dst.symlink_metadata().is_err();
+    let to = LocalFile::create(dst, temporary, meta.mode())?;
+    let copy = || -> anyhow::Result<()> {
+        loop {
+            gate(progress)?;
+            // The kernel copies, or shares the blocks where the file system can.
+            match std::io::copy(&mut (&from).take(16 << 20), &mut &*to.file)? {
+                0 => break,
+                n => progress.bytes.fetch_add(n, Ordering::Relaxed),
+            };
+        }
+        if new {
+            to.file.set_permissions(meta.permissions())?;
+        }
+        if let Ok(t) = meta.modified() {
+            let _ = to.file.set_modified(t);
+        }
+        Ok(())
+    };
+    match copy() {
+        Ok(()) => to.finish(),
+        Err(e) => {
+            to.discard();
+            Err(e)
+        }
+    }
 }
 
 /// "name 2.ext", "name 3.ext"… the first that is not in `taken`.
@@ -670,7 +770,7 @@ pub fn duration(secs: f64) -> String {
 
 /// The status line of a job.
 pub fn status(job: &Job) -> String {
-    let bytes = job.bytes();
+    let bytes = job.there();
     let files = job.files();
     let amount = match job.total.get() {
         Some(t) if t > 0 => format!("{} of {}", crate::fmt::human_size(bytes.min(t)), crate::fmt::human_size(t)),
@@ -714,7 +814,7 @@ pub fn status(job: &Job) -> String {
 /// How far the job is, when its total is known.
 pub fn fraction(job: &Job) -> Option<f64> {
     let t = job.total.get()?;
-    (t > 0).then(|| (job.bytes() as f64 / t as f64).min(1.0))
+    (t > 0).then(|| (job.there() as f64 / t as f64).min(1.0))
 }
 
 #[cfg(test)]
@@ -730,6 +830,20 @@ mod tests {
     }
 
     #[test]
+    fn what_is_tried_again() {
+        let again = |e: anyhow::Error| matches!(fail(e), Failure::Error(_, true));
+        assert!(again(anyhow::anyhow!("SFTP channel closed: connection closed")));
+        assert!(again(anyhow::Error::from(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "early eof")).context("/srv/x")));
+        assert!(!again(anyhow::anyhow!("/srv/x is a directory")));
+        assert!(!again(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()));
+        // Names of files must not count.
+        assert!(!again(FileErrors(vec!["/srv/connection: Permission denied".into()]).into()));
+        assert!(is_lost("ssh: Could not resolve hostname box: Temporary failure in name resolution"));
+        assert!(!is_lost("dev@box: Permission denied (publickey). Connection closed"));
+        assert_eq!(FileErrors(vec!["a".into(), "b".into(), "c".into()]).to_string(), "a (and 2 more errors)");
+    }
+
+    #[test]
     fn local_copy_and_move() {
         let base = std::env::temp_dir().join(format!("shellship-jobs-{}", std::process::id()));
         let src = base.join("src");
@@ -737,14 +851,29 @@ mod tests {
         std::fs::write(src.join("a.txt"), b"hello").unwrap();
         std::fs::write(src.join("sub/b.bin"), vec![7u8; 1000]).unwrap();
         std::os::unix::fs::symlink("a.txt", src.join("link")).unwrap();
-        let p = Progress::default();
-        local_copy_or_move(&src, &base.join("copy"), false, &p).unwrap();
+        let p = Arc::new(Progress::default());
+        local_copy_or_move(&src, &base.join("copy"), false, true, &p).unwrap();
         assert_eq!(std::fs::read(base.join("copy/sub/b.bin")).unwrap().len(), 1000);
         assert_eq!(std::fs::read_link(base.join("copy/link")).unwrap(), PathBuf::from("a.txt"));
         assert_eq!(p.bytes.load(Ordering::Relaxed), 1005);
-        local_copy_or_move(&base.join("copy"), &base.join("moved"), true, &p).unwrap();
+        local_copy_or_move(&base.join("copy"), &base.join("moved"), true, true, &p).unwrap();
         assert!(!base.join("copy").exists());
         assert!(base.join("moved/a.txt").exists());
+        // The old file is replaced by a complete one, also under its other name.
+        let (new, old) = (base.join("new"), base.join("old"));
+        std::fs::write(&new, "new").unwrap();
+        std::fs::write(&old, "old").unwrap();
+        std::fs::hard_link(&old, base.join("same")).unwrap();
+        local_copy_or_move(&new, &old, false, true, &p).unwrap();
+        assert_eq!(std::fs::read(base.join("same")).unwrap(), b"new");
+        assert!(local_copy_or_move(&old, &base.join("same"), false, true, &p).is_err(), "onto itself");
+        assert_eq!(std::fs::read(&old).unwrap(), b"new");
+        // Stopped before the end: the target is as it was.
+        std::fs::write(base.join("other"), "other").unwrap();
+        p.cancel();
+        let meta = new.symlink_metadata().unwrap();
+        assert!(transfer::is_cancelled(&copy_file(&new, &base.join("other"), &meta, true, &p).unwrap_err()));
+        assert_eq!(std::fs::read(base.join("other")).unwrap(), b"other");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

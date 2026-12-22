@@ -23,9 +23,9 @@ mkdir -p $D/data/run && chown $U $D $D/data $D/data/run && chmod 755 $D
 ssh-keygen -A >/dev/null
 usermod -p "*" $U   # useradd leaves the account locked ("!"), which sshd refuses
 cd "$SRC"
-for t in sftp_server login; do
-    TEST=$(cargo test --release -p shellship-core --test $t --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
-    install -m 755 "$TEST" $D/$t
+for t in core/sftp_server core/login model/queue; do
+    TEST=$(cargo test --release -p "shellship-${t%/*}" --test "${t#*/}" --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
+    install -m 755 "$TEST" "$D/${t#*/}"
 done
 pids=()
 cleanup() {
@@ -61,7 +61,13 @@ run() { # kind, port, protocol, expected protocol, login user
         echo "=== $1, $engine"
         su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-$1 SHELLSHIP_TEST_USER=$5 SHELLSHIP_TEST_DIR=$D/data-$5 SHELLSHIP_TEST_PORT=$2 \
             SHELLSHIP_TEST_PROTOCOL=$3 SHELLSHIP_TEST_EXPECT=$4 SHELLSHIP_TEST_ENGINE=$engine $D/sftp_server --test-threads=1 $ARGS"
+        [ "$1" != openssh ] || queue "$2" "$engine"
     done
+}
+
+queue() { # port, engine: the transfer queue, which takes the engine from ShellShip's settings
+    printf '[general]\nssh-engine=%s\n' "$2" > "$D/settings-$2.ini"
+    su $U -c "SHELLSHIP_SETTINGS=$D/settings-$2.ini XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-openssh SHELLSHIP_TEST_DIR=$D/data-$U SHELLSHIP_TEST_PORT=$1 $D/queue $ARGS"
 }
 
 login() {

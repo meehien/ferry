@@ -18,8 +18,9 @@ use tokio::sync::Semaphore;
 
 use crate::channel::{Channel, Output, Reader, Stderr, Writer};
 use crate::sftp::{Attrs, DirEntry, StatusCode, status_error};
+use crate::place::TempName;
 use crate::ssh::Master;
-use crate::transfer::Progress;
+use crate::transfer::{Progress, beside, split_remote};
 
 /// Commands at once per session (OpenSSH allows 10 channels per connection).
 const PARALLEL: usize = 4;
@@ -55,9 +56,21 @@ pub fn quote_path(path: &[u8]) -> Vec<u8> {
 
 /// A command line that runs `body` in `sh` with `path` in `$p`, after
 /// printing the marker. It holds no character that a login shell (sh, csh,
-/// fish) could treat in its own way.
+/// fish) could treat in its own way. (The x keeps newlines at the end of the
+/// path, which $(…) would drop.)
 pub(crate) fn command_line(path: &[u8], body: &str) -> Vec<u8> {
+    command_line_on(&[('p', path)], body)
+}
+
+/// The same with several paths, each in a variable of one letter.
+fn command_line_on(paths: &[(char, &[u8])], body: &str) -> Vec<u8> {
     debug_assert!(!body.contains(['\'', '!']));
+    let set: String = paths.iter().map(|(v, path)| format!("{v}=$(printf \"{}x\"); {v}=${{{v}%x}}; ", printf_word(path))).collect();
+    format!("exec sh -c 'printf \"SHELLSHIP-BEGIN\\n\"; {set}{body}'").into_bytes()
+}
+
+/// A path as the format of printf.
+fn printf_word(path: &[u8]) -> String {
     let mut word = String::new();
     if path.is_empty() {
         word.push('.');
@@ -72,8 +85,7 @@ pub(crate) fn command_line(path: &[u8], body: &str) -> Vec<u8> {
             word.push_str(&format!("\\{b:03o}"));
         }
     }
-    // The x keeps newlines at the end of the path, which $(…) would drop.
-    format!("exec sh -c 'printf \"SHELLSHIP-BEGIN\\n\"; p=$(printf \"{word}x\"); p=${{p%x}}; {body}'").into_bytes()
+    word
 }
 
 /// Skip everything up to and including the marker line.
@@ -490,25 +502,17 @@ impl Shell {
 
     /// Copy `file` (`size` bytes) to a remote file, replacing its content. A
     /// new file gets `mode` less the server's umask; an old one keeps its own.
-    pub(crate) async fn put(&self, file: &File, size: u64, mode: u32, mtime: Option<u32>, remote: &str, progress: &Progress) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn put(&self, file: &File, size: u64, mode: u32, mtime: Option<u32>, remote: &str, temporary: bool, progress: &Progress) -> Result<()> {
         let _slot = self.slots.acquire().await?;
         let scp = self.caps.scp;
-        let mut body = String::from("[ -d \"$p\" ] && { echo \"$p: Is a directory\" >&2; exit 1; }; ");
-        if scp {
-            body.push_str("scp -t \"$p\" || exit 1; ");
-        } else {
-            // cat creates a file without the x bits: + without u, g or o obeys the umask.
-            body.push_str("n=; [ -e \"$p\" ] || n=1; cat >\"$p\" || exit 1; ");
-            if mode & 0o111 != 0 {
-                body.push_str("[ -n \"$n\" ] && chmod +x \"$p\"; ");
-            }
-        }
-        if let Some(t) = mtime {
-            body.push_str(&touch(t as i64));
-            body.push_str("; ");
-        }
-        body.push_str("exit 0");
-        let mut t = self.transfer(remote, &body).await?;
+        let name = temporary.then(|| self.temp_name(remote));
+        let q = name.as_ref().map_or(remote.to_string(), |n| beside(remote, &n.name));
+        let copy = if scp { "scp -t \"$q\"" } else { "cat >\"$q\"" };
+        // An upload that ends early must not look complete, so its size is checked.
+        let body = format!("{LOOK}{}{copy} || {{ [ \"$q\" = \"$p\" ] || rm -f \"$q\"; exit 1; }}; {}exit 0", create(mode), commit(size, mode, mtime));
+        let line = command_line_on(&[('p', &self.master.encode(remote)), ('q', &self.master.encode(&q))], &body);
+        let mut t = self.begin(self.master.open_bulk(&line).await?).await?;
         let r = async {
             if scp {
                 t.status().await?;
@@ -525,6 +529,38 @@ impl Shell {
         }
         .await;
         t.finish(r).await
+    }
+
+    fn temp_name(&self, remote: &str) -> TempName {
+        let t = self.master.target();
+        TempName::new(&format!("{:?}{}{:?}\0{}", t.user, t.host, t.port, split_remote(remote).0), split_remote(remote).1)
+    }
+
+    /// Make the file for an upload that has several streams: its path, which is
+    /// `remote` itself where it has to be written in place.
+    pub(crate) async fn prepare(&self, remote: &str, mode: u32, temporary: bool) -> Result<(String, Option<TempName>)> {
+        let name = temporary.then(|| self.temp_name(remote));
+        let q = name.as_ref().map_or(remote.to_string(), |n| beside(remote, &n.name));
+        let s = self.start().add("p=").path(remote).add("\nq=").path(&q).add("\n(").add(LOOK).add(&create(mode)).add("[ \"$q\" = \"$p\" ] || echo temp)");
+        let temp = !self.run(s).await?.is_empty();
+        Ok(if temp { (q, name) } else { (remote.into(), None) })
+    }
+
+    /// The file at `path` is complete: it gets its mode, time and name.
+    pub(crate) async fn commit(&self, path: &str, remote: &str, size: u64, mode: u32, mtime: Option<u32>) -> Result<()> {
+        let s = self.start().add("p=").path(remote).add("\nq=").path(path).add("\n(w=$q; ").add(LOOK).add("q=$w; ").add(&commit(size, mode, mtime)).add(":)");
+        self.run(s).await.map(|_| ())
+    }
+
+    /// The SHA-1 of parts of a file, given in units of 1 MiB (start and count).
+    /// Shorter when the server can't tell.
+    pub(crate) async fn sums(&self, path: &str, parts: &[(u64, u64)]) -> Result<Vec<String>> {
+        let mut s = self.start().add("p=").path(path).add("\n");
+        for (at, n) in parts {
+            s = s.add(&format!("dd if=\"$p\" bs=1048576 skip={at} count={n} 2>/dev/null | sha1sum\n"));
+        }
+        let out = self.run(s.add(":\n")).await?;
+        Ok(String::from_utf8_lossy(&out).lines().filter_map(|l| l.split_whitespace().next()).map(String::from).collect())
     }
 
     pub(crate) async fn transfer(&self, path: &str, body: &str) -> Result<Transfer> {
@@ -549,6 +585,52 @@ impl Shell {
         }
         Ok(Transfer { channel, errors, stdin, stdout, buf: Vec::new() })
     }
+}
+
+// The three steps of an upload to `$p`: LOOK, `create` and `commit`. `$q` is the
+// temporary file, or the same as `$p` in place. Each ends with "; ".
+
+/// May a new file take the place of `$p`? Not when that is a link, special, has
+/// further names, an access list or another owner. `$keep` is its mode as `ls`
+/// writes it, `$gid` its group and `$other` is set when new files get another one.
+const LOOK: &str = "[ -d \"$p\" ] && { echo \"$p: Is a directory\" >&2; exit 1; }; set -f; keep=; gid=; other=; \
+    if [ -h \"$p\" ]; then q=$p; elif [ -e \"$p\" ]; then set -- $(LC_ALL=C ls -ldn \"$p\"); keep=$1; gid=$4; \
+    case \"$1/$2\" in -*[+sStT]*) q=$p ;; -*/1) i=$(id); case \"$i\" in uid=$3[\\(\\ ]*) ;; *) q=$p ;; esac; \
+    case \"$i\" in *\\ gid=$4[\\(\\ ]*) ;; *) other=1 ;; esac ;; *) q=$p ;; esac; fi; ";
+
+/// An empty file, never open for more users than at the end.
+fn create(mode: u32) -> String {
+    // The umask of a new file. Its owner has to write it, whatever its mode is.
+    let mask = format!("$(printf %o $((0777 & ~(0{:o} & ~$m))))", mode & 0o777 | 0o600);
+    format!(
+        "m=$(umask); [ \"$q\" = \"$p\" ] || {{ [ ! -e \"$q\" ] || rm -f \"$q\"; [ -z \"$keep\" ] && u={mask} || u=077; \
+         (umask $u; set -C; : >\"$q\") 2>/dev/null && {{ [ -z \"$other\" ] || chgrp \"$gid\" \"$q\" 2>/dev/null; }} || {{ rm -f \"$q\"; q=$p; }}; }}; \
+         [ \"$q\" = \"$p\" ] && {{ n=; [ -e \"$p\" ] || n=1; [ -z \"$n\" ] || umask {mask}; : >\"$p\" || exit 1; umask $m; \
+         [ -z \"$n\" ] || {}; }}; ",
+        if needs_chmod(mode) { format!("chmod {} \"$p\"", new_mode(mode)) } else { ":".into() }
+    )
+}
+
+/// Is a new file's mode more than a umask can give?
+fn needs_chmod(mode: u32) -> bool {
+    mode & 0o111 != 0 || mode & 0o600 != 0o600
+}
+
+/// A new file's mode: the source's less the umask `$m`.
+fn new_mode(mode: u32) -> String {
+    format!("$(printf %o $((0{:o} & ~$m)))", mode & 0o777)
+}
+
+fn commit(size: u64, mode: u32, mtime: Option<u32>) -> String {
+    let time = mtime.map(|t| format!("(p=$q; {}); ", touch(t as i64))).unwrap_or_default();
+    let new = if needs_chmod(mode) { format!("chmod {} \"$q\"", new_mode(mode)) } else { ":".into() };
+    format!(
+        "l=; [ \"$q\" = \"$p\" ] && l=L; set -- $(LC_ALL=C ls -ldn$l \"$q\"); [ \"$5\" = {size} ] || {{ [ \"$q\" = \"$p\" ] || rm -f \"$q\"; \
+         echo \"the server has $5 of {size} bytes\" >&2; exit 1; }}; m=$(umask); \
+         [ \"$q\" = \"$p\" ] || {{ if [ -z \"$keep\" ]; then {new}; else {{ [ \"$4\" = \"$gid\" ] || chgrp \"$gid\" \"$q\"; }} && \
+         chmod $(echo \"$keep\" | sed \"s/^.\\(...\\)\\(...\\)\\(...\\).*/u=\\1,g=\\2,o=\\3/; s/-//g\") \"$q\"; fi; }} || {{ rm -f \"$q\"; exit 1; }}; \
+         {time}[ \"$q\" = \"$p\" ] || mv -f \"$q\" \"$p\" || {{ rm -f \"$q\"; exit 1; }}; ",
+    )
 }
 
 /// Set a file's time: `@seconds` (GNU, BusyBox), else the POSIX form.
@@ -634,14 +716,6 @@ impl Transfer {
         match line.first() {
             Some(1 | 2) => Err(failure(1, String::from_utf8_lossy(&line[1..]).trim_start_matches("scp: "))),
             _ => Ok(line),
-        }
-    }
-
-    /// The letter a command prints when it is about to read.
-    pub(crate) async fn ready(&mut self) -> Result<()> {
-        match self.stdout.read_u8().await? {
-            b'k' => Ok(()),
-            _ => bail!("unexpected answer from the server"),
         }
     }
 

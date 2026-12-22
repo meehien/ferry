@@ -6,6 +6,7 @@
 //! * [`sftp`]: an SFTP v3 client speaking over `ssh -s <host> sftp`
 //! * [`shell`]: scp and shell commands, for servers without SFTP
 //! * [`transfer`]: pipelined, optionally multi-channel file and tree transfers
+//! * [`place`]: temporary names for files that are not complete yet
 //! * [`tarstream`]: tar-over-ssh for trees of many small files
 //! * [`serverinfo`]: ciphers, and the server's key
 //! * [`private`]: folders only for the user
@@ -20,6 +21,8 @@ pub mod keystore;
 pub mod native;
 pub mod ops;
 pub mod private;
+mod parts;
+pub mod place;
 mod ranges;
 pub mod serverinfo;
 pub mod ssh;

@@ -435,6 +435,7 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
             return Ok(());
         }
     // No shell (SFTP-only account): edit the file over SFTP.
+    let o = shellship_core::transfer::Options { preserve: false, temporary: crate::options::on_server(Some(server), "temporary-names"), ..Default::default() };
     crate::rt::run(async move {
         let s = &conn.session;
         let _ = s.mkdir(".ssh").await;
@@ -453,7 +454,7 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
             std::fs::write(&tmp, &text)?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-            shellship_core::transfer::put_file(&pool, &tmp, path, &shellship_core::transfer::Options { preserve: false, ..Default::default() }, &progress).await?;
+            shellship_core::transfer::put_file(&pool, &tmp, path, &o, &progress).await?;
         }
         let _ = std::fs::remove_dir_all(&dir);
         anyhow::Ok(())

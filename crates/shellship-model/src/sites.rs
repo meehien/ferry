@@ -52,7 +52,7 @@ const ADDRESS: [Field; 3] = [
     field("user", "Connection", "User", "", Kind::Text { hint: "as in ~/.ssh/config" }, line, true),
 ];
 
-const FIELDS: [Field; 19] = [
+const FIELDS: [Field; 20] = [
     field("name", "Connection", "Name", "Shown in place of the address", Kind::Text { hint: "" }, line, false),
     field("group", "Connection", "Group", "Connections of a group are listed together", Kind::Text { hint: "" }, line, false),
     field("colour", "Connection", "Colour", "Marks it in the list", Kind::Choice(colours), choice_of_colour, false),
@@ -60,6 +60,7 @@ const FIELDS: [Field; 19] = [
     field("protocol", "Files", "Protocol", crate::protocol::HINT, Kind::Choice(|| pairs(crate::protocol::CHOICES)), |v| one_of(crate::protocol::CHOICES, v), true),
     field("remote-folder", "Files", "Start in", "The folder that opens on the server", Kind::Text { hint: "the login folder" }, remote_folder, false),
     field("local-folder", "Files", "Local folder", "Opens in the other pane when you connect", Kind::File { hint: "", folder: true }, local_folder, false),
+    field("temporary-names", "Files", "", "", Kind::Shared, |v| shared("temporary-names", v), false),
     field("tar-folders", "Files", "", "", Kind::Shared, |v| shared("tar-folders", v), false),
     field("upload-on-save", "Files", "", "", Kind::Shared, |v| shared("upload-on-save", v), false),
     field("encoding", "Files", "File name encoding", "For old servers that store file names in another character set. Names look garbled when this is wrong",
