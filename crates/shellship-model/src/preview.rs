@@ -32,7 +32,7 @@ pub async fn fetch(loc: &crate::vfs::Location, size: u64) -> Result<std::path::P
             if size > MAX_REMOTE {
                 return Err("Too large to preview from the server (over 50 MB)".into());
             }
-            let local = crate::util::cache_dir().join("shellship").join("preview").join(server.label()).join(path.trim_start_matches('/'));
+            let local = crate::util::server_copy("preview", &server.label(), path);
             let conn = crate::conn::get(server).await?;
             let (p, l) = (path.clone(), local.clone());
             crate::rt::run(async move {

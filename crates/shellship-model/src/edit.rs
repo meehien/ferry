@@ -118,8 +118,7 @@ thread_local! {
 }
 
 pub fn working_copy(server: &Server, remote: &str) -> PathBuf {
-    let safe_host: String = server.label().chars().map(|c| if c == '/' { '_' } else { c }).collect();
-    crate::util::cache_dir().join("shellship").join("edit").join(safe_host).join(remote.trim_start_matches('/'))
+    crate::util::server_copy("edit", &server.label(), remote)
 }
 
 fn hash_file(p: &Path) -> Option<u64> {

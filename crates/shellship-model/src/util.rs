@@ -1,7 +1,7 @@
 //! Small system helpers: config and cache folders, PATH lookup, shell-style
 //! argument splitting, unique numbers.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
@@ -19,6 +19,18 @@ pub fn config_dir() -> PathBuf {
 /// `$XDG_CACHE_HOME`, or ~/.cache.
 pub fn cache_dir() -> PathBuf {
     xdg("XDG_CACHE_HOME", ".cache")
+}
+
+/// Where the local copy of a server file is kept: ~/.cache/shellship/KIND/SERVER/PATH.
+/// `..` in a path from the server does not lead out of it.
+pub fn server_copy(kind: &str, server: &str, path: &str) -> PathBuf {
+    let server = match server {
+        "." | ".." => "_".to_string(),
+        s => s.replace('/', "_"),
+    };
+    let mut p = cache_dir().join("shellship").join(kind).join(server);
+    p.extend(Path::new(path).components().filter(|c| matches!(c, Component::Normal(_))));
+    p
 }
 
 /// `$XDG_DATA_HOME`, or ~/.local/share.
@@ -122,6 +134,15 @@ pub fn unique() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_copies_stay_in_the_cache() {
+        let base = cache_dir().join("shellship").join("edit");
+        assert_eq!(server_copy("edit", "host:2222", "/etc/a b"), base.join("host:2222/etc/a b"));
+        assert_eq!(server_copy("edit", "host", "/../../../.bashrc"), base.join("host/.bashrc"));
+        assert_eq!(server_copy("edit", "..", "a/./../b"), base.join("_/a/b"));
+        assert_eq!(server_copy("edit", "a/../b", "x"), base.join("a_.._b/x"));
+    }
 
     #[test]
     fn shell_words() {

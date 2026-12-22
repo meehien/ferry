@@ -65,6 +65,13 @@ struct Sftp {
 /// A request that has been sent; await its reply with [`Pending::wait`].
 pub struct Pending(oneshot::Receiver<Reply>);
 
+/// Whether a name in a server's listing names an entry of that folder. Local
+/// paths are built from these names, so one with a slash could lead out of the
+/// download folder. Such names are left out, as OpenSSH's sftp does.
+fn is_plain_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\0'])
+}
+
 impl Pending {
     pub async fn wait(self) -> Result<Response> {
         match self.0.await {
@@ -432,10 +439,11 @@ impl Session {
         }
     }
 
-    /// Full directory listing (without `.` and `..`).
+    /// Full directory listing (without `.` and `..`, and without names which
+    /// are not plain ones, see [`is_plain_name`]).
     pub async fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
         if let Some(sh) = self.shell() {
-            return Ok(sh.read_dir(path).await?.into_iter().map(|e| self.dec(e)).collect());
+            return Ok(sh.read_dir(path).await?.into_iter().map(|e| self.dec(e)).filter(|e| is_plain_name(&e.name)).collect());
         }
         let p = self.send(SSH_FXP_OPENDIR, |b| put_string(b, &self.enc(path)))?;
         let h = expect_handle(p.wait().await?).with_context(|| format!("listing {path}"))?;
@@ -443,7 +451,7 @@ impl Session {
         loop {
             let p = self.send(SSH_FXP_READDIR, |b| put_string(b, &h.0))?;
             match p.wait().await? {
-                Response::Name(entries) => out.extend(entries.into_iter().map(|e| self.dec(e)).filter(|e| e.name != "." && e.name != "..")),
+                Response::Name(entries) => out.extend(entries.into_iter().map(|e| self.dec(e)).filter(|e| is_plain_name(&e.name))),
                 Response::Status { code: StatusCode::Eof, .. } => break,
                 r => {
                     let _ = self.close(&h).await;
@@ -613,5 +621,20 @@ fn fail_all(shared: &Shared, e: anyhow::Error) {
     *shared.dead.lock().unwrap() = Some(e.clone());
     for (_, tx) in shared.pending.lock().unwrap().drain() {
         let _ = tx.send(Err(e.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain_name;
+
+    #[test]
+    fn names_outside_the_folder() {
+        for bad in ["", ".", "..", "/etc/passwd", "../x", "a/../../x", "a/b", "a\0b"] {
+            assert!(!is_plain_name(bad), "{bad:?}");
+        }
+        for good in ["a", "...", "..a", ".bashrc", "a\\b", "two words", "new\nline"] {
+            assert!(is_plain_name(good), "{good:?}");
+        }
     }
 }
