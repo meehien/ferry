@@ -139,7 +139,7 @@ async fn trees_with_awkward_names() {
         let o = Options { files: 4, ..Default::default() };
         if tar {
             shellship_core::tarstream::put_tree(&e.master, &src, &remote, p.clone()).await.unwrap();
-            shellship_core::tarstream::get_tree(&e.master, &remote, &back, p.clone()).await.unwrap();
+            shellship_core::tarstream::get_tree(&e.master, &remote, &back, false, p.clone()).await.unwrap();
         } else {
             let up = transfer::put_tree(&pool, &src, &remote, &o, &p).await.unwrap();
             assert!(up.errors.is_empty(), "{:?}", up.errors);
@@ -151,6 +151,80 @@ async fn trees_with_awkward_names() {
         assert_same_tree(&src, &back);
         assert!(back.join("empty dir/also empty").is_dir(), "empty dirs survive (tar={tar})");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_in_folders() {
+    let e = need_env!("links");
+    let pool = Pool::open(e.master.clone(), 2).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    let (src, p, o) = (e.local.join("src"), Arc::new(Progress::default()), Options::default());
+    std::fs::create_dir_all(src.join("sub/deep")).unwrap();
+    std::fs::create_dir_all(src.join("only links")).unwrap();
+    std::fs::write(src.join("a b.txt"), "text").unwrap();
+    std::fs::write(src.join("sub/deep/file"), "deep").unwrap();
+    let link = |target: &str, path: &str| std::os::unix::fs::symlink(target, src.join(path)).unwrap();
+    let inside = [("a b.txt", "to file"), ("sub", "to folder"), ("../../a b.txt", "sub/deep/up"), ("..", "sub/top"), ("nowhere", "broken"), ("-dash", "only links/-l")];
+    let outside = [("/etc/passwd", "absolute"), ("../src", "out"), ("deep/../../a b.txt", "sub/round")];
+    for (target, path) in inside.into_iter().chain(outside) {
+        link(target, path);
+    }
+    let leads = async |path: String| s.readlink(&path).await.unwrap();
+    // A server for SFTP only runs no tar.
+    let commands = shellship_core::ops::remote_size(&e.master, std::slice::from_ref(&e.dir)).await.is_some();
+    let all = Options { any_link: true, ..o.clone() };
+    for way in ["files", "tar"].into_iter().take(1 + commands as usize) {
+        let up = format!("{}/up-{way}", e.dir);
+        let with_tar = way == "tar";
+        // Twice: into a new folder, and over what is there.
+        for _ in 0..2 {
+            if with_tar {
+                shellship_core::tarstream::put_tree(&e.master, &src, &up, p.clone()).await.unwrap();
+            } else {
+                let st = transfer::put_tree(&pool, &src, &up, &o, &p).await.unwrap();
+                assert!(st.errors.is_empty() && st.links == 9 && st.files == 2, "{st:?}");
+            }
+            for (target, path) in inside.into_iter().chain(outside) {
+                assert_eq!(leads(format!("{up}/{path}")).await, target, "{path}");
+            }
+        }
+        for any in [false, true] {
+            let back = e.local.join(format!("back-{way}-{any}"));
+            std::fs::create_dir_all(&back).unwrap();
+            // It becomes the link.
+            std::fs::write(back.join("to file"), "old").unwrap();
+            for _ in 0..2 {
+                let errors = if with_tar {
+                    shellship_core::tarstream::get_tree(&e.master, &up, &back, any, p.clone()).await.unwrap()
+                } else {
+                    let st = transfer::get_tree(&pool, &up, &back, if any { &all } else { &o }, &p).await.unwrap();
+                    assert_eq!((st.links, st.files), (if any { 9 } else { 6 }, 2));
+                    st.errors
+                };
+                assert_eq!(errors.len(), if any { 0 } else { 3 }, "{errors:?}");
+                for (target, path) in inside {
+                    assert_eq!(std::fs::read_link(back.join(path)).unwrap(), Path::new(target));
+                }
+                for (target, path) in outside {
+                    assert_eq!(std::fs::read_link(back.join(path)).ok(), any.then(|| target.into()), "{path}");
+                    assert!(any || errors.iter().any(|e| e.contains(path) && e.contains("outside")), "{errors:?}");
+                }
+                assert_eq!(std::fs::read_to_string(back.join("a b.txt")).unwrap(), "text");
+            }
+        }
+    }
+    // Without empty folders, one with links only is still not empty.
+    let up = format!("{}/up-some", e.dir);
+    let some = Options { rules: Arc::new(Rules { empty_folders: false, masks: Masks::parse("*.txt; round; out"), ..Rules::default() }), ..o.clone() };
+    let st = transfer::put_tree(&pool, &src, &up, &some, &p).await.unwrap();
+    assert!(st.errors.is_empty() && st.links == 7, "{st:?}");
+    assert_eq!(leads(format!("{up}/only links/-l")).await, "-dash");
+    // A folder is never replaced by a link.
+    s.remove(&format!("{up}/broken")).await.unwrap();
+    s.mkdir(&format!("{up}/broken")).await.unwrap();
+    let st = transfer::put_tree(&pool, &src, &up, &some, &p).await.unwrap();
+    assert!(st.errors.len() == 1 && st.errors[0].contains("a folder is there"), "{st:?}");
 }
 
 fn assert_same_tree(a: &Path, b: &Path) {
@@ -754,7 +828,7 @@ async fn downloads_end_on_the_server() {
         let job = tokio::spawn({
             let (pool, master, p, remote, dir, to) = (pool.clone(), e.master.clone(), p.clone(), remote.clone(), e.dir.clone(), e.local.join(format!("stopped{tree}")));
             async move {
-                if tree { shellship_core::tarstream::get_tree(&master, &dir, &to, p).await } else { transfer::get_file(&pool, &remote, &to, &Options::default(), &p).await.map(|_| ()) }
+                if tree { shellship_core::tarstream::get_tree(&master, &dir, &to, false, p).await.map(|_| ()) } else { transfer::get_file(&pool, &remote, &to, &Options::default(), &p).await.map(|_| ()) }
             }
         });
         while p.bytes.load(std::sync::atomic::Ordering::Relaxed) == 0 && !job.is_finished() {

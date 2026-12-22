@@ -897,7 +897,7 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
                             relay(job, item, &target, &progress).await?;
                         }
                     }
-                    _ => transfer_item(item, &target, job.op == Op::Move, &job.rules, &within, &progress).await?,
+                    _ => transfer_item(item, &target, job.op == Op::Move, false, &job.rules, &within, &progress).await?,
                 }
             }
         }
@@ -961,7 +961,7 @@ async fn checked(from: Option<&Pool>, to: Option<&Pool>, o: &Options, progress: 
         Err(e) => e.downcast::<FileErrors>()?.0,
     };
     errors.extend(shellship_core::sums::verify(from, to, done, progress).await?);
-    if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
+    without(errors)
 }
 
 /// Between two servers: through a temporary folder on this computer.
@@ -978,12 +978,12 @@ async fn relay(job: &Job, item: &Item, target: &Location, progress: &Arc<Progres
     } else {
         // What is already at the target counts there.
         let first = Arc::new(Rules { replace: Replace::All, ..(*job.rules).clone() });
-        transfer_item(item, &here.src, false, &first, &within, progress).await?;
+        transfer_item(item, &here.src, false, true, &first, &within, progress).await?;
         if let Some(r) = &mut job.done.borrow_mut().relay {
             r.fetched = true;
         }
     }
-    transfer_item(&here, target, false, &job.rules, &within, progress).await?;
+    transfer_item(&here, target, false, false, &job.rules, &within, progress).await?;
     if job.op == Op::Move {
         delete(item, false, progress).await?;
     }
@@ -1078,13 +1078,16 @@ impl std::fmt::Display for FileErrors {
 impl std::error::Error for FileErrors {}
 
 fn tree_result(stats: anyhow::Result<transfer::TreeStats>) -> anyhow::Result<()> {
-    let errors = stats?.errors;
+    without(stats?.errors)
+}
+
+fn without(errors: Vec<String>) -> anyhow::Result<()> {
     if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
 }
 
-async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
+async fn transfer_item(item: &Item, target: &Location, is_move: bool, any_link: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
     let server = item.src.server().or(target.server());
-    let o = options(server, within, rules);
+    let o = Options { any_link, ..options(server, within, rules) };
     // A stream of a whole folder has no rules.
     let (plain, tar) = (rules.plain(), crate::options::on_server(server, "tar-folders"));
     match (&item.src, target) {
@@ -1119,7 +1122,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
                 if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
-                    shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
+                    without(shellship_core::tarstream::get_tree(&pool.master, &path, &dst, o.any_link, progress2).await?)
                 } else {
                     let r = if dir {
                         tree_result(transfer::get_tree(&pool, &path, &dst, &o, &progress2).await)

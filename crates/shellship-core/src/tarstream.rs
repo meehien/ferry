@@ -5,7 +5,7 @@
 //! the local side uses the `tar` crate, so nothing extra is needed locally.
 
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -13,9 +13,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Handle;
 
 use crate::channel::Channel;
+use crate::links::{self, Link};
+use crate::rules::Rules;
+use crate::sftp::Attrs;
 use crate::shell::{Remote, command_line, not_run, skip_to_marker};
 use crate::ssh::Master;
-use crate::transfer::{Cancelled, Progress};
+use crate::transfer::{Cancelled, Progress, join_remote};
 
 /// A channel's stream for the blocking tar code: counts the bytes and obeys
 /// pause, stop and the speed limit.
@@ -77,8 +80,9 @@ async fn finish(mut channel: Channel, errors: crate::channel::Stderr, remote: Op
     local
 }
 
-/// Download `remote_dir` into `local_dir` as one tar stream.
-pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progress: Arc<Progress>) -> Result<()> {
+/// Download `remote_dir` into `local_dir` as one tar stream. Returns what was
+/// left out, and why. `any_link` is the one of [`crate::transfer::Options`].
+pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, any_link: bool, progress: Arc<Progress>) -> Result<Vec<String>> {
     let mut channel = master.open_bulk(&command_line(&master.encode(remote_dir), "exec tar -C \"$p\" -cf - .")).await?;
     let errors = channel.watch_stderr();
     drop(channel.stdin.take());
@@ -88,23 +92,78 @@ pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progr
         return Err(not_run(code, &errors.finish().await));
     };
     let remote = Remote::new(master, &before);
-    let local_dir = local_dir.to_owned();
+    let (local_dir, top) = (local_dir.to_owned(), remote_dir.to_owned());
     let stream = Blocking { inner: stdout, runtime: Handle::current(), progress: progress.clone() };
-    let unpacked = tokio::task::spawn_blocking(move || -> Result<()> {
+    let unpacked = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
         std::fs::create_dir_all(&local_dir)?;
+        if any_link {
+            links::remove_all(&local_dir)?;
+        }
         let mut stream = std::io::BufReader::with_capacity(1 << 20, stream);
         let mut archive = tar::Archive::new(&mut stream);
         archive.set_preserve_mtime(true);
         // Read, write and execute only: no set-user-ID from a server.
         archive.set_preserve_permissions(false);
         archive.set_overwrite(true);
-        archive.unpack(&local_dir).context("unpacking")?;
+        let left_out = unpack(&mut archive, &top, &local_dir, any_link).context("unpacking")?;
         // The padding after the archive, so that the remote tar ends well.
         std::io::copy(&mut stream, &mut std::io::sink())?;
-        Ok(())
+        Ok(left_out)
     })
     .await?;
-    finish(channel, errors, Some(remote), unpacked, &progress).await
+    let (left_out, unpacked) = match unpacked {
+        Ok(l) => (l, Ok(())),
+        Err(e) => (Vec::new(), Err(e)),
+    };
+    finish(channel, errors, Some(remote), unpacked, &progress).await?;
+    Ok(left_out)
+}
+
+/// Files first, then the links, and the folders at the end: they can take away
+/// the right to write.
+fn unpack(archive: &mut tar::Archive<impl Read>, top: &str, dir: &Path, any_link: bool) -> Result<Vec<String>> {
+    let dir = dir.canonicalize()?;
+    let (mut folders, mut links) = (Vec::new(), Vec::<Link>::new());
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            folders.push(entry);
+            continue;
+        }
+        let target = entry.link_name()?.map(PathBuf::from);
+        let target = match target {
+            Some(t) if kind.is_symlink() => Some(t),
+            // A second name of a link.
+            Some(t) if kind.is_hard_link() => plain(&t).and_then(|t| links.iter().find(|l| l.rel == t)).map(|l| l.target.clone()),
+            _ => None,
+        };
+        match (target, plain(&entry.path()?)) {
+            (Some(target), Some(rel)) => links.push(Link { rel, target, attrs: Attrs::default() }),
+            (Some(_), None) => {}
+            (None, _) => {
+                entry.unpack_in(&dir)?;
+            }
+        }
+    }
+    let (rules, mut left_out) = (Rules::default(), Vec::new());
+    for l in links {
+        if let Err(e) = l.make(&dir, &rules, any_link) {
+            left_out.push(format!("{}: {e:#}", join_remote(top, &l.rel)));
+        }
+    }
+    folders.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+    for mut f in folders {
+        f.unpack_in(&dir)?;
+    }
+    Ok(left_out)
+}
+
+/// A path in an archive, without `./`. None: it leads out of the folder.
+fn plain(path: &Path) -> Option<PathBuf> {
+    let names = path.components().filter(|c| *c != Component::CurDir);
+    let path = names.map(|c| if let Component::Normal(n) = c { Some(n) } else { None }).collect::<Option<PathBuf>>()?;
+    (!path.as_os_str().is_empty()).then_some(path)
 }
 
 /// Upload `local_dir` into `remote_dir` (created if needed) as one tar stream.

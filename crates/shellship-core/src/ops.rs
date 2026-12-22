@@ -44,6 +44,20 @@ pub async fn remove_tree(s: &Session, path: &str, progress: &Progress) -> Result
     Ok(())
 }
 
+/// Make a link at `path` that leads to `target`, or change the one that is there.
+pub async fn make_link(s: &Session, target: &str, path: &str, exists: bool) -> Result<()> {
+    if !exists {
+        return s.symlink(target, path).await;
+    }
+    let temp = crate::transfer::beside(path, &format!(".shellship-link-{:016x}", rand::random::<u64>()));
+    s.symlink(target, &temp).await?;
+    let r = s.replace(&temp, path, true).await;
+    if r.is_err() {
+        let _ = s.remove(&temp).await;
+    }
+    r
+}
+
 /// Total size of remote paths in bytes, from `du` (None without a shell or du).
 pub async fn remote_size(master: &Master, paths: &[String]) -> Option<u64> {
     if paths.is_empty() {

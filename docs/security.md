@@ -18,7 +18,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 
 | | Promise | Check |
 |---|---|---|
-| S1 | A download writes only inside the folder that the user picked | `scripts/security/hostile-sftp.py` sends names that lead out of it, to both SSH engines; the unit tests `names_outside_the_folder` and `server_copies_stay_in_the_cache` |
+| S1 | A download writes only inside the folder that the user picked. A link that can lead out of this folder is left out and reported, because a later download would write through it | `scripts/security/hostile-sftp.py` sends names and links that lead out of it, to both SSH engines; the unit tests `names_outside_the_folder`, `links_out_of_the_folder` and `server_copies_stay_in_the_cache` |
 | S2 | A server can't make a program with the set-user-ID bit on this computer | The same server offers one |
 | S3 | Broken or endless answers give an error. They never crash ShellShip or fill the memory, and a short answer never cuts a file | The same server sends wrong lengths, wrong counts, random bytes, half packets, too much data, empty data and a folder inside itself, with 4 GiB of address space and one minute for each; the `damaged_*` unit tests give 450,000 damaged inputs to the parsers of SFTP answers, shell listings and `known_hosts` |
 | S4 | A server whose key changed is refused. An unknown one is refused until the user accepts it | Integration tests `changed_server_key`, `untrusted_server`, `unknown_then_known_server`. The question has Cancel as its default button: Qt draws it, and the check refuses code that lets the desktop theme draw it |

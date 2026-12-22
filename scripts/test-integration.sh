@@ -9,7 +9,7 @@
 #   nosubsystem OpenSSH without the SFTP subsystem, sftp-server installed
 #   shell       OpenSSH without any SFTP: ShellShip falls back to SCP
 #   busybox     Dropbear and BusyBox as on a small router: no SFTP, scp or stat
-#   sftponly    OpenSSH that allows SFTP and no commands (permissions, copies on the server)
+#   sftponly    OpenSSH that allows SFTP and no commands (permissions, links, copies on the server)
 #   login       prompts, keys, certificates, agent, jump hosts
 # ENGINES picks the SSH engines (default: openssh builtin).
 set -euo pipefail
@@ -146,7 +146,7 @@ for kind in $KINDS; do
         ;;
     sftponly)
         openssh 2230 "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
-        ARGS="permissions_and_owners copies_on_the_server" run sftponly 2230 sftp SFTP $U
+        ARGS="permissions_and_owners copies_on_the_server links_in_folders" run sftponly 2230 sftp SFTP $U
         ;;
     login) login ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;

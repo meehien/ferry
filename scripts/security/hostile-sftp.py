@@ -2,6 +2,7 @@
 """An SFTP server that attacks its client; the folder asked for picks how.
 
 /names      names that lead out of the folder
+/links      links that lead out of the folder
 /suid       a program with the set-user-ID bit
 /toolong    more data than was asked for
 /short      less data than was asked for
@@ -19,7 +20,8 @@ import sys
 
 i, o = sys.stdin.buffer, sys.stdout.buffer
 DATA = b'written by the server\n'
-DIR, FILE = 0o40755, 0o100644
+DIR, FILE, LINK = 0o40755, 0o100644, 0o120777
+LINKS = {b'inside': b'good.txt', b'absolute': b'/tmp/escaped-link', b'up': b'../../escaped-link', b'round': b'x/../../escaped-link', b'empty': b'', b'zero': b'a\0b'}
 
 
 def text(b):
@@ -54,6 +56,8 @@ def listing(r, path):
     if path == b'/names':
         names(r, [good] + [(n, FILE) for n in (b'../escaped-relative', b'/tmp/escaped-absolute', b'..', b'.', b'', b'a/b', b'a\0b')]
               + [(b'../escaped-folder', DIR), (b'/tmp/escaped-folder', DIR)])
+    elif path == b'/links':
+        names(r, [good] + [(n, LINK) for n in LINKS])
     elif path == b'/suid':
         names(r, [good, (b'program', 0o106755)])
     elif path == b'/count':
@@ -82,6 +86,8 @@ while len(head := i.read(4)) == 4:
     s, rest = b[4:4 + n], b[4 + n:]
     if kind == 16:
         names(r, [(s if s.startswith(b'/') else b'/', DIR)])
+    elif kind == 19:
+        names(r, [(LINKS.get(os.path.basename(s), b'good.txt'), LINK)])
     elif kind in (7, 17):
         send(105, r + attrs(FILE if os.path.basename(s) in (b'good.txt', b'program') else DIR))
     elif kind == 8:

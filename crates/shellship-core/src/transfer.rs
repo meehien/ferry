@@ -23,6 +23,7 @@ use anyhow::{Context, Result, bail};
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
+use crate::links::{self, Link};
 use crate::parts::{self, Left, Ranges, Record, Source};
 use crate::place::{LocalFile, TempName};
 use crate::rules::{Replace, Rules};
@@ -53,6 +54,9 @@ pub struct Options {
     pub finished: Option<Arc<Finished>>,
     /// What is left out, and what the copies get.
     pub rules: Arc<Rules>,
+    /// Links in a downloaded folder may lead anywhere. Only for a private
+    /// folder, from where they go to another server.
+    pub any_link: bool,
 }
 
 /// The files that transfers have finished, by the path of each source.
@@ -102,7 +106,7 @@ impl Finished {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true, temporary: true, finished: None, rules: Arc::default() }
+        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true, temporary: true, finished: None, rules: Arc::default(), any_link: false }
     }
 }
 
@@ -1121,7 +1125,8 @@ pub struct TreeStats {
     pub files: u64,
     pub dirs: u64,
     pub bytes: u64,
-    pub skipped_links: u64,
+    /// Symbolic links; the ones that could not be copied are in `errors`.
+    pub links: u64,
     /// Files that the rules did not let replace the ones there.
     pub kept: u64,
     pub errors: Vec<String>,
@@ -1136,6 +1141,9 @@ struct RemoteFile {
 pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Options, progress: &Arc<Progress>) -> Result<TreeStats> {
     let mut stats = TreeStats::default();
     std::fs::create_dir_all(local_dir)?;
+    if o.any_link {
+        links::remove_all(local_dir)?;
+    }
     let rules = &o.rules;
     // Set at the end: each new file in a folder changes its time.
     let mut times = Vec::new();
@@ -1144,7 +1152,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     }
 
     // Walk: list directories concurrently.
-    let mut files = Vec::new();
+    let (mut files, mut links) = (Vec::new(), Vec::new());
     let mut listing = JoinSet::new();
     let walk_slots = Arc::new(Semaphore::new(o.files.max(1)));
     let spawn_list = |listing: &mut JoinSet<_>, rel: PathBuf| {
@@ -1185,7 +1193,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
                 progress.skip(e.attrs.size.unwrap_or(0));
                 stats.files += 1;
             } else if e.attrs.is_symlink() {
-                stats.skipped_links += 1;
+                links.push(RemoteFile { rel: child, attrs: e.attrs });
             } else if stays(&local_dir.join(rules.local(&child)), &e.attrs, o) {
                 progress.skip(e.attrs.size.unwrap_or(0));
                 stats.kept += 1;
@@ -1227,6 +1235,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     if progress.is_cancelled() {
         return Err(Cancelled.into());
     }
+    get_links(pool, remote_dir, local_dir, links, o, progress, &mut stats).await?;
     for (dir, attrs) in times {
         // One that was left out as empty is not there.
         if let Ok(d) = File::open(dir) {
@@ -1234,6 +1243,36 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         }
     }
     Ok(stats)
+}
+
+/// The links of a downloaded tree, after all of its files.
+async fn get_links(pool: &Pool, remote_dir: &str, local_dir: &Path, links: Vec<RemoteFile>, o: &Options, progress: &Progress, stats: &mut TreeStats) -> Result<()> {
+    let slots = Arc::new(Semaphore::new(o.files.max(1)));
+    let mut tasks = JoinSet::new();
+    for RemoteFile { rel, attrs } in links {
+        let (s, slots, path) = (pool.any().clone(), slots.clone(), join_remote(remote_dir, &rel));
+        tasks.spawn(async move {
+            let _slot = slots.acquire_owned().await;
+            let link = s.readlink(&path).await.map(|target| Link { rel, target: target.into(), attrs });
+            (path, link)
+        });
+    }
+    while let Some(r) = tasks.join_next().await {
+        progress.gate().await?;
+        let (path, link) = r?;
+        tally_link(stats, link.and_then(|l| l.make(local_dir, &o.rules, o.any_link)).context(path), pool)?;
+    }
+    Ok(())
+}
+
+fn tally_link(stats: &mut TreeStats, r: Result<bool>, pool: &Pool) -> Result<()> {
+    match r {
+        Ok(true) => stats.links += 1,
+        Ok(false) => stats.kept += 1,
+        Err(e) if pool.is_closed() || has_lost(&e) => return Err(e),
+        Err(e) => stats.errors.push(format!("{e:#}")),
+    }
+    Ok(())
 }
 
 /// An error of one file does not stop the others, the end of the connection does.
@@ -1326,7 +1365,7 @@ async fn read_small(pool: &Pool, s: &Session, h: Handle, remote: &str, file: &Ar
 pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Options, progress: &Arc<Progress>) -> Result<TreeStats> {
     let mut stats = TreeStats::default();
     let mut dirs = vec![PathBuf::new()];
-    let mut files = Vec::new();
+    let (mut files, mut links) = (Vec::new(), Vec::new());
     let mut i = 0;
     while i < dirs.len() {
         let rel = dirs[i].clone();
@@ -1348,7 +1387,7 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
             if ft.is_dir() {
                 dirs.push(child);
             } else if ft.is_symlink() {
-                stats.skipped_links += 1;
+                links.push(child);
             } else if ft.is_file() {
                 files.push(child);
             }
@@ -1356,7 +1395,7 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     }
 
     if !o.rules.empty_folders {
-        let used: std::collections::HashSet<&Path> = files.iter().flat_map(|f| f.ancestors().skip(1)).collect();
+        let used: std::collections::HashSet<&Path> = files.iter().chain(&links).flat_map(|f| f.ancestors().skip(1)).collect();
         dirs.retain(|d| d.as_os_str().is_empty() || used.contains(d.as_path()));
     }
     let folders: Vec<(PathBuf, String)> = dirs.iter().map(|rel| (local_dir.join(rel), join_remote(remote_dir, rel))).collect();
@@ -1436,8 +1475,30 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     if progress.is_cancelled() {
         return Err(Cancelled.into());
     }
+    let new: Arc<std::collections::HashSet<String>> = Arc::new(new.into_iter().collect());
+    let mut tasks = JoinSet::new();
+    for rel in links {
+        progress.gate().await?;
+        let (slot, s) = (slots.clone().acquire_owned().await?, pool.any().clone());
+        let (local, remote) = (local_dir.join(&rel), join_remote(remote_dir, &rel));
+        let (o, old, new) = (o.clone(), old.clone(), new.clone());
+        tasks.spawn(async move {
+            let _slot = slot;
+            let old = match old.get(&remote) {
+                Some(old) => Some(old.attrs.clone()),
+                None if new.contains(split_remote(&remote).0) => None,
+                None => s.lstat(&remote).await.map(Some).or_else(|e| if is_not_found(&e) { Ok(None) } else { Err(e) })?,
+            };
+            put_link(&s, &local, &remote, old, &o).await.with_context(|| local.display().to_string())
+        });
+        while let Some(r) = tasks.try_join_next() {
+            tally_link(&mut stats, r?, pool)?;
+        }
+    }
+    while let Some(r) = tasks.join_next().await {
+        tally_link(&mut stats, r?, pool)?;
+    }
     // At the end: folders can lose the right to write, and each new file changes the time.
-    let new: std::collections::HashSet<String> = if o.rules.folder_mode.is_some() { new.into_iter().collect() } else { Default::default() };
     let mut last = Vec::new();
     for (local, path) in folders.iter().rev() {
         let mut a = if o.rules.folder_times { local.metadata().map(|m| times_of(&m)).unwrap_or_default() } else { Attrs::default() };
@@ -1453,6 +1514,25 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         }
     }
     Ok(stats)
+}
+
+/// One link of a tree, as it is. False: the rules keep what is there.
+async fn put_link(s: &Session, local: &Path, remote: &str, old: Option<Attrs>, o: &Options) -> Result<bool> {
+    let target = std::fs::read_link(local)?;
+    let target = target.to_str().context("the link leads to a name that is not UTF-8")?;
+    if let Some(old) = &old {
+        if old.is_dir() {
+            bail!("a folder is there");
+        }
+        if old.is_symlink() && s.readlink(remote).await.is_ok_and(|t| t == target) {
+            return Ok(true);
+        }
+        let meta = local.symlink_metadata()?;
+        if !o.rules.replaces_attrs(&Attrs { size: Some(meta.len()), ..times_of(&meta) }, old) {
+            return Ok(false);
+        }
+    }
+    crate::ops::make_link(s, target, remote, old.is_some()).await.map(|()| true)
 }
 
 /// The files in these remote folders, by their paths.
@@ -1552,7 +1632,7 @@ pub fn join_remote(dir: &str, rel: &Path) -> String {
     if out.is_empty() { ".".into() } else { out }
 }
 
-fn times_of(meta: &std::fs::Metadata) -> Attrs {
+pub(crate) fn times_of(meta: &std::fs::Metadata) -> Attrs {
     let secs = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32);
     Attrs { atime: secs(meta.accessed()).or(Some(0)), mtime: secs(meta.modified()), ..Default::default() }
 }

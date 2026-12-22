@@ -57,7 +57,7 @@ touch "$LOGS/arguments"
 cargo test --locked --release -p shellship-core -p shellship-model --lib --no-run > "$LOGS/build" 2>&1 || result "the unit tests build" 1 "$LOGS/build"
 (ulimit -v 16777216 && PATH=$LOGS/bin:$PATH cargo test --locked --release -p shellship-core -p shellship-model --lib) > "$LOGS/unit" 2>&1
 result "S3  damaged answers and files are refused, and the other unit tests" $? "$LOGS/unit"
-for t in damaged_replies damaged_listings damaged_lines names_outside_the_folder server_copies_stay_in_the_cache only_for_the_user \
+for t in damaged_replies damaged_listings damaged_lines names_outside_the_folder links_out_of_the_folder server_copies_stay_in_the_cache only_for_the_user \
     passphrases_without_arguments command_lines_in_a_shell one_argument_each names_in_scripts programs_with_a_shell; do
     grep -q "$t \.\.\. ok" "$LOGS/unit" || result "the test $t ran" 1
 done
@@ -86,7 +86,7 @@ mkdir -p "$XDG_RUNTIME_DIR"
 printf '%s\n' 'Host evil' '  HostName 127.0.0.1' '  Port 2290' '  User root' "  IdentityFile $W/key" '  IdentitiesOnly yes' \
     '  StrictHostKeyChecking no' '  UserKnownHostsFile /dev/null' '  LogLevel ERROR' > ~/.ssh/config
 for engine in openssh builtin; do
-    for attack in names suid short toolong empty count length garbage cut nested; do
+    for attack in names links suid short toolong empty count length garbage cut nested; do
         rm -rf "$W/dl" "$W/asked" /tmp/escaped-*
         mkdir "$W/dl"
         # In 4 GiB of address space, in a minute, and never a panic (101) or a signal.
@@ -98,7 +98,9 @@ for engine in openssh builtin; do
         outside=$(find "$W/dl" -mindepth 1 -maxdepth 1 ! -name chosen; find /tmp -maxdepth 1 -name 'escaped-*')
         [ -z "$outside" ] || bad=1
         [ -z "$(find "$W/dl" -perm /7000 2>/dev/null)" ] || bad=1
-        case $attack in names | suid | short) [ "$(cat "$W/dl/chosen/good.txt" 2>/dev/null)" = 'written by the server' ] || bad=1 ;; *) [ $code != 0 ] || bad=1 ;; esac
+        # Only the link that stays in the folder.
+        [ $attack != links ] || [ "$(find "$W/dl" -type l -exec readlink {} +)" = good.txt ] || bad=1
+        case $attack in names | links | suid | short) [ "$(cat "$W/dl/chosen/good.txt" 2>/dev/null)" = 'written by the server' ] || bad=1 ;; *) [ $code != 0 ] || bad=1 ;; esac
         echo "exit code $code; outside the folder: ${outside:-nothing}" >> "$LOGS/hostile"
         [ "${1:-}" != hostile ] || [ $bad = 1 ] || sed 's/^/      /' "$LOGS/hostile" | cut -c1-160 | tail -n 4
         result "S1-S3 hostile server: $attack, $engine" $bad "$LOGS/hostile"

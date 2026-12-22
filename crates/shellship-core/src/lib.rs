@@ -23,6 +23,7 @@ pub mod rules;
 pub mod shell;
 pub mod codec;
 pub mod keystore;
+mod links;
 pub mod log;
 pub mod native;
 pub mod onserver;

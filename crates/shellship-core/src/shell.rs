@@ -435,6 +435,11 @@ impl Script<'_> {
         self.1.extend(text.as_bytes());
         self
     }
+    /// As it is, where a path would get `./` before a dash.
+    fn text(mut self, text: &str) -> Self {
+        self.1.extend(quote_text(&self.0.encode(text)));
+        self
+    }
     fn path(mut self, path: &str) -> Self {
         self.1.extend(self.0.quote(path));
         self
@@ -587,7 +592,7 @@ impl Shell {
     }
 
     pub(crate) async fn symlink(&self, target: &str, path: &str) -> Result<()> {
-        self.run(self.start().add("ln -s ").path(target).add(" ").path(path)).await.map(|_| ())
+        self.run(self.start().add("ln -s -- ").text(target).add(" ").path(path)).await.map(|_| ())
     }
 
     pub(crate) async fn mkdir(&self, path: &str) -> Result<()> {

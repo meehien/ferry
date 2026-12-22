@@ -138,6 +138,60 @@ fn lost_connections() {
 }
 
 #[test]
+fn links_between_computers() {
+    let (Ok(host), Ok(there), Ok(port)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR"), std::env::var("SHELLSHIP_TEST_PORT")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST, SHELLSHIP_TEST_DIR and SHELLSHIP_TEST_PORT");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        exec::install(TestLoop);
+        let base = std::env::temp_dir().join(format!("shellship-queue-links-{}", std::process::id()));
+        let there = PathBuf::from(there).join("links-queue");
+        for d in [&base, &there] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        for d in [base.join("from/tree"), base.join("back"), there.join("up"), there.join("second")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(base.join("from/tree/file"), "text").unwrap();
+        for (target, name) in [("file", "in"), ("/etc/hostname", "out")] {
+            std::os::unix::fs::symlink(target, base.join("from/tree").join(name)).unwrap();
+        }
+        let on = |s: Server, d: &str| Location::Remote { server: s, path: there.join(d).to_string_lossy().into_owned() };
+        let first = |d: &str| on(Server::new(&host), d);
+        let run = async |op: Op, from: Location, to: Location| {
+            let job = jobs::add(op, vec![Item { src: from.join("tree"), is_dir: true, size: 0, target_name: "tree".into() }], Some(to), false);
+            while !job.state.borrow().finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let state = job.state.borrow().clone();
+            state
+        };
+        let leads = |d: &Path, name: &str| std::fs::read_link(d.join("tree").join(name)).ok().map(|t| t.to_string_lossy().into_owned());
+        let both = (Some("file".to_owned()), Some("/etc/hostname".to_owned()));
+        // Up, and from one server to another: each as it is.
+        assert_eq!(run(Op::Move, Location::Local(base.join("from")), first("up")).await, State::Done);
+        assert!(!base.join("from/tree").exists());
+        let up = there.join("up");
+        assert_eq!((leads(&up, "in"), leads(&up, "out")), both);
+        let second = Server { port: Some(port.parse().unwrap()), ..Server::new(&host) };
+        assert_eq!(run(Op::Copy, first("up"), on(second, "second")).await, State::Done);
+        let second = there.join("second");
+        assert_eq!((leads(&second, "in"), leads(&second, "out")), both);
+        // Down: a move that leaves something out keeps the source.
+        let state = run(Op::Move, first("up"), Location::Local(base.join("back"))).await;
+        assert!(matches!(&state, State::Failed(why) if why.contains("/etc/hostname")), "{state:?}");
+        let back = base.join("back");
+        assert_eq!((leads(&back, "in"), leads(&back, "out")), (both.0.clone(), None));
+        assert_eq!((leads(&up, "in"), leads(&up, "out")), both);
+        for d in [&base, &there] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    });
+}
+
+#[test]
 fn copies_on_one_server() {
     let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
         eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");

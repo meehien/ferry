@@ -164,11 +164,12 @@ async fn main() -> Result<()> {
         }
         Cmd::GetDir { remote, local, tar, tune } => {
             if *tar {
-                tarstream::get_tree(&master, remote, local, progress.clone()).await?;
+                let errors = tarstream::get_tree(&master, remote, local, false, progress.clone()).await?;
+                report_errors(&errors);
             } else {
                 let pool = Pool::open(master.clone(), tune.sessions()).await?;
                 let st = transfer::get_tree(&pool, remote, local, &tune.options(), &progress).await?;
-                report_tree(&st);
+                report_errors(&st.errors);
             }
         }
         Cmd::PutDir { local, remote, tar, tune } => {
@@ -177,7 +178,7 @@ async fn main() -> Result<()> {
             } else {
                 let pool = Pool::open(master.clone(), tune.sessions()).await?;
                 let st = transfer::put_tree(&pool, local, remote, &tune.options(), &progress).await?;
-                report_tree(&st);
+                report_errors(&st.errors);
             }
         }
     }
@@ -202,15 +203,12 @@ fn mib(b: u64) -> f64 {
     b as f64 / (1024.0 * 1024.0)
 }
 
-fn report_tree(st: &transfer::TreeStats) {
-    if st.skipped_links > 0 {
-        eprintln!("skipped {} symlinks", st.skipped_links);
-    }
-    for e in st.errors.iter().take(20) {
+fn report_errors(errors: &[String]) {
+    for e in errors.iter().take(20) {
         eprintln!("error: {e}");
     }
-    if !st.errors.is_empty() {
-        eprintln!("{} errors", st.errors.len());
+    if !errors.is_empty() {
+        eprintln!("{} errors", errors.len());
         std::process::exit(1);
     }
 }
