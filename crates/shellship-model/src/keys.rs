@@ -344,6 +344,21 @@ pub fn install_command(line: &str) -> String {
     )
 }
 
+/// `authorized_keys` with this key added, None if it is there. Other lines
+/// stay as they are, in any encoding.
+fn with_line(mut text: Vec<u8>, line: &str) -> Option<Vec<u8>> {
+    let line = line.trim().as_bytes();
+    if text.split(|&b| b == b'\n').any(|l| l.trim_ascii() == line) {
+        return None;
+    }
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    text.extend_from_slice(line);
+    text.push(b'\n');
+    Some(text)
+}
+
 // ---- known_hosts ------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -428,16 +443,13 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
         let tmp = dir.join("authorized_keys");
         let pool = shellship_core::transfer::Pool::open(conn.master.clone(), 1).await?;
         let progress = std::sync::Arc::new(shellship_core::transfer::Progress::default());
-        let mut text = match shellship_core::transfer::get_file(&pool, path, &tmp, &Default::default(), &progress).await {
-            Ok(_) => std::fs::read_to_string(&tmp).unwrap_or_default(),
-            Err(_) => String::new(),
+        let text = match shellship_core::transfer::get_file(&pool, path, &tmp, &Default::default(), &progress).await {
+            Ok(_) => std::fs::read(&tmp)?,
+            Err(e) if shellship_core::transfer::is_not_found(&e) => Vec::new(),
+            // With anything else the keys that are there would be replaced.
+            Err(e) => return Err(e.context("reading authorized_keys")),
         };
-        if !text.lines().any(|l| l.trim() == line.trim()) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(line.trim());
-            text.push('\n');
+        if let Some(text) = with_line(text, &line) {
             std::fs::write(&tmp, &text)?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
@@ -452,6 +464,15 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_already_there_stay() {
+        // A comment in Latin-1, and no line break at the end.
+        let old = b"ssh-rsa AAAA caf\xe9\nssh-ed25519 BBBB b".to_vec();
+        assert_eq!(with_line(old.clone(), "ssh-ed25519 CCCC c\n").unwrap(), [&old[..], b"\nssh-ed25519 CCCC c\n"].concat());
+        assert_eq!(with_line(old, "ssh-ed25519 BBBB b"), None);
+        assert_eq!(with_line(Vec::new(), "ssh-ed25519 CCCC c").unwrap(), b"ssh-ed25519 CCCC c\n");
+    }
 
     #[test]
     fn passphrases_without_arguments() {
