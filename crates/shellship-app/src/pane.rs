@@ -521,6 +521,16 @@ impl Tab {
                     let _ = t.cv.activate_action("win.preview", None);
                     glib::Propagation::Stop
                 }
+                // The menu for the selection, at the row with the focus.
+                gdk::Key::Menu | gdk::Key::F10 if key == gdk::Key::Menu || mods.contains(gdk::ModifierType::SHIFT_MASK) => {
+                    if let Some(view) = keys.widget() {
+                        let row = view.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&view));
+                        let at = row.and_then(|r| r.compute_point(&view, &gtk::graphene::Point::new(40.0, r.height() as f32)));
+                        let (x, y) = at.map_or((40.0, 40.0), |p| (p.x().max(0.0) as f64, p.y().clamp(0.0, view.height() as f32) as f64));
+                        crate::menus::popup_at(&view, &context_menu(!t.selected_entries().is_empty(), t.loc.borrow().server().is_some()), x, y);
+                    }
+                    glib::Propagation::Stop
+                }
                 gdk::Key::Tab | gdk::Key::ISO_Left_Tab if mods.difference(gdk::ModifierType::SHIFT_MASK).is_empty() => {
                     if let Some(c) = t.ctx() {
                         let other = c.other();
