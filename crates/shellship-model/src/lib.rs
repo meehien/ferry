@@ -23,6 +23,7 @@ pub mod keys;
 pub mod places;
 pub mod platform;
 pub mod preview;
+pub mod protocol;
 pub mod quickopen;
 pub mod rt;
 pub mod secrets;

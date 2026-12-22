@@ -4,98 +4,123 @@
 //! entirely. Needs `tar` on the remote side (GNU, BSD and busybox all work);
 //! the local side uses the `tar` crate, so nothing extra is needed locally.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result, bail};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::runtime::Handle;
 
-use crate::ssh::{Master, shell_quote};
-use crate::transfer::Progress;
+use crate::channel::Channel;
+use crate::shell::{command_line, not_run, skip_to_marker};
+use crate::ssh::Master;
+use crate::transfer::{Cancelled, Progress};
 
-struct Counting<R> {
-    inner: R,
+/// A channel's stream for the blocking tar code: counts the bytes and obeys
+/// pause, stop and the speed limit.
+struct Blocking<S> {
+    inner: S,
+    runtime: Handle,
     progress: Arc<Progress>,
 }
 
-impl<R: Read> Read for Counting<R> {
+impl<S: tokio::io::AsyncRead + Unpin> Read for Blocking<S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
+        self.runtime.block_on(async {
+            self.progress.gate().await.map_err(std::io::Error::other)?;
+            let n = self.inner.read(buf).await?;
+            self.progress.add(n as u64);
+            Ok(n)
+        })
     }
 }
 
-struct CountingW<W> {
-    inner: W,
-    progress: Arc<Progress>,
-}
-
-impl<W: Write> Write for CountingW<W> {
+impl<S: tokio::io::AsyncWrite + Unpin> Write for Blocking<S> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
+        self.runtime.block_on(async {
+            self.progress.gate().await.map_err(std::io::Error::other)?;
+            let n = self.inner.write(buf).await?;
+            self.progress.add(n as u64);
+            Ok(n)
+        })
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+        self.runtime.block_on(self.inner.flush())
     }
+}
+
+/// The result of the local side, unless the remote tar says why it ended.
+async fn finish(mut channel: Channel, errors: crate::channel::Stderr, local: Result<()>, progress: &Progress) -> Result<()> {
+    if progress.is_cancelled() {
+        // Dropping the channel ends the remote tar.
+        return Err(Cancelled.into());
+    }
+    // A full disk here also makes the remote tar fail.
+    if let Err(e) = &local
+        && let Some(io) = e.downcast_ref::<std::io::Error>()
+        && !matches!(io.kind(), ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::WriteZero | ErrorKind::Other)
+    {
+        return local;
+    }
+    let code = channel.wait().await?;
+    if code != 0 {
+        let text = errors.finish().await;
+        if code == 255 {
+            return Err(not_run(code, &text));
+        }
+        bail!("remote tar failed: {text}");
+    }
+    local
 }
 
 /// Download `remote_dir` into `local_dir` as one tar stream.
 pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progress: Arc<Progress>) -> Result<()> {
-    let mut cmd = master.std_command();
-    cmd.arg("-T").arg("--").arg(&master.target().host)
-        .arg(format!("tar -C {} -cf - .", shell_quote(remote_dir)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut channel = master.open_bulk(&command_line(&master.encode(remote_dir), "exec tar -C \"$p\" -cf - .")).await?;
+    let errors = channel.watch_stderr();
+    drop(channel.stdin.take());
+    let mut stdout = channel.stdout.take().context("ssh stdout")?;
+    if !skip_to_marker(&mut stdout).await? {
+        let code = channel.wait().await?;
+        return Err(not_run(code, &errors.finish().await));
+    }
     let local_dir = local_dir.to_owned();
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    let stream = Blocking { inner: stdout, runtime: Handle::current(), progress: progress.clone() };
+    let unpacked = tokio::task::spawn_blocking(move || -> Result<()> {
         std::fs::create_dir_all(&local_dir)?;
-        let mut child = cmd.spawn().context("starting ssh")?;
-        let stdout = child.stdout.take().context("ssh stdout")?;
-        let mut archive = tar::Archive::new(std::io::BufReader::with_capacity(1 << 20, Counting { inner: stdout, progress }));
+        let mut stream = std::io::BufReader::with_capacity(1 << 20, stream);
+        let mut archive = tar::Archive::new(&mut stream);
         archive.set_preserve_mtime(true);
         archive.set_preserve_permissions(true);
         archive.set_overwrite(true);
-        let unpacked = archive.unpack(&local_dir);
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            bail!("remote tar failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
-        unpacked.context("unpacking")
+        archive.unpack(&local_dir).context("unpacking")?;
+        // The padding after the archive, so that the remote tar ends well.
+        std::io::copy(&mut stream, &mut std::io::sink())?;
+        Ok(())
     })
-    .await?
+    .await?;
+    finish(channel, errors, unpacked, &progress).await
 }
 
 /// Upload `local_dir` into `remote_dir` (created if needed) as one tar stream.
 pub async fn put_tree(master: &Master, local_dir: &Path, remote_dir: &str, progress: Arc<Progress>) -> Result<()> {
-    let q = shell_quote(remote_dir);
-    let mut cmd = master.std_command();
-    cmd.arg("-T").arg("--").arg(&master.target().host)
-        .arg(format!("mkdir -p {q} && tar -C {q} -xf -"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    // -o: files belong to the login user, also when that is root.
+    let body = "mkdir -p \"$p\" && exec tar -C \"$p\" -xof -";
+    let mut channel = master.open_bulk(&command_line(&master.encode(remote_dir), body)).await?;
+    let errors = channel.watch_stderr();
+    let stdin = channel.stdin.take().context("ssh stdin")?;
     let local_dir = local_dir.to_owned();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut child = cmd.spawn().context("starting ssh")?;
-        let stdin = child.stdin.take().context("ssh stdin")?;
-        let w = std::io::BufWriter::with_capacity(1 << 20, CountingW { inner: stdin, progress });
-        let mut builder = tar::Builder::new(w);
+    let stream = Blocking { inner: stdin, runtime: Handle::current(), progress: progress.clone() };
+    let packed = tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut builder = tar::Builder::new(std::io::BufWriter::with_capacity(1 << 20, stream));
         builder.follow_symlinks(false);
-        // The writer (and with it ssh's stdin) is dropped after the final
-        // flush, which ends the remote tar.
-        let packed = builder.append_dir_all(".", &local_dir).and_then(|_| builder.into_inner()).and_then(|mut w| w.flush());
-        let out = child.wait_with_output()?;
-        packed.context("packing")?;
-        if !out.status.success() {
-            bail!("remote tar failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
+        builder.append_dir_all(".", &local_dir).context("packing")?;
+        let mut stream = builder.into_inner()?.into_inner().map_err(|e| e.into_error())?;
+        stream.flush()?;
+        // The end of the stream ends the remote tar.
+        stream.runtime.block_on(stream.inner.shutdown())?;
         Ok(())
     })
-    .await?
+    .await?;
+    finish(channel, errors, packed, &progress).await
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::sftp::{Session, expect_ok};
-use crate::ssh::{Master, shell_quote};
+use crate::ssh::Master;
 use crate::transfer::Progress;
 
 /// Delete a remote file, link or directory tree over SFTP (works on
@@ -13,6 +13,11 @@ use crate::transfer::Progress;
 /// pipelined; `progress.files` counts deleted entries.
 pub async fn remove_tree(s: &Session, path: &str, progress: &Progress) -> Result<()> {
     progress.gate().await?;
+    if let Some(shell) = s.shell() {
+        shell.remove_tree(path).await.map_err(|e| e.context(format!("remove {path}")))?;
+        progress.files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return Ok(());
+    }
     let attrs = s.lstat(path).await?;
     if !attrs.is_dir() || attrs.is_symlink() {
         s.remove(path).await?;
@@ -44,9 +49,11 @@ pub async fn remote_size(master: &Master, paths: &[String]) -> Option<u64> {
     if paths.is_empty() {
         return Some(0);
     }
-    let args: Vec<String> = paths.iter().map(|p| shell_quote(p)).collect();
     // GNU du counts apparent bytes with -b; BusyBox and BSD fall back to KiB blocks.
-    let cmd = format!("du -sb -- {0} 2>/dev/null || du -sk -- {0} | awk '{{s+=$1*1024}} END {{print s\"\\t.\"}}'", args.join(" "));
+    let mut cmd = master.command_on("du -sb", paths);
+    cmd.extend(b" 2>/dev/null || ");
+    cmd.extend(master.command_on("du -sk", paths));
+    cmd.extend(br#" | awk '{s+=$1*1024} END {print s"\t."}'"#);
     let out = master.exec(&cmd).await.ok()?;
     let text = String::from_utf8_lossy(&out);
     let mut total = 0u64;

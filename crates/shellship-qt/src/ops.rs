@@ -16,7 +16,7 @@ use shellship_model::vfs::Location;
 
 use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, PROMPT_CHANGED, arg, ask, browser, host, out};
 
-fn toast(text: &str) {
+pub(crate) fn toast(text: &str) {
     let t = CString::new(text.replace('\0', "")).unwrap_or_default();
     (host().toast)(t.as_ptr());
 }
@@ -511,6 +511,44 @@ pub unsafe extern "C" fn shellship_is_favorite(encoded: *const c_char) -> bool {
 pub unsafe extern "C" fn shellship_set_favorite(encoded: *const c_char, on: bool) {
     if let Some(loc) = Location::decode(&unsafe { arg(encoded) }) {
         shellship_model::places::set_favorite(&loc, on);
+    }
+}
+
+/// A favorite for its edit form: "name\tserver\tport\tfolder" (server empty: this computer).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_favorite(encoded: *const c_char) -> *mut c_char {
+    let enc = unsafe { arg(encoded) };
+    let Some(loc) = Location::decode(&enc) else { return std::ptr::null_mut() };
+    let name = settings::get().favorite_names.get(&enc).cloned().unwrap_or_else(|| shellship_model::places::default_name(&loc));
+    let (host, port) = match loc.server() {
+        Some(s) => (s.host.clone(), s.port.map(|p| p.to_string()).unwrap_or_default()),
+        None => Default::default(),
+    };
+    out([name, host, port, loc.path_string()].map(|f| f.replace(['\t', '\n'], " ")).join("\t"))
+}
+
+/// Change a favorite in place. Returns null, or what is wrong with the form.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_edit_favorite(
+    encoded: *const c_char,
+    name: *const c_char,
+    on_server: bool,
+    server: *const c_char,
+    port: *const c_char,
+    folder: *const c_char,
+    protocol: *const c_char,
+) -> *mut c_char {
+    let (enc, name, server, port, folder, protocol) = unsafe { (arg(encoded), arg(name), arg(server), arg(port), arg(folder), arg(protocol)) };
+    let Some(old) = Location::decode(&enc) else { return std::ptr::null_mut() };
+    match shellship_model::places::location_from_form(on_server, &server, &port, &folder) {
+        Ok(new) => {
+            shellship_model::places::replace_favorite(&old, &new, &name);
+            if let Some(s) = new.server() {
+                shellship_model::protocol::set(s, &protocol);
+            }
+            std::ptr::null_mut()
+        }
+        Err(e) => out(e),
     }
 }
 

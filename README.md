@@ -16,6 +16,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
   - one login per server is shared by all tabs, transfers and the terminal;
   - password, passphrase and host-key prompts appear as ShellShip dialogs, and passwords can be kept in the keyring;
   - servers without the SFTP subsystem are reached through their `sftp-server` program.
+- **SCP for servers without SFTP** (small routers, BusyBox with Dropbear, stripped-down sshd): `scp` or `cat` moves the files and shell commands list, rename and delete them. ShellShip changes to it by itself. The Connect and Edit Favorite dialogs set Automatic, SFTP or SCP per server.
 - **Fast transfers:** pipelined requests, large files split over several SSH channels, many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Compare and sync** two folders: mirror in either direction or both ways.
@@ -44,15 +45,15 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
-| `scripts/test-integration.sh` | Integration tests against a throwaway `sshd` |
-| `docker/Dockerfile` | Build/test image (Arch: Rust, GTK4, libadwaita, OpenSSH, rsync) |
+| `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox |
+| `docker/Dockerfile` | Build/test image (Arch: Rust, GTK4, libadwaita, OpenSSH, Dropbear, BusyBox, rsync) |
 
 ## Build
     cargo build --release
@@ -63,7 +64,7 @@ The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
     build-qt/shellship-qt
 
-`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
+`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
 
 ## Tests and benchmarks
     docker build -t shellship-dev docker/

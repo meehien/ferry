@@ -1,21 +1,24 @@
-//! SFTP v3 session over one OpenSSH `-s sftp` channel.
+//! A session with a server's files: SFTP v3 over one SSH channel, or
+//! [`Shell`] commands and scp where the server has no SFTP.
 //!
 //! Requests are encoded and queued without waiting (`send_*` returns a
 //! [`Pending`]), so callers keep many requests in flight; a writer task
 //! batches them onto the pipe and a reader task routes replies by id.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{BufMut, Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
-use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
 use super::proto::*;
-use crate::ssh::Master;
+use crate::channel::{Channel, Reader, Stderr, Writer};
+use crate::shell::{self, Shell};
+use crate::ssh::{Master, Negotiated, Protocol};
 
 type Reply = Result<Response, Arc<anyhow::Error>>;
 
@@ -23,25 +26,40 @@ struct Shared {
     pending: Mutex<HashMap<u32, oneshot::Sender<Reply>>>,
     /// Set when the channel died; later requests fail with this.
     dead: Mutex<Option<Arc<anyhow::Error>>>,
-    stderr: Arc<Mutex<String>>,
+    stderr: Stderr,
 }
 
-/// Where distributions install OpenSSH's sftp-server (and BusyBox/Dropbear setups).
-const SFTP_SERVER_SEARCH: &str = "for p in /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/openssh/sftp-server \
-/usr/libexec/sftp-server /usr/libexec/ssh/sftp-server /usr/lib/sftp-server /usr/local/libexec/sftp-server \
-/usr/local/lib/sftp-server /usr/sbin/sftp-server /opt/libexec/sftp-server; do [ -x \"$p\" ] && exec \"$p\"; done; \
-command -v sftp-server >/dev/null && exec sftp-server; echo 'no sftp-server' >&2; exit 127";
+/// Runs the sftp-server program from where systems install it. The marker
+/// lets [`shell::skip_to_marker`] pass over what the login shell prints.
+const SFTP_SERVER: &str = "exec sh -c 'printf \"SHELLSHIP-BEGIN\\n\"; for p in /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server \
+/usr/libexec/openssh/sftp-server /usr/libexec/sftp-server /usr/libexec/ssh/sftp-server /usr/lib/sftp-server \
+/usr/local/libexec/sftp-server /usr/local/lib/sftp-server /usr/sbin/sftp-server /opt/libexec/sftp-server; do \
+[ -x \"$p\" ] && exec \"$p\"; done; command -v sftp-server >/dev/null && exec sftp-server; echo no sftp-server >&2; exit 127'";
 
-/// One SFTP session. Cheap to clone; all clones share the channel.
+/// Longest answer to INIT. Text from a login shell read as a length is far more.
+const MAX_VERSION: usize = 256 * 1024;
+
+/// One session. Cheap to clone; all clones share the channel.
 #[derive(Clone)]
 pub struct Session {
+    link: Link,
+    codec: Option<crate::codec::NameCodec>,
+}
+
+#[derive(Clone)]
+enum Link {
+    Sftp(Arc<Sftp>),
+    Shell(Arc<Shell>),
+}
+
+struct Sftp {
     out: mpsc::UnboundedSender<Bytes>,
     shared: Arc<Shared>,
-    next_id: Arc<AtomicU32>,
-    _child: Arc<tokio::sync::Mutex<Child>>,
-    extensions: Arc<Vec<String>>,
+    next_id: AtomicU32,
+    /// Keeps the channel open.
+    _channel: Mutex<Channel>,
+    extensions: Vec<String>,
     limits: Limits,
-    codec: Option<crate::codec::NameCodec>,
 }
 
 /// A request that has been sent; await its reply with [`Pending::wait`].
@@ -61,41 +79,91 @@ impl Pending {
 #[derive(Clone, Debug)]
 pub struct Handle(pub Bytes);
 
-impl Session {
-    /// Open an SFTP channel on `master` and negotiate the protocol.
-    pub async fn open(master: &Master) -> Result<Self> {
-        match Self::open_on(master, master.spawn_sftp()?).await {
-            // Some servers switch the sftp subsystem off but still have the
-            // sftp-server program: run it over an ordinary command channel.
-            // The login worked (the shared connection is up) but SFTP did not.
-            Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {
-                Self::open_on(master, master.spawn_exec(SFTP_SERVER_SEARCH)?)
-                    .await
-                    .map_err(|e2| e2.context("the server has no SFTP subsystem, and no sftp-server program was found"))
-            }
-            r => r,
+impl Sftp {
+    /// Encode and queue a request; returns immediately.
+    fn send(&self, typ: u8, body: impl FnOnce(&mut BytesMut)) -> Result<Pending> {
+        if let Some(e) = self.shared.dead.lock().unwrap().as_ref() {
+            bail!("SFTP channel closed: {e:#}");
         }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut b = BytesMut::with_capacity(64);
+        b.put_u32(0); // length, filled below
+        b.put_u8(typ);
+        b.put_u32(id);
+        body(&mut b);
+        let len = (b.len() - 4) as u32;
+        b[..4].copy_from_slice(&len.to_be_bytes());
+        let (tx, rx) = oneshot::channel();
+        self.shared.pending.lock().unwrap().insert(id, tx);
+        if self.out.send(b.freeze()).is_err() {
+            self.shared.pending.lock().unwrap().remove(&id);
+            bail!("SFTP channel closed");
+        }
+        Ok(Pending(rx))
     }
 
-    /// Speak SFTP over an already started ssh channel.
-    async fn open_on(master: &Master, mut child: Child) -> Result<Self> {
-        let mut stdin = child.stdin.take().context("ssh stdin")?;
-        let mut stdout = child.stdout.take().context("ssh stdout")?;
-        let stderr_text = Arc::new(Mutex::new(String::new()));
-        // Collect ssh's stderr as it arrives (a backgrounded ControlMaster may
-        // keep the pipe open, so don't wait for end-of-file to see the text).
-        let stderr_task = child.stderr.take().map(|mut err| {
-            let sink = stderr_text.clone();
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = err.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    sink.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+}
+
+impl Session {
+    /// Open a session on `master` with the protocol its target asks for.
+    pub async fn open(master: &Master) -> Result<Self> {
+        match master.negotiated() {
+            Some(Negotiated::Subsystem) => return Self::subsystem(master).await,
+            Some(Negotiated::ServerProgram) => return Self::server_program(master).await,
+            Some(Negotiated::Shell(caps)) => return Self::shell_session(master, Some(caps)).await,
+            None => {}
+        }
+        let protocol = master.target().protocol;
+        if protocol != Protocol::Scp {
+            match Self::subsystem(master).await {
+                Ok(s) => {
+                    master.set_negotiated(Negotiated::Subsystem);
+                    return Ok(s);
                 }
-            })
-        });
+                // Go on when the login worked (the shared connection is up) but SFTP did not.
+                Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {}
+                Err(e) => return Err(e),
+            }
+            // Some servers switch the subsystem off but still have the program.
+            match Self::server_program(master).await {
+                Ok(s) => {
+                    master.set_negotiated(Negotiated::ServerProgram);
+                    return Ok(s);
+                }
+                Err(e) if protocol == Protocol::Sftp => {
+                    return Err(e.context("this server has no SFTP. Choose Automatic or SCP as its protocol"));
+                }
+                Err(_) => {}
+            }
+        }
+        let s = Self::shell_session(master, None).await.map_err(|e| match protocol {
+            Protocol::Scp => e,
+            _ => e.context("this server offers neither SFTP nor SCP"),
+        })?;
+        if let Some(shell) = s.shell() {
+            master.set_negotiated(Negotiated::Shell(shell.caps()));
+        }
+        Ok(s)
+    }
+
+    async fn subsystem(master: &Master) -> Result<Self> {
+        Self::open_on(master, master.open_sftp().await?, false).await
+    }
+
+    async fn server_program(master: &Master) -> Result<Self> {
+        Self::open_on(master, master.open_exec(SFTP_SERVER.as_bytes()).await?, true).await
+    }
+
+    async fn shell_session(master: &Master, known: Option<Arc<shell::Caps>>) -> Result<Self> {
+        let shell = Shell::open(master, known).await?;
+        Ok(Session { link: Link::Shell(Arc::new(shell)), codec: master.target().codec.clone() })
+    }
+
+    /// Speak SFTP over an already started channel.
+    async fn open_on(master: &Master, mut channel: Channel, marker: bool) -> Result<Self> {
+        let mut stdin = channel.stdin.take().context("ssh stdin")?;
+        let mut stdout = channel.stdout.take().context("ssh stdout")?;
+        let stderr = channel.watch_stderr();
 
         // INIT / VERSION before anything else (VERSION has no request id).
         let mut init = BytesMut::with_capacity(9);
@@ -103,24 +171,26 @@ impl Session {
         init.put_u8(SSH_FXP_INIT);
         init.put_u32(3);
         let handshake = async {
+            if marker && !shell::skip_to_marker(&mut stdout).await? {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+            }
             stdin.write_all(&init).await?;
             stdin.flush().await?;
             let len = stdout.read_u32().await? as usize;
+            if len > MAX_VERSION {
+                return Ok(Bytes::new());
+            }
             let mut body = vec![0; len];
             stdout.read_exact(&mut body).await?;
-            anyhow::Ok(Bytes::from(body))
+            Ok(Bytes::from(body))
         };
         let mut version = match handshake.await {
             Ok(v) => v,
             Err(e) => {
-                let _ = child.wait().await;
-                // ssh has exited: give the collector a moment to drain the pipe.
-                if let Some(t) = stderr_task {
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), t).await;
-                }
-                let msg = stderr_text.lock().unwrap().trim().to_owned();
+                let _ = channel.wait().await;
+                let msg = stderr.finish().await;
                 if msg.is_empty() {
-                    return Err(e.context("SFTP handshake failed"));
+                    return Err(anyhow::Error::from(e).context("SFTP handshake failed"));
                 }
                 // ssh's own messages usually start with "ssh:" already.
                 if msg.starts_with("ssh:") {
@@ -130,7 +200,7 @@ impl Session {
             }
         };
         if version.first() != Some(&SSH_FXP_VERSION) {
-            bail!("server did not answer the SFTP handshake");
+            bail!("the server did not answer the SFTP handshake");
         }
         let _ = version.split_to(1);
         let server_version = get_u32(&mut version)?;
@@ -144,27 +214,41 @@ impl Session {
             extensions.push(name);
         }
 
-        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), dead: Mutex::new(None), stderr: stderr_text });
+        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), dead: Mutex::new(None), stderr });
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(writer(stdin, rx, shared.clone()));
         tokio::spawn(reader(stdout, shared.clone()));
 
-        let mut session = Session {
-            out: tx,
-            shared,
-            next_id: Arc::new(AtomicU32::new(1)),
-            _child: Arc::new(tokio::sync::Mutex::new(child)),
-            extensions: Arc::new(extensions),
-            limits: Limits::default(),
-            codec: master.target().codec.clone(),
-        };
-        if session.has_extension("limits@openssh.com") {
-            let p = session.send(SSH_FXP_EXTENDED, |b| put_string(b, b"limits@openssh.com"))?;
+        let mut sftp = Sftp { out: tx, shared, next_id: AtomicU32::new(1), _channel: Mutex::new(channel), extensions, limits: Limits::default() };
+        if sftp.extensions.iter().any(|e| e == "limits@openssh.com") {
+            let p = sftp.send(SSH_FXP_EXTENDED, |b| put_string(b, b"limits@openssh.com"))?;
             if let Response::ExtendedReply(data) = p.wait().await? {
-                session.limits = Limits::decode(data)?;
+                sftp.limits = Limits::decode(data)?;
             }
         }
-        Ok(session)
+        Ok(Session { link: Link::Sftp(Arc::new(sftp)), codec: master.target().codec.clone() })
+    }
+
+    /// The shell backend, when the server has no SFTP.
+    pub(crate) fn shell(&self) -> Option<&Arc<Shell>> {
+        match &self.link {
+            Link::Shell(s) => Some(s),
+            Link::Sftp(_) => None,
+        }
+    }
+
+    /// "SFTP" or "SCP".
+    pub fn protocol(&self) -> &'static str {
+        match &self.link {
+            Link::Sftp(_) => "SFTP",
+            Link::Shell(_) => "SCP",
+        }
+    }
+
+    /// Folders move faster as one tar stream than file by file here.
+    pub fn prefers_tar(&self) -> bool {
+        // Tar would store names in the server's encoding.
+        self.codec.is_none() && self.shell().is_some_and(|s| s.has_tar())
     }
 
     /// A path as the server expects it (its file-name encoding).
@@ -184,23 +268,26 @@ impl Session {
     }
 
     pub fn has_extension(&self, name: &str) -> bool {
-        self.extensions.iter().any(|e| e == name)
+        matches!(&self.link, Link::Sftp(s) if s.extensions.iter().any(|e| e == name))
     }
 
     pub fn limits(&self) -> Limits {
-        self.limits
+        match &self.link {
+            Link::Sftp(s) => s.limits,
+            Link::Shell(_) => Limits::default(),
+        }
     }
 
     /// Largest read/write payload the server accepts (OpenSSH: 256 KiB).
     pub fn max_read(&self) -> u32 {
-        match self.limits.max_read {
+        match self.limits().max_read {
             0 => 32 * 1024, // the safe size every server must accept
             n => n.min(4 * 1024 * 1024) as u32,
         }
     }
 
     pub fn max_write(&self) -> u32 {
-        match self.limits.max_write {
+        match self.limits().max_write {
             0 => 32 * 1024,
             n => n.min(4 * 1024 * 1024) as u32,
         }
@@ -208,23 +295,24 @@ impl Session {
 
     /// Encode and queue a request; returns immediately.
     pub fn send(&self, typ: u8, body: impl FnOnce(&mut BytesMut)) -> Result<Pending> {
-        if let Some(e) = self.shared.dead.lock().unwrap().as_ref() {
-            bail!("SFTP channel closed: {e:#}");
+        match &self.link {
+            Link::Sftp(s) => s.send(typ, body),
+            Link::Shell(_) => bail!("this server has no SFTP"),
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut b = BytesMut::with_capacity(64);
-        b.put_u32(0); // length, filled below
-        b.put_u8(typ);
-        b.put_u32(id);
-        body(&mut b);
-        let len = (b.len() - 4) as u32;
-        b[..4].copy_from_slice(&len.to_be_bytes());
+    }
+
+    /// Run a shell operation in the background, answered like a request.
+    fn answer(&self, work: impl Future<Output = Result<()>> + Send + 'static) -> Result<Pending> {
         let (tx, rx) = oneshot::channel();
-        self.shared.pending.lock().unwrap().insert(id, tx);
-        if self.out.send(b.freeze()).is_err() {
-            self.shared.pending.lock().unwrap().remove(&id);
-            bail!("SFTP channel closed");
-        }
+        tokio::spawn(async move {
+            let _ = tx.send(match work.await {
+                Ok(()) => Ok(Response::Status { code: StatusCode::Ok, message: String::new() }),
+                Err(e) => match e.downcast_ref::<StatusError>() {
+                    Some(s) => Ok(Response::Status { code: s.code, message: s.message.clone() }),
+                    None => Err(Arc::new(e)),
+                },
+            });
+        });
         Ok(Pending(rx))
     }
 
@@ -260,10 +348,18 @@ impl Session {
     }
 
     pub fn send_remove(&self, path: &str) -> Result<Pending> {
+        if let Some(sh) = self.shell().cloned() {
+            let path = path.to_owned();
+            return self.answer(async move { sh.remove(&path).await });
+        }
         self.send(SSH_FXP_REMOVE, |b| put_string(b, &self.enc(path)))
     }
 
     pub fn send_mkdir(&self, path: &str, attrs: &Attrs) -> Result<Pending> {
+        if let Some(sh) = self.shell().cloned() {
+            let path = path.to_owned();
+            return self.answer(async move { sh.mkdir(&path).await });
+        }
         self.send(SSH_FXP_MKDIR, |b| {
             put_string(b, &self.enc(path));
             attrs.encode(b);
@@ -271,6 +367,10 @@ impl Session {
     }
 
     pub fn send_setstat(&self, path: &str, attrs: &Attrs) -> Result<Pending> {
+        if let Some(sh) = self.shell().cloned() {
+            let (path, attrs) = (path.to_owned(), attrs.clone());
+            return self.answer(async move { sh.setstat(&path, &attrs).await });
+        }
         self.send(SSH_FXP_SETSTAT, |b| {
             put_string(b, &self.enc(path));
             attrs.encode(b);
@@ -288,11 +388,30 @@ impl Session {
     }
 
     pub async fn stat(&self, path: &str) -> Result<Attrs> {
+        if let Some(sh) = self.shell() {
+            return sh.stat(path, true).await.with_context(|| format!("stat {path}"));
+        }
         let p = self.send(SSH_FXP_STAT, |b| put_string(b, &self.enc(path)))?;
         expect_attrs(p.wait().await?).with_context(|| format!("stat {path}"))
     }
 
+    /// [`Session::stat`] of several paths together; None where it fails.
+    pub async fn stat_many(&self, paths: &[String]) -> Result<Vec<Option<Attrs>>> {
+        if let Some(sh) = self.shell() {
+            return sh.stat_many(paths).await;
+        }
+        let sent: Vec<Pending> = paths.iter().map(|p| self.send(SSH_FXP_STAT, |b| put_string(b, &self.enc(p)))).collect::<Result<_>>()?;
+        let mut out = Vec::with_capacity(sent.len());
+        for p in sent {
+            out.push(expect_attrs(p.wait().await?).ok());
+        }
+        Ok(out)
+    }
+
     pub async fn lstat(&self, path: &str) -> Result<Attrs> {
+        if let Some(sh) = self.shell() {
+            return sh.stat(path, false).await.with_context(|| format!("lstat {path}"));
+        }
         let p = self.send(SSH_FXP_LSTAT, |b| put_string(b, &self.enc(path)))?;
         expect_attrs(p.wait().await?).with_context(|| format!("lstat {path}"))
     }
@@ -303,6 +422,9 @@ impl Session {
     }
 
     pub async fn realpath(&self, path: &str) -> Result<String> {
+        if let Some(sh) = self.shell() {
+            return sh.realpath(path).await;
+        }
         let p = self.send(SSH_FXP_REALPATH, |b| put_string(b, &self.enc(path)))?;
         match p.wait().await? {
             Response::Name(mut v) if !v.is_empty() => Ok(self.dec(v.swap_remove(0)).name),
@@ -312,6 +434,9 @@ impl Session {
 
     /// Full directory listing (without `.` and `..`).
     pub async fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
+        if let Some(sh) = self.shell() {
+            return Ok(sh.read_dir(path).await?.into_iter().map(|e| self.dec(e)).collect());
+        }
         let p = self.send(SSH_FXP_OPENDIR, |b| put_string(b, &self.enc(path)))?;
         let h = expect_handle(p.wait().await?).with_context(|| format!("listing {path}"))?;
         let mut out = Vec::new();
@@ -335,18 +460,23 @@ impl Session {
     }
 
     pub async fn rmdir(&self, path: &str) -> Result<()> {
+        if let Some(sh) = self.shell() {
+            return sh.rmdir(path).await.with_context(|| format!("rmdir {path}"));
+        }
         let p = self.send(SSH_FXP_RMDIR, |b| put_string(b, &self.enc(path)))?;
         expect_ok(p.wait().await?).with_context(|| format!("rmdir {path}"))
     }
 
     pub async fn remove(&self, path: &str) -> Result<()> {
-        let p = self.send(SSH_FXP_REMOVE, |b| put_string(b, &self.enc(path)))?;
-        expect_ok(p.wait().await?).with_context(|| format!("remove {path}"))
+        expect_ok(self.send_remove(path)?.wait().await?).with_context(|| format!("remove {path}"))
     }
 
     /// Rename, replacing the target atomically when the server supports
     /// `posix-rename@openssh.com` (plain SFTP v3 rename refuses to overwrite).
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
+        if let Some(sh) = self.shell() {
+            return sh.rename(from, to).await.with_context(|| format!("rename {from} -> {to}"));
+        }
         let p = if self.has_extension("posix-rename@openssh.com") {
             self.send(SSH_FXP_EXTENDED, |b| {
                 put_string(b, b"posix-rename@openssh.com");
@@ -363,6 +493,9 @@ impl Session {
     }
 
     pub async fn readlink(&self, path: &str) -> Result<String> {
+        if let Some(sh) = self.shell() {
+            return sh.readlink(path).await;
+        }
         let p = self.send(SSH_FXP_READLINK, |b| put_string(b, &self.enc(path)))?;
         match p.wait().await? {
             Response::Name(mut v) if !v.is_empty() => Ok(self.dec(v.swap_remove(0)).name),
@@ -372,12 +505,10 @@ impl Session {
 
     /// True once the channel has failed or closed; every request would fail.
     pub fn is_closed(&self) -> bool {
-        self.shared.dead.lock().unwrap().is_some()
-    }
-
-    /// Text the ssh process wrote to stderr (connection errors, banners).
-    pub fn stderr(&self) -> String {
-        self.shared.stderr.lock().unwrap().clone()
+        match &self.link {
+            Link::Sftp(s) => s.shared.dead.lock().unwrap().is_some(),
+            Link::Shell(s) => s.is_closed(),
+        }
     }
 }
 
@@ -426,7 +557,7 @@ pub fn expect_data(r: Response) -> Result<Option<Bytes>> {
 
 // ---- I/O tasks --------------------------------------------------------------
 
-async fn writer(stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Bytes>, shared: Arc<Shared>) {
+async fn writer(stdin: Writer, mut rx: mpsc::UnboundedReceiver<Bytes>, shared: Arc<Shared>) {
     let mut w = BufWriter::with_capacity(1 << 20, stdin);
     let res: Result<()> = async {
         while let Some(first) = rx.recv().await {
@@ -445,7 +576,7 @@ async fn writer(stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Bytes>, share
     }
 }
 
-async fn reader(stdout: ChildStdout, shared: Arc<Shared>) {
+async fn reader(stdout: Reader, shared: Arc<Shared>) {
     let mut r = BufReader::with_capacity(1 << 20, stdout);
     let res: Result<()> = async {
         loop {
@@ -471,7 +602,7 @@ async fn reader(stdout: ChildStdout, shared: Arc<Shared>) {
     }
     .await;
     if let Err(e) = res {
-        let detail = shared.stderr.lock().unwrap().trim().to_owned();
+        let detail = shared.stderr.so_far();
         let e = if detail.is_empty() { e } else { e.context(detail) };
         fail_all(&shared, e);
     }

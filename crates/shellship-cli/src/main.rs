@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
-use shellship_core::ssh::{Master, Target};
+use shellship_core::ssh::{Master, Protocol, Target};
 use shellship_core::transfer::{self, Options, Pool, Progress};
 use shellship_core::{sftp::Session, tarstream};
 
@@ -21,6 +21,9 @@ struct Cli {
     /// Extra ssh option (like ssh -o), may be repeated.
     #[arg(short = 'o', long = "ssh-option")]
     ssh_options: Vec<String>,
+    /// auto, sftp or scp.
+    #[arg(long, default_value = "auto", value_parser = ["auto", "sftp", "scp"])]
+    protocol: String,
     /// Print throughput when done.
     #[arg(long)]
     stats: bool,
@@ -92,6 +95,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut target = Target::new(&cli.host);
     target.port = cli.port;
+    target.protocol = Protocol::parse(&cli.protocol);
     target.options = cli.ssh_options.clone();
     let master = Master::new(target)?;
     let progress = Arc::new(Progress::default());
@@ -113,6 +117,7 @@ async fn main() -> Result<()> {
             let s = Session::open(&master).await?;
             let l = s.limits();
             println!("max read {}  max write {}  max packet {}  max handles {}", l.max_read, l.max_write, l.max_packet, l.max_handles);
+            println!("protocol {}", s.protocol());
             println!("home {}", s.realpath(".").await?);
         }
         Cmd::Ls { path } => {

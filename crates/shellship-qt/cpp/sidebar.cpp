@@ -5,6 +5,7 @@
 #include <QStorageInfo>
 
 #include "bridge.h"
+#include "dialogs.h"
 #include "filemodel.h"
 
 namespace {
@@ -53,9 +54,12 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
         if (enc.isEmpty() || !shellship_is_favorite(enc.toUtf8().constData()))
             return;
         QMenu menu(this);
+        QAction *edit = menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), tr("Edit Favorite…"));
         QAction *remove = menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")), tr("Remove from Favorites"));
-        if (menu.exec(viewport()->mapToGlobal(pos)) == remove) {
+        QAction *chosen = menu.exec(viewport()->mapToGlobal(pos));
+        if (chosen == remove)
             shellship_set_favorite(enc.toUtf8().constData(), false);
+        if (chosen == remove || (chosen && chosen == edit && editFavoriteDialog(enc, window()))) {
             reload();
             emit favoritesChanged();
         }

@@ -27,7 +27,18 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
-        Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), view_mode: RefCell::new("list".into()), active: Cell::new(0), panes: RefCell::new(Vec::new()) })
+        let ctx = Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), view_mode: RefCell::new("list".into()), active: Cell::new(0), panes: RefCell::new(Vec::new()) });
+        let weak = Rc::downgrade(&ctx);
+        crate::conn::watch(move |server, status| {
+            let Some(ctx) = weak.upgrade() else { return false };
+            if status == crate::conn::Status::Online
+                && let Some(text) = shellship_model::protocol::notice(server)
+            {
+                ctx.toast(&text);
+            }
+            true
+        });
+        ctx
     }
 
     pub fn toast(&self, text: &str) {

@@ -2,14 +2,16 @@
 //!
 //! Set SHELLSHIP_TEST_HOST to an ssh destination (alias or user@host, key auth,
 //! no prompts) and SHELLSHIP_TEST_DIR to a writable scratch directory on it.
+//! SHELLSHIP_TEST_PROTOCOL (auto, sftp, scp) chooses the protocol, and
+//! SHELLSHIP_TEST_EXPECT (SFTP, SCP) is the one that must come out of it.
 //! Without them the tests are skipped. `scripts/test-integration.sh` runs
 //! them against a throwaway sshd in the dev container.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use shellship_core::sftp::Session;
-use shellship_core::ssh::{Master, Target};
+use shellship_core::sftp::{Attrs, Session, StatusCode, StatusError};
+use shellship_core::ssh::{Master, Protocol, Target};
 use shellship_core::transfer::{self, Options, Pool, Progress, is_not_found};
 
 struct Env {
@@ -24,7 +26,9 @@ fn env(name: &str) -> Option<Env> {
     let local = std::env::temp_dir().join(format!("shellship-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&local);
     std::fs::create_dir_all(&local).unwrap();
-    Some(Env { master: Master::new(Target::new(host)).unwrap(), dir: format!("{base}/{name}"), local })
+    let mut target = Target::new(host);
+    target.protocol = Protocol::parse(&std::env::var("SHELLSHIP_TEST_PROTOCOL").unwrap_or_default());
+    Some(Env { master: Master::new(target).unwrap(), dir: format!("{base}/{name}"), local })
 }
 
 macro_rules! need_env {
@@ -197,13 +201,141 @@ async fn operations_and_errors() {
     rm_rf(&s, &e.dir).await.unwrap();
 }
 
+fn code(e: &anyhow::Error) -> Option<StatusCode> {
+    e.downcast_ref::<StatusError>().map(|s| s.code)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listings_links_and_modes() {
+    let e = need_env!("listing");
+    let s = Session::open(&e.master).await.unwrap();
+    if let Ok(want) = std::env::var("SHELLSHIP_TEST_EXPECT") {
+        assert_eq!(s.protocol(), want);
+    }
+    let _ = shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await;
+    s.mkdir(&e.dir).await.unwrap();
+    let at = |n: &str| format!("{}/{n}", e.dir);
+    let pool = Pool::open(e.master.clone(), 1).await.unwrap();
+    let p = Arc::new(Progress::default());
+    let src = e.local.join("f");
+    std::fs::write(&src, b"12345").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut names = vec!["a  b", " lead", "trail ", "it's", "-rf", "$HOME `id` \"x\"", "ü ✓", "a -> b", "%s%n|x", "*", "back\\slash"];
+    // `ls` cannot list a name with a line break; every other way can.
+    if std::env::var("SHELLSHIP_TEST_HOST").as_deref() != Ok("itest-busybox") {
+        names.push("new\nline");
+    }
+    for n in &names {
+        transfer::put_file(&pool, &src, &at(n), &Options::default(), &p).await.unwrap();
+    }
+    // A new file is executable where the local one is; an old one keeps its mode.
+    assert_eq!(s.stat(&at("a  b")).await.unwrap().permissions.unwrap() & 0o7777, 0o755);
+    s.send_setstat(&at("a  b"), &Attrs { permissions: Some(0o640), ..Default::default() }).unwrap().wait().await.unwrap();
+    transfer::put_file(&pool, &src, &at("a  b"), &Options::default(), &p).await.unwrap();
+    assert_eq!(s.stat(&at("a  b")).await.unwrap().permissions.unwrap() & 0o7777, 0o640);
+
+    s.mkdir(&at("dir")).await.unwrap();
+    let mut cmd = Vec::new();
+    for (to, name) in [("dir", "to dir"), ("a  b", "to -> file"), ("gone", "broken")] {
+        cmd.extend(e.master.command_on("ln -s", &[at(to), at(name)]));
+        cmd.push(b'\n');
+    }
+    e.master.exec(&cmd).await.unwrap();
+
+    let list = s.read_dir(&e.dir).await.unwrap();
+    let mut got: Vec<&str> = list.iter().map(|x| x.name.as_str()).collect();
+    let mut want = names.clone();
+    want.extend(["dir", "to dir", "to -> file", "broken"]);
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    let f = list.iter().find(|x| x.name == "it's").unwrap();
+    assert!(f.attrs.is_file() && f.attrs.size == Some(5) && f.attrs.uid.is_some(), "{f:?}");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let d = list.iter().find(|x| x.name == "dir").unwrap();
+    assert!(d.attrs.is_dir() && (now - d.attrs.mtime.unwrap() as i64).abs() < 120, "{d:?}");
+    if let Ok(user) = std::env::var("SHELLSHIP_TEST_USER") {
+        assert_eq!(d.long_name.split_whitespace().nth(2), Some(user.as_str()), "{}", d.long_name);
+    }
+    assert!(list.iter().find(|x| x.name == "broken").unwrap().attrs.is_symlink());
+
+    let to = s.stat_many(&[at("to dir"), at("broken"), at("to -> file"), at("-rf")]).await.unwrap();
+    assert!(to[0].as_ref().unwrap().is_dir());
+    assert!(to[1].is_none());
+    assert_eq!(to[2].as_ref().unwrap().size, Some(5));
+    assert!(to[3].is_some());
+    assert_eq!(s.readlink(&at("to dir")).await.unwrap(), at("dir"));
+    assert_eq!(s.realpath(&at("to dir")).await.unwrap(), s.realpath(&at("dir")).await.unwrap());
+
+    // Errors say what is wrong, whatever the protocol.
+    assert_eq!(code(&s.read_dir(&at("nope")).await.unwrap_err()), Some(StatusCode::NoSuchFile));
+    assert_eq!(code(&s.remove(&at("nope")).await.unwrap_err()), Some(StatusCode::NoSuchFile));
+    let gone = transfer::get_file(&pool, &at("nope"), &e.local.join("x"), &Options::default(), &p).await.unwrap_err();
+    assert_eq!(code(&gone), Some(StatusCode::NoSuchFile), "{gone:#}");
+    assert!(s.rename(&at("nope"), &at("other")).await.is_err());
+    assert!(s.mkdir(&at("dir")).await.is_err());
+    assert!(s.rmdir(&e.dir).await.is_err());
+    s.send_setstat(&at("dir"), &Attrs { permissions: Some(0), ..Default::default() }).unwrap().wait().await.unwrap();
+    assert_eq!(code(&s.read_dir(&at("dir")).await.unwrap_err()), Some(StatusCode::PermissionDenied));
+    let denied = transfer::put_file(&pool, &src, &at("dir/x"), &Options::default(), &p).await.unwrap_err();
+    assert_eq!(code(&denied), Some(StatusCode::PermissionDenied), "{denied:#}");
+    s.send_setstat(&at("dir"), &Attrs { permissions: Some(0o755), ..Default::default() }).unwrap().wait().await.unwrap();
+    assert!(transfer::put_file(&pool, &src, &at("dir"), &Options::default(), &p).await.is_err(), "a folder is not a file");
+    // Renaming onto a folder must not move into it.
+    assert!(s.rename(&at("it's"), &at("dir")).await.is_err());
+    assert!(!s.is_closed());
+
+    shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await.unwrap();
+    assert!(is_not_found(&s.lstat(&e.dir).await.unwrap_err()));
+}
+
+/// Pause, resume and stop act in the middle of a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_and_stop() {
+    use std::sync::atomic::Ordering;
+    let e = need_env!("pause");
+    let s = Session::open(&e.master).await.unwrap();
+    fresh_dir(&s, &e.dir).await;
+    let pool = Pool::open(e.master.clone(), 2).await.unwrap();
+    let src = e.local.join("big");
+    let data = pattern(24 << 20, 5);
+    std::fs::write(&src, &data).unwrap();
+    let remote = format!("{}/big", e.dir);
+    let p = Arc::new(Progress::default());
+    p.pause();
+    let job = tokio::spawn({
+        let (pool, src, remote, p) = (pool.clone(), src.clone(), remote.clone(), p.clone());
+        async move { transfer::put_file(&pool, &src, &remote, &Options::default(), &p).await }
+    });
+    // Browsing goes on while a transfer is paused.
+    for _ in 0..3 {
+        s.read_dir(&e.dir).await.unwrap();
+    }
+    assert_eq!(p.bytes.load(Ordering::Relaxed), 0);
+    p.resume();
+    assert_eq!(job.await.unwrap().unwrap(), data.len() as u64);
+    let p = Arc::new(Progress::default());
+    p.set_limit(1 << 20);
+    let job = tokio::spawn({
+        let (pool, to, p) = (pool.clone(), e.local.join("back"), p.clone());
+        async move { transfer::get_file(&pool, &remote, &to, &Options::default(), &p).await }
+    });
+    while p.bytes.load(Ordering::Relaxed) == 0 && !job.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    p.cancel();
+    assert!(transfer::is_cancelled(&job.await.unwrap().unwrap_err()));
+    shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn login_failure_is_reported() {
     if std::env::var("SHELLSHIP_TEST_HOST").is_err() {
         return;
     }
     let mut t = Target::new("nobody-shellship-test@127.0.0.1");
-    t.options = vec!["BatchMode=yes".into(), "ConnectTimeout=5".into(), "ControlMaster=no".into()];
+    t.options = vec!["BatchMode=yes".into(), "ConnectTimeout=5".into(), "ControlMaster=no".into(), "StrictHostKeyChecking=no".into(), "UserKnownHostsFile=/dev/null".into()];
     t.port = std::env::var("SHELLSHIP_TEST_PORT").ok().and_then(|p| p.parse().ok());
     let err = Session::open(&Master::new(t).unwrap()).await.err().expect("login must fail");
     let msg = format!("{err:#}");

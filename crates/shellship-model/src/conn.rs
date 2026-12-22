@@ -1,5 +1,5 @@
-//! One shared connection per server: an OpenSSH ControlMaster plus an SFTP
-//! channel for browsing. Tabs on the same server share it; a second tab that
+//! One shared connection per server: an OpenSSH ControlMaster plus a
+//! session for browsing. Tabs on the same server share it; a second tab that
 //! asks while the first is still connecting waits for the same attempt (one
 //! password prompt, not two).
 
@@ -49,6 +49,13 @@ pub fn status(server: &Server) -> Status {
     })
 }
 
+/// The server's connection, if it is up.
+pub fn peek(server: &Server) -> Option<Arc<Conn>> {
+    SLOTS.with(|m| match m.borrow().get(server) {
+        Some(Slot::Ready(c)) if !c.session.is_closed() => Some(c.clone()),
+        _ => None,
+    })
+}
 
 pub fn watch(f: impl Fn(&Server, Status) -> bool + 'static) {
     WATCHERS.with(|w| w.borrow_mut().push(Box::new(f)));
@@ -70,6 +77,7 @@ pub fn target_for(server: &Server) -> Target {
     t.port = server.port;
     t.env = crate::askpass::env(&server.label());
     t.codec = crate::encoding::codec_for(&server.label());
+    t.protocol = crate::protocol::for_server(server);
     t
 }
 

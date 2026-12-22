@@ -706,6 +706,8 @@ void MainWindow::connectDialog(Pane *pane) {
     folder->setPlaceholderText(tr("optional, default: login folder"));
     form->addRow(tr("&Server:"), server);
     form->addRow(tr("&Port:"), port);
+    QComboBox *protocol = protocolBox(&d, server->lineEdit(), port);
+    form->addRow(tr("P&rotocol:"), protocol);
     form->addRow(tr("&Folder:"), folder);
     layout->addLayout(form);
     auto *error = new QLabel(&d);
@@ -730,6 +732,7 @@ void MainWindow::connectDialog(Pane *pane) {
             error->show();
             return;
         }
+        shellship_set_protocol(utf8(enc).constData(), utf8(protocol->currentData().toString()).constData());
         target = enc;
         d.accept();
     });

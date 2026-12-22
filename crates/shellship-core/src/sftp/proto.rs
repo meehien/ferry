@@ -88,7 +88,7 @@ impl std::fmt::Display for StatusError {
         if self.message.is_empty() {
             write!(f, "SFTP error: {:?}", self.code)
         } else {
-            write!(f, "SFTP error: {} ({:?})", self.message, self.code)
+            f.write_str(&self.message)
         }
     }
 }

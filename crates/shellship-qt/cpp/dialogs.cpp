@@ -384,6 +384,79 @@ void quickSelect(TabView *view, QWidget *parent) {
     view->selectNames(matching(), mode->currentIndex());
 }
 
+QComboBox *protocolBox(QWidget *parent, QLineEdit *server, QLineEdit *port) {
+    auto *box = new QComboBox(parent);
+    for (const QString &line : take(shellship_protocols()).split(QLatin1Char('\n')))
+        box->addItem(line.section(QLatin1Char('\t'), 1), line.section(QLatin1Char('\t'), 0, 0));
+    box->setToolTip(take(shellship_protocol_hint()));
+    auto follow = [box, server, port] {
+        if (box->property("picked").toBool())
+            return;
+        const int i = box->findData(take(shellship_protocol(u8(server->text()).constData(), u8(port->text()).constData())));
+        box->setCurrentIndex(qMax(i, 0));
+    };
+    // activated: only the user's own choice.
+    QObject::connect(box, &QComboBox::activated, box, [box] { box->setProperty("picked", true); });
+    QObject::connect(server, &QLineEdit::textChanged, box, follow);
+    QObject::connect(port, &QLineEdit::textChanged, box, follow);
+    follow();
+    return box;
+}
+
+bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
+    const QStringList f = take(shellship_favorite(u8(encoded).constData())).split(QLatin1Char('\t'));
+    if (f.size() < 4)
+        return false;
+    QDialog d(parent);
+    d.setWindowTitle(QObject::tr("Edit Favorite"));
+    auto *layout = new QVBoxLayout(&d);
+    auto *form = new QFormLayout();
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *name = new QLineEdit(f[0], &d);
+    auto *kind = new QComboBox(&d);
+    kind->addItems({QObject::tr("This computer"), QObject::tr("Server")});
+    kind->setCurrentIndex(f[1].isEmpty() ? 0 : 1);
+    auto *server = new QLineEdit(f[1], &d);
+    server->setPlaceholderText(QObject::tr("alias, host or user@host"));
+    auto *port = new QLineEdit(f[2], &d);
+    port->setPlaceholderText(QObject::tr("optional"));
+    auto *folder = new QLineEdit(f[3], &d);
+    QComboBox *protocol = protocolBox(&d, server, port);
+    form->addRow(QObject::tr("&Name:"), name);
+    form->addRow(QObject::tr("&Where:"), kind);
+    form->addRow(QObject::tr("&Server:"), server);
+    form->addRow(QObject::tr("&Port:"), port);
+    form->addRow(QObject::tr("P&rotocol:"), protocol);
+    form->addRow(QObject::tr("&Folder:"), folder);
+    layout->addLayout(form);
+    auto sync = [&] {
+        const bool remote = kind->currentIndex() == 1;
+        for (QWidget *w : {static_cast<QWidget *>(server), static_cast<QWidget *>(port), static_cast<QWidget *>(protocol)})
+            form->setRowVisible(w, remote);
+        folder->setPlaceholderText(remote ? QObject::tr("empty: login folder") : QString());
+    };
+    sync();
+    QObject::connect(kind, &QComboBox::currentIndexChanged, &d, sync);
+    auto *error = new QLabel(&d);
+    error->setWordWrap(true);
+    error->hide();
+    layout->addWidget(error);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &d);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
+        const QString wrong = take(shellship_edit_favorite(u8(encoded).constData(), u8(name->text()).constData(), kind->currentIndex() == 1,
+                                                       u8(server->text()).constData(), u8(port->text()).constData(), u8(folder->text()).constData(),
+                                                       u8(protocol->currentData().toString()).constData()));
+        if (wrong.isEmpty())
+            return d.accept();
+        error->setText(wrong);
+        error->show();
+    });
+    d.resize(460, d.sizeHint().height());
+    return d.exec() == QDialog::Accepted;
+}
+
 bool encodingDialog(TabView *view, QWidget *parent) {
     char *current = shellship_encoding(view->id());
     if (!current) {

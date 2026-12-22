@@ -7,6 +7,8 @@
 #include "filemodel.h"
 
 class QAction;
+class QComboBox;
+class QLineEdit;
 class QLabel;
 class QListWidget;
 class TabView;
@@ -58,6 +60,13 @@ public:
 
 // Quick Select (Ctrl+Shift+S): select, add or remove items by pattern.
 void quickSelect(TabView *view, QWidget *parent);
+
+// The protocol choice of a connection form. It follows what is stored for the
+// server being typed, until the user picks something. The item data is the id.
+QComboBox *protocolBox(QWidget *parent, QLineEdit *server, QLineEdit *port);
+
+// Edit Favorite: name, computer or server, folder. Returns true when changed.
+bool editFavoriteDialog(const QString &encoded, QWidget *parent);
 
 // File Name Encoding: the server's charset for legacy names; reconnects.
 // Returns true when changed.

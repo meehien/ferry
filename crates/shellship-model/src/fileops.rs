@@ -224,7 +224,7 @@ pub async fn chmod(target: &Location, mode: u32, recursive: bool) -> Result<(), 
             let path = path.clone();
             crate::rt::run(async move {
                 if recursive {
-                    let cmd = format!("chmod -R {:o} -- {}", mode, shellship_core::ssh::shell_quote(&path));
+                    let cmd = conn.master.command_on(&format!("chmod -R {mode:o}"), &[path]);
                     conn.master.exec(&cmd).await.map(|_| ())
                 } else {
                     let attrs = shellship_core::sftp::Attrs { permissions: Some(mode), ..Default::default() };

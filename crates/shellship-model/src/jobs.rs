@@ -527,7 +527,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
             let pool = pool_for(server).await?;
             let (src, path, progress2, dir) = (src.clone(), path.clone(), progress.clone(), item.is_dir);
             crate::rt::run(async move {
-                if dir && tar {
+                if dir && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
                 } else if dir {
                     tree_result(transfer::put_tree(&pool, &src, &path, &o, &progress2).await)
@@ -546,7 +546,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             crate::rt::run(async move {
-                if dir && tar {
+                if dir && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
                 } else if dir {
                     tree_result(transfer::get_tree(&pool, &path, &dst, &o, &progress2).await)
@@ -569,7 +569,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
                     conn.session.rename(&from, &to).await
                 } else {
                     // Server-side copy: nothing crosses the network.
-                    let cmd = format!("cp -a -- {} {}", shellship_core::ssh::shell_quote(&from), shellship_core::ssh::shell_quote(&to));
+                    let cmd = conn.master.command_on("cp -a", &[from, to]);
                     conn.master.exec(&cmd).await.map(|_| ())
                 }
             })

@@ -312,6 +312,8 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     /// File-name encodings of servers that do not use UTF-8: server label → charset.
     pub encodings: BTreeMap<String, String>,
+    /// File protocols chosen for servers: server label → "sftp" or "scp" (others: automatic).
+    pub protocols: BTreeMap<String, String>,
     /// Jobs running at once; more wait in the queue.
     pub transfers_at_once: u32,
     /// Automatic retries after a dropped connection.
@@ -371,6 +373,7 @@ impl Default for Settings {
             recent: Vec::new(),
             workspaces: Vec::new(),
             encodings: BTreeMap::new(),
+            protocols: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
             tar_folders: false,
@@ -558,6 +561,13 @@ impl Settings {
                 }
             }
         }
+        if let Ok(keys) = kf.keys("protocols") {
+            for k in keys.iter() {
+                if let Some(v) = get("protocols", k.as_str()) {
+                    s.protocols.insert(k.to_string(), v);
+                }
+            }
+        }
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
@@ -647,6 +657,9 @@ impl Settings {
         kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
         for (server, charset) in &self.encodings {
             kf.set_string("encodings", server, charset);
+        }
+        for (server, protocol) in &self.protocols {
+            kf.set_string("protocols", server, protocol);
         }
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);

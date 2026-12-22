@@ -1,9 +1,11 @@
 //! "Connect to Server" (Ctrl+K): type an alias, host or user@host[:port], or
 //! pick a server from ~/.ssh/config. The connection opens in a new tab.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use shellship_model::protocol;
 
 use crate::favorites;
 use crate::pane::Ctx;
@@ -12,6 +14,35 @@ use crate::vfs::{Location, Server};
 fn open(ctx: &Rc<Ctx>, server: Server, folder: &str) {
     let path = folder.trim().to_string();
     ctx.active_pane().open_tab(Location::Remote { server, path });
+}
+
+/// The protocol choice. It follows what is stored for the server being typed,
+/// until the user picks something.
+pub fn protocol_row(server: &adw::EntryRow, port: &adw::EntryRow) -> adw::ComboRow {
+    let labels: Vec<&str> = protocol::CHOICES.iter().map(|(_, l)| *l).collect();
+    let row = adw::ComboRow::builder().title("Protocol").subtitle(protocol::HINT).model(&gtk::StringList::new(&labels)).build();
+    let picked = Rc::new(Cell::new(false));
+    let filling = Rc::new(Cell::new(false));
+    let (p, f) = (picked.clone(), filling.clone());
+    row.connect_selected_notify(move |_| {
+        if !f.get() {
+            p.set(true);
+        }
+    });
+    let (s, p, r) = (server.clone(), port.clone(), row.clone());
+    let follow = Rc::new(move || {
+        if !picked.get() {
+            filling.set(true);
+            r.set_selected(protocol::index_of(&protocol::chosen_in_form(&s.text(), &p.text()).unwrap_or_default()) as u32);
+            filling.set(false);
+        }
+    });
+    follow();
+    for e in [server, port] {
+        let follow = follow.clone();
+        e.connect_changed(move |_| follow());
+    }
+    row
 }
 
 pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
@@ -26,14 +57,16 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
     let folder = adw::EntryRow::builder().title("Folder (optional, default: login folder)").build();
     group.add(&server);
     group.add(&port);
+    let choice = protocol_row(&server, &port);
     group.add(&folder);
+    group.add(&choice);
     let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).visible(false).margin_top(6).build();
     group.add(&error);
     page.add(&group);
 
     let connect = gtk::Button::builder().label("Connect").css_classes(["suggested-action"]).build();
     let submit = {
-        let (ctx, dialog, server, port, folder, error) = (ctx.clone(), dialog.clone(), server.clone(), port.clone(), folder.clone(), error.clone());
+        let (ctx, dialog, server, port, folder, error, choice) = (ctx.clone(), dialog.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), choice.clone());
         move || {
             let host = server.text();
             let Some(mut s) = Server::parse(&host) else {
@@ -53,6 +86,7 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
                 }
             }
             dialog.close();
+            protocol::set(&s, protocol::CHOICES[choice.selected() as usize].0);
             open(&ctx, s, &folder.text());
         }
     };

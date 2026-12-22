@@ -1,4 +1,4 @@
-//! File and tree transfers over SFTP.
+//! File and tree transfers over SFTP, or scp where the server has no SFTP.
 //!
 //! Throughput comes from keeping the pipe full: every transfer keeps up to
 //! `requests` READ/WRITE requests in flight. On high-latency links a single
@@ -72,7 +72,7 @@ impl std::fmt::Display for Cancelled {
 impl std::error::Error for Cancelled {}
 
 impl Progress {
-    fn add(&self, n: u64) {
+    pub(crate) fn add(&self, n: u64) {
         self.bytes.fetch_add(n, Ordering::Relaxed);
     }
 
@@ -151,7 +151,7 @@ pub fn is_cancelled(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<Cancelled>())
 }
 
-/// Several SFTP sessions to one host, sharing its ControlMaster connection.
+/// Several sessions to one host, sharing its ControlMaster connection.
 #[derive(Clone)]
 pub struct Pool {
     pub master: Master,
@@ -169,6 +169,8 @@ impl Pool {
     pub async fn open_spread(master: Master, n: usize, connections: usize) -> Result<Self> {
         let connections = connections.clamp(1, n.max(1));
         let first = Session::open(&master).await?;
+        // A shell session starts a channel for each file by itself.
+        let n = if first.shell().is_some() { 1 } else { n };
         let mut sessions = vec![first];
         let mut more = JoinSet::new();
         for i in 1..n.max(1) {
@@ -191,6 +193,11 @@ impl Pool {
 
     pub fn session(&self, i: usize) -> &Session {
         &self.sessions[i % self.sessions.len()]
+    }
+
+    /// See [`Session::prefers_tar`].
+    pub fn prefers_tar(&self) -> bool {
+        self.sessions[0].prefers_tar()
     }
 
     /// Round-robin pick.
@@ -241,6 +248,14 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
     }
     let size = attrs.size.unwrap_or(0);
     let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
+    if let Some(shell) = s0.shell() {
+        let got = shell.get(remote, &file, progress).await?;
+        if o.preserve {
+            set_local_times(local, &attrs);
+        }
+        progress.files.fetch_add(1, Ordering::Relaxed);
+        return Ok(got);
+    }
     file.set_len(size)?;
     let file = Arc::new(file);
 
@@ -321,6 +336,11 @@ pub async fn put_file(pool: &Pool, local: &Path, remote: &str, o: &Options, prog
     }
     let size = meta.len();
     let s0 = pool.session(0).clone();
+    if let Some(shell) = s0.shell() {
+        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, progress).await?;
+        progress.files.fetch_add(1, Ordering::Relaxed);
+        return Ok(size);
+    }
     let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
     // Create/truncate once, then every channel writes its own range.
     let h0 = s0.open_file(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode).await?;
@@ -474,6 +494,14 @@ fn tally(stats: &mut TreeStats, r: Result<u64, String>) {
 /// One file of a tree: OPEN, then all READs and the CLOSE sent together.
 async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Progress) -> Result<u64> {
     progress.gate().await?;
+    if let Some(shell) = s.shell() {
+        let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
+        let got = shell.get(remote, &file, progress).await?;
+        drop(file);
+        keep_attributes(local, attrs, o);
+        progress.files.fetch_add(1, Ordering::Relaxed);
+        return Ok(got);
+    }
     let size = attrs.size.unwrap_or(0);
     let h = expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?;
     let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
@@ -507,14 +535,18 @@ async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Opt
     };
     file.set_len(reached)?;
     drop(file);
+    keep_attributes(local, attrs, o);
+    progress.files.fetch_add(1, Ordering::Relaxed);
+    Ok(reached)
+}
+
+fn keep_attributes(local: &Path, attrs: &Attrs, o: &Options) {
     if o.preserve {
         set_local_times(local, attrs);
         if let Some(p) = attrs.permissions {
             let _ = std::fs::set_permissions(local, std::fs::Permissions::from_mode(p & 0o7777));
         }
     }
-    progress.files.fetch_add(1, Ordering::Relaxed);
-    Ok(reached)
 }
 
 /// Upload a local directory tree into `remote_dir` (created if needed).
@@ -550,6 +582,12 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     // Directories in order, all requests at once: the server handles them in
     // sequence, so parents exist before their children.
     let s0 = pool.session(0).clone();
+    if let Some(shell) = s0.shell() {
+        let paths: Vec<String> = dirs.iter().map(|rel| join_remote(remote_dir, rel)).collect();
+        shell.mkdirs(&paths).await?;
+        stats.dirs = dirs.len() as u64;
+        dirs.clear();
+    }
     let mut mkdirs = Vec::new();
     for rel in &dirs {
         let path = join_remote(remote_dir, rel);
@@ -599,6 +637,11 @@ async fn put_one(s: &Session, local: &Path, remote: &str, o: &Options, progress:
     let file = File::open(local)?;
     let meta = file.metadata()?;
     let size = meta.len();
+    if let Some(shell) = s.shell() {
+        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, progress).await?;
+        progress.files.fetch_add(1, Ordering::Relaxed);
+        return Ok(size);
+    }
     let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
     let h = expect_handle(s.send_open(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode)?.wait().await?)?;
     let chunk = chunk_for_write(s, o) as u64;
@@ -650,6 +693,11 @@ pub fn join_remote(dir: &str, rel: &Path) -> String {
 fn times_of(meta: &std::fs::Metadata) -> Attrs {
     let secs = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32);
     Attrs { atime: secs(meta.accessed()).or(Some(0)), mtime: secs(meta.modified()), ..Default::default() }
+}
+
+/// The time an upload keeps.
+fn mtime_of(meta: &std::fs::Metadata, o: &Options) -> Option<u32> {
+    o.preserve.then(|| times_of(meta).mtime).flatten()
 }
 
 fn set_local_times(path: &Path, attrs: &Attrs) {

@@ -298,10 +298,7 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
     for e in entries {
         let a = &e.attrs;
         if a.is_symlink() {
-            // Follow links concurrently (pipelined on the one channel).
-            let s = session.clone();
-            let target = remote_join(path, &e.name);
-            links.push((out.len(), tokio::spawn(async move { s.stat(&target).await })));
+            links.push((out.len(), remote_join(path, &e.name)));
         }
         out.push(FileEntry {
             // "drwxr-xr-x 2 user group 4096 …": names, else the numeric ids.
@@ -318,8 +315,11 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
             mode: a.permissions.map(|p| p & 0o7777),
         });
     }
-    for (i, task) in links {
-        if let Ok(Ok(t)) = task.await {
+    // What the links lead to, all asked at once.
+    let (at, paths): (Vec<usize>, Vec<String>) = links.into_iter().unzip();
+    let targets = if paths.is_empty() { Vec::new() } else { session.stat_many(&paths).await.map_err(|e| format!("{e:#}"))? };
+    for (i, t) in at.into_iter().zip(targets) {
+        if let Some(t) = t {
             out[i].is_dir = t.is_dir();
             if !t.is_dir() {
                 out[i].size = t.size.unwrap_or(0);

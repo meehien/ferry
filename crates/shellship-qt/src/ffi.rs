@@ -103,6 +103,14 @@ pub unsafe extern "C" fn shellship_init(h: *const ShellShipHost) {
     shellship_model::exec::install(crate::exec::QtLoop);
     shellship_model::platform::install(QtPlatform);
     shellship_model::askpass::start(QtPrompts, HostKeyring);
+    shellship_model::conn::watch(|server, status| {
+        if status == shellship_model::conn::Status::Online
+            && let Some(text) = shellship_model::protocol::notice(server)
+        {
+            crate::ops::toast(&text);
+        }
+        true
+    });
     crate::ops::start();
 }
 
@@ -526,6 +534,33 @@ pub unsafe extern "C" fn shellship_server_location(server: *const c_char, port: 
             unsafe { *error = out(e) };
             std::ptr::null_mut()
         }
+    }
+}
+
+/// The protocol choices: "id\tlabel" per line, the first is automatic.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_protocols() -> *mut c_char {
+    out(shellship_model::protocol::CHOICES.iter().map(|(id, l)| format!("{id}\t{l}")).collect::<Vec<_>>().join("\n"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_protocol_hint() -> *mut c_char {
+    out(shellship_model::protocol::HINT)
+}
+
+/// The id stored for the server typed in a form ("" = automatic).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_protocol(server: *const c_char, port: *const c_char) -> *mut c_char {
+    let (s, p) = unsafe { (arg(server), arg(port)) };
+    out(shellship_model::protocol::chosen_in_form(&s, &p).unwrap_or_default())
+}
+
+/// Choose the protocol for the server of an encoded location.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_set_protocol(encoded: *const c_char, id: *const c_char) {
+    let (loc, id) = unsafe { (arg(encoded), arg(id)) };
+    if let Some(s) = Location::decode(&loc).as_ref().and_then(|l| l.server()) {
+        shellship_model::protocol::set(s, &id);
     }
 }
 
