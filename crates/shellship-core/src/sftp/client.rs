@@ -144,7 +144,7 @@ impl Session {
         }
         let protocol = master.target().protocol;
         // The user wants this one: no other in its place, which could have other rights.
-        if master.target().sftp_server.is_some() && protocol != Protocol::Scp {
+        if master.has_own_sftp() {
             let s = Self::server_program(master).await.context("the SFTP server command of this connection does not work")?;
             master.set_negotiated(Negotiated::ServerProgram);
             return Ok(s);

@@ -1096,7 +1096,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             let pool = pool_for(server).await?;
             let (src, path, progress2, dir) = (src.clone(), path.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
-                if dir && plain && (tar || pool.prefers_tar()) {
+                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
                 } else {
                     let r = if dir {
@@ -1118,7 +1118,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
-                if dir && plain && (tar || pool.prefers_tar()) {
+                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
                     shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
                 } else {
                     let r = if dir {

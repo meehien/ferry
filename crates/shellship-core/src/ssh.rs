@@ -184,6 +184,12 @@ impl Master {
         &self.target
     }
 
+    /// The files are seen through an SFTP server command of the user's own (for
+    /// example with sudo), so that shell commands could have other rights.
+    pub fn has_own_sftp(&self) -> bool {
+        self.target.sftp_server.is_some() && self.target.protocol != Protocol::Scp
+    }
+
     pub fn control_dir(&self) -> &Path {
         &self.control_dir
     }

@@ -192,6 +192,9 @@ pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output>
 /// (errors too) as it comes. Stopping ends it on the server. The result is the
 /// reason why it could not run at all, if so.
 pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
+    if master.has_own_sftp() {
+        return Ok(Some(anyhow::anyhow!("the connection has its own SFTP server command")));
+    }
     master.log_command(script);
     Ok(stream(master, &framed(&[b"echo $$\n{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
 }

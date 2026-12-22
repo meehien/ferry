@@ -76,8 +76,7 @@ pub async fn copy(pool: &Pool, from: &str, to: &str, o: &Options, progress: &Arc
         bail!("{from}: the same file");
     }
     let mut plan = plan(pool, from, to, o, progress).await?;
-    // With a command of its own for SFTP the server may see it as another user.
-    if pool.master.target().sftp_server.is_none() && with_commands(pool, &mut plan, from, to, o, progress).await? {
+    if with_commands(pool, &mut plan, from, to, o, progress).await? {
         return Ok(Some(plan.stats));
     }
     if pool.session(0).has_extension("copy-data") {

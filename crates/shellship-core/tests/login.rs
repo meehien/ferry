@@ -3,8 +3,10 @@
 //! and runs this with both engines (SHELLSHIP_TEST_ENGINE); without
 //! SHELLSHIP_LOGIN_DIR the tests are skipped.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use shellship_core::attributes;
 use shellship_core::sftp::Session;
 use shellship_core::ssh::{Engine, Master, Target};
 
@@ -364,6 +366,19 @@ async fn own_sftp_command() {
     let m = l.connect().await.unwrap();
     assert_eq!(Session::open(&m).await.unwrap().protocol(), "SFTP");
     assert!(mark.exists());
+    m.close().await.unwrap();
+    // Nothing goes past it with shell commands, which could have other rights.
+    // This one refuses all changes of permissions.
+    l.target.sftp_server = Some("exec /usr/lib/ssh/sftp-server -P setstat,fsetstat".into());
+    let m = l.connect().await.unwrap();
+    let s = Session::open(&m).await.unwrap();
+    let file = l.tmp.join("file");
+    std::fs::write(&file, "x").unwrap();
+    let before = std::fs::metadata(&file).unwrap().mode();
+    let target = attributes::Target { path: file.to_str().unwrap().to_string(), is_dir: false, is_link: false };
+    let change = attributes::Change { modes: attributes::Modes::parse("0750").unwrap(), ..Default::default() };
+    let errors = attributes::change_remote(&m, &s, &[target], &change, &Default::default(), &Default::default()).await.unwrap();
+    assert_eq!((errors.len(), std::fs::metadata(&file).unwrap().mode()), (1, before), "{errors:?}");
     m.close().await.unwrap();
     // No other way in when it does not work: the user would be somebody else.
     l.target.sftp_server = Some("no-such-program".into());
