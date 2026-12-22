@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use shellship_core::place::LocalFile;
+use shellship_core::rules::{Replace, Rules};
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
 
 use crate::properties::Properties;
@@ -64,6 +65,8 @@ pub struct Job {
     pub trash: bool,
     /// What [`Op::Properties`] changes.
     properties: Option<Properties>,
+    /// Which files are copied, and what they get.
+    rules: Arc<Rules>,
     /// Every single thing that went wrong, when there are several.
     pub errors: RefCell<Vec<String>>,
     pub state: RefCell<State>,
@@ -266,15 +269,24 @@ pub fn watch_settings() {
     });
 }
 
+/// All of the items; uploads get the permissions of the settings.
 pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<Job> {
-    enqueue(op, items, dest, trash, None)
+    let rules = match (&dest, items.first()) {
+        (Some(d), Some(i)) => crate::copying::everything(crate::copying::normal(i.src.server(), d)),
+        _ => Rules::default(),
+    };
+    enqueue(op, items, dest, trash, None, rules)
+}
+
+pub fn add_with(op: Op, items: Vec<Item>, dest: Location, rules: Rules) -> Rc<Job> {
+    enqueue(op, items, Some(dest), false, None, rules)
 }
 
 pub fn add_properties(items: Vec<Item>, properties: Properties) -> Rc<Job> {
-    enqueue(Op::Properties, items, None, false, Some(properties))
+    enqueue(Op::Properties, items, None, false, Some(properties), Rules::default())
 }
 
-fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>) -> Rc<Job> {
+fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>, rules: Rules) -> Rc<Job> {
     let id = NEXT_ID.with(|n| {
         let id = n.get();
         n.set(id + 1);
@@ -287,6 +299,7 @@ fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, proper
         dest,
         trash,
         properties,
+        rules: Arc::new(rules),
         errors: RefCell::default(),
         state: RefCell::new(State::Queued),
         progress: RefCell::new(Arc::new(Progress::default())),
@@ -514,8 +527,8 @@ async fn connect(server: &crate::vfs::Server) -> Result<Arc<crate::conn::Conn>, 
     })
 }
 
-fn options(server: Option<&crate::vfs::Server>, within: &Arc<Finished>) -> Options {
-    Options { files: 128, temporary: crate::options::on_server(server, "temporary-names"), finished: Some(within.clone()), ..Options::default() }
+fn options(server: Option<&crate::vfs::Server>, within: &Arc<Finished>, rules: &Arc<Rules>) -> Options {
+    Options { files: 128, rules: rules.clone(), temporary: crate::options::on_server(server, "temporary-names"), finished: Some(within.clone()), ..Options::default() }
 }
 
 async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
@@ -527,8 +540,8 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     // Totals for the progress bar. Items that were moved have no size any more.
     let done = job.done.borrow().items;
     if done == 0 {
-        let twice = job.dest.as_ref().and_then(Location::server).is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some_and(|s| s != d)));
-        job.total.set(size_of(&job.items).await.map(|t| if twice { 2 * t } else { t }));
+        let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| relayed(job, i, d)));
+        job.total.set(size_of(&job.items, &job.rules).await.map(|t| if twice { 2 * t } else { t }));
     }
     progress.skip(job.done.borrow().bytes);
     progress.files.fetch_add(job.done.borrow().files, Ordering::Relaxed);
@@ -543,9 +556,10 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
             Op::Copy | Op::Move => {
                 let dest = job.dest.clone().expect("copy and move have a destination");
                 let target = dest.join(&item.target_name);
-                match (item.src.server(), target.server()) {
-                    (Some(a), Some(b)) if a != b => relay(job, item, &target, &progress).await?,
-                    _ => transfer_item(item, &target, job.op == Op::Move, &job.done.borrow().within.clone(), &progress).await?,
+                if relayed(job, item, &target) {
+                    relay(job, item, &target, &progress).await?;
+                } else {
+                    transfer_item(item, &target, job.op == Op::Move, &job.rules, &job.done.borrow().within.clone(), &progress).await?;
                 }
             }
         }
@@ -553,6 +567,14 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
         *d = Done { items: d.items + 1, bytes: job.there(), files: job.files(), skipped: d.skipped, ..Done::default() };
     }
     Ok(())
+}
+
+/// Does an item go through this computer, from server to server? On one server
+/// a command copies, unless a folder is not copied as it is.
+fn relayed(job: &Job, item: &Item, target: &Location) -> bool {
+    let (Some(a), Some(b)) = (item.src.server(), target.server()) else { return false };
+    let whole = !item.is_dir || Rules { replace: Replace::All, ..(*job.rules).clone() }.plain();
+    a != b || job.op == Op::Copy && (job.rules.replace == Replace::Different || !whole)
 }
 
 /// Between two servers: through a temporary folder on this computer.
@@ -565,21 +587,25 @@ async fn relay(job: &Job, item: &Item, target: &Location, progress: &Arc<Progres
     let within = job.done.borrow().within.clone();
     let here = Item { src: Location::Local(folder.join(item.src.name())), ..item.clone() };
     if fetched {
-        progress.skip(size_of(std::slice::from_ref(&here)).await.unwrap_or(0));
+        progress.skip(size_of(std::slice::from_ref(&here), &job.rules).await.unwrap_or(0));
     } else {
-        transfer_item(item, &here.src, false, &within, progress).await?;
+        // What is already at the target counts there.
+        let first = Arc::new(Rules { replace: Replace::All, ..(*job.rules).clone() });
+        transfer_item(item, &here.src, false, &first, &within, progress).await?;
         if let Some(r) = &mut job.done.borrow_mut().relay {
             r.fetched = true;
         }
     }
-    transfer_item(&here, target, false, &within, progress).await?;
+    transfer_item(&here, target, false, &job.rules, &within, progress).await?;
     if job.op == Op::Move {
         delete(item, false, progress).await?;
     }
     Ok(())
 }
 
-async fn size_of(items: &[Item]) -> Option<u64> {
+/// None if it can't be known before: a server counts only whole folders.
+async fn size_of(items: &[Item], rules: &Arc<Rules>) -> Option<u64> {
+    let some_stay = !rules.masks.is_empty() || !rules.hidden;
     let mut total = 0u64;
     let mut local: Vec<PathBuf> = Vec::new();
     let mut remote: std::collections::HashMap<crate::vfs::Server, Vec<String>> = Default::default();
@@ -587,17 +613,35 @@ async fn size_of(items: &[Item]) -> Option<u64> {
         match (&i.src, i.is_dir) {
             (_, false) => total += i.size,
             (Location::Local(p), true) => local.push(p.clone()),
+            (Location::Remote { .. }, true) if some_stay => return None,
             (Location::Remote { server, path }, true) => remote.entry(server.clone()).or_default().push(path.clone()),
         }
     }
     if !local.is_empty() {
-        total += crate::rt::blocking(move || shellship_core::ops::local_size(&local.iter().map(PathBuf::as_path).collect::<Vec<_>>())).await;
+        let rules = rules.clone();
+        total += crate::rt::blocking(move || local.iter().map(|p| size_with(p, Path::new(""), &rules)).sum::<u64>()).await;
     }
     for (server, paths) in remote {
         let conn = crate::conn::get(&server).await.ok()?;
         total += crate::rt::run(async move { shellship_core::ops::remote_size(&conn.master, &paths).await }).await?;
     }
     Some(total)
+}
+
+/// Of a folder, without what the rules leave out; `rel` is the path from there.
+fn size_with(folder: &Path, rel: &Path, rules: &Rules) -> u64 {
+    let Ok(list) = std::fs::read_dir(folder.join(rel)) else { return 0 };
+    list.flatten()
+        .map(|e| {
+            let child = rel.join(e.file_name());
+            match e.metadata() {
+                Ok(m) if rules.leaves_out(&child, m.is_dir()) => 0,
+                Ok(m) if m.is_dir() => size_with(folder, &child, rules),
+                Ok(m) => m.len(),
+                Err(_) => 0,
+            }
+        })
+        .sum()
 }
 
 async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<(), Failure> {
@@ -651,20 +695,21 @@ fn tree_result(stats: anyhow::Result<transfer::TreeStats>) -> anyhow::Result<()>
     if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
 }
 
-async fn transfer_item(item: &Item, target: &Location, is_move: bool, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
+async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
     let server = item.src.server().or(target.server());
-    let o = options(server, within);
-    let tar = crate::options::on_server(server, "tar-folders");
+    let o = options(server, within, rules);
+    // A stream of a whole folder has no rules.
+    let (plain, tar) = (rules.plain(), crate::options::on_server(server, "tar-folders"));
     match (&item.src, target) {
         (Location::Local(src), Location::Local(dst)) => {
             let (src, dst, progress) = (src.clone(), dst.clone(), progress.clone());
-            crate::rt::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &progress)).await.map_err(fail)
+            crate::rt::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &o.rules, &progress)).await.map_err(fail)
         }
         (Location::Local(src), Location::Remote { server, path }) => {
             let pool = pool_for(server).await?;
             let (src, path, progress2, dir) = (src.clone(), path.clone(), progress.clone(), item.is_dir);
             crate::rt::run(async move {
-                if dir && (tar || pool.prefers_tar()) {
+                if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
                 } else if dir {
                     tree_result(transfer::put_tree(&pool, &src, &path, &o, &progress2).await)
@@ -683,7 +728,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, within: &A
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             crate::rt::run(async move {
-                if dir && (tar || pool.prefers_tar()) {
+                if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
                 } else if dir {
                     tree_result(transfer::get_tree(&pool, &path, &dst, &o, &progress2).await)
@@ -700,13 +745,20 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, within: &A
         }
         (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) if a == b => {
             let conn = connect(a).await?;
-            let (from, to) = (from.clone(), to.clone());
+            let (from, to, older) = (from.clone(), to.clone(), rules.replace == Replace::Older);
             crate::rt::run(async move {
                 if is_move {
                     conn.session.rename(&from, &to).await
                 } else {
                     // Server-side copy: nothing crosses the network.
-                    let cmd = conn.master.command_on("cp -a", &[from, to]);
+                    let cp = if older { "cp -a -u" } else { "cp -a" };
+                    // Into the folder if it is there, not beside its files.
+                    let inside = [format!("{from}/."), to.clone()];
+                    let mut cmd = Vec::new();
+                    for (words, paths) in [("if test -d", &[from.clone()][..]), (" && ! test -L", &[from.clone()]), ("; then mkdir -p", &[to.clone()]), (&format!(" && {cp}"), &inside), (&format!("; else {cp}"), &[from, to])] {
+                        cmd.extend(conn.master.command_on(words, paths));
+                    }
+                    cmd.extend(b"; fi");
                     conn.master.exec(&cmd).await.map(|_| ())
                 }
             })
@@ -722,7 +774,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, within: &A
 }
 
 /// Copy (or move) a local file or tree, keeping times and permissions.
-fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
+fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, rules: &Rules, progress: &Arc<Progress>) -> anyhow::Result<()> {
     if is_move {
         match std::fs::rename(src, dst) {
             Ok(()) => return Ok(()),
@@ -731,7 +783,7 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, pr
             Err(e) => return Err(anyhow::anyhow!("{}: {e}", src.display())),
         }
     }
-    copy_tree(src, dst, temporary, progress)?;
+    copy_tree(src, dst, Path::new(""), temporary, rules, progress)?;
     if is_move {
         if src.symlink_metadata()?.is_dir() {
             std::fs::remove_dir_all(src)?;
@@ -751,20 +803,43 @@ pub(crate) fn gate(progress: &Arc<Progress>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn copy_tree(src: &Path, dst: &Path, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
+/// `rel` is the path from the folder that is copied.
+fn copy_tree(src: &Path, dst: &Path, rel: &Path, temporary: bool, rules: &Rules, progress: &Arc<Progress>) -> anyhow::Result<()> {
     gate(progress)?;
     let meta = src.symlink_metadata().map_err(|e| anyhow::anyhow!("{}: {e}", src.display()))?;
+    let there = || dst.symlink_metadata().ok().filter(|_| rules.replace != Replace::All);
+    let time = |m: &std::fs::Metadata| u32::try_from(m.mtime()).ok();
+    if !meta.is_dir() && there().is_some_and(|old| !rules.replaces((meta.len(), time(&meta)), (old.len(), time(&old)))) {
+        progress.skip(meta.len());
+        return Ok(());
+    }
+    if !meta.is_dir() && !rel.as_os_str().is_empty() && !rules.empty_folders {
+        std::fs::create_dir_all(dst.parent().unwrap_or(dst))?;
+    }
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
         let _ = std::fs::remove_file(dst);
         std::os::unix::fs::symlink(target, dst)?;
     } else if meta.is_dir() {
-        std::fs::create_dir_all(dst)?;
+        if rules.empty_folders || rel.as_os_str().is_empty() {
+            std::fs::create_dir_all(dst)?;
+        }
         for e in std::fs::read_dir(src)? {
             let e = e?;
-            copy_tree(&e.path(), &dst.join(e.file_name()), temporary, progress)?;
+            let rel = rel.join(e.file_name());
+            if !rules.leaves_out(&rel, e.file_type()?.is_dir()) {
+                copy_tree(&e.path(), &dst.join(e.file_name()), &rel, temporary, rules, progress)?;
+            }
         }
-        std::fs::set_permissions(dst, meta.permissions())?;
+        // One without files may not be there.
+        if dst.is_dir() {
+            if rules.folder_times
+                && let (Ok(t), Ok(d)) = (meta.modified(), std::fs::File::open(dst))
+            {
+                let _ = d.set_modified(t);
+            }
+            std::fs::set_permissions(dst, meta.permissions())?;
+        }
     } else {
         copy_file(src, dst, &meta, temporary, progress).with_context(|| format!("{} → {}", src.display(), dst.display()))?;
         progress.files.fetch_add(1, Ordering::Relaxed);
@@ -909,11 +984,12 @@ mod tests {
         std::fs::write(src.join("sub/b.bin"), vec![7u8; 1000]).unwrap();
         std::os::unix::fs::symlink("a.txt", src.join("link")).unwrap();
         let p = Arc::new(Progress::default());
-        local_copy_or_move(&src, &base.join("copy"), false, true, &p).unwrap();
+        let all = Rules::default();
+        local_copy_or_move(&src, &base.join("copy"), false, true, &all, &p).unwrap();
         assert_eq!(std::fs::read(base.join("copy/sub/b.bin")).unwrap().len(), 1000);
         assert_eq!(std::fs::read_link(base.join("copy/link")).unwrap(), PathBuf::from("a.txt"));
         assert_eq!(p.bytes.load(Ordering::Relaxed), 1005);
-        local_copy_or_move(&base.join("copy"), &base.join("moved"), true, true, &p).unwrap();
+        local_copy_or_move(&base.join("copy"), &base.join("moved"), true, true, &all, &p).unwrap();
         assert!(!base.join("copy").exists());
         assert!(base.join("moved/a.txt").exists());
         // The old file is replaced by a complete one, also under its other name.
@@ -921,10 +997,30 @@ mod tests {
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&old, "old").unwrap();
         std::fs::hard_link(&old, base.join("same")).unwrap();
-        local_copy_or_move(&new, &old, false, true, &p).unwrap();
+        local_copy_or_move(&new, &old, false, true, &all, &p).unwrap();
         assert_eq!(std::fs::read(base.join("same")).unwrap(), b"new");
-        assert!(local_copy_or_move(&old, &base.join("same"), false, true, &p).is_err(), "onto itself");
+        assert!(local_copy_or_move(&old, &base.join("same"), false, true, &all, &p).is_err(), "onto itself");
         assert_eq!(std::fs::read(&old).unwrap(), b"new");
+        // With rules.
+        std::fs::create_dir_all(src.join("empty/deep")).unwrap();
+        std::fs::write(src.join(".hidden"), "h").unwrap();
+        std::fs::write(src.join("sub/x.log"), "l").unwrap();
+        let day = std::time::UNIX_EPOCH + Duration::from_secs(86_400);
+        std::fs::File::open(src.join("sub")).unwrap().set_modified(day).unwrap();
+        let some = Rules { masks: shellship_core::rules::Masks::parse("*.log"), hidden: false, empty_folders: false, folder_times: true, ..Rules::default() };
+        let to = base.join("some");
+        assert_eq!(size_with(&src, Path::new(""), &some), 5 + 1000 + 5);
+        local_copy_or_move(&src, &to, false, true, &some, &p).unwrap();
+        assert!(to.join("sub/b.bin").exists() && !to.join("sub/x.log").exists() && !to.join(".hidden").exists() && !to.join("empty").exists());
+        assert_eq!(to.join("sub").metadata().unwrap().modified().unwrap(), day);
+        // Only files that are older are replaced.
+        std::fs::write(to.join("a.txt"), "changed later").unwrap();
+        let old = std::fs::File::options().write(true).open(to.join("sub/b.bin")).unwrap();
+        old.set_len(1).unwrap();
+        old.set_modified(day).unwrap();
+        local_copy_or_move(&src, &to, false, true, &Rules { replace: Replace::Older, ..Rules::default() }, &p).unwrap();
+        assert_eq!(std::fs::read(to.join("a.txt")).unwrap(), b"changed later");
+        assert!(to.join("sub/b.bin").metadata().unwrap().len() == 1000 && to.join("empty/deep").is_dir());
         // Stopped before the end: the target is as it was.
         std::fs::write(base.join("other"), "other").unwrap();
         p.cancel();

@@ -79,7 +79,7 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
     if (source == Connection)
         m_control->setFixedWidth(fontMetrics().averageCharWidth() * 40);
     // Command lines need the whole width.
-    if (row.value(Kind) == QLatin1String("example") || row.value(Id).endsWith(QLatin1String("command")) || row.value(Id) == QLatin1String("editor")) {
+    if (row.value(Kind) == QLatin1String("example") || row.value(Id).endsWith(QLatin1String("command")) || row.value(Id) == QLatin1String("editor") || row.value(Id) == QLatin1String("leave-out")) {
         texts->addSpacing(3);
         texts->addWidget(m_control);
     } else {
@@ -259,7 +259,7 @@ void OptionRow::display(const QStringList &row) {
 
 void OptionRow::reload() {
     const QByteArray id = m_row.value(Id).toUtf8();
-    static const auto read = {shellship_option, shellship_site_row, shellship_command_row, shellship_view_row};
+    static const auto read = {shellship_option, shellship_site_row, shellship_command_row, shellship_view_row, shellship_copying_row};
     const QString rows = take(read.begin()[m_source](id.constData()));
     for (const QString &line : rows.split(RowEnd, Qt::SkipEmptyParts)) {
         const QStringList r = line.split(FieldEnd);
@@ -272,7 +272,8 @@ void OptionRow::set(const QString &value) {
     const QByteArray id = m_row.value(Id).toUtf8();
     const QByteArray v = value.toUtf8();
     if (m_source != Settings) {
-        (m_source == Connection ? shellship_site_set : m_source == Command ? shellship_command_set : shellship_view_row_set)(id.constData(), v.constData());
+        static const auto write = {shellship_site_set, shellship_command_set, shellship_view_row_set, shellship_copying_set};
+        write.begin()[m_source - 1](id.constData(), v.constData());
         reload();
         emit edited();
         return;

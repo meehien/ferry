@@ -16,6 +16,7 @@ pub mod agent;
 pub mod attributes;
 pub mod channel;
 pub mod sftp;
+pub mod rules;
 pub mod shell;
 pub mod codec;
 pub mod keystore;

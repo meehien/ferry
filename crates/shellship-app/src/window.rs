@@ -377,6 +377,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // File operations.
     add(window, ctx, "copy-to-other", |c| crate::fileops::copy_to_other(c, false));
+    add(window, ctx, "copy-with-options", crate::fileops::copy_with_options);
     add(window, ctx, "move-to-other", |c| crate::fileops::copy_to_other(c, true));
     add(window, ctx, "delete", |c| crate::fileops::delete(c, false));
     add(window, ctx, "new-folder", crate::fileops::new_folder);
@@ -500,6 +501,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.go-home", &["<Alt>Home"]),
         ("win.add-favorite", &["<Control>d"]),
         ("win.copy-to-other", &["F5"]),
+        ("win.copy-with-options", &["<Shift>F5"]),
         ("win.move-to-other", &["F6"]),
         ("win.new-folder", &["F7"]),
         ("win.delete", &["F8"]),

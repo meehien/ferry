@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use shellship_core::sftp::{Attrs, Session, StatusCode, StatusError};
 use shellship_core::attributes::{self, Change, Modes, Target};
+use shellship_core::rules::{Masks, Replace, Rules};
 use shellship_core::ssh::{Engine, Master, Protocol};
 use shellship_core::transfer::{self, Options, Pool, Progress, is_not_found};
 
@@ -505,6 +506,92 @@ async fn prepare(e: &Env, script: &str) {
     if e.master.exec(script).await.is_err() {
         assert!(std::process::Command::new("sh").args(["-c", script]).status().unwrap().success(), "{script}");
     }
+}
+
+/// Set the time of a file or folder here: so many days after 1970.
+fn on_day(p: &Path, day: u64) {
+    std::fs::File::open(p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400)).unwrap();
+}
+
+fn day_of(p: &Path) -> u64 {
+    p.metadata().unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86_400
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_with_rules() {
+    let e = need_env!("rules");
+    let pool = Pool::open(e.master.clone(), 2).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    let src = e.local.join("src");
+    for d in ["sub", "none/deep", ".git", "only-logs"] {
+        std::fs::create_dir_all(src.join(d)).unwrap();
+    }
+    for (f, text) in [("a.txt", "new a"), ("sub/b.txt", "new b"), ("sub/.env", "x"), ("sub/x.log", "x"), (".git/config", "x"), ("only-logs/y.log", "x"), ("a:b?.txt", "colon")] {
+        std::fs::write(src.join(f), text).unwrap();
+        on_day(&src.join(f), 9000);
+    }
+    on_day(&src.join("sub"), 8000);
+    let some = Rules {
+        masks: Masks::parse("*.log; .git/"),
+        hidden: false,
+        empty_folders: false,
+        file_mode: Some(0o640),
+        folder_mode: Some(0o750),
+        folder_times: true,
+        ..Rules::default()
+    };
+    let with = |r: &Rules| Options { rules: Arc::new(r.clone()), ..Options::default() };
+    let p = Arc::new(Progress::default());
+    let up = format!("{}/up", e.dir);
+    let st = transfer::put_tree(&pool, &src, &up, &with(&some), &p).await.unwrap();
+    assert!(st.errors.is_empty() && st.files == 3, "{} files, {:?}", st.files, st.errors);
+    let names = |l: Vec<shellship_core::sftp::DirEntry>| {
+        let mut n: Vec<String> = l.into_iter().map(|e| e.name).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(s.read_dir(&up).await.unwrap()), ["a.txt", "a:b?.txt", "sub"]);
+    assert_eq!(names(s.read_dir(&format!("{up}/sub")).await.unwrap()), ["b.txt"]);
+    let mode = |a: Attrs| a.permissions.unwrap() & 0o7777;
+    assert_eq!(mode(s.stat(&format!("{up}/a.txt")).await.unwrap()), 0o640);
+    let sub = s.stat(&format!("{up}/sub")).await.unwrap();
+    assert_eq!((mode(sub.clone()), sub.mtime.unwrap() / 86_400), (0o750, 8000));
+
+    // A newer file there stays, and an older one is replaced. The mode of a folder that was there too.
+    let newer = Options { rules: Arc::new(Rules { replace: Replace::Older, folder_mode: Some(0o700), ..Rules::default() }), ..Options::default() };
+    let other = e.local.join("other");
+    std::fs::write(&other, "changed there").unwrap();
+    on_day(&other, 9500);
+    transfer::put_file(&pool, &other, &format!("{up}/a.txt"), &Options::default(), &p).await.unwrap();
+    on_day(&other, 7000);
+    transfer::put_file(&pool, &other, &format!("{up}/sub/b.txt"), &Options::default(), &p).await.unwrap();
+    let st = transfer::put_tree(&pool, &src, &up, &newer, &p).await.unwrap();
+    assert!(st.errors.is_empty() && st.kept == 2, "{} kept, {:?}", st.kept, st.errors);
+    transfer::put_file(&pool, &src.join("a.txt"), &format!("{up}/a.txt"), &newer, &p).await.unwrap();
+    assert_eq!(mode(s.stat(&format!("{up}/sub")).await.unwrap()), 0o750);
+    assert_eq!(mode(s.stat(&format!("{up}/none")).await.unwrap()), 0o700);
+
+    // Down again, with names for Windows.
+    let back = e.local.join("back");
+    let safe = Rules { safe_names: true, file_mode: None, folder_mode: None, ..some.clone() };
+    let st = transfer::get_tree(&pool, &up, &back, &with(&safe), &p).await.unwrap();
+    assert!(st.errors.is_empty() && st.files == 3, "{} files, {:?}", st.files, st.errors);
+    let mut there: Vec<_> = std::fs::read_dir(&back).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["a%3Ab%3F.txt", "a.txt", "sub"]);
+    assert_eq!(std::fs::read(back.join("a.txt")).unwrap(), b"changed there");
+    assert_eq!(std::fs::read(back.join("sub/b.txt")).unwrap(), b"new b");
+    assert_eq!(day_of(&back.join("sub")), s.stat(&format!("{up}/sub")).await.unwrap().mtime.unwrap() as u64 / 86_400);
+
+    // Only different files: one changed here, and all others are the same.
+    std::fs::write(back.join("sub/b.txt"), "longer than before").unwrap();
+    on_day(&back.join("sub/b.txt"), 9900);
+    let st = transfer::get_tree(&pool, &up, &back, &with(&Rules { replace: Replace::Different, ..safe }), &p).await.unwrap();
+    assert!(st.errors.is_empty() && (st.files, st.kept) == (1, 2), "{} files, {} kept, {:?}", st.files, st.kept, st.errors);
+    assert_eq!(std::fs::read(back.join("sub/b.txt")).unwrap(), b"new b");
+    transfer::get_file(&pool, &format!("{up}/sub/b.txt"), &other, &newer, &p).await.unwrap();
+    assert_eq!(std::fs::read(&other).unwrap(), b"new b", "the one here is older");
 }
 
 #[tokio::test(flavor = "multi_thread")]

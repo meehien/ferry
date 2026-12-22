@@ -1,5 +1,5 @@
 // One option in the Settings window, of the connection in the connection
-// window, of a command in its form, or of a folder: its name and help at the left, the control and a reset button at the
+// window, of a command in its form, of a folder or of one copy: its name and help at the left, the control and a reset button at the
 // right.
 #pragma once
 
@@ -16,7 +16,7 @@ public:
     // The fields of a row from Rust (options.rs).
     enum Field { Id, Page, PageTitle, Section, Title, Help, Kind, Value, Changed, Enabled, Detail };
 
-    enum Source { Settings, Connection, Command, Folder };
+    enum Source { Settings, Connection, Command, Folder, Copy };
 
     OptionRow(const QStringList &row, Source source, QWidget *parent);
     // Show the present value.

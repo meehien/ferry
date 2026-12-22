@@ -361,6 +361,8 @@ pub struct Settings {
     pub tar_folders: bool,
     /// Write a file under another name until it is complete.
     pub temporary_names: bool,
+    /// Which files copies take, and what they get (copying.rs).
+    pub copying: crate::copying::Copying,
     /// Ask before deleting.
     pub confirm_delete: bool,
     /// Reopen the last tabs at start (else the home folder in both panes).
@@ -421,6 +423,7 @@ impl Default for Settings {
             transfer_retries: 3,
             tar_folders: false,
             temporary_names: true,
+            copying: Default::default(),
             confirm_delete: true,
             restore_session: true,
             confirm_quit: true,

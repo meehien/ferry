@@ -1559,7 +1559,7 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
     }
     if on_item {
         section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")]);
-        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Move to Other Pane", "win.move-to-other")]);
+        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other")]);
         section(&[("Rename…", "win.rename"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
         section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path")]);
         if !remote {

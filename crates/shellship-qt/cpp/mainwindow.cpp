@@ -33,6 +33,7 @@
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "messagebox.h"
+#include "optionrow.h"
 #include "syncdialog.h"
 #include "pane.h"
 #include "quickopen.h"
@@ -137,6 +138,7 @@ void MainWindow::buildActions() {
         return a;
     };
     act("edit-copy", tr("Copy to Other Pane"), {Qt::Key_F5}, [this] { copyToOther(false); })->setObjectName(QStringLiteral("copy"));
+    act("edit-copy", tr("Copy With Options…"), {QKeySequence(Qt::SHIFT | Qt::Key_F5)}, [this] { copyWithOptions(); })->setObjectName(QStringLiteral("copy-with-options"));
     act("edit-cut", tr("Move to Other Pane"), {Qt::Key_F6}, [this] { copyToOther(true); })->setObjectName(QStringLiteral("move"));
     act("folder-new", tr("New Folder…"), {Qt::Key_F7}, [this] { newFolder(); })->setObjectName(QStringLiteral("new-folder"));
     act("edit-delete", tr("Delete"), {Qt::Key_F8, Qt::Key_Delete}, [this] { deleteSelection(false); })->setObjectName(QStringLiteral("delete"));
@@ -410,6 +412,7 @@ void MainWindow::buildMenuBar() {
     file->addAction(named("quit"));
     QMenu *edit = bar->addMenu(tr("&Edit"));
     edit->addAction(named("copy"));
+    edit->addAction(named("copy-with-options"));
     edit->addAction(named("move"));
     edit->addSeparator();
     edit->addAction(named("select-all"));
@@ -974,6 +977,39 @@ void MainWindow::copyToOther(bool move) {
     transferAnswer(r, plan, take(heading), take(body));
 }
 
+void MainWindow::copyWithOptions() {
+    TabView *src = activeTab();
+    TabView *dst = otherPane()->current();
+    if (!src || !dst)
+        return;
+    const QVector<quint32> idx = src->selectedIndices();
+    const QString title = take(shellship_copying_begin(src->id(), idx.constData(), idx.size(), dst->id()));
+    if (title.isEmpty()) {
+        toast(tr("Select files or folders to copy first"));
+        return;
+    }
+    QDialog d(this);
+    d.setWindowTitle(title);
+    auto *l = new QVBoxLayout(&d);
+    for (const QString &line : take(shellship_copying_rows()).split(QChar(0x1e), Qt::SkipEmptyParts))
+        l->addWidget(new OptionRow(line.split(QChar(0x1f)), OptionRow::Copy, &d));
+    l->addStretch(1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
+    QPushButton *copy = buttons->addButton(tr("Copy"), QDialogButtonBox::AcceptRole);
+    copy->setDefault(true);
+    l->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    d.resize(560, d.sizeHint().height());
+    if (d.exec() != QDialog::Accepted)
+        return;
+    uint64_t plan = 0;
+    char *heading = nullptr;
+    char *body = nullptr;
+    const int r = shellship_copying_start(&plan, &heading, &body);
+    transferAnswer(r, plan, take(heading), take(body));
+}
+
 void MainWindow::dropOn(TabView *view, const QString &payload, bool move) {
     uint64_t plan = 0;
     char *heading = nullptr;
@@ -987,19 +1023,20 @@ void MainWindow::transferAnswer(int result, quint64 plan, const QString &heading
         toast(heading);
         return;
     }
-    if (result != SHELLSHIP_TRANSFER_ASK)
+    if (result != SHELLSHIP_TRANSFER_ASK && result != SHELLSHIP_TRANSFER_ASK_OLDER)
         return;
     MessageBox box(QMessageBox::Question, tr("Names Already Taken"), QString(), QMessageBox::NoButton, this);
     box.setHeading(heading);
     box.setInformativeText(body);
     QPushButton *replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
+    QPushButton *older = result == SHELLSHIP_TRANSFER_ASK_OLDER ? box.addButton(tr("Replace Older"), QMessageBox::ActionRole) : nullptr;
     QPushButton *keep = box.addButton(tr("Keep Both"), QMessageBox::AcceptRole);
     QPushButton *skip = box.addButton(tr("Skip"), QMessageBox::ActionRole);
     box.addButton(QMessageBox::Cancel);
     box.setDefaultButton(keep);
     box.exec();
     QAbstractButton *b = box.clickedButton();
-    shellship_transfer_resolve(plan, b == skip ? 1 : b == keep ? 2 : b == replace ? 3 : 0);
+    shellship_transfer_resolve(plan, b == skip ? 1 : b == keep ? 2 : b == replace ? 3 : b && b == older ? 4 : 0);
 }
 
 void MainWindow::deleteSelection(bool permanent) {
@@ -1084,6 +1121,7 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
             menu.addSeparator();
         }
         menu.addAction(named("copy"));
+        menu.addAction(named("copy-with-options"));
         menu.addAction(named("move"));
         menu.addSeparator();
         if (one)

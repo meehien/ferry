@@ -45,6 +45,16 @@ impl Form for shellship_model::views::Form {
     }
 }
 
+impl Form for shellship_model::copying::Form {
+    fn row_of(&mut self, id: &str) -> Option<Row> {
+        shellship_model::copying::Form::row_of(self, id)
+    }
+
+    fn set(&mut self, id: &str, value: &str) {
+        shellship_model::copying::Form::set(self, id, value);
+    }
+}
+
 impl Form for Editor {
     fn row_of(&mut self, id: &str) -> Option<Row> {
         self.draft().row_of(id)
@@ -287,7 +297,7 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
                 choose_button(&entry, &r.title, folder);
             }
             // Command lines need the whole width.
-            let row = if r.id.ends_with("command") || r.id == "editor" {
+            let row = if r.id.ends_with("command") || matches!(r.id.as_str(), "editor" | "leave-out") {
                 below(&r.title, &r.help, &entry)
             } else {
                 entry.set_max_width_chars(28);

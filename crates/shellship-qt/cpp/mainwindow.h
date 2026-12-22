@@ -66,6 +66,7 @@ private:
     void openFile(const QString &encoded, bool editor);
     void openSelection(bool editor);
     void copyToOther(bool move);
+    void copyWithOptions();
     void transferAnswer(int result, quint64 plan, const QString &heading, const QString &body);
     void dropOn(TabView *view, const QString &payload, bool move);
     void deleteSelection(bool permanent);

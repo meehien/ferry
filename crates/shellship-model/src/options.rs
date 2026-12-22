@@ -143,6 +143,14 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
                 "Until then it has a hidden temporary name in the same folder. Needed to go on with a large file after a lost connection", Transfers, temporary_names),
         switch!("tar-folders", "transfers", "transfers" / "Folders", "Send folders as a tar stream",
                 "Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream", Transfers, tar_folders),
+        text!("leave-out", ("transfers", "leave-out"), "transfers" / "What Is Copied", "Leave out", "Names with * and ?, separated by ; and with / at the end only folders. Moves take everything",
+              Kind::Text { hint: "*.log; .git/; node_modules/", empty: "" }, Transfers, copying.leave_out),
+        opt!("copy-hidden", ("transfers", "copy-hidden"), "transfers" / "What Is Copied", "Copy hidden files", "", Kind::Switch, Transfers, |s| s.copying.hidden.to_string(), |s, v| s.copying.hidden = v == "true"),
+        opt!("copy-empty", ("transfers", "copy-empty"), "transfers" / "What Is Copied", "Copy empty folders", "", Kind::Switch, Transfers, |s| s.copying.empty.to_string(), |s, v| s.copying.empty = v == "true"),
+        switch!("folder-times", "transfers", "transfers" / "At the Target", "Folders keep their dates", "Files always do", Transfers, copying.folder_times),
+        text!("upload-file-mode", ("transfers", "upload-file-mode"), "transfers" / "At the Target", "Permissions of uploaded files", "", Kind::Choice(|| modes(&["644", "664", "640", "600"])), Transfers, copying.file_mode),
+        text!("upload-folder-mode", ("transfers", "upload-folder-mode"), "transfers" / "At the Target", "Permissions of uploaded folders", "Only of new ones", Kind::Choice(|| modes(&["755", "775", "750", "700"])), Transfers, copying.folder_mode),
+        switch!("safe-names", "transfers", "transfers" / "At the Target", "Names that Windows can store", "A downloaded “a:b” becomes “a%3Ab”. For USB sticks and shared folders", Transfers, copying.safe_names),
         text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
               Kind::Text { hint: "VS Code if installed, else the default application", empty: "auto" }, Editing, editor),
         opt!("editor-example", ("", ""), "editing" / "Editor", "Example", "", Kind::Example, Editing, |_| crate::edit::example(), |_, _| ()),
@@ -155,6 +163,16 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         opt!("terminal-example", ("", ""), "editing" / "Terminal", "Example", "", Kind::Example, Editing, |_| crate::terminal::example(), |_, _| ()),
     ]
 });
+
+/// Permissions to choose from, with what they allow.
+fn modes(all: &[&str]) -> Pairs {
+    let mut out = pairs(&[("same", "As here")]);
+    out.extend(all.iter().map(|m| {
+        let mode = u32::from_str_radix(m, 8).unwrap_or(0);
+        (m.to_string(), format!("{m} ({})", &shellship_core::attributes::mode_text(mode)))
+    }));
+    out
+}
 
 /// Installed terminals, and the chosen one even if it was removed since.
 fn terminals() -> Pairs {
@@ -363,10 +381,14 @@ pub(crate) fn on_server(server: Option<&Server>, id: &str) -> bool {
     }
 }
 
-/// Title, help and choices of an option in a connection's form. The first
-/// choice is the value from the settings.
-pub(crate) fn for_one_server(id: &str) -> Option<(String, String, Pairs)> {
+/// Title, help and control of an option in a connection's form. The first
+/// choice, or the hint, is the value from the settings.
+pub(crate) fn for_one_server(id: &str) -> Option<(String, String, Shape)> {
     let o = find(id)?;
+    if let Kind::Text { hint, .. } = &o.kind {
+        let now = Some(settings::peek(o.get)).filter(|v| !v.is_empty()).unwrap_or(hint.to_string());
+        return Some((o.title.into(), o.help.into(), Shape::Text { hint: now, empty: String::new() }));
+    }
     let all = match &o.kind {
         Kind::Choice(all) => all(),
         _ => pairs(&[("true", "On"), ("false", "Off")]),
@@ -375,7 +397,7 @@ pub(crate) fn for_one_server(id: &str) -> Option<(String, String, Pairs)> {
     let now = all.iter().find(|(v, _)| *v == now).map_or(now.as_str(), |(_, l)| l.as_str());
     let mut choices = vec![(String::new(), format!("Default ({now})"))];
     choices.extend(all.iter().cloned());
-    Some((o.title.into(), o.help.into(), choices))
+    Some((o.title.into(), o.help.into(), Shape::Choice(choices)))
 }
 
 pub(crate) fn possible(id: &str, value: &str) -> bool {
@@ -409,10 +431,10 @@ pub(crate) fn view_row(id: &str, now: &View, normal: &View) -> Option<Row> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn in_a_file<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
+    pub(crate) fn in_a_file<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
         let _env = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = shellship_core::private::new_temp_dir("shellship-options").unwrap();
         // SAFETY: tests that set this variable hold TEST_ENV.
@@ -505,7 +527,7 @@ mod tests {
             own("box", "tar-folders", "false");
             set("tar-folders", "true").unwrap();
             assert_eq!(for_server("box", "tar-folders"), "false");
-            assert_eq!(for_one_server("tar-folders").unwrap().2[0].1, "Default (On)");
+            assert!(matches!(for_one_server("tar-folders").unwrap().2, Shape::Choice(c) if c[0].1 == "Default (On)"));
             // Follows the settings again.
             own("box", "tar-folders", "");
             assert_eq!(for_server("box", "tar-folders"), "true");

@@ -12,6 +12,7 @@ pub mod browser;
 pub mod cmdline;
 pub mod commands;
 pub mod conn;
+pub mod copying;
 pub mod edit;
 pub mod encoding;
 pub mod engine;

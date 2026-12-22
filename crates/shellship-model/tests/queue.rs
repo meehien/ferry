@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
+use shellship_core::rules::{Masks, Replace, Rules};
 use shellship_model::exec::{self, Executor, LocalFuture};
 use shellship_model::jobs::{self, Item, Job, Op, State};
 use shellship_model::vfs::{Location, Server};
@@ -133,5 +134,53 @@ fn lost_connections() {
         for d in [&base, &there] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    });
+}
+
+#[test]
+fn copies_on_one_server() {
+    let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        exec::install(TestLoop);
+        let base = PathBuf::from(there).join("one-server");
+        let _ = std::fs::remove_dir_all(&base);
+        let write = |p: &str, text: &str, day: u64| {
+            let p = base.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            std::fs::File::open(&p).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(day * 86_400)).unwrap();
+        };
+        for (p, text, day) in [("from/tree/a", "new", 9000), ("from/tree/b", "new", 9000), ("from/tree/x.log", "log", 9000), ("to/tree/a", "old", 8000), ("to/tree/b", "later", 9500), ("to/tree/c", "stays", 1)] {
+            write(p, text, day);
+        }
+        std::os::unix::fs::symlink("tree", base.join("from/link")).unwrap();
+        let server = Server::new(&host);
+        let on = |d: &str| Location::Remote { server: server.clone(), path: base.join(d).to_string_lossy().into_owned() };
+        let copy = async |name: &str, to: &str, rules: Rules| {
+            let job = jobs::add_with(Op::Copy, vec![Item { src: on("from").join(name), is_dir: true, size: 0, target_name: name.into() }], on(to), rules);
+            while !job.state.borrow().finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(*job.state.borrow(), State::Done);
+        };
+        let read = |p: &str| std::fs::read_to_string(base.join(p)).unwrap_or_default();
+        // Into the folder that is there, and only over what is older.
+        copy("tree", "to", Rules { replace: Replace::Older, ..Rules::default() }).await;
+        assert!(!base.join("to/tree/tree").exists());
+        assert_eq!([read("to/tree/a"), read("to/tree/b"), read("to/tree/c"), read("to/tree/x.log")], ["new", "later", "stays", "log"]);
+        copy("tree", "to", Rules::default()).await;
+        assert_eq!([read("to/tree/b"), read("to/tree/c")], ["new", "stays"]);
+        // Something is left out, so that it goes through this computer.
+        std::fs::create_dir_all(base.join("some")).unwrap();
+        copy("tree", "some", Rules { masks: Masks::parse("*.log"), ..Rules::default() }).await;
+        assert!(read("some/tree/a") == "new" && !base.join("some/tree/x.log").exists());
+        // A link stays a link.
+        copy("link", "to", Rules::default()).await;
+        assert_eq!(std::fs::read_link(base.join("to/link")).unwrap(), Path::new("tree"));
+        std::fs::remove_dir_all(&base).unwrap();
     });
 }

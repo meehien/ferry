@@ -3,7 +3,11 @@
 //! "Keep Both" names, and the drag-and-drop payload.
 
 use std::collections::HashSet;
+use std::path::Path;
 
+use shellship_core::rules::{Replace, Rules, safe_name};
+
+use crate::copying::{self, Form};
 use crate::jobs::{self, Item, Op};
 use crate::vfs::{FileEntry, Location};
 
@@ -19,7 +23,7 @@ pub fn inside(inner: &Location, outer: &Location) -> bool {
 }
 
 /// What copying or moving items into a folder comes to.
-pub enum Plan {
+enum Plan {
     /// Not possible; the message says why.
     Refuse(String),
     /// Nothing to do (moving items into the folder they are in).
@@ -32,7 +36,7 @@ pub enum Plan {
 
 /// Plan copying (or moving) `items` into `dest`, whose names are `taken`.
 /// Duplicating in place always keeps both.
-pub fn plan_transfer(mut items: Vec<Item>, dest: &Location, taken: &HashSet<String>, is_move: bool) -> Plan {
+fn plan_transfer(mut items: Vec<Item>, dest: &Location, taken: &HashSet<String>, is_move: bool) -> Plan {
     if dest.server().is_some_and(|_| matches!(dest, Location::Remote { path, .. } if path.is_empty())) {
         return Plan::Refuse("Wait until the server's folder has opened".into());
     }
@@ -62,16 +66,110 @@ pub enum Resolve {
     Skip,
     KeepBoth,
     Replace,
+    /// Only files that are older than the new ones.
+    Older,
+    /// Only files with another size or time.
+    Different,
 }
 
 /// Apply the answer: the items to queue (possibly none).
-pub fn resolve(mut items: Vec<Item>, taken: &HashSet<String>, how: Resolve) -> Vec<Item> {
+fn resolve(mut items: Vec<Item>, taken: &HashSet<String>, how: Resolve) -> Vec<Item> {
     match how {
         Resolve::Skip => items.retain(|i| !taken.contains(&i.target_name)),
         Resolve::KeepBoth => keep_both(&mut items, taken),
-        Resolve::Replace => {}
+        Resolve::Replace | Resolve::Older | Resolve::Different => {}
     }
     items
+}
+
+/// What became of a copy or move.
+pub enum Start {
+    /// Not possible; the message says why.
+    Refuse(String),
+    Nothing,
+    Queued,
+    /// The names of some items are taken.
+    Ask(Question),
+}
+
+/// Which names are taken, and what waits for the answer.
+pub struct Question {
+    pub heading: String,
+    pub text: String,
+    op: Op,
+    items: Vec<Item>,
+    dest: Location,
+    taken: HashSet<String>,
+    rules: Rules,
+}
+
+impl Question {
+    /// "Replace Older" is possible. A move would delete the files that it leaves out.
+    pub fn older(&self) -> bool {
+        self.op == Op::Copy
+    }
+
+    pub fn answer(mut self, how: Resolve) {
+        self.rules.replace = match how {
+            Resolve::Older => Replace::Older,
+            Resolve::Different => Replace::Different,
+            _ => Replace::All,
+        };
+        let items = resolve(self.items, &self.taken, how);
+        if !items.is_empty() {
+            jobs::add_with(self.op, items, self.dest, self.rules);
+        }
+    }
+}
+
+/// Copy or move `items` into `dest`, whose names are `taken`. `form`: with
+/// the options of this copy, instead of those of the settings.
+pub fn transfer(mut items: Vec<Item>, dest: &Location, taken: HashSet<String>, is_move: bool, form: Option<&Form>) -> Start {
+    if items.is_empty() {
+        return Start::Nothing;
+    }
+    let mut rules = form.map_or_else(|| copying::normal(items[0].src.server(), dest), Form::rules);
+    if is_move {
+        rules = copying::everything(rules);
+    }
+    items.retain(|i| !rules.leaves_out(Path::new(&i.target_name), i.is_dir));
+    if items.is_empty() {
+        return Start::Refuse(format!("The {} leave out everything that is selected", if form.is_some() { "options" } else { "transfer settings" }));
+    }
+    if rules.safe_names {
+        for i in &mut items {
+            i.target_name = safe_name(&i.target_name);
+        }
+    }
+    let (op, items, clashes) = match plan_transfer(items, dest, &taken, is_move) {
+        Plan::Refuse(why) => return Start::Refuse(why),
+        Plan::Nothing => return Start::Nothing,
+        Plan::Go(op, items) => {
+            jobs::add_with(op, items, dest.clone(), rules);
+            return Start::Queued;
+        }
+        Plan::Ask { op, items, clashes } => (op, items, clashes),
+    };
+    let heading = match clashes.as_slice() {
+        [one] => format!("“{one}” Already Exists"),
+        many => format!("{} Items Already Exist", many.len()),
+    };
+    let mut names = clashes.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+    if clashes.len() > 6 {
+        names.push_str(&format!(" and {} more", clashes.len() - 6));
+    }
+    let mut text = format!("In “{}”: {names}.\n\nReplace overwrites files and merges folders.", dest.name());
+    if op == Op::Copy {
+        text.push_str(" Replace Older does this only for files that are older than the new ones.");
+    }
+    let q = Question { heading, text, op, items, dest: dest.clone(), taken, rules };
+    match form.and_then(Form::existing) {
+        Some(how) => {
+            q.answer(how);
+            Start::Queued
+        }
+        None => Start::Ask(q),
+    }
 }
 
 /// Rename clashing items "name 2.ext", "name 3.ext"…
@@ -226,6 +324,22 @@ mod tests {
         assert_eq!(clashes, ["a"]);
         assert_eq!(resolve(items.clone(), &taken, Resolve::Skip).len(), 1);
         assert_eq!(resolve(items, &taken, Resolve::KeepBoth)[0].target_name, "a 2");
+    }
+
+    #[test]
+    fn what_a_copy_leaves_out() {
+        crate::options::tests::in_a_file(|_| {
+            let item = |n: &str| Item { src: Location::Local(format!("/s/{n}").into()), is_dir: false, size: 1, target_name: n.into() };
+            let dest = Location::Local("/nowhere/d".into());
+            crate::options::set("leave-out", "*.log").unwrap();
+            let start = |n: &[&str], taken: &[&str], is_move| transfer(n.iter().map(|n| item(n)).collect(), &dest, taken.iter().map(|n| n.to_string()).collect(), is_move, None);
+            assert!(matches!(start(&["a.log"], &[], false), Start::Refuse(_)));
+            let Start::Ask(q) = start(&["a.log", "b"], &["a.log", "b"], false) else { panic!() };
+            assert!(q.heading == "“b” Already Exists" && q.older() && q.items.len() == 1);
+            // A move takes everything.
+            let Start::Ask(q) = start(&["a.log", "b"], &["a.log", "b"], true) else { panic!() };
+            assert!(q.items.len() == 2 && !q.older() && q.rules.masks.is_empty());
+        });
     }
 
     #[test]

@@ -25,6 +25,7 @@ use tokio::task::JoinSet;
 
 use crate::parts::{self, Left, Ranges, Record, Source};
 use crate::place::{LocalFile, TempName};
+use crate::rules::{Replace, Rules};
 use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_EXCL, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE};
 use crate::sftp::{Attrs, DirEntry, Handle, Pending, Session, SessionEnded, StatusCode, StatusError, expect_data, expect_handle, expect_ok};
 use crate::ssh::Master;
@@ -50,6 +51,8 @@ pub struct Options {
     pub temporary: bool,
     /// Files of a tree that an earlier try has finished.
     pub finished: Option<Arc<Finished>>,
+    /// What is left out, and what the copies get.
+    pub rules: Arc<Rules>,
 }
 
 /// The files that a tree transfer has finished, each by its source's path with
@@ -73,7 +76,7 @@ impl Finished {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true, temporary: true, finished: None }
+        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true, temporary: true, finished: None, rules: Arc::default() }
     }
 }
 
@@ -570,6 +573,10 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
         bail!("{remote} is a directory");
     }
     let size = attrs.size.unwrap_or(0);
+    if stays(local, &attrs, o) {
+        progress.skip(size);
+        return Ok(size);
+    }
     let connections = connections_for(size, o);
     // One stream can't go on in the middle of a file.
     let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
@@ -747,7 +754,9 @@ struct Upload {
 
 impl Upload {
     async fn begin(s: &Session, pool: &Pool, target: &str, old: Option<Old>, mode: u32, o: &Options) -> Result<(Upload, Handle)> {
-        let up = |path: String, name, mode| Upload { s: s.clone(), target: target.into(), path, _name: name, old: old.clone(), mode, record: None };
+        let fixed = o.rules.file_mode;
+        let mode = fixed.unwrap_or(mode);
+        let up = |path: String, name, mode: Option<u32>| Upload { s: s.clone(), target: target.into(), path, _name: name, old: old.clone(), mode: fixed.or(mode), record: None };
         if o.temporary && old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) {
             let (dir, base) = split_remote(target);
             let name = TempName::new(&format!("{}\0{dir}", server_id(&pool.master)), base);
@@ -798,7 +807,7 @@ impl Upload {
     }
 
     /// Go on with what an earlier upload left.
-    async fn go_on(s: &Session, target: &str, old: Option<Old>, temp: String, end: u64) -> Option<(Upload, Handle)> {
+    async fn go_on(s: &Session, target: &str, old: Option<Old>, temp: String, end: u64, o: &Options) -> Option<(Upload, Handle)> {
         if split_remote(&temp).0 != split_remote(target).0 || !temp.ends_with(crate::place::SUFFIX) {
             return None;
         }
@@ -807,7 +816,7 @@ impl Upload {
             return None;
         }
         let h = s.open_file(&temp, SSH_FXF_WRITE, &Attrs::default()).await.ok()?;
-        let mode = old.as_ref().and_then(|x| x.attrs.permissions).map(|m| m & 0o777);
+        let mode = o.rules.file_mode.or(old.as_ref().and_then(|x| x.attrs.permissions).map(|m| m & 0o777));
         Some((Upload { s: s.clone(), target: target.into(), path: temp, _name: None, old, mode, record: None }, h))
     }
 
@@ -873,6 +882,13 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         bail!("{} is a directory", local.display());
     }
     let size = meta.len();
+    if o.rules.replace != Replace::All
+        && let Ok(there) = s0.stat(remote).await
+        && !o.rules.replaces_attrs(&Attrs { size: Some(size), ..times_of(&meta) }, &there)
+    {
+        progress.skip(size);
+        return Ok(size);
+    }
     let connections = connections_for(size, o);
     let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
     // An earlier transfer of the same file.
@@ -883,12 +899,13 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
     });
     let record = record.flatten();
     if let Some(shell) = s0.shell() {
-        let (mode, mtime) = (meta.permissions().mode(), mtime_of(&meta, o));
+        let (mode, mtime) = (o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o));
         let attrs = Attrs { size: Some(size), permissions: Some(mode), mtime, ..Default::default() };
         match ranges {
             Some(_) => crate::ranges::put(pool, shell, file, &attrs, remote, connections, o.temporary, record, progress).await?,
             None => shell.put(&file, size, mode, mtime, remote, o.temporary, progress).await?,
         }
+        set_mode(&s0, remote, o.rules.file_mode).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
         return Ok(size);
     }
@@ -899,7 +916,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         let mut up = None;
         match left {
             Left::Part { temp, done: d } if old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) => {
-                up = Upload::go_on(&s0, remote, old.clone(), temp.clone(), d.end()).await;
+                up = Upload::go_on(&s0, remote, old.clone(), temp.clone(), d.end(), o).await;
                 if up.is_some() {
                     done = d;
                 } else {
@@ -1016,6 +1033,18 @@ async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: 
     }
 }
 
+/// Is there a file on this computer that the rules do not let this one replace?
+fn stays(local: &Path, new: &Attrs, o: &Options) -> bool {
+    o.rules.replace != Replace::All && local.metadata().is_ok_and(|m| !o.rules.replaces_attrs(new, &Attrs { size: Some(m.len()), ..times_of(&m) }))
+}
+
+/// Exactly these permissions, whatever the server's umask is.
+async fn set_mode(s: &Session, path: &str, mode: Option<u32>) -> Result<()> {
+    let Some(m) = mode else { return Ok(()) };
+    let a = Attrs { permissions: Some(m), ..Default::default() };
+    expect_ok(s.send_setstat(path, &a)?.wait().await?).with_context(|| format!("the permissions of {path}"))
+}
+
 // ---- trees -------------------------------------------------------------------
 
 /// Outcome of a tree transfer.
@@ -1025,6 +1054,8 @@ pub struct TreeStats {
     pub dirs: u64,
     pub bytes: u64,
     pub skipped_links: u64,
+    /// Files that the rules did not let replace the ones there.
+    pub kept: u64,
     pub errors: Vec<String>,
 }
 
@@ -1037,6 +1068,12 @@ struct RemoteFile {
 pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Options, progress: &Arc<Progress>) -> Result<TreeStats> {
     let mut stats = TreeStats::default();
     std::fs::create_dir_all(local_dir)?;
+    let rules = &o.rules;
+    // Set at the end: each new file in a folder changes its time.
+    let mut times = Vec::new();
+    if rules.folder_times {
+        times.push((local_dir.to_owned(), pool.session(0).stat(remote_dir).await?));
+    }
 
     // Walk: list directories concurrently.
     let mut files = Vec::new();
@@ -1064,8 +1101,16 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         };
         for e in entries {
             let child = rel.join(&e.name);
+            if rules.leaves_out(&child, e.attrs.is_dir()) {
+                continue;
+            }
             if e.attrs.is_dir() {
-                std::fs::create_dir_all(local_dir.join(&child))?;
+                if rules.empty_folders {
+                    std::fs::create_dir_all(local_dir.join(rules.local(&child)))?;
+                }
+                if rules.folder_times {
+                    times.push((local_dir.join(rules.local(&child)), e.attrs));
+                }
                 stats.dirs += 1;
                 spawn_list(&mut listing, child);
             } else if o.finished.as_ref().is_some_and(|f| f.has(&join_remote(remote_dir, &child), e.attrs.size.unwrap_or(0), e.attrs.mtime)) {
@@ -1073,7 +1118,13 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
                 stats.files += 1;
             } else if e.attrs.is_symlink() {
                 stats.skipped_links += 1;
+            } else if stays(&local_dir.join(rules.local(&child)), &e.attrs, o) {
+                progress.skip(e.attrs.size.unwrap_or(0));
+                stats.kept += 1;
             } else {
+                if !rules.empty_folders {
+                    std::fs::create_dir_all(local_dir.join(rules.local(&rel)))?;
+                }
                 files.push(RemoteFile { rel: child, attrs: e.attrs });
             }
         }
@@ -1087,7 +1138,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         progress.gate().await?;
         let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &f.rel);
-        let local = local_dir.join(&f.rel);
+        let local = local_dir.join(rules.local(&f.rel));
         let (p, o, progress) = (pool.clone(), o.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
@@ -1107,6 +1158,12 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     }
     if progress.is_cancelled() {
         return Err(Cancelled.into());
+    }
+    for (dir, attrs) in times {
+        // One that was left out as empty is not there.
+        if let Ok(d) = File::open(dir) {
+            set_times(&d, &attrs);
+        }
     }
     Ok(stats)
 }
@@ -1217,6 +1274,9 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
             let entry = entry?;
             let ft = entry.file_type()?;
             let child = rel.join(entry.file_name());
+            if o.rules.leaves_out(&child, ft.is_dir()) {
+                continue;
+            }
             if ft.is_dir() {
                 dirs.push(child);
             } else if ft.is_symlink() {
@@ -1227,18 +1287,29 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         }
     }
 
+    if !o.rules.empty_folders {
+        let used: std::collections::HashSet<&Path> = files.iter().flat_map(|f| f.ancestors().skip(1)).collect();
+        dirs.retain(|d| d.as_os_str().is_empty() || used.contains(d.as_path()));
+    }
+    let folders: Vec<(PathBuf, String)> = dirs.iter().map(|rel| (local_dir.join(rel), join_remote(remote_dir, rel))).collect();
+
     // Directories in order, all requests at once: the server handles them in
     // sequence, so parents exist before their children.
     let s0 = pool.session(0).clone();
+    // Folders that were there: their files may have to be replaced.
+    let (mut there, mut new) = (Vec::new(), Vec::new());
     if let Some(shell) = s0.shell() {
-        let paths: Vec<String> = dirs.iter().map(|rel| join_remote(remote_dir, rel)).collect();
+        let paths: Vec<String> = folders.iter().map(|(_, path)| path.clone()).collect();
+        // Which of them are new.
+        let old = if o.rules.folder_mode.is_some() || o.rules.replace != Replace::All { s0.stat_many(&paths).await? } else { Vec::new() };
         shell.mkdirs(&paths).await?;
+        for (path, old) in paths.into_iter().zip(old) {
+            if old.is_some() { there.push(path) } else { new.push(path) }
+        }
         stats.dirs = dirs.len() as u64;
         dirs.clear();
     }
     let mut mkdirs = Vec::new();
-    // Folders that were there: their files may have to be replaced.
-    let mut there = Vec::new();
     for rel in &dirs {
         let path = join_remote(remote_dir, rel);
         mkdirs.push((path.clone(), s0.send_mkdir(&path, &Attrs::default())?));
@@ -1250,6 +1321,8 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
                 Ok(a) if a.is_dir() => there.push(path),
                 _ => bail!("mkdir {path}: {e:#}"),
             }
+        } else {
+            new.push(path);
         }
         stats.dirs += 1;
     }
@@ -1272,6 +1345,14 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         }
         let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &rel);
+        if o.rules.replace != Replace::All
+            && let (Some(old), Ok(m)) = (old.get(&remote), local.metadata())
+            && !o.rules.replaces_attrs(&Attrs { size: Some(m.len()), ..times_of(&m) }, &old.attrs)
+        {
+            progress.skip(m.len());
+            stats.kept += 1;
+            continue;
+        }
         let (p, o, progress, old) = (pool.clone(), o.clone(), progress.clone(), old.clone());
         tasks.spawn(async move {
             let _permit = permit;
@@ -1287,13 +1368,29 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
     if progress.is_cancelled() {
         return Err(Cancelled.into());
     }
+    // At the end: folders can lose the right to write, and each new file changes the time.
+    let new: std::collections::HashSet<String> = if o.rules.folder_mode.is_some() { new.into_iter().collect() } else { Default::default() };
+    let mut last = Vec::new();
+    for (local, path) in folders.iter().rev() {
+        let mut a = if o.rules.folder_times { local.metadata().map(|m| times_of(&m)).unwrap_or_default() } else { Attrs::default() };
+        a.permissions = o.rules.folder_mode.filter(|_| new.contains(path));
+        if a != Attrs::default() {
+            last.push((path, a.permissions.is_some(), s0.send_setstat(path, &a)?));
+        }
+    }
+    for (path, matters, p) in last {
+        // A time that can't be set is no failure.
+        if let (Err(e), true) = (expect_ok(p.wait().await?), matters) {
+            stats.errors.push(format!("the permissions of {path}: {e:#}"));
+        }
+    }
     Ok(stats)
 }
 
 /// The files in these remote folders, by their paths.
 async fn list_files(pool: &Pool, dirs: Vec<String>, o: &Options) -> Result<HashMap<String, Old>> {
     let mut out = HashMap::new();
-    if !o.temporary {
+    if !o.temporary && o.rules.replace == Replace::All {
         return Ok(out);
     }
     let slots = Arc::new(Semaphore::new(o.files.max(1)));
@@ -1331,7 +1428,8 @@ async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Opti
     let meta = file.metadata()?;
     let size = meta.len();
     if let Some(shell) = s.shell() {
-        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, o.temporary, progress).await?;
+        shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
+        set_mode(s, remote, o.rules.file_mode).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
     } else if size >= parts::MIN_SIZE {
         // On its own it can go on after a break.

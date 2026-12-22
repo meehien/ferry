@@ -26,6 +26,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("Files", &[
         ("win.copy-to-other", "Copy to the other pane"),
+        ("win.copy-with-options", "Copy with options for this copy alone"),
         ("win.move-to-other", "Move to the other pane"),
         ("win.new-folder", "New folder"),
         ("win.rename", "Rename"),

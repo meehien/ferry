@@ -3,6 +3,7 @@
 //! folder (F7) and rename (F2). Copies, moves and deletes go through the job
 //! queue; new folder and rename are immediate.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -10,7 +11,8 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::jobs::{self, Item, Op};
-use shellship_model::fileops::{Plan, Resolve};
+use shellship_model::copying::Form;
+use shellship_model::fileops::{Resolve, Start};
 
 pub use shellship_model::fileops::{decode_drag, encode_drag, items_from_files};
 use crate::pane::{Ctx, Tab};
@@ -37,43 +39,76 @@ pub fn copy_to_other(ctx: &Rc<Ctx>, is_move: bool) {
     transfer(ctx, items_of(&src, &entries), dest, taken, is_move);
 }
 
+/// Shift+F5: the same with options for this copy alone.
+pub fn copy_with_options(ctx: &Rc<Ctx>) {
+    let (Some(src), Some(dst)) = (ctx.active_tab(), ctx.other().current()) else { return };
+    let items = items_of(&src, &src.selected_entries());
+    if items.is_empty() {
+        ctx.toast("Select files or folders to copy first");
+        return;
+    }
+    let (dest, taken) = (dst.loc.borrow().clone(), dst.all_names());
+    let form = Rc::new(RefCell::new(Form::new(&items, &dest)));
+    let rows = crate::optrows::Rows::form(form.clone(), || {});
+    let page = adw::PreferencesPage::new();
+    let shown = form.borrow().rows();
+    for g in rows.groups(&shown, |_| String::new()) {
+        page.add(&g);
+    }
+    let cancel = gtk::Button::with_label("Cancel");
+    let copy = gtk::Button::builder().label("Copy").css_classes(["suggested-action"]).build();
+    let bar = adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build();
+    bar.pack_start(&cancel);
+    bar.pack_end(&copy);
+    let view = adw::ToolbarView::builder().content(&page).build();
+    view.add_top_bar(&bar);
+    let title = form.borrow().title().to_string();
+    let d = adw::Dialog::builder().title(title).content_width(560).content_height(560).child(&view).default_widget(&copy).build();
+    let weak = d.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(d) = weak.upgrade() {
+            d.close();
+        }
+    });
+    let (weak, c) = (d.downgrade(), ctx.clone());
+    copy.connect_clicked(move |_| {
+        if let Some(d) = weak.upgrade() {
+            d.close();
+        }
+        start(&c, items.clone(), dest.clone(), taken.clone(), false, Some(&form.borrow()));
+    });
+    d.present(window(ctx).as_ref());
+}
+
 /// Copy or move `items` into `dest`, asking first about names already there.
 pub fn transfer(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool) {
-    let (op, items, clashes) = match shellship_model::fileops::plan_transfer(items, &dest, &taken, is_move) {
-        Plan::Refuse(why) => return ctx.toast(&why),
-        Plan::Nothing => return,
-        Plan::Go(op, items) => {
-            jobs::add(op, items, Some(dest), false);
-            return;
-        }
-        Plan::Ask { op, items, clashes } => (op, items, clashes),
+    start(ctx, items, dest, taken, is_move, None);
+}
+
+fn start(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool, form: Option<&Form>) {
+    let q = match shellship_model::fileops::transfer(items, &dest, taken, is_move, form) {
+        Start::Refuse(why) => return ctx.toast(&why),
+        Start::Nothing | Start::Queued => return,
+        Start::Ask(q) => q,
     };
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
-        let heading = match clashes.as_slice() {
-            [one] => format!("“{one}” Already Exists"),
-            many => format!("{} Items Already Exist", many.len()),
-        };
-        let mut names = clashes.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
-        if clashes.len() > 6 {
-            names.push_str(&format!(" and {} more", clashes.len() - 6));
+        let d = adw::AlertDialog::builder().heading(&q.heading).body(&q.text).build();
+        d.add_responses(&[("cancel", "Cancel"), ("skip", "Skip"), ("keep", "Keep Both")]);
+        if q.older() {
+            d.add_response("older", "Replace Older");
         }
-        let body = format!("In “{}”: {names}.\n\nReplace overwrites files and merges folders.", dest.name());
-        let d = adw::AlertDialog::builder().heading(heading).body(body).build();
-        d.add_responses(&[("cancel", "Cancel"), ("skip", "Skip"), ("keep", "Keep Both"), ("replace", "Replace")]);
+        d.add_response("replace", "Replace");
         d.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
         d.set_default_response(Some("keep"));
         d.set_close_response("cancel");
-        let how = match d.choose_future(window(&ctx).as_ref()).await.as_str() {
+        q.answer(match d.choose_future(window(&ctx).as_ref()).await.as_str() {
             "skip" => Resolve::Skip,
             "keep" => Resolve::KeepBoth,
+            "older" => Resolve::Older,
             "replace" => Resolve::Replace,
             _ => return,
-        };
-        let items: Vec<Item> = shellship_model::fileops::resolve(items, &taken, how);
-        if !items.is_empty() {
-            jobs::add(op, items, Some(dest), false);
-        }
+        });
     });
 }
 

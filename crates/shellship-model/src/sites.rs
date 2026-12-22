@@ -52,7 +52,7 @@ const ADDRESS: [Field; 3] = [
     field("user", "Connection", "User", "", Kind::Text { hint: "as in ~/.ssh/config" }, line, true),
 ];
 
-const FIELDS: [Field; 20] = [
+const FIELDS: [Field; 23] = [
     field("name", "Connection", "Name", "Shown in place of the address", Kind::Text { hint: "" }, line, false),
     field("group", "Connection", "Group", "Connections of a group are listed together", Kind::Text { hint: "" }, line, false),
     field("colour", "Connection", "Colour", "Marks it in the list", Kind::Choice(colours), choice_of_colour, false),
@@ -62,6 +62,9 @@ const FIELDS: [Field; 20] = [
     field("local-folder", "Files", "Local folder", "Opens in the other pane when you connect", Kind::File { hint: "", folder: true }, local_folder, false),
     field("temporary-names", "Files", "", "", Kind::Shared, |v| shared("temporary-names", v), false),
     field("tar-folders", "Files", "", "", Kind::Shared, |v| shared("tar-folders", v), false),
+    field("leave-out", "Files", "", "", Kind::Shared, |v| shared("leave-out", v), false),
+    field("upload-file-mode", "Files", "", "", Kind::Shared, |v| shared("upload-file-mode", v), false),
+    field("upload-folder-mode", "Files", "", "", Kind::Shared, |v| shared("upload-folder-mode", v), false),
     field("upload-on-save", "Files", "", "", Kind::Shared, |v| shared("upload-on-save", v), false),
     field("encoding", "Files", "File name encoding", "For old servers that store file names in another character set. Names look garbled when this is wrong",
           Kind::Choice(|| pairs(crate::encoding::CHARSETS)), |v| one_of(crate::encoding::CHARSETS, v), true),
@@ -394,9 +397,9 @@ impl Draft {
             value,
         };
         if matches!(f.kind, Kind::Shared)
-            && let Some((title, help, choices)) = options::for_one_server(f.id)
+            && let Some((title, help, shape)) = options::for_one_server(f.id)
         {
-            (row.title, row.help, row.kind) = (title, help, Shape::Choice(choices));
+            (row.title, row.help, row.kind) = (title, help, shape);
         }
         row
     }

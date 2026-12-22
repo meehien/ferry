@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use shellship_model::edit::{Changed, EditUi, With};
-use shellship_model::fileops::{self, Plan, Resolve};
+use shellship_model::copying::Form;
+use shellship_model::fileops::{self, Question, Resolve, Start};
 use shellship_model::jobs::{self, Item, Op, State};
 use shellship_model::options;
 use shellship_model::secrets::LocalFuture;
@@ -16,6 +17,7 @@ use shellship_model::settings::{self, Change};
 use shellship_model::vfs::{FileEntry, Location};
 
 use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, EVENT_SETTINGS, PROMPT_CHANGED, arg, ask, browser, host, out};
+use crate::options::lines;
 
 pub(crate) fn toast(text: &str) {
     let t = CString::new(text.replace('\0', "")).unwrap_or_default();
@@ -69,56 +71,89 @@ pub const TRANSFER_REFUSED: i32 = 0;
 pub const TRANSFER_NOTHING: i32 = 1;
 pub const TRANSFER_QUEUED: i32 = 2;
 pub const TRANSFER_ASK: i32 = 3;
+/// Replace Older is possible too.
+pub const TRANSFER_ASK_OLDER: i32 = 4;
 
-struct Pending {
-    op: Op,
+/// A copy whose options are chosen in the window; there is one at a time.
+struct Copying {
+    form: Form,
     items: Vec<Item>,
     dest: Location,
     taken: HashSet<String>,
 }
 
 thread_local! {
-    static PLANS: RefCell<HashMap<u64, Pending>> = RefCell::new(HashMap::new());
+    static PLANS: RefCell<HashMap<u64, Question>> = RefCell::new(HashMap::new());
     static NEXT_PLAN: Cell<u64> = const { Cell::new(1) };
+    static COPYING: RefCell<Option<Copying>> = const { RefCell::new(None) };
 }
 
-/// Plan items into `dest`: queue, refuse (message in `heading`), or ask
-/// (question in `heading`/`body`, answer with shellship_transfer_resolve(*plan, …)).
-unsafe fn transfer_into(items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
-    match fileops::plan_transfer(items, &dest, &taken, is_move) {
-        Plan::Refuse(why) => {
+/// Queue items into `dest`, refuse (message in `heading`), or ask (question in
+/// `heading`/`body`, answer with shellship_transfer_resolve(*plan, …)).
+unsafe fn transfer_into(items: Vec<Item>, dest: Location, taken: HashSet<String>, is_move: bool, form: Option<&Form>, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+    match fileops::transfer(items, &dest, taken, is_move, form) {
+        Start::Refuse(why) => {
             unsafe { *heading = out(why) };
             TRANSFER_REFUSED
         }
-        Plan::Nothing => TRANSFER_NOTHING,
-        Plan::Go(op, items) => {
-            jobs::add(op, items, Some(dest), false);
-            TRANSFER_QUEUED
-        }
-        Plan::Ask { op, items, clashes } => {
-            let title = match clashes.as_slice() {
-                [one] => format!("“{one}” Already Exists"),
-                many => format!("{} Items Already Exist", many.len()),
-            };
-            let mut list = clashes.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
-            if clashes.len() > 6 {
-                list.push_str(&format!(" and {} more", clashes.len() - 6));
-            }
-            let text = format!("In “{}”: {list}.\n\nReplace overwrites files and merges folders.", dest.name());
-            let id = NEXT_PLAN.with(|n| {
-                let i = n.get();
-                n.set(i + 1);
-                i
-            });
-            PLANS.with(|p| p.borrow_mut().insert(id, Pending { op, items, dest, taken }));
+        Start::Nothing => TRANSFER_NOTHING,
+        Start::Queued => TRANSFER_QUEUED,
+        Start::Ask(q) => {
+            let id = NEXT_PLAN.replace(NEXT_PLAN.get() + 1);
             unsafe {
                 *plan = id;
-                *heading = out(title);
-                *body = out(text);
+                *heading = out(q.heading.as_str());
+                *body = out(q.text.as_str());
             }
-            TRANSFER_ASK
+            let how = if q.older() { TRANSFER_ASK_OLDER } else { TRANSFER_ASK };
+            PLANS.with(|p| p.borrow_mut().insert(id, q));
+            how
         }
     }
+}
+
+/// The window for a copy with its own options opens: its title, or null when
+/// nothing is selected.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_copying_begin(src: u64, idx: *const u32, n: u32, dst: u64) -> *mut c_char {
+    let Some(d) = browser(dst) else { return std::ptr::null_mut() };
+    let list = items(src, unsafe { indices(idx, n) });
+    if list.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let form = Form::new(&list, &d.location());
+    let title = out(form.title());
+    COPYING.with(|c| *c.borrow_mut() = Some(Copying { form, items: list, dest: d.location(), taken: names(dst) }));
+    title
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_copying_rows() -> *mut c_char {
+    lines(&COPYING.with(|c| c.borrow().as_ref().map(|c| c.form.rows())).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_copying_row(id: *const c_char) -> *mut c_char {
+    let id = unsafe { arg(id) };
+    lines(COPYING.with(|c| c.borrow().as_ref().and_then(|c| c.form.row_of(&id))).as_slice())
+}
+
+/// An empty value is the one from the settings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_copying_set(id: *const c_char, value: *const c_char) {
+    let (id, value) = unsafe { (arg(id), arg(value)) };
+    COPYING.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut() {
+            c.form.set(&id, &value);
+        }
+    });
+}
+
+/// Copy with these options; the result is that of shellship_transfer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_copying_start(plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
+    let Some(c) = COPYING.with(|c| c.borrow_mut().take()) else { return TRANSFER_NOTHING };
+    unsafe { transfer_into(c.items, c.dest, c.taken, false, Some(&c.form), plan, heading, body) }
 }
 
 /// Copy (or move) entries `idx` of browser `src` into browser `dst`'s folder.
@@ -126,7 +161,7 @@ unsafe fn transfer_into(items: Vec<Item>, dest: Location, taken: HashSet<String>
 pub unsafe extern "C" fn shellship_transfer(src: u64, idx: *const u32, n: u32, dst: u64, is_move: bool, plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
     let Some(d) = browser(dst) else { return TRANSFER_NOTHING };
     let list = items(src, unsafe { indices(idx, n) });
-    unsafe { transfer_into(list, d.location(), names(dst), is_move, plan, heading, body) }
+    unsafe { transfer_into(list, d.location(), names(dst), is_move, None, plan, heading, body) }
 }
 
 /// A drop on browser `dst`: ShellShip's own payload (shellship_drag_payload) or local
@@ -142,23 +177,20 @@ pub unsafe extern "C" fn shellship_drop(dst: u64, payload: *const c_char, is_mov
     if list.is_empty() {
         return TRANSFER_NOTHING;
     }
-    unsafe { transfer_into(list, d.location(), names(dst), is_move, plan, heading, body) }
+    unsafe { transfer_into(list, d.location(), names(dst), is_move, None, plan, heading, body) }
 }
 
-/// The answer to a TRANSFER_ASK: 0 cancel, 1 skip, 2 keep both, 3 replace.
+/// The answer to a TRANSFER_ASK: 0 cancel, 1 skip, 2 keep both, 3 replace, 4 replace older.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_transfer_resolve(plan: u64, how: i32) {
-    let Some(p) = PLANS.with(|m| m.borrow_mut().remove(&plan)) else { return };
-    let how = match how {
+    let Some(q) = PLANS.with(|m| m.borrow_mut().remove(&plan)) else { return };
+    q.answer(match how {
         1 => Resolve::Skip,
         2 => Resolve::KeepBoth,
         3 => Resolve::Replace,
+        4 => Resolve::Older,
         _ => return,
-    };
-    let items = fileops::resolve(p.items, &p.taken, how);
-    if !items.is_empty() {
-        jobs::add(p.op, items, Some(p.dest), false);
-    }
+    });
 }
 
 /// ShellShip's drag payload for entries `idx` of browser `src`.

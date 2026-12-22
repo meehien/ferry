@@ -27,7 +27,7 @@ enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROM
 enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
        SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
        SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19 };
-enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3 };
+enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3, SHELLSHIP_TRANSFER_ASK_OLDER = 4 };
 
 typedef struct {
     char *name;
@@ -94,7 +94,13 @@ void shellship_browser_navigate_selecting(uint64_t id, const char *encoded, cons
 // Copy, move, delete (indices are listing entries of the browser).
 int32_t shellship_transfer(uint64_t src, const uint32_t *idx, uint32_t n, uint64_t dst, bool is_move, uint64_t *plan, char **heading, char **body);
 int32_t shellship_drop(uint64_t dst, const char *payload, bool is_move, uint64_t *plan, char **heading, char **body);
-void shellship_transfer_resolve(uint64_t plan, int32_t how); // 0 cancel, 1 skip, 2 keep both, 3 replace
+void shellship_transfer_resolve(uint64_t plan, int32_t how); // 0 cancel, 1 skip, 2 keep both, 3 replace, 4 replace older
+// A copy with options of its own.
+char *shellship_copying_begin(uint64_t src, const uint32_t *idx, uint32_t n, uint64_t dst);
+char *shellship_copying_rows(void);
+char *shellship_copying_row(const char *id);
+void shellship_copying_set(const char *id, const char *value);
+int32_t shellship_copying_start(uint64_t *plan, char **heading, char **body);
 char *shellship_drag_payload(uint64_t src, const uint32_t *idx, uint32_t n);
 bool shellship_delete_question(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent, char **heading, char **body, char **button);
 void shellship_delete(uint64_t id, const uint32_t *idx, uint32_t n, bool permanent);
