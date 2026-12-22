@@ -548,6 +548,12 @@ pub extern "C" fn shellship_engine_hint() -> *mut c_char {
     out(shellship_model::engine::HINT)
 }
 
+/// What the key store setting does.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_hint() -> *mut c_char {
+    out(shellship_model::keystore::HINT)
+}
+
 /// The protocol choices: "id\tlabel" per line, the first is automatic.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_protocols() -> *mut c_char {

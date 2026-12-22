@@ -90,7 +90,7 @@ fn resolve_with(target: &Target, home: &Path, files: &[(PathBuf, bool)]) -> Resu
     if alias.is_empty() || alias.starts_with('-') || alias.contains(|c: char| c.is_control() || c.is_whitespace()) {
         bail!("ssh: “{alias}” is not a host name");
     }
-    let mut p = Parser { alias: alias.clone(), home: home.to_path_buf(), values: HashMap::new(), files: Vec::new(), certificates: Vec::new(), last_pass: false, again: false };
+    let mut p = Parser { alias: alias.clone(), home: home.to_path_buf(), values: HashMap::new(), files: Vec::new(), certificates: Vec::new(), env: target.env.clone(), last_pass: false, again: false };
     for option in &target.options {
         let (key, rest) = split_keyword(option);
         p.set(&key.to_ascii_lowercase(), rest);
@@ -119,6 +119,8 @@ struct Parser {
     values: HashMap<String, String>,
     files: Vec<String>,
     certificates: Vec<String>,
+    /// The target's own environment.
+    env: Vec<(String, String)>,
     /// The second pass, asked for by `Match final`.
     last_pass: bool,
     again: bool,
@@ -347,11 +349,15 @@ impl Parser {
             }
             _ => Proxy::None,
         };
+        let var = |name: &str| {
+            let own = self.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.into());
+            own.or_else(|| std::env::var_os(name)).filter(|s| !s.is_empty()).map(PathBuf::from)
+        };
         let agent = match self.get("identityagent") {
             Some("none") => None,
-            None | Some("SSH_AUTH_SOCK") => std::env::var_os("SSH_AUTH_SOCK").filter(|s| !s.is_empty()).map(PathBuf::from),
+            None | Some("SSH_AUTH_SOCK") => var("SSH_AUTH_SOCK"),
             Some(s) => match s.strip_prefix('$').filter(|v| !v.starts_with('{')) {
-                Some(var) => std::env::var_os(var).map(PathBuf::from),
+                Some(name) => var(name),
                 None => Some(self.file(s)?),
             },
         };
@@ -359,7 +365,7 @@ impl Parser {
         let identity_files = if given {
             self.files.iter().filter(|f| *f != "none").map(|f| self.file(f)).collect::<Result<_>>()?
         } else {
-            ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk"].iter().map(|n| ssh.join(n)).collect()
+            ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_mldsa44_ed25519"].iter().map(|n| ssh.join(n)).collect()
         };
         let mut methods: Vec<String> = match self.get("preferredauthentications") {
             Some(l) => l.split(',').map(|m| m.trim().to_string()).collect(),

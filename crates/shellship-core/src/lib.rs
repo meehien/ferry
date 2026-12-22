@@ -2,16 +2,19 @@
 //!
 //! * [`ssh`]: a server's connection, over OpenSSH or the built-in engine
 //! * [`native`]: the built-in SSH engine
+//! * [`keystore`], [`agent`]: ShellShip's encrypted keys, and an ssh-agent for them
 //! * [`sftp`]: an SFTP v3 client speaking over `ssh -s <host> sftp`
 //! * [`shell`]: scp and shell commands, for servers without SFTP
 //! * [`transfer`]: pipelined, optionally multi-channel file and tree transfers
 //! * [`tarstream`]: tar-over-ssh for trees of many small files
 //! * [`ops`]: recursive delete and size scans
 
+pub mod agent;
 pub mod channel;
 pub mod sftp;
 pub mod shell;
 pub mod codec;
+pub mod keystore;
 pub mod native;
 pub mod ops;
 pub mod ssh;

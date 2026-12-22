@@ -6,6 +6,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use shellship_model::keystore::{self, State};
+
 use crate::keys::{self, Key, KeyType};
 use crate::vfs::Server;
 
@@ -13,6 +15,7 @@ struct Ui {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     keys_group: adw::PreferencesGroup,
+    store_group: adw::PreferencesGroup,
     agent_group: adw::PreferencesGroup,
     hosts_group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
@@ -35,12 +38,14 @@ impl Ui {
 
 pub fn dialog(server: Option<Server>) -> adw::Dialog {
     let keys_page = adw::PreferencesPage::new();
-    let keys_group = adw::PreferencesGroup::builder().title("Your Keys").description("Key pairs in ~/.ssh").build();
+    let keys_group = adw::PreferencesGroup::builder().title("Your Keys").build();
     let new_key = gtk::Button::builder().css_classes(["flat"]).build();
     new_key.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label("New Key…").build()));
     keys_group.set_header_suffix(Some(&new_key));
     let agent_group = adw::PreferencesGroup::builder().title("SSH Agent").build();
+    let store_group = adw::PreferencesGroup::builder().title("Key Store").build();
     keys_page.add(&keys_group);
+    keys_page.add(&store_group);
     keys_page.add(&agent_group);
 
     let hosts_page = adw::PreferencesPage::new();
@@ -63,7 +68,7 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     view.set_content(Some(&toasts));
     let dialog = adw::Dialog::builder().title("SSH Keys").content_width(760).content_height(680).child(&view).build();
 
-    let ui = Rc::new(Ui { dialog: dialog.clone(), toasts, keys_group, agent_group, hosts_group, search: search.clone(), rows: Default::default(), server });
+    let ui = Rc::new(Ui { dialog: dialog.clone(), toasts, keys_group, store_group, agent_group, hosts_group, search: search.clone(), rows: Default::default(), server });
     refresh(&ui);
     let u = ui.clone();
     new_key.connect_clicked(move |_| new_key_dialog(&u));
@@ -77,13 +82,14 @@ fn refresh(ui: &Rc<Ui>) {
         g.remove(&w);
     }
     let agent = keys::agent_fingerprints();
-    let list = keys::list_keys();
+    let list = keys::all_keys();
     if list.is_empty() {
         ui.add(&ui.keys_group, &adw::ActionRow::builder().title("No keys yet").subtitle("Create one with New Key… and install it on your servers to log in without a password.").build());
     }
     for k in &list {
         ui.add(&ui.keys_group, &key_row(ui, k, agent.as_ref().is_some_and(|a| a.contains(&k.fingerprint))));
     }
+    ui.add(&ui.store_group, &store_row(ui));
     let agent_row = adw::ActionRow::builder().title("ssh-agent").build();
     match &agent {
         Some(a) => agent_row.set_subtitle(&format!("Running · {} key{} loaded", a.len(), if a.len() == 1 { "" } else { "s" })),
@@ -150,6 +156,7 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
     match k.encrypted {
         Some(true) => row.add_suffix(&badge("Passphrase", "neutral")),
         Some(false) => row.add_suffix(&badge("No passphrase", "warning")),
+        None if k.in_store => row.add_suffix(&badge("Key store", "accent")),
         None => row.add_suffix(&badge("Public key only", "neutral")),
     }
     // Shown once the keyring answers: the passphrase is saved for this key (all servers).
@@ -199,6 +206,12 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
             refresh(&u);
         });
     }));
+    let (u, key) = (ui.clone(), k.clone());
+    act("import", Box::new(move || import(&u, key.private.clone())));
+    let (u, key) = (ui.clone(), k.clone());
+    act("export", Box::new(move || export_dialog(&u, &key)));
+    let (u, key) = (ui.clone(), k.clone());
+    act("remove", Box::new(move || remove_dialog(&u, &key)));
     row.insert_action_group("key", Some(&actions));
     if let Some(a) = actions.lookup_action("forget").and_downcast::<gio::SimpleAction>() {
         a.set_enabled(false);
@@ -227,10 +240,175 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
         menu.append_section(None, &b);
     }
     let c = gio::Menu::new();
-    c.append(Some("Move to Trash…"), Some("key.delete"));
+    if k.in_store {
+        c.append(Some("Export…"), Some("key.export"));
+        c.append(Some("Delete…"), Some("key.remove"));
+    } else {
+        if k.encrypted.is_some() && matches!(keystore::state(), State::Locked | State::Unlocked) {
+            c.append(Some("Copy to Key Store"), Some("key.import"));
+        }
+        c.append(Some("Move to Trash…"), Some("key.delete"));
+    }
     menu.append_section(None, &c);
     row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
     row
+}
+
+// ---- the key store ---------------------------------------------------------------------------
+
+/// Run a change of the store, say what happened and show it.
+fn change<F: std::future::Future<Output = Result<String, String>> + 'static>(ui: &Rc<Ui>, work: F) {
+    let ui = ui.clone();
+    glib::spawn_future_local(async move {
+        match work.await {
+            Ok(t) if t.is_empty() => {}
+            Ok(t) | Err(t) => ui.toast(&t),
+        }
+        refresh(&ui);
+    });
+}
+
+fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
+    let state = keystore::state();
+    let row = adw::ActionRow::builder().title("Encrypted key store").subtitle(glib::markup_escape_text(&keystore::describe())).build();
+    let set_up = state == State::New || (state == State::Off && !keystore::exists());
+    let label = match state {
+        _ if set_up => "Set Up…",
+        State::Off => "Turn On",
+        State::Locked => "Unlock…",
+        _ => "Lock",
+    };
+    let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
+    let u = ui.clone();
+    b.connect_clicked(move |_| match state {
+        _ if set_up => set_up_dialog(&u),
+        State::Off => {
+            keystore::turn(true);
+            refresh(&u);
+        }
+        State::Locked => change(&u, async { keystore::unlock().await.map(|_| String::new()) }),
+        _ => {
+            keystore::lock();
+            refresh(&u);
+        }
+    });
+    row.add_suffix(&b);
+    if matches!(state, State::Locked | State::Unlocked) {
+        let actions = gio::SimpleActionGroup::new();
+        let act = |name: &str, f: Box<dyn Fn()>| {
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(move |_, _| f());
+            actions.add_action(&a);
+        };
+        let u = ui.clone();
+        act("import", Box::new(move || {
+            let u = u.clone();
+            glib::spawn_future_local(async move {
+                let d = gtk::FileDialog::builder().title("Import a Private Key").modal(true).build();
+                d.set_initial_folder(Some(&gio::File::for_path(keys::ssh_dir())));
+                let w = u.dialog.root().and_downcast::<gtk::Window>();
+                if let Some(p) = d.open_future(w.as_ref()).await.ok().and_then(|f| f.path()) {
+                    import(&u, p);
+                }
+            });
+        }));
+        let u = ui.clone();
+        act("password", Box::new(move || master_password_dialog(&u)));
+        let u = ui.clone();
+        act("off", Box::new(move || {
+            keystore::turn(false);
+            refresh(&u);
+        }));
+        row.insert_action_group("store", Some(&actions));
+        let menu = gio::Menu::new();
+        menu.append(Some("Import Key File…"), Some("store.import"));
+        menu.append(Some("Change Master Password…"), Some("store.password"));
+        menu.append(Some("Turn Off"), Some("store.off"));
+        row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
+    }
+    row
+}
+
+fn import(ui: &Rc<Ui>, path: std::path::PathBuf) {
+    let text = format!("Copied into the key store. {} is still there", path.display());
+    change(ui, async move { keystore::import(path).await.map(|_| text) });
+}
+
+/// A dialog that asks for a new password twice, and maybe the current one.
+/// Returns (current, new).
+async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: Option<&str>, may_be_empty: bool) -> Option<(String, String)> {
+    let d = adw::AlertDialog::builder().heading(heading).body(body).build();
+    let (old, new, again) = (password(current.unwrap_or_default()), password(if may_be_empty { "Passphrase (recommended)" } else { "Master password" }), password("Again"));
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    if current.is_some() {
+        b.append(&old);
+        new.set_placeholder_text(Some("New master password"));
+    }
+    b.append(&new);
+    b.append(&again);
+    d.set_extra_child(Some(&b));
+    d.add_responses(&[("cancel", "Cancel"), ("ok", action)]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    d.set_close_response("cancel");
+    for e in [&old, &new, &again] {
+        e.set_activates_default(true);
+    }
+    let check = {
+        let (d, new, again) = (d.clone(), new.clone(), again.clone());
+        move || d.set_response_enabled("ok", new.text() == again.text() && (may_be_empty || !new.text().is_empty()))
+    };
+    check();
+    for e in [&new, &again] {
+        let c = check.clone();
+        e.connect_changed(move |_| c());
+    }
+    (d.choose_future(Some(&ui.dialog)).await == "ok").then(|| (old.text().to_string(), new.text().to_string()))
+}
+
+fn set_up_dialog(ui: &Rc<Ui>) {
+    let u = ui.clone();
+    glib::spawn_future_local(async move {
+        let body = "Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.";
+        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", body, "Set Up", None, false).await else { return };
+        change(&u, async move { keystore::create(new).await.map(|_| "The key store is ready".into()) });
+    });
+}
+
+fn master_password_dialog(ui: &Rc<Ui>) {
+    let u = ui.clone();
+    glib::spawn_future_local(async move {
+        let Some((old, new)) = ask_new(&u, "Change Master Password", "", "Change", Some("Current master password"), false).await else { return };
+        change(&u, async move { keystore::change_password(old, new).await.map(|_| "Master password changed".into()) });
+    });
+}
+
+fn export_dialog(ui: &Rc<Ui>, key: &Key) {
+    let (u, key) = (ui.clone(), key.clone());
+    glib::spawn_future_local(async move {
+        let Some((_, pass)) = ask_new(&u, &format!("Export {}", key.name()), "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
+        let d = gtk::FileDialog::builder().title("Export Private Key").modal(true).initial_name("exported_key").build();
+        let w = u.dialog.root().and_downcast::<gtk::Window>();
+        let Some(path) = d.save_future(w.as_ref()).await.ok().and_then(|f| f.path()) else { return };
+        let text = format!("Exported to {}", path.display());
+        change(&u, async move { keystore::export(key.id(), path, pass).await.map(|_| text) });
+    });
+}
+
+fn remove_dialog(ui: &Rc<Ui>, key: &Key) {
+    let (u, key) = (ui.clone(), key.clone());
+    glib::spawn_future_local(async move {
+        let d = adw::AlertDialog::builder()
+            .heading(format!("Delete {}?", key.name()))
+            .body("The key can't be restored unless you exported it. Servers that only accept this key will refuse you.")
+            .build();
+        d.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+        d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        d.set_close_response("cancel");
+        if d.choose_future(Some(&u.dialog)).await == "delete" {
+            change(&u, async move { keystore::remove(key.id()).await.map(|_| "Deleted from the key store".into()) });
+        }
+    });
 }
 
 // ---- dialogs ---------------------------------------------------------------------------------
@@ -246,8 +424,10 @@ fn labelled(label: &str, w: &impl IsA<gtk::Widget>) -> gtk::Box {
     b
 }
 
+const FILE_NOTE: &str = "A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.";
+
 fn new_key_dialog(ui: &Rc<Ui>) {
-    let d = adw::AlertDialog::builder().heading("New SSH Key").body("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.").build();
+    let d = adw::AlertDialog::builder().heading("New SSH Key").body(FILE_NOTE).build();
     let kinds = gtk::DropDown::from_strings(&KeyType::ALL.map(|k| k.label()));
     let free_name = |base: &str| -> String {
         let dir = keys::ssh_dir();
@@ -260,11 +440,17 @@ fn new_key_dialog(ui: &Rc<Ui>) {
     let again = password("Passphrase again");
     let note = gtk::Label::builder().css_classes(["caption", "error"]).xalign(0.0).visible(false).build();
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    let place = gtk::DropDown::from_strings(&["File in ~/.ssh", "Encrypted key store"]);
     b.append(&labelled("Type", &kinds));
-    b.append(&labelled("File in ~/.ssh", &file));
+    if matches!(keystore::state(), State::Locked | State::Unlocked) {
+        b.append(&labelled("Keep it in", &place));
+    }
+    let file_box = labelled("File in ~/.ssh", &file);
+    let pass_box = labelled("Passphrase", &pass);
+    pass_box.append(&again);
+    b.append(&file_box);
     b.append(&labelled("Comment", &comment));
-    b.append(&labelled("Passphrase", &pass));
-    b.append(&again);
+    b.append(&pass_box);
     b.append(&note);
     d.set_extra_child(Some(&b));
     d.add_responses(&[("cancel", "Cancel"), ("create", "Create")]);
@@ -273,10 +459,12 @@ fn new_key_dialog(ui: &Rc<Ui>) {
     let f = file.clone();
     kinds.connect_selected_notify(move |k| f.set_text(&free_name(KeyType::ALL[k.selected() as usize].file())));
     let check = {
-        let (d, file, pass, again, note) = (d.clone(), file.clone(), pass.clone(), again.clone(), note.clone());
+        let (d, file, pass, again, note, place, kinds) = (d.clone(), file.clone(), pass.clone(), again.clone(), note.clone(), place.clone(), kinds.clone());
         move || {
             let name = file.text();
-            let problem = if name.is_empty() || name.contains('/') {
+            let problem = if place.selected() == 1 {
+                (KeyType::ALL[kinds.selected() as usize] == KeyType::Ed25519Sk).then_some("Keys on a security key can't be kept in the key store")
+            } else if name.is_empty() || name.contains('/') {
                 Some("Enter a file name (no folders)")
             } else if keys::ssh_dir().join(name.as_str()).exists() {
                 Some("A key with this file name exists")
@@ -295,12 +483,28 @@ fn new_key_dialog(ui: &Rc<Ui>) {
         let c = check.clone();
         e.connect_changed(move |_| c());
     }
+    let c = check.clone();
+    kinds.connect_selected_notify(move |_| c());
+    let c = check.clone();
+    let body = d.clone();
+    place.connect_selected_notify(move |p| {
+        for w in [&file_box, &pass_box] {
+            w.set_visible(p.selected() == 0);
+        }
+        body.set_body(if p.selected() == 0 { FILE_NOTE } else { "The key stays in the key store, encrypted under its master password." });
+        c();
+    });
     let ui = ui.clone();
     glib::spawn_future_local(async move {
         if d.choose_future(Some(&ui.dialog)).await != "create" {
             return;
         }
         let kind = KeyType::ALL[kinds.selected() as usize];
+        if place.selected() == 1 {
+            let c = comment.text().to_string();
+            change(&ui, async move { keystore::generate(kind, c).await.map(|_| "Created in the key store".into()) });
+            return;
+        }
         let path = keys::ssh_dir().join(file.text().as_str());
         let (c, p, path2) = (comment.text().to_string(), pass.text().to_string(), path.clone());
         if kind == KeyType::Ed25519Sk {

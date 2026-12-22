@@ -87,6 +87,7 @@ char *shellship_servers(void);
 char *shellship_places(void);
 char *shellship_engines(void);
 char *shellship_engine_hint(void);
+char *shellship_keystore_hint(void);
 char *shellship_protocols(void);
 char *shellship_protocol_hint(void);
 char *shellship_protocol(const char *server, const char *port);
@@ -157,6 +158,17 @@ void shellship_key_generate(uint32_t kind, const char *file, const char *comment
 void shellship_key_change_passphrase(const char *path, const char *old_passphrase, const char *new_passphrase);
 void shellship_key_install(const char *path, const char *server);
 char *shellship_key_trash(const char *path);
+
+// ShellShip's encrypted key store.
+char *shellship_keystore_state(void);
+void shellship_keystore_create(const char *password);
+void shellship_keystore_unlock(void);
+void shellship_keystore_lock(void);
+void shellship_keystore_change_password(const char *old_password, const char *new_password);
+void shellship_keystore_generate(uint32_t kind, const char *comment);
+void shellship_keystore_import(const char *path);
+void shellship_keystore_export(const char *id, const char *path, const char *passphrase);
+void shellship_keystore_remove(const char *id);
 char *shellship_known_hosts(void);
 char *shellship_forget_known_host(uint32_t line);
 

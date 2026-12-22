@@ -7,7 +7,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -42,6 +44,45 @@ QLineEdit *passwordField(const QString &placeholder, QWidget *parent) {
     e->setPlaceholderText(placeholder);
     return e;
 }
+
+// Asks for a new password twice, after the current one if `old` is given.
+bool askNew(QWidget *parent, const QString &title, const QString &text, const QString &action, QString *old, QString *now, bool mayBeEmpty) {
+    QDialog d(parent);
+    d.setWindowTitle(title);
+    auto *layout = new QVBoxLayout(&d);
+    if (!text.isEmpty()) {
+        auto *intro = new QLabel(text, &d);
+        intro->setWordWrap(true);
+        layout->addWidget(intro);
+    }
+    auto *form = new QFormLayout();
+    auto *current = passwordField(QString(), &d);
+    auto *first = passwordField(mayBeEmpty ? QObject::tr("recommended") : QString(), &d);
+    auto *again = passwordField(QString(), &d);
+    if (old)
+        form->addRow(QObject::tr("Current:"), current);
+    else
+        current->hide();
+    form->addRow(old ? QObject::tr("New:") : mayBeEmpty ? QObject::tr("Passphrase:") : QObject::tr("Master password:"), first);
+    form->addRow(QObject::tr("Again:"), again);
+    layout->addLayout(form);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
+    QPushButton *ok = buttons->addButton(action, QDialogButtonBox::AcceptRole);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    auto check = [&] { ok->setEnabled(first->text() == again->text() && (mayBeEmpty || !first->text().isEmpty())); };
+    QObject::connect(first, &QLineEdit::textChanged, &d, check);
+    QObject::connect(again, &QLineEdit::textChanged, &d, check);
+    check();
+    d.resize(460, d.sizeHint().height());
+    if (d.exec() != QDialog::Accepted)
+        return false;
+    if (old)
+        *old = current->text();
+    *now = first->text();
+    return true;
+}
 } // namespace
 
 KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent), m_server(server) {
@@ -54,7 +95,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     // Keys.
     auto *keysPage = new QWidget(tabs);
     auto *kl = new QVBoxLayout(keysPage);
-    auto *intro = new QLabel(tr("Key pairs in ~/.ssh. Install one on your servers to log in without a password."), keysPage);
+    auto *intro = new QLabel(tr("Install a key on your servers to log in without a password."), keysPage);
     intro->setWordWrap(true);
     kl->addWidget(intro);
     m_keys = new QTreeWidget(keysPage);
@@ -63,6 +104,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     m_keys->setRootIsDecorated(false);
     m_keys->setIconSize(QSize(22, 22));
     m_keys->setWordWrap(true);
+    m_keys->header()->setStretchLastSection(false);
     m_keys->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_keys->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_keys->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -81,12 +123,41 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     auto *row2 = new QHBoxLayout();
     m_passphrase = button("document-encrypt", tr("Change Passphrase…"), keysPage);
     m_forget = button("edit-clear", tr("Forget Saved Passphrase"), keysPage);
+    m_import = button("document-import", tr("Copy to Key Store"), keysPage);
     m_trash = button("user-trash", tr("Move to Trash…"), keysPage);
     row2->addStretch(1);
     row2->addWidget(m_passphrase);
     row2->addWidget(m_forget);
+    row2->addWidget(m_import);
     row2->addWidget(m_trash);
     kl->addLayout(row2);
+    auto *storeBox = new QGroupBox(tr("Encrypted Key Store"), keysPage);
+    auto *sl = new QHBoxLayout(storeBox);
+    m_store = new QLabel(storeBox);
+    m_store->setWordWrap(true);
+    sl->addWidget(m_store, 1);
+    m_storeButton = new QPushButton(storeBox);
+    sl->addWidget(m_storeButton);
+    m_storeMenu = new QPushButton(tr("More"), storeBox);
+    auto *storeMenu = new QMenu(m_storeMenu);
+    connect(storeMenu->addAction(tr("Import Key File…")), &QAction::triggered, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Import a Private Key"), take(shellship_ssh_dir()));
+        if (!f.isEmpty())
+            shellship_keystore_import(u8(f).constData());
+    });
+    connect(storeMenu->addAction(tr("Change Master Password…")), &QAction::triggered, this, [this] {
+        QString old, now;
+        if (askNew(this, tr("Change Master Password"), QString(), tr("Change"), &old, &now, false))
+            shellship_keystore_change_password(u8(old).constData(), u8(now).constData());
+    });
+    connect(storeMenu->addAction(tr("Turn Off")), &QAction::triggered, this, [this] {
+        shellship_set_setting("key-store", "false");
+        refresh();
+    });
+    m_storeMenu->setMenu(storeMenu);
+    sl->addWidget(m_storeMenu);
+    connect(m_storeButton, &QPushButton::clicked, this, &KeysWindow::storeButton);
+    kl->addWidget(storeBox);
     m_agent = new QLabel(keysPage);
     m_agent->setWordWrap(true);
     m_agent->setEnabled(false);
@@ -131,7 +202,8 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         if (i)
             shellship_key_agent(u8(selectedPath()).constData(), !i->data(0, AgentRole).toBool());
     });
-    connect(m_passphrase, &QPushButton::clicked, this, &KeysWindow::changePassphrase);
+    connect(m_passphrase, &QPushButton::clicked, this, [this] { storeKey() ? exportKey() : changePassphrase(); });
+    connect(m_import, &QPushButton::clicked, this, [this] { shellship_keystore_import(u8(selectedPath()).constData()); });
     connect(m_forget, &QPushButton::clicked, this, [this] {
         keyring::forget(keyring::keyAttributes(selectedPath()), [this](int) { refresh(); });
     });
@@ -140,7 +212,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         if (!m_keys->itemAt(pos))
             return;
         QMenu menu(this);
-        for (QPushButton *b : {m_copy, m_install, m_agentButton, m_passphrase, m_forget, m_trash}) {
+        for (QPushButton *b : {m_copy, m_install, m_agentButton, m_passphrase, m_forget, m_import, m_trash}) {
             if (!b->isEnabled())
                 continue;
             QAction *a = menu.addAction(b->icon(), b->text());
@@ -171,7 +243,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         refresh();
     });
 
-    resize(820, 600);
+    resize(820, 680);
     refresh();
     refreshHosts();
 }
@@ -181,7 +253,52 @@ QString KeysWindow::selectedPath() const {
     return i ? i->data(0, PathRole).toString() : QString();
 }
 
+bool KeysWindow::storeKey() const {
+    QTreeWidgetItem *i = m_keys->currentItem();
+    return i && i->data(0, EncryptedRole).toString() == QLatin1String("s");
+}
+
+void KeysWindow::refreshStore() {
+    const QString s = take(shellship_keystore_state());
+    m_storeState = s.section(QLatin1Char('\t'), 0, 0);
+    m_store->setText(s.section(QLatin1Char('\t'), 1));
+    const bool on = m_storeState == QLatin1String("locked") || m_storeState == QLatin1String("unlocked");
+    m_storeButton->setText(m_storeState == QLatin1String("locked") ? tr("Unlock…")
+                           : on                                    ? tr("Lock")
+                           : m_storeState == QLatin1String("off+") ? tr("Turn On")
+                                                                   : tr("Set Up…"));
+    m_storeMenu->setVisible(on);
+}
+
+void KeysWindow::storeButton() {
+    if (m_storeState == QLatin1String("locked")) {
+        shellship_keystore_unlock();
+    } else if (m_storeState == QLatin1String("unlocked")) {
+        shellship_keystore_lock();
+    } else if (m_storeState == QLatin1String("off+")) {
+        shellship_set_setting("key-store", "true");
+        refresh();
+    } else {
+        QString password;
+        if (askNew(this, tr("Set Up the Key Store"),
+                   tr("Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace."),
+                   tr("Set Up"), nullptr, &password, false))
+            shellship_keystore_create(u8(password).constData());
+    }
+}
+
+void KeysWindow::exportKey() {
+    const QString id = selectedPath();
+    QString pass;
+    if (!askNew(this, tr("Export Private Key"), tr("The file gets its own passphrase."), tr("Choose File…"), nullptr, &pass, true))
+        return;
+    const QString f = QFileDialog::getSaveFileName(this, tr("Export Private Key"), QDir::home().filePath(QStringLiteral("exported_key")));
+    if (!f.isEmpty())
+        shellship_keystore_export(u8(id).constData(), u8(f).constData(), u8(pass).constData());
+}
+
 void KeysWindow::refresh() {
+    refreshStore();
     const QString current = selectedPath();
     m_keys->clear();
     const QStringList lines = take(shellship_keys()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
@@ -199,7 +316,8 @@ void KeysWindow::refresh() {
         QStringList status;
         if (f[6] == QLatin1String("1"))
             status << tr("In agent");
-        status << (f[5] == QLatin1String("1") ? tr("Passphrase") : f[5] == QLatin1String("0") ? tr("No passphrase") : tr("Public key only"));
+        status << (f[5] == QLatin1String("1") ? tr("Passphrase") : f[5] == QLatin1String("0") ? tr("No passphrase")
+                   : f[5] == QLatin1String("s") ? tr("Key store") : tr("Public key only"));
         i->setText(1, status.join(QStringLiteral(" · ")));
         if (f[1] == current)
             m_keys->setCurrentItem(i);
@@ -232,13 +350,17 @@ void KeysWindow::updateButtons() {
     QTreeWidgetItem *i = m_keys->currentItem();
     const bool any = i && !selectedPath().isEmpty();
     const QString enc = any ? i->data(0, EncryptedRole).toString() : QString();
-    const bool privateKey = any && enc != QLatin1String("-");
+    const bool stored = any && enc == QLatin1String("s");
+    const bool privateKey = any && !stored && enc != QLatin1String("-");
     for (QPushButton *b : {m_copy, m_install, m_trash})
         b->setEnabled(any);
     m_agentButton->setEnabled(privateKey && shellship_agent_count() >= 0);
     m_agentButton->setText(any && i->data(0, AgentRole).toBool() ? tr("Remove from Agent") : tr("Add to Agent"));
-    m_passphrase->setEnabled(privateKey);
-    m_passphrase->setText(enc == QLatin1String("1") ? tr("Change Passphrase…") : tr("Set Passphrase…"));
+    m_import->setVisible(m_storeMenu->isVisibleTo(this));
+    m_import->setEnabled(privateKey);
+    m_trash->setText(stored ? tr("Delete…") : tr("Move to Trash…"));
+    m_passphrase->setEnabled(privateKey || stored);
+    m_passphrase->setText(stored ? tr("Export…") : enc == QLatin1String("1") ? tr("Change Passphrase…") : tr("Set Passphrase…"));
     m_forget->setEnabled(any && i->data(1, Qt::UserRole).toBool());
 }
 
@@ -267,7 +389,8 @@ void KeysWindow::newKey() {
     QDialog d(this);
     d.setWindowTitle(tr("New SSH Key"));
     auto *layout = new QVBoxLayout(&d);
-    auto *intro = new QLabel(tr("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it."), &d);
+    const QString fileNote = tr("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.");
+    auto *intro = new QLabel(fileNote, &d);
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *form = new QFormLayout();
@@ -291,7 +414,13 @@ void KeysWindow::newKey() {
     auto *comment = new QLineEdit(take(shellship_key_default_comment()), &d);
     auto *pass = passwordField(tr("recommended"), &d);
     auto *again = passwordField(tr("again"), &d);
+    auto *place = new QComboBox(&d);
+    place->addItems({tr("File in ~/.ssh"), tr("Encrypted key store")});
     form->addRow(tr("Type:"), kind);
+    if (m_storeMenu->isVisibleTo(this))
+        form->addRow(tr("Keep it in:"), place);
+    else
+        place->hide();
     form->addRow(tr("File in ~/.ssh:"), file);
     form->addRow(tr("Comment:"), comment);
     form->addRow(tr("Passphrase:"), pass);
@@ -310,7 +439,13 @@ void KeysWindow::newKey() {
     auto check = [&] {
         const QString name = file->text();
         QString problem;
-        if (name.isEmpty() || name.contains(QLatin1Char('/')))
+        const bool stored = place->currentIndex() == 1;
+        intro->setText(stored ? tr("The key stays in the key store, encrypted under its master password.") : fileNote);
+        for (QWidget *w : {file, pass, again})
+            form->setRowVisible(w, !stored);
+        if (stored)
+            problem = files.value(kind->currentIndex()).endsWith(QLatin1String("_sk")) ? tr("Keys on a security key can't be kept in the key store") : QString();
+        else if (name.isEmpty() || name.contains(QLatin1Char('/')))
             problem = tr("Enter a file name (no folders)");
         else if (QFile::exists(dir + QLatin1Char('/') + name))
             problem = tr("A key with this file name exists");
@@ -321,10 +456,16 @@ void KeysWindow::newKey() {
     };
     for (QLineEdit *e : {file, pass, again})
         connect(e, &QLineEdit::textChanged, &d, check);
+    connect(kind, &QComboBox::currentIndexChanged, &d, check);
+    connect(place, &QComboBox::currentIndexChanged, &d, check);
     check();
     d.resize(480, d.sizeHint().height());
     if (d.exec() != QDialog::Accepted)
         return;
+    if (place->currentIndex() == 1) {
+        shellship_keystore_generate(kind->currentIndex(), u8(comment->text()).constData());
+        return;
+    }
     shellship_key_generate(kind->currentIndex(), u8(file->text()).constData(), u8(comment->text()).constData(), u8(pass->text()).constData());
 }
 
@@ -392,6 +533,12 @@ void KeysWindow::trash() {
     const QString path = selectedPath();
     if (path.isEmpty())
         return;
+    if (storeKey()) {
+        if (QMessageBox::warning(this, tr("Delete Key"), tr("Delete %1?\n\nThe key can't be restored unless you exported it. Servers that only accept this key will refuse you.").arg(m_keys->currentItem()->text(0).section(QLatin1Char('\n'), 0, 0)),
+                                 QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) == QMessageBox::Yes)
+            shellship_keystore_remove(u8(path).constData());
+        return;
+    }
     const QString name = QFileInfo(path).fileName();
     if (QMessageBox::warning(this, tr("Move to Trash"), tr("Move %1 to the Trash?\n\nServers that only accept this key will refuse you. You can restore it from the Trash.").arg(name),
                              QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes)

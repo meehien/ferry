@@ -21,6 +21,7 @@ pub mod history;
 pub mod jobs;
 pub mod keyfile;
 pub mod keys;
+pub mod keystore;
 pub mod places;
 pub mod platform;
 pub mod preview;

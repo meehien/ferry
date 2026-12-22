@@ -83,7 +83,10 @@ async fn host_key(host: &str, text: &str) -> bool {
 /// Password, passphrase or one-time code. Returns the secret and whether to save it.
 async fn secret(host: &str, prompt: &str, can_remember: bool, for_key: bool) -> Option<(String, bool)> {
     let lower = prompt.to_ascii_lowercase();
-    let heading = if lower.contains("passphrase") {
+    let store = lower.contains("master password");
+    let heading = if store {
+        "Unlock the Key Store".to_string()
+    } else if lower.contains("passphrase") {
         "Unlock SSH Key".to_string()
     } else if lower.contains("password") {
         format!("Password for {host}")
@@ -102,7 +105,7 @@ async fn secret(host: &str, prompt: &str, can_remember: bool, for_key: bool) -> 
         b.append(&remember);
     }
     d.set_extra_child(Some(&b));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", "Connect")]);
+    d.add_responses(&[("cancel", "Cancel"), ("ok", if store { "Unlock" } else { "Connect" })]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));
     d.set_close_response("cancel");

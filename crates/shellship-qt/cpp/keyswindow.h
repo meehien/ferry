@@ -1,5 +1,5 @@
 // SSH Keys (Ctrl+Shift+K): your key pairs (create, copy, install on a server,
-// agent, passphrase, saved passphrase, trash) and known hosts (search, forget).
+// agent, passphrase, saved passphrase, trash), the encrypted key store and known hosts (search, forget).
 #pragma once
 
 #include <QDialog>
@@ -24,11 +24,19 @@ private:
     void changePassphrase();
     void install();
     void trash();
+    void refreshStore();
+    void storeButton();
+    void exportKey();
+    bool storeKey() const;
 
     QString m_server;
     QTreeWidget *m_keys;
     QLabel *m_agent;
-    QPushButton *m_copy, *m_install, *m_agentButton, *m_passphrase, *m_forget, *m_trash;
+    QPushButton *m_copy, *m_install, *m_agentButton, *m_passphrase, *m_forget, *m_import, *m_trash;
+    // The encrypted key store: "off", "off+" (it has a file), "new", "locked" or "unlocked".
+    QString m_storeState;
+    QLabel *m_store;
+    QPushButton *m_storeButton, *m_storeMenu;
     QLineEdit *m_filter;
     QTreeWidget *m_hosts;
     QPushButton *m_forgetHost;

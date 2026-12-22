@@ -181,6 +181,11 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     engineNote->setWordWrap(true);
     engineNote->setEnabled(false);
     nf->addRow(QString(), engineNote);
+    nf->addRow(QString(), check(tr("Encrypted key store"), "key-store", connections));
+    auto *storeNote = new QLabel(take(shellship_keystore_hint()) + QLatin1Char('.'), connections);
+    storeNote->setWordWrap(true);
+    storeNote->setEnabled(false);
+    nf->addRow(QString(), storeNote);
     g->addWidget(connections);
     auto *files = new QGroupBox(tr("Files"), general);
     auto *ff = new QFormLayout(files);

@@ -356,6 +356,7 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
             Proxy::Jump(hosts) => {
                 let (last, before) = hosts.split_last().context("ssh: ProxyJump is empty")?;
                 let mut t = jump_target(last)?;
+                t.env = ask.env.clone();
                 if !before.is_empty() {
                     t.options.push(format!("ProxyJump={}", before.join(",")));
                 }

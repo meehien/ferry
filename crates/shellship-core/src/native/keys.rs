@@ -108,13 +108,13 @@ pub async fn agent_fingerprints() -> Option<Vec<String>> {
     Some(held.iter().map(|i| i.public_key().fingerprint(HashAlg::Sha256).to_string()).collect())
 }
 
-/// Hand a key file to the agent, asking for its passphrase.
-pub async fn agent_add(path: &Path, ask: &Prompter) -> Result<()> {
-    let text = Zeroizing::new(tokio::fs::read_to_string(path).await?);
+/// A key file's private key and its comment, asking for the passphrase.
+pub async fn read(path: &Path, ask: &Prompter) -> Result<(PrivateKey, String)> {
+    let text = Zeroizing::new(tokio::fs::read_to_string(path).await.with_context(|| format!("reading {}", path.display()))?);
     let mut question = format!("Enter passphrase for {}: ", path.display());
     let key = loop {
         if !is_encrypted(&text) {
-            break from_text(&text, "")?;
+            break from_text(&text, "").with_context(|| format!("{} is not a private key", path.display()))?;
         }
         let Some(pass) = ask.ask(&question, false).await?.filter(|p| !p.is_empty()) else { bail!("cancelled") };
         let text = text.clone();
@@ -123,6 +123,19 @@ pub async fn agent_add(path: &Path, ask: &Prompter) -> Result<()> {
         }
         question = format!("Bad passphrase, try again for {}: ", path.display());
     };
+    // Only OpenSSH's format holds the comment; it is in the .pub file as well.
+    let mut comment = key.comment().to_string();
+    if comment.is_empty()
+        && let Some(p) = std::fs::read_to_string(public_path(path)).ok().and_then(|t| PublicKey::from_openssh(t.trim()).ok())
+    {
+        comment = p.comment().to_string();
+    }
+    Ok((key, comment))
+}
+
+/// Hand a key file to the agent, asking for its passphrase.
+pub async fn agent_add(path: &Path, ask: &Prompter) -> Result<()> {
+    let (key, _) = read(path, ask).await?;
     agent().await?.add_identity(&key, &[]).await.map_err(|e| anyhow!("the agent did not take the key: {e}"))
 }
 

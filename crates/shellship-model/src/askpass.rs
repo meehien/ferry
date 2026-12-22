@@ -167,6 +167,7 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
 pub fn remove_socket() {
     let _ = std::fs::remove_file(socket_path());
     crate::terminal_relay::remove_socket();
+    crate::keystore::remove_sockets();
 }
 
 thread_local! {
@@ -210,7 +211,9 @@ async fn answer(prompts: &dyn Prompts, store: &dyn SecretStore, host: &str, prom
         Kind::HostKey => prompts.host_key(host.into(), text.into()).await.then(|| "yes".to_string()),
         Kind::Secret { remember } => {
             // A key's passphrase is saved for the key, whatever the server.
-            let legacy = Owner::Host { host: host.to_string(), prompt: text.to_string() };
+            // The key store's question is one, also when asked again.
+            let question = if text.ends_with(shellship_core::agent::QUESTION) { shellship_core::agent::QUESTION } else { text };
+            let legacy = Owner::Host { host: host.to_string(), prompt: question.to_string() };
             let owner = key_file(text).map(Owner::Key).unwrap_or_else(|| legacy.clone());
             // A saved secret the same server asks for again within a minute was
             // wrong: ask the user. (Another server using the same key is fine.)

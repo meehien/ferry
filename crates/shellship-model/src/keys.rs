@@ -121,10 +121,26 @@ pub struct Key {
     pub fingerprint: String,
     /// None when the private key is missing or unreadable.
     pub encrypted: Option<bool>,
+    /// In ShellShip's key store, with no file.
+    pub in_store: bool,
 }
 
 impl Key {
+    /// A key of the key store, from its public line.
+    pub(crate) fn stored(line: &str) -> Option<Key> {
+        let (kind, blob, comment) = parse_public(line)?;
+        Some(Key { private: PathBuf::new(), public_line: line.trim().into(), fingerprint: fingerprint(&blob), kind, comment, encrypted: None, in_store: true })
+    }
+
+    /// Distinct among [`all_keys`]: the path, or the fingerprint in the store.
+    pub fn id(&self) -> String {
+        if self.in_store { self.fingerprint.clone() } else { self.private.display().to_string() }
+    }
+
     pub fn name(&self) -> String {
+        if self.in_store {
+            return if self.comment.is_empty() { type_label(&self.kind).into() } else { self.comment.clone() };
+        }
         self.private.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 }
@@ -175,9 +191,16 @@ pub fn list_keys() -> Vec<Key> {
         }
         let private = p.with_extension("");
         let encrypted = std::fs::read_to_string(&private).ok().and_then(|t| private_encrypted(&t));
-        out.push(Key { private, public_line: line.trim().to_string(), fingerprint: fingerprint(&blob), kind, comment, encrypted });
+        out.push(Key { private, public_line: line.trim().to_string(), fingerprint: fingerprint(&blob), kind, comment, encrypted, in_store: false });
     }
     out
+}
+
+/// The key store's keys, then those in ~/.ssh.
+pub fn all_keys() -> Vec<Key> {
+    let mut all = crate::keystore::list();
+    all.extend(list_keys());
+    all
 }
 
 // ---- the agent ------------------------------------------------------------------------------
@@ -255,6 +278,15 @@ impl KeyType {
             KeyType::Ecdsa => "id_ecdsa",
         }
     }
+    /// None: OpenSSH has to make it.
+    pub(crate) fn native(self) -> Option<native::Kind> {
+        match self {
+            KeyType::Ed25519 => Some(native::Kind::Ed25519),
+            KeyType::Rsa4096 => Some(native::Kind::Rsa),
+            KeyType::Ecdsa => Some(native::Kind::Ecdsa),
+            KeyType::Ed25519Sk => None,
+        }
+    }
     fn args(self) -> &'static [&'static str] {
         match self {
             KeyType::Ed25519 => &["-t", "ed25519"],
@@ -276,12 +308,7 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     if !has("ssh-keygen") {
-        let kind = match kind {
-            KeyType::Ed25519 => native::Kind::Ed25519,
-            KeyType::Rsa4096 => native::Kind::Rsa,
-            KeyType::Ecdsa => native::Kind::Ecdsa,
-            KeyType::Ed25519Sk => return Err("Keys on a security key need OpenSSH (ssh-keygen)".into()),
-        };
+        let kind = kind.native().ok_or("Keys on a security key need OpenSSH (ssh-keygen)")?;
         return native::new_key(kind, comment).and_then(|k| native::save_pair(&k, path, passphrase)).map_err(|e| format!("{e:#}"));
     }
     let mut cmd = Command::new("ssh-keygen");

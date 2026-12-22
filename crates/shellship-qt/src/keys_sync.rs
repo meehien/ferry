@@ -5,6 +5,7 @@ use std::ffi::{CString, c_char};
 use std::path::PathBuf;
 
 use shellship_model::keys::{self, KeyType};
+use shellship_model::keystore;
 use shellship_model::sync::{self, Action, Diff, Meta, Mode, Opts};
 use shellship_model::vfs::{Location, Server};
 
@@ -28,23 +29,26 @@ fn clean(s: &str) -> String {
 
 // ---- keys -----------------------------------------------------------------------------------
 
-/// Key pairs in ~/.ssh, one per line: "name\tprivate path\ttype\tcomment\t
-/// fingerprint\tencrypted (1, 0, or - for a public key only)\tin agent (1/0)".
+/// The key store's keys and the key pairs in ~/.ssh, one per line:
+/// "name\tid (the private path, or the fingerprint in the store)\ttype\t
+/// comment\tfingerprint\tencrypted (1, 0, - for a public key only, or s for
+/// the key store)\tin agent (1/0)".
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keys() -> *mut c_char {
     let agent = keys::agent_fingerprints().unwrap_or_default();
-    let lines: Vec<String> = keys::list_keys()
+    let lines: Vec<String> = keys::all_keys()
         .iter()
         .map(|k| {
             let enc = match k.encrypted {
                 Some(true) => "1",
                 Some(false) => "0",
+                None if k.in_store => "s",
                 None => "-",
             };
             format!(
                 "{}\t{}\t{}\t{}\t{}\t{enc}\t{}",
                 clean(&k.name()),
-                clean(&k.private.display().to_string()),
+                clean(&k.id()),
                 keys::type_label(&k.kind),
                 clean(&k.comment),
                 k.fingerprint,
@@ -62,7 +66,7 @@ pub extern "C" fn shellship_agent_count() -> i32 {
 }
 
 fn key_at(path: &str) -> Option<keys::Key> {
-    keys::list_keys().into_iter().find(|k| k.private.display().to_string() == path)
+    keys::all_keys().into_iter().find(|k| k.id() == path)
 }
 
 /// The public key line of the key at `path`.
@@ -171,6 +175,81 @@ pub unsafe extern "C" fn shellship_key_trash(path: *const c_char) -> *mut c_char
             }
     }
     if errors.is_empty() { std::ptr::null_mut() } else { out(errors.join("\n")) }
+}
+
+// ---- the key store --------------------------------------------------------------------------
+
+/// "state\ttext to show": off, new (no master password yet), locked or
+/// unlocked; "off+" when it is off and has a file.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_state() -> *mut c_char {
+    let state = keystore::state();
+    let has_file = if state == keystore::State::Off && keystore::exists() { "+" } else { "" };
+    out(format!("{}{has_file}\t{}", state.id(), clean(&keystore::describe())))
+}
+
+/// Run a change of the store, tell the user and refresh the window.
+fn change<T>(work: impl Future<Output = Result<T, String>> + 'static, done: impl FnOnce(T) -> String + 'static) {
+    shellship_model::exec::spawn_local(async move {
+        match work.await {
+            Ok(v) => {
+                let text = done(v);
+                if !text.is_empty() {
+                    toast(&text);
+                }
+            }
+            Err(e) => toast(&e),
+        }
+        keys_changed(None);
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_create(password: *const c_char) {
+    change(keystore::create(unsafe { arg(password) }), |()| "The key store is ready".into());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_unlock() {
+    change(keystore::unlock(), |_| String::new());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_lock() {
+    keystore::lock();
+    keys_changed(None);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_change_password(old: *const c_char, new: *const c_char) {
+    let (old, new) = unsafe { (arg(old), arg(new)) };
+    change(keystore::change_password(old, new), |()| "Master password changed".into());
+}
+
+/// Create a key in the store (type index from shellship_key_types).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_generate(kind: u32, comment: *const c_char) {
+    let Some(&kind) = KeyType::ALL.get(kind as usize) else { return };
+    change(keystore::generate(kind, unsafe { arg(comment) }), |()| "Created in the key store".into());
+}
+
+/// Copy a key file into the store; it may ask for the passphrase.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_import(path: *const c_char) {
+    let path = unsafe { arg(path) };
+    change(keystore::import(path.clone().into()), move |()| format!("Copied into the key store. {path} is still there"));
+}
+
+/// Write a key to `path` and `path.pub`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_export(id: *const c_char, path: *const c_char, passphrase: *const c_char) {
+    let (id, path, pass) = unsafe { (arg(id), arg(path), arg(passphrase)) };
+    change(keystore::export(id, path.clone().into(), pass), move |()| format!("Exported to {path}"));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_keystore_remove(id: *const c_char) {
+    change(keystore::remove(unsafe { arg(id) }), |()| "Deleted from the key store".into());
 }
 
 /// Known hosts, one per line: "line number\thosts (empty when hashed)\tmarker\ttype\tfingerprint".

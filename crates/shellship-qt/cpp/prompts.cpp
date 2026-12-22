@@ -21,7 +21,10 @@ static QWidget *parentWindow() { return QApplication::activeWindow(); }
 static void secret(quint64 req, const QString &host, const QString &prompt, bool canRemember, bool forKey) {
     const QString lower = prompt.toLower();
     QString heading = host;
-    if (lower.contains(QLatin1String("passphrase")))
+    const bool store = lower.contains(QLatin1String("master password"));
+    if (store)
+        heading = QObject::tr("Unlock the Key Store");
+    else if (lower.contains(QLatin1String("passphrase")))
         heading = QObject::tr("Unlock SSH Key");
     else if (lower.contains(QLatin1String("password")))
         heading = QObject::tr("Password for %1").arg(host);
@@ -45,7 +48,7 @@ static void secret(quint64 req, const QString &host, const QString &prompt, bool
     remember->setVisible(canRemember);
     layout->addWidget(remember);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, d);
-    QPushButton *ok = buttons->addButton(QObject::tr("Connect"), QDialogButtonBox::AcceptRole);
+    QPushButton *ok = buttons->addButton(store ? QObject::tr("Unlock") : QObject::tr("Connect"), QDialogButtonBox::AcceptRole);
     ok->setDefault(true);
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::accepted, d, &QDialog::accept);

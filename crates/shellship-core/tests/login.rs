@@ -226,6 +226,77 @@ async fn agent() {
     assert!(e.contains("Permission denied"), "{e}");
 }
 
+/// ShellShip's key store, behind its own agent and before the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_store() {
+    use shellship_core::agent::{Keys, QUESTION, serve};
+    use shellship_core::{keystore, native::keys, native::prompt::Prompter};
+    let mut l = login!("store", KEYS, "key pass\nkey pass\n").trusting().option("IdentityFile=none").option("PreferredAuthentications=publickey");
+    let ask = Prompter { env: l.target.env.clone(), silent: false };
+    let store = keystore::Store::new(l.tmp.join("keystore"));
+    store.create("master").unwrap();
+    let mut prints = Vec::new();
+    for name in ["other", "locked", "locked_pem"] {
+        let (key, comment) = keys::read(&l.dir.join(name), &ask).await.unwrap();
+        assert!(comment.starts_with("dev@"), "{comment}");
+        prints.push(keystore::fingerprint(key.public_key()));
+        store.add(key, &comment).unwrap();
+    }
+    let answers = |l: &Login, a: &str| std::fs::write(l.tmp.join("answers"), a).unwrap();
+    let questions = |l: &Login| l.asked().matches(QUESTION).count();
+    let store = std::sync::Arc::new(Keys::new(store, ask));
+    let sock = l.tmp.join("our agent");
+    let theirs = read(&l.dir.join("agent"));
+    tokio::spawn(serve(tokio::net::UnixListener::bind(&sock).unwrap(), store.clone(), Some(theirs.into())));
+    let ours = format!("IdentityAgent=\"{}\"", sock.display());
+    l.target.options.retain(|o| !o.starts_with("IdentityAgent"));
+    l.target.options.push(ours.clone());
+
+    // Asked once, when the server takes the second key.
+    store.store.lock();
+    answers(&l, "wrong\nmaster\n");
+    for _ in 0..2 {
+        let m = l.connect().await.unwrap();
+        m.close().await.unwrap();
+    }
+    assert_eq!(questions(&l), 2, "{}", l.asked());
+    // An RSA key.
+    store.store.remove(&prints[1]).unwrap();
+    let m = l.connect().await.unwrap();
+    m.close().await.unwrap();
+    // A key of the user's agent needs no master password.
+    store.store.remove(&prints[2]).unwrap();
+    store.store.lock();
+    let m = l.connect().await.unwrap();
+    m.close().await.unwrap();
+    assert_eq!(questions(&l), 2);
+
+    // A jump host gets the agent as well: ssh hands its own on, the built-in
+    // engine takes it from the environment.
+    assert!(store.store.unlock("master").unwrap());
+    let (key, _) = keys::read(&l.dir.join("ed25519"), &Prompter { env: vec![], silent: true }).await.unwrap();
+    store.store.add(key, "").unwrap();
+    store.store.lock();
+    answers(&l, "master\n");
+    l.target.options.retain(|o| !o.starts_with("Identity"));
+    l.target.options.extend([if l.built_in() { "IdentityAgent=none".into() } else { ours.clone() }, format!("IdentityFile={}", l.dir.join("rsa").display()), "ProxyJump=itest-jump".into()]);
+    l.target.env.push(("SSH_AUTH_SOCK".into(), sock.display().to_string()));
+    let m = l.connect().await.unwrap();
+    m.close().await.unwrap();
+    assert_eq!(questions(&l), 3, "{}", l.asked());
+
+    // Cancelled.
+    store.store.lock();
+    answers(&l, "-\n");
+    l.target.options.retain(|o| !o.starts_with("Identity") && !o.starts_with("ProxyJump"));
+    l.target.options.extend([ours, "IdentityFile=none".into()]);
+    // The user's agent still has a key.
+    let m = l.connect().await.unwrap();
+    m.close().await.unwrap();
+    assert_eq!(questions(&l), 4);
+    assert!(!store.store.is_unlocked());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn certificates() {
     let l = login!("cert", CERTIFICATES, "").key("signed");

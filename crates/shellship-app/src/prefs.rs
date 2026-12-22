@@ -9,7 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::cairo;
 
-use shellship_model::engine;
+use shellship_model::{engine, keystore};
 
 use crate::settings::{self, Change, Density, ToolbarStyle};
 use crate::theme::{self, Rgb, RgbaExt};
@@ -585,6 +585,9 @@ fn general_page() -> adw::PreferencesPage {
         }
     });
     ssh.add(&engine);
+    let store = adw::SwitchRow::builder().title("Encrypted key store").subtitle(keystore::HINT).active(s.key_store).build();
+    store.connect_active_notify(|r| keystore::turn(r.is_active()));
+    ssh.add(&store);
     page.add(&ssh);
 
     // How folders are shown, in every pane and view.

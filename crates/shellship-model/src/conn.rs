@@ -109,8 +109,12 @@ pub async fn get(server: &Server) -> Outcome {
         Next::Wait(rx) => rx.await.unwrap_or_else(|_| Err("connection attempt was cancelled".into())),
         Next::Connect => {
             notify(server, Status::Connecting);
-            let target = target_for(server);
+            let mut target = target_for(server);
+            let key_store = crate::keystore::in_use();
             let result = crate::rt::run(async move {
+                if key_store {
+                    crate::keystore::attach(&mut target).await?;
+                }
                 let master = Master::new(target)?;
                 let session = Session::open(&master).await?;
                 let home = session.realpath(".").await?;

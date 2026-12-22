@@ -331,6 +331,8 @@ pub struct Settings {
     pub front_end: String,
     /// What carries connections: "auto", "openssh" or "builtin" (see `engine`).
     pub ssh_engine: String,
+    /// ShellShip's encrypted key store is in use.
+    pub key_store: bool,
     /// Files: folders before files in every view.
     pub folders_first: bool,
     /// Files: "Today 09:14" and "Yesterday" instead of full dates.
@@ -384,6 +386,7 @@ impl Default for Settings {
             confirm_quit: true,
             front_end: "auto".into(),
             ssh_engine: "auto".into(),
+            key_store: false,
             folders_first: true,
             relative_dates: true,
             binary_sizes: false,
@@ -548,6 +551,9 @@ impl Settings {
         if let Some(v) = get("general", "ssh-engine").filter(|v| crate::engine::CHOICES.iter().any(|(id, _)| id == v)) {
             s.ssh_engine = v;
         }
+        if let Ok(v) = kf.boolean("general", "key-store") {
+            s.key_store = v;
+        }
         if let Ok(v) = kf.boolean("files", "folders-first") {
             s.folders_first = v;
         }
@@ -683,6 +689,7 @@ impl Settings {
         kf.set_boolean("general", "confirm-quit", self.confirm_quit);
         kf.set_string("general", "front-end", &self.front_end);
         kf.set_string("general", "ssh-engine", &self.ssh_engine);
+        kf.set_boolean("general", "key-store", self.key_store);
         kf.set_boolean("files", "folders-first", self.folders_first);
         kf.set_boolean("files", "relative-dates", self.relative_dates);
         kf.set_boolean("files", "binary-sizes", self.binary_sizes);

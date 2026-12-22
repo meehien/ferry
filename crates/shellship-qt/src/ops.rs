@@ -401,6 +401,7 @@ pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
         "confirm-quit" => b(s.confirm_quit),
         "front-end" => s.front_end,
         "ssh-engine" => s.ssh_engine,
+        "key-store" => b(s.key_store),
         "at-once" => s.transfers_at_once.to_string(),
         "retries" => s.transfer_retries.to_string(),
         "upload-limit" => s.upload_limit.to_string(),
@@ -423,6 +424,10 @@ pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
 pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *const c_char) -> bool {
     let (name, value) = unsafe { (arg(name), arg(value)) };
     let on = value == "true";
+    if name == "key-store" {
+        shellship_model::keystore::turn(on);
+        return true;
+    }
     let num = value.parse::<u32>().ok();
     let change = match name.as_str() {
         "show-hidden" | "parent-row" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,

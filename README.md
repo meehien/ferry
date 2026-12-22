@@ -23,6 +23,11 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **Compare and sync** two folders: mirror in either direction or both ways.
 - **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editing, to open it with the default application). **Open in VS Code** uses Remote-SSH.
 - **SSH keys:** create keys, add them to the agent, change passphrases, install them on servers; manage known_hosts and forget changed host keys.
+- **Encrypted key store (optional):** private keys in one file (`~/.local/share/shellship/keystore`) under a master password, set up in the SSH Keys window. The file is encrypted with AES-256-GCM and the key comes from the password through Argon2id (256 MiB).
+  - ShellShip asks for the master password only when a server accepts one of the stored keys, because the public halves are readable. The store stays unlocked until Lock or until ShellShip quits;
+  - both SSH engines use it, also through jump hosts and in the terminal. Your own ssh-agent stays available;
+  - keys can be created in the store, copied from `~/.ssh` and exported with their own passphrase;
+  - a host with `IdentitiesOnly yes` uses a stored key only if `IdentityFile` names its public key file. FIDO keys can't be stored, and Open in VS Code can't use the store because it runs its own `ssh`.
 - **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
 ## Install
@@ -46,7 +51,7 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store. `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
@@ -85,7 +90,7 @@ Benchmark results are in `docs/bench/`.
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
-| M8 | In progress: SCP for servers without SFTP and a protocol choice per server (done), a built-in SSH as an alternative to OpenSSH (done), an optional encrypted key store, faster transfers of large files |
+| M8 | In progress: SCP for servers without SFTP and a protocol choice per server (done), a built-in SSH as an alternative to OpenSSH (done), an optional encrypted key store (done), faster transfers of large files |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

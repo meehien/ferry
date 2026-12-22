@@ -86,7 +86,8 @@ pub fn open(loc: &Location) -> Result<(), String> {
                 format!("cd {} && exec \"$SHELL\" -l", shellship_core::ssh::shell_quote(path))
             };
             // An open connection keeps its engine when the setting changes.
-            let built_in = match crate::conn::peek(server) {
+            let open = crate::conn::peek(server);
+            let built_in = match &open {
                 Some(c) => c.master.native().is_some(),
                 None => crate::engine::current().is_built_in(),
             };
@@ -94,7 +95,10 @@ pub fn open(loc: &Location) -> Result<(), String> {
                 let cmd = crate::terminal_relay::command(server, &remote);
                 return start(&home, &cmd);
             }
-            let master = shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?;
+            let master = match open {
+                Some(c) => c.master.clone(),
+                None => shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?,
+            };
             let mut cmd = vec!["ssh".to_string()];
             cmd.extend(master.ssh_args());
             // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
