@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::commands::List;
 use crate::keyfile::KeyFile;
 
 /// What changed, so listeners only redo their part.
@@ -20,6 +21,8 @@ pub enum Change {
     Browsing,
     /// The list view's column order, visibility and widths.
     Columns,
+    /// The user's own commands, and editors for file types.
+    Commands,
     /// Open tabs and other window state, saved at close; nothing listens.
     Session,
 }
@@ -344,9 +347,12 @@ pub struct Settings {
     pub download_limit: u32,
     /// Terminal: "auto", an id from terminal::TERMINALS, or "custom".
     pub terminal: String,
-    /// Custom terminal command; {dir}, {cmd} and {cmdline} are filled in.
-    pub terminal_custom: String,
-    /// Editor command ({file} is filled in), or "auto" (VS Code if installed).
+    /// Command lines of terminals that the user changed, by id ("custom" too).
+    pub terminal_lines: BTreeMap<String, String>,
+    /// The user's own commands, and editors for file types (commands.rs).
+    pub commands: Vec<BTreeMap<String, String>>,
+    pub editors: Vec<BTreeMap<String, String>>,
+    /// Editor command line (see cmdline.rs), or "auto" (VS Code if installed).
     pub editor: String,
     pub upload_on_save: bool,
     /// Double-click on a file: "edit" (the editor above) or "open" (the default application).
@@ -393,7 +399,9 @@ impl Default for Settings {
             upload_limit: 0,
             download_limit: 0,
             terminal: "auto".into(),
-            terminal_custom: String::new(),
+            terminal_lines: BTreeMap::new(),
+            commands: Vec::new(),
+            editors: Vec::new(),
             editor: "auto".into(),
             upload_on_save: true,
             double_click: "edit".into(),
@@ -402,7 +410,10 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 3;
+const SETTINGS_VERSION: i32 = 4;
+
+/// Groups with a number each: command:1, command:2, …
+const LISTS: [(&str, List); 2] = [("command", List::Commands), ("editor", List::Editors)];
 
 fn path() -> PathBuf {
     if let Ok(p) = std::env::var("SHELLSHIP_SETTINGS") {
@@ -508,6 +519,27 @@ impl Settings {
                 s.servers.entry(label.to_string()).or_default().extend(own);
             }
         }
+        // Until version 4 only the custom terminal had a line.
+        if let Some(line) = get("editing", "terminal-command").filter(|l| !l.is_empty()) {
+            s.terminal_lines.insert("custom".into(), line);
+        }
+        for id in kf.keys("terminals").unwrap_or_default() {
+            if let Some(line) = get("terminals", &id) {
+                s.terminal_lines.insert(id, line);
+            }
+        }
+        for group in kf.groups().iter() {
+            for (kind, list) in LISTS {
+                if group.strip_prefix(kind).is_some_and(|n| n.starts_with(':')) {
+                    let values = kf.keys(group).unwrap_or_default().into_iter().filter_map(|k| Some((k.clone(), get(group, &k)?))).collect();
+                    match list {
+                        List::Commands => &mut s.commands,
+                        List::Editors => &mut s.editors,
+                    }
+                    .extend(crate::commands::read(list, values));
+                }
+            }
+        }
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
@@ -596,6 +628,16 @@ impl Settings {
             kf.set_integer(&group, "active", ws.active as i32);
         }
         kf.set_integer("general", "settings-version", SETTINGS_VERSION);
+        for (id, line) in &self.terminal_lines {
+            kf.set_string("terminals", id, line);
+        }
+        for (kind, list) in LISTS {
+            for (i, f) in if list == List::Commands { &self.commands } else { &self.editors }.iter().enumerate() {
+                for (id, v) in f {
+                    kf.set_string(&format!("{kind}:{}", i + 1), id, v);
+                }
+            }
+        }
         for (server, own) in &self.servers {
             for (id, v) in own {
                 kf.set_string(&format!("server:{server}"), id, v);
@@ -691,7 +733,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);
-    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Browsing, Change::Columns] {
+    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Columns] {
         update(change, |_| {});
     }
     Ok(())

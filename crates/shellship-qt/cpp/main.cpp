@@ -16,6 +16,7 @@
 
 #include "appservice.h"
 #include "bridge.h"
+#include "commands.h"
 #include "hub.h"
 #include "keyring.h"
 #include "mainwindow.h"
@@ -81,6 +82,12 @@ void event(uint64_t id, int32_t kind, const char *text) {
     case SHELLSHIP_EVENT_LISTED:
         // "req" or "req\terror"
         Hub::instance()->finish(t.section(QLatin1Char('\t'), 0, 0).toULongLong(), t.section(QLatin1Char('\t'), 1));
+        return;
+    case SHELLSHIP_EVENT_OUTPUT_OPENS:
+    case SHELLSHIP_EVENT_OUTPUT:
+    case SHELLSHIP_EVENT_OUTPUT_ENDS:
+        // "number\ttext"
+        OutputWindow::event(kind, t.section(QLatin1Char('\t'), 0, 0).toULongLong(), t.section(QLatin1Char('\t'), 1), window);
         return;
     }
     if (!window)

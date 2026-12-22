@@ -3,6 +3,7 @@
 mod askpass;
 mod platform;
 mod edit;
+mod commands;
 mod connect;
 mod decor;
 mod favorites;

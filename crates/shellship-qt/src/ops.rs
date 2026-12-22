@@ -13,7 +13,7 @@ use shellship_model::jobs::{self, Item, Op, State};
 use shellship_model::options;
 use shellship_model::secrets::LocalFuture;
 use shellship_model::settings::{self, Change};
-use shellship_model::vfs::Location;
+use shellship_model::vfs::{FileEntry, Location};
 
 use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, EVENT_SETTINGS, PROMPT_CHANGED, arg, ask, browser, host, out};
 
@@ -25,6 +25,13 @@ pub(crate) fn toast(text: &str) {
 /// Entry indices from C.
 pub(crate) unsafe fn indices<'a>(idx: *const u32, n: u32) -> &'a [u32] {
     if idx.is_null() || n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(idx, n as usize) } }
+}
+
+/// Entries `idx` of browser `id`.
+pub(crate) unsafe fn chosen(id: u64, idx: *const u32, n: u32) -> Vec<FileEntry> {
+    let Some(b) = browser(id) else { return Vec::new() };
+    let entries = b.entries();
+    unsafe { indices(idx, n) }.iter().filter_map(|&i| entries.get(i as usize).cloned()).collect()
 }
 
 /// Items for entries `idx` of browser `id`.
@@ -329,11 +336,15 @@ pub extern "C" fn shellship_jobs_active() -> u32 {
 
 // ---- opening and editing -----------------------------------------------------------------------
 
-/// What shellship_model::edit needs, through the host.
-struct Ui;
+/// What shellship_model::edit and ::commands need, through the host.
+pub(crate) struct Ui;
 
 thread_local! {
-    static UI: Rc<dyn EditUi> = Rc::new(Ui);
+    static UI: Rc<Ui> = Rc::new(Ui);
+}
+
+pub(crate) fn ui() -> Rc<Ui> {
+    UI.with(Rc::clone)
 }
 
 impl EditUi for Ui {
@@ -363,12 +374,24 @@ impl EditUi for Ui {
     }
 }
 
+fn open(files: Vec<Location>, editor: bool) {
+    let ui: Rc<dyn EditUi> = ui();
+    shellship_model::edit::open(&ui, files, if editor { With::Editor } else { With::DefaultApp });
+}
+
 /// Open a file: in the editor (`editor`) or with the default application;
 /// server files through a working copy whose saves are uploaded.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_open_file(encoded: *const c_char, editor: bool) {
     let Some(loc) = Location::decode(&unsafe { arg(encoded) }) else { return };
-    UI.with(|ui| shellship_model::edit::open(ui, &loc, if editor { With::Editor } else { With::DefaultApp }));
+    open(vec![loc], editor);
+}
+
+/// The same for all files among entries `idx` of browser `id`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_open_files(id: u64, idx: *const u32, n: u32, editor: bool) {
+    let Some(dir) = browser(id).map(|b| b.location()) else { return };
+    open(unsafe { chosen(id, idx, n) }.iter().filter(|e| !e.is_dir).map(|e| dir.join(&e.name)).collect(), editor);
 }
 
 /// Whether a double-click edits (Settings > Editor and Terminal) rather than opens.

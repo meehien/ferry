@@ -9,6 +9,8 @@
 
 pub mod askpass;
 pub mod browser;
+pub mod cmdline;
+pub mod commands;
 pub mod conn;
 pub mod edit;
 pub mod encoding;
@@ -34,6 +36,7 @@ pub mod rt;
 pub mod secrets;
 pub mod serverinfo;
 pub mod settings;
+pub mod shortcut;
 pub mod siteimport;
 pub mod sites;
 pub mod sshconfig;

@@ -255,6 +255,11 @@ pub const EVENT_DONE: i32 = 14;
 pub const EVENT_LISTED: i32 = 15;
 /// For id 0: settings changed (text: which kind, a `settings::Change`).
 pub const EVENT_SETTINGS: i32 = 16;
+/// For id 0: a window for a command's output (text: "number\t<title>"), more
+/// output for it, and how the command ended.
+pub const EVENT_OUTPUT_OPENS: i32 = 17;
+pub const EVENT_OUTPUT: i32 = 18;
+pub const EVENT_OUTPUT_ENDS: i32 = 19;
 
 thread_local! {
     static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());

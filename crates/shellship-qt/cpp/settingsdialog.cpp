@@ -24,6 +24,7 @@
 #include <functional>
 
 #include "bridge.h"
+#include "commands.h"
 #include "hub.h"
 #include "messagebox.h"
 #include "optionrow.h"
@@ -66,7 +67,7 @@ QScrollArea *scrolled(QWidget *content, QWidget *parent) {
 
 } // namespace
 
-SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
+SettingsDialog::SettingsDialog(QWidget *parent, const QString &page) : QDialog(parent) {
     setWindowTitle(tr("Settings"));
     auto *layout = new QVBoxLayout(this);
     auto *sides = new QHBoxLayout();
@@ -110,6 +111,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     connect(m_search, &QLineEdit::textChanged, this, &SettingsDialog::search);
     connect(Hub::instance(), &Hub::settingsChanged, this, &SettingsDialog::refresh);
     m_list->setCurrentRow(0);
+    for (int i = 0; i < m_list->count(); ++i)
+        if (m_list->item(i)->data(Qt::UserRole).toString() == page)
+            m_list->setCurrentRow(i);
     m_search->setFocus();
     const QSize screen = this->screen()->availableGeometry().size();
     resize(qMin(840, screen.width() * 9 / 10), qMin(620, screen.height() * 9 / 10));
@@ -136,6 +140,14 @@ void SettingsDialog::fillPages() {
         auto *content = new QWidget(m_stack);
         auto *l = new QVBoxLayout(content);
         addRows(l, take(shellship_options(u8(id).constData())), false);
+        if (id == QLatin1String("editing")) {
+            l->addWidget(heading(tr("Editors for File Types"), content));
+            l->addWidget(new CommandList("editors", content), 8);
+        }
+        if (id == QLatin1String("commands")) {
+            l->addWidget(heading(tr("Your Commands"), content));
+            l->addWidget(new CommandList("commands", content), 8);
+        }
         if (id == QLatin1String("toolbar")) {
             l->addWidget(heading(tr("Items"), content));
             auto *b = new QPushButton(QIcon::fromTheme(QStringLiteral("configure-toolbars")), tr("Customize Toolbar…"), content);
@@ -290,7 +302,7 @@ void SettingsDialog::importSettings() {
     if (file.isEmpty())
         return;
     MessageBox ask(QMessageBox::Warning, tr("Import Settings"), tr("Replace all settings with those in “%1”?").arg(QFileInfo(file).fileName()), QMessageBox::Cancel, this);
-    ask.setInformativeText(tr("The file also sets the editor and terminal commands, which are programs that ShellShip starts. Import only a file you trust. "
+    ask.setInformativeText(tr("The file also sets the editor, the terminal and your own commands, which are programs that ShellShip starts. Import only a file you trust. "
                               "The present settings are kept as settings.before-import.ini."));
     QPushButton *yes = ask.addButton(tr("Import"), QMessageBox::AcceptRole);
     ask.setDefaultButton(QMessageBox::Cancel);

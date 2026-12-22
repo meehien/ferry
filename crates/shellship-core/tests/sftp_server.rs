@@ -579,6 +579,54 @@ async fn permissions_and_owners() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn commands_of_the_user() {
+    use shellship_core::{shell::run_command, ssh::shell_quote};
+    let e = need_env!("command it's");
+    let p = Progress::default();
+    if e.master.exec("true").await.is_err() {
+        assert!(run_command(&e.master, "", "true", &p, &mut |_| ()).await.is_err());
+        return;
+    }
+    let d = shell_quote(&e.dir);
+    e.master.exec(&format!("rm -rf {d}; mkdir -p {d}")).await.unwrap();
+    let ran = async |dir: &str, text: &str| {
+        let mut lines = Vec::new();
+        let code = run_command(&e.master, dir, text, &p, &mut |l| lines.push(l.to_string())).await.unwrap();
+        (code, lines)
+    };
+    // In the folder, with everything in order and the status of the last program.
+    let (code, lines) = ran(&e.dir, "pwd; echo; echo wrong >&2; echo 'é last'; printf end; (exit 7)").await;
+    assert_eq!((code, lines), (7, vec![e.dir.clone(), String::new(), "wrong".into(), "é last".into(), "end".into()]));
+    // Names are names, also over the length of one argument.
+    let names = ["$(touch bad)", "`touch bad`", "'; touch bad; '", "-n", "* ?", "a\\", "\"", "!x"];
+    let all = names.map(shell_quote).join(" ");
+    let (code, lines) = ran(&e.dir, &format!("for f in {all}; do printf '%s\n' \"$f\"; done; ls")).await;
+    assert_eq!((code, lines), (0, names.map(String::from).to_vec()));
+    let many = format!("printf '%s' {} | wc -c", vec![shell_quote(&"n".repeat(99)); 3000].join(" "));
+    assert_eq!(ran("", &many).await.1.iter().map(|l| l.trim()).collect::<Vec<_>>(), ["297000"]);
+    // It reads nothing from the script, and a mistake ends only itself.
+    assert_eq!(ran(&e.dir, "cat; echo read").await, (0, vec!["read".into()]));
+    assert_ne!(ran(&e.dir, "echo 'open").await.0, 0);
+    assert_ne!(ran(&format!("{}/missing", e.dir), "touch ../bad").await.0, 0);
+    assert_eq!(ran(&e.dir, "ls").await, (0, vec![]));
+
+    // Stop also ends what the command started.
+    let mut pid = String::new();
+    let r = run_command(&e.master, "", "sleep 300 & echo $!; wait", &p, &mut |l| {
+        pid = l.into();
+        p.cancel();
+    })
+    .await;
+    assert!(transfer::is_cancelled(&r.unwrap_err()));
+    let mut asked = 0;
+    while e.master.exec(&format!("kill -0 {pid}")).await.is_ok() {
+        asked += 1;
+        assert!(asked < 200, "{pid} still runs");
+    }
+    e.master.exec(&format!("rm -rf {d}")).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pause_and_stop() {
     use std::sync::atomic::Ordering;
     let e = need_env!("pause");

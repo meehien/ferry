@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use shellship_model::options::{self, Row, Shape};
+use shellship_model::commands::Draft;
 use shellship_model::sites::Editor;
 use gtk::{gio, glib};
 
@@ -20,6 +21,32 @@ struct Shown {
     display: Display,
 }
 
+/// A form whose rows are not those of the settings.
+pub trait Form {
+    fn row_of(&mut self, id: &str) -> Option<Row>;
+    fn set(&mut self, id: &str, value: &str);
+}
+
+impl Form for Editor {
+    fn row_of(&mut self, id: &str) -> Option<Row> {
+        self.draft().row_of(id)
+    }
+
+    fn set(&mut self, id: &str, value: &str) {
+        self.draft().set(id, value);
+    }
+}
+
+impl Form for Draft {
+    fn row_of(&mut self, id: &str) -> Option<Row> {
+        Draft::row_of(self, id)
+    }
+
+    fn set(&mut self, id: &str, value: &str) {
+        Draft::set(self, id, value);
+    }
+}
+
 /// The option rows of one window. Those of the settings follow every change,
 /// from here, the menus or an import.
 #[derive(Clone)]
@@ -27,13 +54,13 @@ pub struct Rows {
     shown: Rc<RefCell<Vec<Shown>>>,
     /// Shows why a change did not work.
     toast: Rc<dyn Fn(&str)>,
-    /// The rows are those of the connection in this editor, instead of the settings.
-    site: Option<Rc<RefCell<Editor>>>,
+    /// The rows are those of this form, instead of the settings.
+    form: Option<Rc<RefCell<dyn Form>>>,
 }
 
 impl Rows {
     pub fn settings(window: &adw::Dialog, toast: impl Fn(&str) + 'static) -> Rows {
-        let rows = Rows { shown: Rc::default(), toast: Rc::new(toast), site: None };
+        let rows = Rows { shown: Rc::default(), toast: Rc::new(toast), form: None };
         let (weak, all) = (window.downgrade(), rows.clone());
         settings::listen(move |_| {
             if weak.upgrade().is_none() {
@@ -45,14 +72,14 @@ impl Rows {
         rows
     }
 
-    /// Rows for `editor`; `changed` is called after each change by the user.
-    pub fn site(editor: Rc<RefCell<Editor>>, changed: impl Fn() + 'static) -> Rows {
-        Rows { shown: Rc::default(), toast: Rc::new(move |_| changed()), site: Some(editor) }
+    /// Rows for a form; `changed` is called after each change by the user.
+    pub fn form(form: Rc<RefCell<dyn Form>>, changed: impl Fn() + 'static) -> Rows {
+        Rows { shown: Rc::default(), toast: Rc::new(move |_| changed()), form: Some(form) }
     }
 
     fn read(&self, id: &str) -> Option<Row> {
-        match &self.site {
-            Some(e) => e.borrow_mut().draft().row_of(id),
+        match &self.form {
+            Some(f) => f.borrow_mut().row_of(id),
             None => options::row_of(id),
         }
     }
@@ -71,10 +98,11 @@ impl Rows {
 
     /// Store a value; None is the default.
     fn store(&self, id: &str, value: Option<&str>) {
-        match &self.site {
-            Some(e) => {
-                e.borrow_mut().draft().set(id, value.unwrap_or_default());
+        match &self.form {
+            Some(f) => {
+                f.borrow_mut().set(id, value.unwrap_or_default());
                 self.refresh(Some(id));
+                self.refresh(Some("example"));
                 (self.toast)("");
             }
             None => {
@@ -91,7 +119,7 @@ impl Rows {
         if let Some(row) = row {
             match row.downcast_ref::<adw::ActionRow>().and_then(|r| r.activatable_widget()) {
                 Some(w) => w.grab_focus(),
-                None => row.grab_focus(),
+                None => row.child_focus(gtk::DirectionType::TabForward),
             };
         }
     }
@@ -123,10 +151,19 @@ impl Rows {
             })
         };
         let (row, show) = control(r, set);
+        let example = r.kind == Shape::Example;
         let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Reset to the default").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
         let (rows, id) = (self.clone(), r.id.clone());
         reset.connect_clicked(move |_| rows.store(&id, None));
-        row.add_suffix(&reset);
+        match row.downcast_ref::<adw::ActionRow>() {
+            _ if example => {}
+            Some(r) => r.add_suffix(&reset),
+            None => {
+                if let Some(header) = row.child().and_downcast::<gtk::Box>() {
+                    header.append(&reset);
+                }
+            }
+        }
         let weak = row.downgrade();
         let display: Display = Rc::new(move |r: &Row| {
             let Some(row) = weak.upgrade() else { return };
@@ -151,7 +188,7 @@ fn labels(all: &[(String, String)]) -> gtk::StringList {
 
 /// The row with its control, and what shows a value in it. Everything the
 /// second part holds is weak: the row owns its handlers.
-fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::ActionRow, Box<dyn Fn(&Row)>) {
+fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&Row)>) {
     let title = glib::markup_escape_text(&r.title);
     let help = glib::markup_escape_text(&r.help);
     match &r.kind {
@@ -180,6 +217,11 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::ActionRow, Box<dyn Fn(&Row)>
                 }
                 w.set_selected(new.iter().position(|(v, _)| *v == r.value).unwrap_or(0) as u32);
             }))
+        }
+        Shape::Example => {
+            let row = adw::ActionRow::builder().title(title).subtitle_selectable(true).css_classes(["property"]).build();
+            let weak = row.downgrade();
+            (row.upcast(), Box::new(move |r| if let Some(w) = weak.upgrade() { w.set_subtitle(&glib::markup_escape_text(&r.value)) }))
         }
         Shape::Number { min, max, step, unit, zero } => {
             let row = adw::SpinRow::builder()
@@ -212,14 +254,20 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::ActionRow, Box<dyn Fn(&Row)>
             }))
         }
         Shape::Text { hint, .. } | Shape::File { hint, .. } => {
-            let row = adw::ActionRow::builder().title(title).subtitle(help).build();
-            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(12).max_width_chars(28).activates_default(true).build();
+            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(12).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
-            row.add_suffix(&entry);
             if let Shape::File { folder, .. } = r.kind {
                 choose_button(&entry, &r.title, folder);
             }
-            row.set_activatable_widget(Some(&entry));
+            // Command lines need the whole width.
+            let row = if r.id.ends_with("command") || r.id == "editor" {
+                below(&r.title, &r.help, &entry)
+            } else {
+                entry.set_max_width_chars(28);
+                let row = adw::ActionRow::builder().title(title).subtitle(help).activatable_widget(&entry).build();
+                row.add_suffix(&entry);
+                row.upcast()
+            };
             let weak = entry.downgrade();
             (row, Box::new(move |r| {
                 let Some(e) = weak.upgrade() else { return };
@@ -231,6 +279,21 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::ActionRow, Box<dyn Fn(&Row)>
             }))
         }
     }
+}
+
+/// A row with its entry below the text. The style classes are those of an ActionRow.
+fn below(title: &str, help: &str, entry: &gtk::Entry) -> adw::PreferencesRow {
+    let label = |text: &str, class: &str| gtk::Label::builder().label(text).xalign(0.0).wrap(true).visible(!text.is_empty()).css_classes([class]).build();
+    let (name, about) = (label(title, "title"), label(help, "subtitle"));
+    entry.set_margin_top(6);
+    entry.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()]), gtk::accessible::Relation::DescribedBy(&[about.upcast_ref()])]);
+    let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).css_classes(["title"]).build();
+    texts.append(&name);
+    texts.append(&about);
+    texts.append(entry);
+    let header = gtk::Box::builder().css_classes(["header"]).margin_top(6).margin_bottom(6).build();
+    header.append(&texts);
+    adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
 }
 
 /// A button in the entry that chooses a file, or a folder.

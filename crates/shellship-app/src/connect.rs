@@ -253,7 +253,7 @@ impl Window {
     /// The form for the connection that is edited.
     fn form(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        let rows = Rows::site(self.editor.clone(), move || {
+        let rows = Rows::form(self.editor.clone(), move || {
             if let Some(w) = weak.upgrade() {
                 w.error.set_label("");
                 w.state();

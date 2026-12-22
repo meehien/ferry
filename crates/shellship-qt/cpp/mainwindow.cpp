@@ -255,6 +255,7 @@ void MainWindow::buildActions() {
                                                : tr("Toolbar hidden: right-click the file list, or Ctrl+M for the menu bar, to show it again"));
     });
     act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
+    act("system-run", tr("Edit Commands…"), {}, [this] { showSettings(QStringLiteral("commands")); })->setObjectName(QStringLiteral("edit-commands"));
     act("help-about", tr("About ShellShip"), {}, [this] {
         MessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
                                .arg(QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
@@ -263,6 +264,16 @@ void MainWindow::buildActions() {
         box.exec();
     })->setObjectName(QStringLiteral("about"));
 
+    // The shortcuts so far are ShellShip's own: a command of the user's can't have them.
+    QStringList taken;
+    for (const QAction *a : actions())
+        for (const QKeySequence &k : a->shortcuts())
+            taken << k.toString(QKeySequence::PortableText) + QChar(0x1f) + QString(a->text()).remove(QLatin1Char('&'));
+    shellship_shortcuts_taken(utf8(taken.join(QChar(0x1e))).constData());
+    m_commands = new QMenu(tr("&Commands"), this);
+    m_commands->setIcon(QIcon::fromTheme(QStringLiteral("system-run")));
+    commandsChanged();
+
     // Tab switches panes, as in two-pane file managers.
     auto *tab = new QShortcut(QKeySequence(Qt::Key_Tab), this);
     connect(tab, &QShortcut::activated, this, [this] {
@@ -270,6 +281,40 @@ void MainWindow::buildActions() {
         if (TabView *t = activeTab())
             t->focusList();
     });
+}
+
+// The user's own commands: the menu and the actions, which have the shortcuts.
+void MainWindow::commandsChanged() {
+    m_commands->clear();
+    qDeleteAll(m_ownCommands);
+    m_ownCommands.clear();
+    QList<QKeySequence> used;
+    for (const QAction *a : actions())
+        used += a->shortcuts();
+    for (const QString &line : take(shellship_commands("commands")).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QChar(0x1f));
+        auto *a = new QAction(QIcon::fromTheme(QStringLiteral("system-run")), QString(f.value(1)).replace(QLatin1Char('&'), QLatin1String("&&")), this);
+        const QByteArray id = utf8(f.value(0));
+        a->setObjectName(QStringLiteral("command:") + f.value(0));
+        // The GTK version has some other shortcuts: two actions with one would both stop working.
+        const QKeySequence keys(f.value(3), QKeySequence::PortableText);
+        if (!keys.isEmpty() && !used.contains(keys)) {
+            a->setShortcut(keys);
+            used << keys;
+        }
+        connect(a, &QAction::triggered, this, [this, id] {
+            if (TabView *t = activeTab()) {
+                const QVector<quint32> idx = t->selectedIndices();
+                shellship_command_run(id.constData(), t->id(), idx.constData(), idx.size());
+            }
+        });
+        addAction(a);
+        m_commands->addAction(a);
+        m_ownCommands << a;
+    }
+    if (!m_ownCommands.isEmpty())
+        m_commands->addSeparator();
+    m_commands->addAction(findChild<QAction *>(QStringLiteral("edit-commands")));
 }
 
 void MainWindow::buildToolbar() {
@@ -306,6 +351,7 @@ void MainWindow::buildToolbar() {
     m_appMenu->addAction(m_transfersAction);
     m_appMenu->addSeparator();
     m_appMenu->addAction(named("vscode"));
+    m_appMenu->addMenu(m_commands);
     m_appMenu->addAction(named("ssh-keys"));
     m_appMenu->addAction(named("sync"));
     m_appMenu->addAction(named("workspaces"));
@@ -380,6 +426,7 @@ void MainWindow::buildMenuBar() {
     QMenu *tools = bar->addMenu(tr("&Tools"));
     tools->addAction(named("terminal"));
     tools->addAction(named("vscode"));
+    tools->addMenu(m_commands);
     tools->addSeparator();
     tools->addAction(named("sync"));
     tools->addAction(m_syncBrowsing);
@@ -464,7 +511,7 @@ void MainWindow::rebuildToolbar() {
         if (z == 2)
             m_toolbar->addWidget(spacer(true));
         for (int i = 0; i < l.zones[z].size(); ++i) {
-            const ToolItem *it = findToolItem(l.zones[z][i]);
+            const std::optional<ToolItem> it = findToolItem(l.zones[z][i]);
             if (!it)
                 continue;
             switch (it->kind) {
@@ -472,7 +519,7 @@ void MainWindow::rebuildToolbar() {
                 QAction *a = findChild<QAction *>(QString::fromLatin1(it->action));
                 if (!a)
                     break;
-                QToolButton *b = button(a, it->text(), QString::fromLatin1(it->tooltip), ::toolButtonStyle(*it, l.style));
+                QToolButton *b = button(a, it->text(), QString::fromUtf8(it->tooltip), ::toolButtonStyle(*it, l.style));
                 tag(b, it->id, z, i);
                 m_toolbar->addWidget(b);
                 break;
@@ -498,7 +545,7 @@ void MainWindow::rebuildToolbar() {
                 b->setAutoRaise(true);
                 b->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
                 b->setText(it->text());
-                b->setToolTip(QString::fromLatin1(it->tooltip));
+                b->setToolTip(QString::fromUtf8(it->tooltip));
                 b->setPopupMode(QToolButton::InstantPopup);
                 b->setToolButtonStyle(::toolButtonStyle(*it, l.style));
                 b->setIconSize(m_toolbar->iconSize());
@@ -558,7 +605,7 @@ void MainWindow::rebuildToolbar() {
 
 QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int index) {
     auto *menu = new QMenu(this);
-    const ToolItem *it = item.isEmpty() ? nullptr : findToolItem(item);
+    const std::optional<ToolItem> it = findToolItem(item);
     if (it) {
         if (it->hasLabel()) {
             const QByteArray id(it->id);
@@ -823,8 +870,8 @@ void MainWindow::quickOpen(const QString &initial) {
     q->open();
 }
 
-void MainWindow::showSettings() {
-    auto *d = new SettingsDialog(this);
+void MainWindow::showSettings(const QString &page) {
+    auto *d = new SettingsDialog(this, page);
     d->setAttribute(Qt::WA_DeleteOnClose);
     connect(d, &SettingsDialog::columnsChanged, this, &MainWindow::columnsChanged);
     connect(d, &SettingsDialog::customizeToolbar, this, &MainWindow::customizeToolbar);
@@ -842,6 +889,12 @@ void MainWindow::settingsChanged(const QString &kind) {
         m_menuBarAction->setChecked(l.menuBar);
         m_toolbarAction->setChecked(l.visible);
         toolbarChanged();
+    } else if (kind == QLatin1String("Commands")) {
+        // Later: this can run from one of the actions.
+        QTimer::singleShot(0, this, [this] {
+            commandsChanged();
+            toolbarChanged();
+        });
     } else if (kind == QLatin1String("Browsing")) {
         m_hidden->setChecked(shellship_setting_bool("show-hidden"));
         const bool hidden = shellship_setting_bool("show-hidden");
@@ -875,7 +928,13 @@ void MainWindow::openSelection(bool editor) {
     QString name;
     bool isDir = false;
     if (!t->singleSelection(&name, &isDir)) {
-        toast(tr("Select one file"));
+        const QVector<FileItem> all = t->selectedItems();
+        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
+            const QVector<quint32> idx = t->selectedIndices();
+            shellship_open_files(t->id(), idx.constData(), idx.size(), editor);
+        } else {
+            toast(tr("Select a file"));
+        }
         return;
     }
     // The item's location: the folder's with the name appended (encoded
@@ -1005,10 +1064,12 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         QString name;
         bool isDir = false;
         const bool one = view->singleSelection(&name, &isDir);
-        if (one && !isDir) {
+        const QVector<FileItem> all = view->selectedItems();
+        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
             menu.addAction(named("edit"));
             menu.addAction(named("open-default"));
-            menu.addAction(named("preview"));
+            if (one)
+                menu.addAction(named("preview"));
             menu.addSeparator();
         }
         menu.addAction(named("copy"));
@@ -1020,6 +1081,7 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         if (!view->remote())
             menu.addAction(named("delete-permanently"));
         menu.addSeparator();
+        menu.addMenu(m_commands);
         menu.addAction(named("copy-path"));
         menu.addAction(named("info"));
         if (!view->remote()) {
@@ -1044,6 +1106,7 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         menu.addSeparator();
         menu.addAction(named("terminal"));
         menu.addAction(named("vscode"));
+        menu.addMenu(m_commands);
         menu.addSeparator();
         menu.addAction(named("info"));
         menu.addSeparator();

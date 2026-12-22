@@ -395,9 +395,12 @@ async fn commands_end_as_they_should() {
     let out = m.open_exec(b"echo oops >&2; exit 3").await.unwrap().output(b"").await.unwrap();
     assert_eq!((out.code, out.stderr.as_str()), (3, "oops"));
     // Dropped while it runs: it goes away.
-    let c = m.open_exec(b"exec sleep 4711").await.unwrap();
-    m.exec("until pgrep -x sleep -a | grep -q 4711; do :; done").await.unwrap();
+    let mut c = m.open_exec(b"echo $$; exec sleep 4711").await.unwrap();
+    let mut pid = String::new();
+    tokio::io::AsyncBufReadExt::read_line(&mut tokio::io::BufReader::new(c.stdout.take().unwrap()), &mut pid).await.unwrap();
     drop(c);
+    // The server leaves a program alone that prints nothing.
+    m.exec(&format!("kill {}", pid.trim())).await.unwrap();
     if l.built_in() {
         // The server's side of the connection dies.
         let e = m.exec("kill -9 $PPID; sleep 1").await.expect_err("the connection is gone");

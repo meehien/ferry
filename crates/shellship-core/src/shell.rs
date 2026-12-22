@@ -142,17 +142,95 @@ pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output>
 /// Run a script that goes on for long, and hand over each line that it prints
 /// (errors too) as it comes. Stopping ends it on the server. The result is the
 /// reason why it could not run at all, if so.
-pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, mut line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
+pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
+    Ok(stream(master, &framed(&[b"{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
+}
+
+/// Run a command of the user's in a folder (empty: the login folder), and hand
+/// over each line that it prints. The result is its exit status. Stopping ends
+/// everything that it started and that did not leave its group.
+pub async fn run_command(master: &Master, dir: &str, text: &str, progress: &Progress, line: &mut (dyn FnMut(&str) + Send)) -> Result<i32> {
+    let mut input = b"printf 'SHELLSHIP-BEGIN\n%s\n' \"$$\"\n{ ".to_vec();
+    if !dir.is_empty() {
+        input.extend([b"cd ".as_slice(), &master.quote(dir), b" && "].concat());
+    }
+    // With eval, a mistake in the text ends only the ( ), and a long text is no argument.
+    input.extend([b"(eval ".as_slice(), &quote_text(&master.encode(text)), b"); } </dev/null 2>&1\nshellship_status=$?\n"].concat());
+    input.extend(b"printf '\nSHELLSHIP-END %s\n' \"$shellship_status\"\nexit \"$shellship_status\"\n");
+    let mut group: Option<u32> = None;
+    // An empty line is held back: the last one belongs to the end marker.
+    let mut empty = false;
+    let result = stream(master, &input, progress, |l| {
+        if group.is_none() {
+            group = l.trim().parse().ok();
+            return;
+        }
+        if std::mem::replace(&mut empty, l.is_empty()) {
+            line("");
+        }
+        if !l.is_empty() {
+            line(l);
+        }
+    })
+    .await;
+    if let (Err(e), Some(pid)) = (&result, group)
+        && crate::transfer::is_cancelled(e)
+    {
+        let _ = run_script(master, format!("p={pid}\n{STOP}").as_bytes()).await;
+    }
+    result?
+}
+
+/// End the shell `$p` and all that it started. OpenSSH gives it a group of its
+/// own. Under Dropbear the group is the connection's: the processes are then
+/// found by their parents.
+const STOP: &str = r#"kill -TERM -$p 2>/dev/null || {
+t=$(grep ^PPid: /proc/[0-9]*/status 2>/dev/null | tr -s ':/\t' '   ')
+all=" $p "; more=1
+while [ -n "$more" ]; do
+more=
+while read -r _ pid _ _ parent; do
+case "$all" in *" $pid "*) continue ;; esac
+case "$all" in *" $parent "*) all="$all$pid "; more=1 ;; esac
+done <<SHELLSHIP
+$t
+SHELLSHIP
+done
+kill -TERM $all
+}"#;
+
+/// Any text as a word of a shell.
+fn quote_text(text: &[u8]) -> Vec<u8> {
+    let mut out = vec![b'\''];
+    for &b in text {
+        if b == b'\'' { out.extend(br"'\''") } else { out.push(b) }
+    }
+    out.push(b'\'');
+    out
+}
+
+/// End a program on this computer and all others in its group.
+pub fn end_group(leader: u32) {
+    if let Ok(pid) = i32::try_from(leader)
+        && pid > 1
+    {
+        // SAFETY: only sends a signal.
+        unsafe { libc::kill(-pid, libc::SIGTERM) };
+    }
+}
+
+/// Send `input` to `sh`, and hand over the lines between its two markers. The
+/// result is the exit status, or why nothing ran.
+async fn stream(master: &Master, input: &[u8], progress: &Progress, mut line: impl FnMut(&str)) -> Result<Result<i32>> {
     progress.gate().await?;
     let mut channel = match master.open_exec(b"exec sh").await {
         Ok(c) => c,
-        Err(e) => return Ok(Some(e)),
+        Err(e) => return Ok(Err(e)),
     };
     let errors = channel.watch_stderr();
     let (mut stdin, stdout) = (channel.stdin.take().context("stdin")?, channel.stdout.take().context("stdout")?);
-    let input = framed(&[b"{\n", script, b"\n} 2>&1"].concat());
     let feed = async {
-        let _ = stdin.write_all(&input).await;
+        let _ = stdin.write_all(input).await;
         let _ = stdin.shutdown().await;
     };
     let read = async {
@@ -161,27 +239,27 @@ pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progres
         loop {
             buf.clear();
             if lines.read_until(b'\n', &mut buf).await? == 0 {
-                return Ok((begun, false));
+                return Ok((begun, None));
             }
             if !begun {
                 begun = buf.ends_with(BEGIN);
-            } else if buf.starts_with(&END[1..]) {
-                return Ok((true, true));
+            } else if let Some(code) = buf.strip_prefix(&END[1..]) {
+                return Ok((true, Some(String::from_utf8_lossy(code).trim().parse().unwrap_or(-1))));
             } else {
                 line(master.decode(&buf).trim_end());
             }
         }
     };
-    let (_, end): (_, std::io::Result<(bool, bool)>) = tokio::select! {
+    let (_, end): (_, std::io::Result<(bool, Option<i32>)>) = tokio::select! {
         r = async { tokio::join!(feed, read) } => r,
         // Dropping the channel ends the script.
         _ = progress.stopped() => return Err(crate::transfer::Cancelled.into()),
     };
     match end {
-        Ok((true, true)) => Ok(None),
+        Ok((true, Some(code))) => Ok(Ok(code)),
         Ok((false, _)) => {
             let code = channel.wait().await?;
-            Ok(Some(not_run(code, &errors.finish().await)))
+            Ok(Err(not_run(code, &errors.finish().await)))
         }
         _ => {
             let why = errors.finish().await;

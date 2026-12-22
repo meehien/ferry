@@ -349,7 +349,17 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // Dialogs.
     let w = window.clone();
-    add(window, ctx, "preferences", move |ctx| crate::prefs::dialog(ctx).present(Some(&w)));
+    add(window, ctx, "preferences", move |ctx| crate::prefs::dialog(ctx, None).present(Some(&w)));
+    let w = window.clone();
+    add(window, ctx, "edit-commands", move |ctx| crate::prefs::dialog(ctx, Some("commands")).present(Some(&w)));
+    let command = gio::SimpleAction::new("run-command", Some(glib::VariantTy::STRING));
+    let c = ctx.clone();
+    command.connect_activate(move |_, v| {
+        if let Some(id) = v.and_then(|v| v.str()) {
+            crate::edit::run_command(&c, id);
+        }
+    });
+    window.add_action(&command);
     let w = window.clone();
     add(window, ctx, "customize-toolbar", move |_| crate::toolbar::customize_dialog().present(Some(&w)));
     let w = window.clone();
@@ -388,9 +398,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             return;
         }
         let dir = t.loc.borrow().clone();
-        for f in files {
-            crate::edit::edit(c, &dir.join(&f.name));
-        }
+        crate::edit::open(c, files.iter().map(|f| dir.join(&f.name)).collect(), crate::edit::With::Editor);
     });
     add(window, ctx, "open-vscode", |c| {
         if let Some(t) = c.active_tab() {
@@ -509,6 +517,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     ] {
         app.set_accels_for_action(action, accels);
     }
+    crate::commands::install_shortcuts(app);
 }
 
 /// Two equal panes are the default view: split 50/50 once the window has its

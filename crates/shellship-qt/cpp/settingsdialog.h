@@ -15,7 +15,8 @@ class QVBoxLayout;
 class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit SettingsDialog(QWidget *parent = nullptr);
+    // `page`: the id of the page to begin with.
+    explicit SettingsDialog(QWidget *parent = nullptr, const QString &page = QString());
 
 signals:
     // Columns were shown, hidden or moved: tabs re-apply them.

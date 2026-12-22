@@ -51,6 +51,7 @@ private:
     // The toolbar menu; `item`/`zone`/`index`: the toolbar item right-clicked, if any.
     QMenu *toolbarMenu(const QString &item = QString(), const QString &zone = QString(), int index = -1);
     void toolbarChanged();
+    void commandsChanged();
     void customizeToolbar();
     void buildActions();
     void restoreSession(const QStringList &open);
@@ -75,7 +76,7 @@ private:
     void contextMenu(TabView *view, const QPoint &pos, bool onItem);
     void fillFavoritesMenu();
     void quickOpen(const QString &initial = QString());
-    void showSettings();
+    void showSettings(const QString &page = QString());
     void settingsChanged(const QString &kind);
     static QString browsingTexts();
     QString m_browsingTexts;
@@ -100,6 +101,8 @@ private:
     TransfersPanel *m_transfers;
     QToolButton *m_transfersButton;
     QMenu *m_favorites;
+    QMenu *m_commands;
+    QList<QAction *> m_ownCommands;
     QAction *m_hidden;
     QAction *m_sidebarAction;
     QAction *m_transfersAction;

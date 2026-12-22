@@ -8,17 +8,19 @@
 #include <QListWidget>
 #include <QVector>
 
+#include <optional>
+
 class QComboBox;
 
 struct ToolItem {
     enum Kind { Action, BackForward, Views, Favorites, Search, Space, FlexSpace, Separator };
-    const char *id;
-    const char *label;
-    const char *icon;
-    const char *tooltip;
+    QByteArray id;
+    QByteArray label;
+    QByteArray icon;
+    QByteArray tooltip;
     Kind kind;
     // The window's QAction (object name) for Action items.
-    const char *action;
+    QByteArray action;
     // Labelled under "Icons, Labels on Actions".
     bool actionLabel;
 
@@ -26,8 +28,9 @@ struct ToolItem {
     bool hasLabel() const { return kind == Action || kind == Favorites; }
 };
 
-const QVector<ToolItem> &toolItems();
-const ToolItem *findToolItem(const QString &id);
+// ShellShip's items, then the user's commands ("command:ID").
+QVector<ToolItem> toolItems();
+std::optional<ToolItem> findToolItem(const QString &id);
 
 // The layout from the settings.
 struct ToolLayout {

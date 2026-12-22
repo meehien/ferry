@@ -20,6 +20,8 @@ pub enum Kind {
     Text { hint: &'static str, empty: &'static str },
     /// #rrggbb, or empty for the desktop's.
     Colour,
+    /// Not stored: what the options above it lead to.
+    Example,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,7 +69,8 @@ pub const PAGES: &[Page] = &[
     page("toolbar", "Toolbar", "shellship-toolbar-symbolic", "configure-toolbars", "customize toolbar buttons items"),
     page("connections", "Connections", "network-wired-symbolic", "network-connect", ""),
     page("transfers", "Transfers", "shellship-activities-symbolic", "folder-sync", ""),
-    page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", ""),
+    page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", "editors for file types"),
+    page("commands", "Commands", "system-run-symbolic", "system-run", "custom commands scripts shortcut button output"),
 ];
 
 fn pairs(p: &[(&str, &str)]) -> Pairs {
@@ -133,14 +136,16 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
                 "Until then it has a hidden temporary name in the same folder. Needed to go on with a large file after a lost connection", Transfers, temporary_names),
         switch!("tar-folders", "transfers", "transfers" / "Folders", "Send folders as a tar stream",
                 "Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream", Transfers, tar_folders),
-        text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", "For example kate {file}. Without {file}, the file is added at the end. A terminal editor needs a terminal: konsole -e nvim {file}",
+        text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
               Kind::Text { hint: "VS Code if installed, else the default application", empty: "auto" }, Editing, editor),
+        opt!("editor-example", ("", ""), "editing" / "Editor", "Example", "", Kind::Example, Editing, |_| crate::edit::example(), |_, _| ()),
         text!("double-click", ("editing", "double-click"), "editing" / "Editor", "Double-click on a file", "Folders always open in the pane",
               Kind::Choice(|| pairs(&[("edit", "Edit in the editor"), ("open", "Open with the default application")])), Editing, double_click),
         switch!("upload-on-save", "editing", "editing" / "Editor", "Upload server files when saved", "ShellShip checks first that nobody else changed the server copy", Editing, upload_on_save),
         text!("terminal", ("editing", "terminal"), "editing" / "Terminal", "Terminal", "On a server it opens in the same folder, already logged in", Kind::Choice(terminals), Editing, terminal),
-        text!("terminal-custom", ("editing", "terminal-command"), "editing" / "Terminal", "Command", "{dir} is the folder and {cmd} the command to run",
-              Kind::Text { hint: "konsole --workdir {dir} -e {cmd}", empty: "" }, Editing, terminal_custom, needs = ("terminal", "custom")),
+        opt!("terminal-command", ("", ""), "editing" / "Terminal", "Command line", "Add options to it, like --profile Work. {dir} is the folder and {cmd} the command to run. {server}, {user}, {port} and {path} are those of the tab",
+             Kind::Text { hint: "konsole --workdir {dir} -e {cmd}", empty: "" }, Editing, crate::terminal::line, crate::terminal::set_line),
+        opt!("terminal-example", ("", ""), "editing" / "Terminal", "Example", "", Kind::Example, Editing, |_| crate::terminal::example(), |_, _| ()),
     ]
 });
 
@@ -167,11 +172,20 @@ impl Opt {
             Kind::Choice(all) => all().iter().any(|(v, _)| v == value).then(|| value.into()),
             Kind::Number { min, max, .. } => value.trim().parse::<i64>().ok().map(|n| n.clamp(*min as i64, *max as i64).to_string()),
             Kind::Text { empty, .. } => Some(if value.trim().is_empty() { empty.to_string() } else { value.trim().to_string() }),
+            Kind::Example => None,
             Kind::Colour => (value.is_empty() || crate::theme::Rgb::parse(value).is_some() && value.len() == 7).then(|| value.to_ascii_lowercase()),
         }
     }
 
+    /// Others keep their value elsewhere in the file, or nowhere.
+    fn in_file(&self) -> bool {
+        !self.file.0.is_empty()
+    }
+
     pub(crate) fn load(&self, kf: &crate::keyfile::KeyFile, s: &mut Settings) {
+        if !self.in_file() {
+            return;
+        }
         let stored = kf.string(self.file.0, self.file.1).ok().map(|v| match (&self.kind, v.trim()) {
             // As GLib wrote booleans.
             (Kind::Switch, "1") => "true".into(),
@@ -184,7 +198,9 @@ impl Opt {
     }
 
     pub(crate) fn save(&self, kf: &crate::keyfile::KeyFile, s: &Settings) {
-        kf.set_string(self.file.0, self.file.1, &(self.get)(s));
+        if self.in_file() {
+            kf.set_string(self.file.0, self.file.1, &(self.get)(s));
+        }
     }
 }
 
@@ -212,6 +228,10 @@ pub fn set(id: &str, value: &str) -> Result<(), String> {
 }
 
 pub fn reset(id: &str) -> Result<(), String> {
+    if id == "terminal-command" {
+        crate::terminal::reset_line();
+        return Ok(());
+    }
     set(id, &default_of(find(id).ok_or("Unknown option")?))
 }
 
@@ -245,6 +265,8 @@ pub enum Shape {
     /// A path, with a button to choose one.
     File { hint: String, folder: bool },
     Colour,
+    /// Only text: what the rows above it lead to.
+    Example,
 }
 
 fn row(o: &Opt) -> Row {
@@ -261,8 +283,12 @@ fn row(o: &Opt) -> Row {
             Kind::Number { min, max, step, unit, zero } => Shape::Number { min: *min, max: *max, step: *step, unit: unit.to_string(), zero: zero.to_string() },
             Kind::Text { hint, empty } => Shape::Text { hint: hint.to_string(), empty: empty.to_string() },
             Kind::Colour => Shape::Colour,
+            Kind::Example => Shape::Example,
         },
-        changed: value != default_of(o),
+        changed: match o.id {
+            "terminal-command" => settings::peek(crate::terminal::line_is_own),
+            _ => !matches!(o.kind, Kind::Example) && value != default_of(o),
+        },
         enabled: o.needs.is_none_or(|(id, v)| get(id).as_deref() == Some(v)),
         value,
     }
@@ -288,7 +314,7 @@ pub fn search(text: &str, front: FrontEnd) -> Vec<Row> {
         let hay = hay.to_lowercase();
         words.iter().all(|w| hay.contains(w.as_str()))
     };
-    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| o.only.is_none_or(|f| f == front)).map(row).filter(|r| {
+    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && o.only.is_none_or(|f| f == front)).map(row).filter(|r| {
         let page = page_title(&r.page);
         let choices = match &r.kind {
             Shape::Choice(all) => all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(" "),
@@ -372,6 +398,7 @@ mod tests {
             Kind::Number { min, max, .. } => if now == max.to_string() { min } else { max }.to_string(),
             Kind::Text { .. } => "some \\ text; {file}".into(),
             Kind::Colour => "#a0b1c2".into(),
+            Kind::Example => String::new(),
         }
     }
 
@@ -380,12 +407,19 @@ mod tests {
         in_a_file(|_| {
             for (i, o) in OPTIONS.iter().enumerate() {
                 assert!(PAGES.iter().any(|p| p.id == o.page), "{}: page", o.id);
-                assert!(!OPTIONS[..i].iter().any(|p| p.id == o.id || p.file == o.file), "{} is there twice", o.id);
+                assert!(!OPTIONS[..i].iter().any(|p| p.id == o.id || o.in_file() && p.file == o.file), "{} is there twice", o.id);
                 assert!(!o.help.ends_with('.') && !o.title.ends_with(':'), "{}: style of the texts", o.id);
+                if matches!(o.kind, Kind::Example) {
+                    continue;
+                }
                 assert!(o.accept(&default_of(o)).is_some(), "{}: its default is possible", o.id);
                 // The key store writes to ~/.ssh.
                 if o.id == "key-store" {
                     continue;
+                }
+                // Each terminal has its own line, and this computer may have none.
+                if o.id == "terminal-command" {
+                    set("terminal", "custom").unwrap();
                 }
                 assert!(!row(o).changed, "{}", o.id);
                 let v = other(o);

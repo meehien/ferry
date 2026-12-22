@@ -22,7 +22,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S2 | A server can't make a program with the set-user-ID bit on this computer | The same server offers one |
 | S3 | Broken or endless answers give an error. They never crash ShellShip or fill the memory, and a short answer never cuts a file | The same server sends wrong lengths, wrong counts, random bytes, half packets, too much data, empty data and a folder inside itself, with 4 GiB of address space and one minute for each; the `damaged_*` unit tests give 450,000 damaged inputs to the parsers of SFTP answers, shell listings and `known_hosts` |
 | S4 | A server whose key changed is refused. An unknown one is refused until the user accepts it | Integration tests `changed_server_key`, `untrusted_server`, `unknown_then_known_server`. The question has Cancel as its default button: Qt draws it, and the check refuses code that lets the desktop theme draw it |
-| S5 | File names never run as commands on the server | The unit test `command_lines_in_a_shell`, and the integration tests with odd names on five kinds of servers |
+| S5 | File names never run as commands, on the server or here. This includes the names in your own commands and in the command lines of editors and terminals | The unit tests `command_lines_in_a_shell`, `one_argument_each`, `names_in_scripts` (a shell runs each script, with names that try to break out) and `programs_with_a_shell`, the integration test `commands_of_the_user`, and the other integration tests with odd names on five kinds of servers |
 | S6 | Passphrases are never in the arguments of a program, where other users can read them | A wrapper writes down the arguments of each `ssh-keygen` during the unit tests; `passphrases_without_arguments` |
 | S7 | Sockets, copies on the way between two servers and saved keys are only for the user. A new file is never open for more users than its source, also while it is being written | The unit tests `only_for_the_user` and `private_while_written`, the integration tests `key_store` and `files_are_replaced_in_one_step` |
 | S8 | No dependency has a published vulnerability | `cargo audit` on `Cargo.lock` |
@@ -50,5 +50,6 @@ A security bug gets a check that fails with the bug and passes without it, befor
 - The windows. That they show names from a server as plain text was read in the code, no test covers it.
 - The `unsafe` code between Rust and Qt or GTK is counted and read, and no tool looks for memory errors in it.
 - A hostile server that speaks SCP. The attack server speaks SFTP only, and for SCP the unit tests damage the listings.
+- Every program that gives its arguments to a shell of its own. In your own commands ShellShip knows the usual ones (`ssh`, `sh -c`, `tmux`, `watch` and others) and refuses names with special characters there. With another program of this kind, use `{file}` outside of quotes and test it with a name that has a space.
 - Timing, and what stays in memory or swap after a passphrase was used.
 - Nobody from outside has reviewed ShellShip.

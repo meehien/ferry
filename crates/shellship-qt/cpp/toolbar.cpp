@@ -59,14 +59,14 @@ const char *const ZONE_IDS[3] = {"start", "center", "end"};
 
 QString ToolItem::text() const { return QCoreApplication::translate("Toolbar", label); }
 
-const QVector<ToolItem> &toolItems() {
-    static const QVector<ToolItem> items{
+QVector<ToolItem> toolItems() {
+    static const QVector<ToolItem> own{
         {"sidebar", "Sidebar", "sidebar-expand-left", "Show sidebar (F9)", ToolItem::Action, "show-sidebar", false},
-        {"back-forward", "Back/Forward", "go-previous", "Back and forward", ToolItem::BackForward, nullptr, false},
+        {"back-forward", "Back/Forward", "go-previous", "Back and forward", ToolItem::BackForward, {}, false},
         {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder (Alt+Up)", ToolItem::Action, "up", false},
-        {"views", "View", "view-list-details", "List, icons or columns", ToolItem::Views, nullptr, false},
-        {"search", "Search", "search", "Search or jump to (Ctrl+P)", ToolItem::Search, nullptr, false},
-        {"favorites", "Favorites", "starred", "Favorites", ToolItem::Favorites, nullptr, true},
+        {"views", "View", "view-list-details", "List, icons or columns", ToolItem::Views, {}, false},
+        {"search", "Search", "search", "Search or jump to (Ctrl+P)", ToolItem::Search, {}, false},
+        {"favorites", "Favorites", "starred", "Favorites", ToolItem::Favorites, {}, true},
         {"connect", "Connect", "network-connect", "Connect to a server (Ctrl+K)", ToolItem::Action, "connect", true},
         {"terminal", "Terminal", "utilities-terminal", "Open a terminal here, already logged in (Ctrl+Alt+T)", ToolItem::Action, "terminal", true},
         {"edit", "Edit", "document-edit", "Edit in your editor; saves are uploaded automatically (F4)", ToolItem::Action, "edit", true},
@@ -84,18 +84,26 @@ const QVector<ToolItem> &toolItems() {
         {"transfers", "Transfers", "folder-download", "Transfers (Ctrl+Shift+T)", ToolItem::Action, "show-transfers", false},
         {"keys", "SSH Keys", "dialog-password", "SSH keys and known hosts (Ctrl+Shift+K)", ToolItem::Action, "ssh-keys", false},
         {"preferences", "Settings", "configure", "Settings (Ctrl+,)", ToolItem::Action, "settings", false},
-        {"space", "Space", "", "Fixed space", ToolItem::Space, nullptr, false},
-        {"flex-space", "Flexible Space", "", "Space that takes up the free width", ToolItem::FlexSpace, nullptr, false},
-        {"separator", "Separator", "", "Separator line", ToolItem::Separator, nullptr, false},
+        {"space", "Space", "", "Fixed space", ToolItem::Space, {}, false},
+        {"flex-space", "Flexible Space", "", "Space that takes up the free width", ToolItem::FlexSpace, {}, false},
+        {"separator", "Separator", "", "Separator line", ToolItem::Separator, {}, false},
     };
+    QVector<ToolItem> items = own;
+    for (const QString &line : take(shellship_commands("commands")).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QChar(0x1f));
+        const QByteArray id = "command:" + f.value(0).toUtf8();
+        const QString tip = f.value(3).isEmpty() ? f.value(2) : QStringLiteral("%1 (%2)").arg(f.value(2), f.value(3));
+        items.append({id, f.value(1).toUtf8(), "system-run", tip.toUtf8(), ToolItem::Action, id, true});
+    }
     return items;
 }
 
-const ToolItem *findToolItem(const QString &id) {
+std::optional<ToolItem> findToolItem(const QString &id) {
+    const QByteArray wanted = id.toUtf8();
     for (const ToolItem &it : toolItems())
-        if (id == QLatin1String(it.id))
-            return &it;
-    return nullptr;
+        if (it.id == wanted)
+            return it;
+    return std::nullopt;
 }
 
 ToolLayout ToolLayout::load() {
@@ -294,14 +302,14 @@ void ToolbarEditor::refill() {
         ToolDropList *list = m_zones[z];
         list->clear();
         for (int i = 0; i < l.zones[z].size(); ++i) {
-            const ToolItem *it = findToolItem(l.zones[z][i]);
+            const std::optional<ToolItem> it = findToolItem(l.zones[z][i]);
             if (!it)
                 continue;
             QString text = it->text();
             if (it->hasLabel())
                 text += toolButtonStyle(*it, l.style) == Qt::ToolButtonIconOnly ? tr("\n(no text)") : QString();
             auto *w = new QListWidgetItem(itemIcon(*it), text, list);
-            w->setToolTip(QString::fromLatin1(it->tooltip));
+            w->setToolTip(QString::fromUtf8(it->tooltip));
             w->setData(PayloadRole, QStringLiteral("tb:%1:%2").arg(QString::fromLatin1(ZONE_IDS[z])).arg(i));
             w->setData(IdRole, QString::fromLatin1(it->id));
         }
@@ -312,7 +320,7 @@ void ToolbarEditor::refill() {
         used += z;
     for (const ToolItem &it : toolItems()) {
         auto *w = new QListWidgetItem(itemIcon(it), it.text(), m_palette);
-        w->setToolTip(QString::fromLatin1(it.tooltip));
+        w->setToolTip(QString::fromUtf8(it.tooltip));
         w->setData(PayloadRole, QStringLiteral("add:") + QString::fromLatin1(it.id));
         const bool repeat = it.kind == ToolItem::Space || it.kind == ToolItem::FlexSpace || it.kind == ToolItem::Separator;
         if (!repeat && used.contains(QString::fromLatin1(it.id)))
@@ -331,7 +339,7 @@ void ToolbarEditor::itemMenu(ToolDropList *list, const QPoint &pos) {
     QListWidgetItem *w = list->itemAt(pos);
     if (!w)
         return;
-    const ToolItem *it = findToolItem(w->data(IdRole).toString());
+    const std::optional<ToolItem> it = findToolItem(w->data(IdRole).toString());
     if (!it)
         return;
     const QByteArray id(it->id);

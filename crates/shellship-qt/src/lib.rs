@@ -10,6 +10,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+mod commands;
 mod exec;
 mod keys_sync;
 mod more;
@@ -19,6 +20,7 @@ mod toolbar;
 mod watch;
 mod ffi;
 
+pub use commands::*;
 pub use ffi::*;
 pub use keys_sync::*;
 pub use more::*;

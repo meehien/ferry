@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use shellship_core::transfer::{self, Options, Pool, Progress};
 
+use crate::cmdline;
 use crate::secrets::LocalFuture;
 use crate::settings;
 use crate::vfs::{Location, Server};
@@ -49,21 +50,29 @@ pub trait EditUi {
     fn open_default(&self, path: &Path);
 }
 
-/// The editor command: the setting, or VS Code if installed, or None (the
-/// desktop's default application).
-pub fn editor_template() -> Option<Vec<String>> {
-    let s = settings::get().editor;
-    let s = s.trim();
-    if s.is_empty() || s == "auto" {
-        for code in ["code", "codium", "code-oss"] {
-            if crate::util::find_program(code).is_some() {
-                return Some(vec![code.into(), "{file}".into()]);
-            }
-        }
-        return None;
+pub(crate) const EDITOR_HELP: &str = "For example kate {file}, or kate {files} to open all selected files at once. Without them, the files are added at the end. A terminal editor needs a terminal: konsole -e nvim {file}";
+
+/// The line with a place for the files.
+pub(crate) fn with_file(line: &str) -> String {
+    if line.contains("{file}") || line.contains("{files}") || line.contains("{path}") { line.into() } else { format!("{line} {{files}}") }
+}
+
+/// The editor for a file: the first of the user's list whose types match, the
+/// one from the settings, VS Code if installed, or None (the desktop's default
+/// application).
+fn editor_for(name: &str) -> Option<String> {
+    let own = crate::commands::all(crate::commands::List::Editors).into_iter().find(|e| crate::quickopen::matches(&e.title, name)).map(|e| e.line);
+    own.or_else(|| Some(settings::peek(|s| s.editor.trim().to_string())).filter(|s| !s.is_empty() && s != "auto"))
+        .or_else(|| ["code", "codium", "code-oss"].into_iter().find(|c| crate::util::find_program(c).is_some()).map(String::from))
+        .map(|l| with_file(&l))
+}
+
+/// What starts for an example, or why nothing can.
+pub(crate) fn example() -> String {
+    match editor_for("") {
+        Some(l) => cmdline::arguments(&l, &cmdline::example(false)).map_or_else(|e| e, |a| cmdline::shown(&a)),
+        None => "The default application for the type of the file".into(),
     }
-    let argv = crate::util::shell_split(s).ok()?;
-    if argv.iter().any(|a| a.contains("{file}")) { Some(argv) } else { Some(argv.into_iter().chain(["{file}".to_string()]).collect()) }
 }
 
 /// What opens a file: the editor from Settings > Editor and Terminal, or the desktop's
@@ -74,28 +83,79 @@ pub enum With {
     DefaultApp,
 }
 
-fn launch(ui: &Rc<dyn EditUi>, path: &Path, with: With) {
-    let template = if with == With::Editor { editor_template() } else { None };
-    match template {
-        Some(t) => {
-            let argv: Vec<String> = t.iter().map(|a| a.replace("{file}", &path.display().to_string())).collect();
-            if crate::util::find_program(&argv[0]).is_none() {
-                ui.toast(&format!("Can't start {}: not found", argv[0]));
-            } else if let Err(e) = crate::util::app_command(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-                ui.toast(&format!("Can't start {}: {e}", argv[0]));
-            }
+/// A file to open, and what it is a copy of.
+struct Opened {
+    local: PathBuf,
+    place: Location,
+}
+
+fn launch(ui: &Rc<dyn EditUi>, files: Vec<Opened>, with: With) {
+    let mut starts: Vec<(Option<String>, Vec<Opened>)> = Vec::new();
+    for f in files {
+        let line = if with == With::Editor { editor_for(&f.place.name()) } else { None };
+        // One start for all files, where the line has room for them.
+        match starts.iter_mut().find(|(l, _)| *l == line && line.as_ref().is_some_and(|l| l.contains("{files}"))) {
+            Some((_, all)) => all.push(f),
+            None => starts.push((line, vec![f])),
         }
-        None => ui.open_default(path),
+    }
+    for (line, files) in starts {
+        let Some(line) = line else {
+            files.iter().for_each(|f| ui.open_default(&f.local));
+            continue;
+        };
+        let ui = ui.clone();
+        crate::exec::spawn_local(async move {
+            if let Err(e) = start(&line, &files).await {
+                ui.toast(&e);
+            }
+        });
     }
 }
 
-/// Open a file with the editor or the default application. A server file is
-/// downloaded to a working copy first, and saves are uploaded either way.
-pub fn open(ui: &Rc<dyn EditUi>, loc: &Location, with: With) {
-    match loc {
-        Location::Local(p) => launch(ui, p, with),
-        Location::Remote { server, path } => edit_remote(ui, server.clone(), path.clone(), with),
+async fn start(line: &str, files: &[Opened]) -> Result<(), String> {
+    let Some(first) = files.first() else { return Ok(()) };
+    let mut v = crate::commands::for_place(&first.place)?;
+    if let Some(server) = first.place.server().filter(|_| cmdline::needs_login(line)) {
+        crate::commands::add_login(&mut v, server, crate::rt::run(crate::sshconfig::resolve(crate::conn::target_for(server))).await)?;
     }
+    v.files = files.iter().map(|f| f.local.display().to_string()).collect();
+    v.dir = first.local.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let argv = cmdline::arguments(line, &v).map_err(|e| format!("Editor command: {e}"))?;
+    let program = &argv[0];
+    if crate::util::find_program(program).is_none() {
+        return Err(format!("Can't start {program}: not found"));
+    }
+    crate::util::app_command(program).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
+}
+
+/// Open files with the editor or the default application. A server file is
+/// downloaded to a working copy first, and saves are uploaded either way.
+pub fn open(ui: &Rc<dyn EditUi>, files: Vec<Location>, with: With) {
+    let ui = ui.clone();
+    crate::exec::spawn_local(async move {
+        let mut ready = Vec::new();
+        for place in files {
+            match &place {
+                Location::Local(p) => ready.push(Opened { local: p.clone(), place }),
+                Location::Remote { server, path } => match session(&ui, server, path).await {
+                    Ok(s) => ready.push(Opened { local: s.local.clone(), place }),
+                    Err(e) => ui.toast(&format!("Can't download “{}”: {e}", place.name())),
+                },
+            }
+        }
+        launch(&ui, ready, with);
+    });
+}
+
+/// The working copy of a server's file, for a command on this computer.
+pub(crate) async fn copy_here(ui: &Rc<dyn EditUi>, place: &Location, is_dir: bool) -> Result<String, String> {
+    let Location::Remote { server, path } = place else { return Err("not on a server".into()) };
+    if is_dir {
+        return Err(format!("“{}” is a folder on the server. {{path}} is its path there", place.name()));
+    }
+    let s = session(ui, server, path).await.map_err(|e| format!("can't download “{}”: {e}", place.name()))?;
+    Ok(s.local.display().to_string())
 }
 
 // ---- remote editing ---------------------------------------------------------------------
@@ -128,53 +188,39 @@ fn hash_file(p: &Path) -> Option<u64> {
     Some(h.finish())
 }
 
-fn edit_remote(ui: &Rc<dyn EditUi>, server: Server, remote: String, with: With) {
-    let key = (server.clone(), remote.clone());
+/// The file's working copy, which is watched from now on.
+async fn session(ui: &Rc<dyn EditUi>, server: &Server, remote: &str) -> Result<Rc<Session>, String> {
+    let key = (server.clone(), remote.to_string());
     if let Some(s) = SESSIONS.with(|m| m.borrow().get(&key).cloned()) {
-        // Already being edited: just bring the editor back.
-        launch(ui, &s.local, with);
-        return;
+        return Ok(s);
     }
-    let ui = ui.clone();
-    crate::exec::spawn_local(async move {
-        let local = working_copy(&server, &remote);
-        let name = Location::Remote { server: server.clone(), path: remote.clone() }.name();
-        let result: Result<(Option<u32>, Option<u64>), String> = async {
-            let conn = crate::conn::get(&server).await?;
-            let (r, l) = (remote.clone(), local.clone());
-            crate::rt::run(async move {
-                crate::util::make_copy_dir(&l)?;
-                let attrs = conn.session.stat(&r).await?;
-                let pool = Pool::open(conn.master.clone(), 1).await?;
-                transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;
-                anyhow::Ok((attrs.mtime, attrs.size))
-            })
-            .await
-            .map_err(|e| format!("{e:#}"))
-        }
-        .await;
-        let baseline = match result {
-            Ok(b) => b,
-            Err(e) => {
-                ui.toast(&format!("Can't download “{name}”: {e}"));
-                return;
-            }
-        };
-        let session = Rc::new(Session {
-            server: server.clone(),
-            remote: remote.clone(),
-            synced: Cell::new(hash_file(&local).unwrap_or(0)),
-            local: local.clone(),
-            baseline: Cell::new(baseline),
-            busy: Cell::new(false),
-            again: Cell::new(false),
-            _watch: RefCell::new(None),
-        });
-        watch(&ui, &session);
-        SESSIONS.with(|m| m.borrow_mut().insert((server.clone(), remote), session));
-        launch(&ui, &local, with);
-        ui.toast(&format!("Editing “{name}”: saves are uploaded to {}", server.label()));
+    let local = working_copy(server, remote);
+    let name = Location::Remote { server: server.clone(), path: remote.into() }.name();
+    let conn = crate::conn::get(server).await?;
+    let (r, l) = (remote.to_string(), local.clone());
+    let baseline = crate::rt::run(async move {
+        crate::util::make_copy_dir(&l)?;
+        let attrs = conn.session.stat(&r).await?;
+        let pool = Pool::open(conn.master.clone(), 1).await?;
+        transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;
+        anyhow::Ok((attrs.mtime, attrs.size))
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?;
+    let session = Rc::new(Session {
+        server: server.clone(),
+        remote: remote.into(),
+        synced: Cell::new(hash_file(&local).unwrap_or(0)),
+        local,
+        baseline: Cell::new(baseline),
+        busy: Cell::new(false),
+        again: Cell::new(false),
+        _watch: RefCell::new(None),
     });
+    watch(ui, &session);
+    SESSIONS.with(|m| m.borrow_mut().insert(key, session.clone()));
+    ui.toast(&format!("Editing “{name}”: saves are uploaded to {}", server.label()));
+    Ok(session)
 }
 
 /// Watch the working copy's folder (editors often save by replacing the file).

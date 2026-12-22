@@ -45,6 +45,11 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     ]),
 ];
 
+/// What an action is called here.
+pub fn name(action: &str) -> String {
+    GROUPS.iter().flat_map(|(_, all)| all.iter()).find(|(a, _)| *a == action).map_or_else(|| action.trim_start_matches("win.").replace('-', " "), |(_, l)| l.to_string())
+}
+
 pub fn dialog(app: &adw::Application) -> adw::Dialog {
     let page = adw::PreferencesPage::new();
     for (title, items) in GROUPS {
@@ -62,6 +67,16 @@ pub fn dialog(app: &adw::Application) -> adw::Dialog {
             let space = adw::ActionRow::builder().title("Preview").build();
             space.add_suffix(&gtk::Label::builder().label("Space").css_classes(["dim-label", "monospace"]).build());
             group.add(&space);
+        }
+        page.add(&group);
+    }
+    let own: Vec<_> = shellship_model::commands::all(shellship_model::commands::List::Commands).into_iter().filter(|e| !e.shortcut.is_empty()).collect();
+    if !own.is_empty() {
+        let group = adw::PreferencesGroup::builder().title("Your Commands").build();
+        for e in own {
+            let row = adw::ActionRow::builder().title(gtk::glib::markup_escape_text(&e.title)).build();
+            row.add_suffix(&gtk::Label::builder().label(&e.shortcut).css_classes(["dim-label", "monospace"]).build());
+            group.add(&row);
         }
         page.add(&group);
     }

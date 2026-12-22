@@ -802,7 +802,7 @@ impl Tab {
         // Server files open from a working copy whose saves are uploaded.
         let with = if settings::get().double_click == "open" { crate::edit::With::DefaultApp } else { crate::edit::With::Editor };
         if let Some(c) = self.ctx() {
-            crate::edit::open(&c, &target, with);
+            crate::edit::open(&c, vec![target.clone()], with);
         }
     }
 
@@ -1429,6 +1429,9 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
         section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")]);
         section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path"), ("Add to Favorites", "win.add-favorite")]);
     }
+    let own = gio::Menu::new();
+    own.append_submenu(Some("Commands"), &crate::commands::menu());
+    menu.append_section(None, &own);
     menu
 }
 

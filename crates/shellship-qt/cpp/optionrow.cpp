@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -77,7 +78,13 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
     // The fields of a form have one width.
     if (source == Connection)
         m_control->setFixedWidth(fontMetrics().averageCharWidth() * 40);
-    l->addWidget(m_control, source == Settings && isText() ? 1 : 0, Qt::AlignVCenter);
+    // Command lines need the whole width.
+    if (row.value(Kind) == QLatin1String("example") || row.value(Id).endsWith(QLatin1String("command")) || row.value(Id) == QLatin1String("editor")) {
+        texts->addSpacing(3);
+        texts->addWidget(m_control);
+    } else {
+        l->addWidget(m_control, source != Connection && isText() ? 1 : 0, Qt::AlignVCenter);
+    }
     m_reset = new QToolButton(this);
     m_reset->setIcon(QIcon::fromTheme(QStringLiteral("edit-undo")));
     m_reset->setAutoRaise(true);
@@ -92,7 +99,7 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
         // What was typed goes too, although the cursor may still be there.
         if (isText())
             static_cast<QLineEdit *>(m_control)->setModified(false);
-        if (m_source == Connection)
+        if (m_source != Settings)
             return set(QString());
         report(take(shellship_option_reset(m_row.value(Id).toUtf8().constData())));
         reload();
@@ -121,6 +128,14 @@ void OptionRow::build() {
         s->setKeyboardTracking(false);
         connect(s, &QSpinBox::valueChanged, this, [this](int v) { set(QString::number(v)); });
         m_control = s;
+    } else if (kind == QLatin1String("example")) {
+        auto *t = new QLabel(this);
+        t->setTextFormat(Qt::PlainText);
+        t->setWordWrap(true);
+        t->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        t->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_control = t;
+        return;
     } else if (isText()) {
         auto *e = new QLineEdit(this);
         e->setPlaceholderText(detail.value(0));
@@ -131,7 +146,7 @@ void OptionRow::build() {
             a->setToolTip(folder ? tr("Choose Folder…") : tr("Choose File…"));
             connect(a, &QAction::triggered, this, [this, folder] { choose(folder); });
         }
-        if (m_source == Connection)
+        if (m_source != Settings)
             connect(e, &QLineEdit::textEdited, this, &OptionRow::set);
         else
             connect(e, &QLineEdit::editingFinished, this, [this, e] {
@@ -223,6 +238,8 @@ void OptionRow::display(const QStringList &row) {
         static_cast<QCheckBox *>(m_control)->setChecked(value == QLatin1String("true"));
     } else if (kind == QLatin1String("number")) {
         static_cast<QSpinBox *>(m_control)->setValue(value.toInt());
+    } else if (kind == QLatin1String("example")) {
+        static_cast<QLabel *>(m_control)->setText(value);
     } else if (isText()) {
         auto *e = static_cast<QLineEdit *>(m_control);
         // Not under the user's cursor.
@@ -242,7 +259,7 @@ void OptionRow::display(const QStringList &row) {
 
 void OptionRow::reload() {
     const QByteArray id = m_row.value(Id).toUtf8();
-    const QString rows = take(m_source == Settings ? shellship_option(id.constData()) : shellship_site_row(id.constData()));
+    const QString rows = take(m_source == Settings ? shellship_option(id.constData()) : m_source == Connection ? shellship_site_row(id.constData()) : shellship_command_row(id.constData()));
     for (const QString &line : rows.split(RowEnd, Qt::SkipEmptyParts)) {
         const QStringList r = line.split(FieldEnd);
         if (r.value(Id) == m_row.value(Id) && r != m_row)
@@ -253,8 +270,8 @@ void OptionRow::reload() {
 void OptionRow::set(const QString &value) {
     const QByteArray id = m_row.value(Id).toUtf8();
     const QByteArray v = value.toUtf8();
-    if (m_source == Connection) {
-        shellship_site_set(id.constData(), v.constData());
+    if (m_source != Settings) {
+        (m_source == Connection ? shellship_site_set : shellship_command_set)(id.constData(), v.constData());
         reload();
         emit edited();
         return;

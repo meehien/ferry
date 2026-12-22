@@ -5,16 +5,21 @@
 //! rebuilt toolbar needs no rewiring. The main menu always stays at the far
 //! right, so settings can never be lost.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use shellship_model::commands::{self, List};
+
 use crate::settings::{self, Change, ToolbarLayout, ToolbarStyle, Zone};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Action(&'static str),
+    /// One of the user's commands; the item's id says which.
+    Command,
     Toggle(&'static str),
     BackForward,
     Views,
@@ -25,11 +30,12 @@ pub enum Kind {
     Separator,
 }
 
+#[derive(Clone)]
 pub struct Item {
-    pub id: &'static str,
-    pub label: &'static str,
+    pub id: Cow<'static, str>,
+    pub label: Cow<'static, str>,
     pub icon: &'static str,
-    pub tooltip: &'static str,
+    pub tooltip: Cow<'static, str>,
     pub kind: Kind,
     /// Labelled in the default style ("Icons, Labels on Actions").
     pub action_label: bool,
@@ -37,15 +43,15 @@ pub struct Item {
 
 impl Item {
     fn repeatable(&self) -> bool {
-        shellship_model::toolbar::repeatable(self.id)
+        shellship_model::toolbar::repeatable(&self.id)
     }
 }
 
 const fn item(id: &'static str, label: &'static str, icon: &'static str, tooltip: &'static str, kind: Kind, action_label: bool) -> Item {
-    Item { id, label, icon, tooltip, kind, action_label }
+    Item { id: Cow::Borrowed(id), label: Cow::Borrowed(label), icon, tooltip: Cow::Borrowed(tooltip), kind, action_label }
 }
 
-pub const ITEMS: &[Item] = &[
+pub static ITEMS: &[Item] = &[
     item("sidebar", "Sidebar", "sidebar-show-symbolic", "Show sidebar (F9)", Kind::Toggle("show-sidebar"), false),
     item("back-forward", "Back/Forward", "go-previous-symbolic", "Back and forward", Kind::BackForward, false),
     item("up", "Enclosing Folder", "go-up-symbolic", "Go to the enclosing folder (Alt+Up)", Kind::Action("go-up"), false),
@@ -75,8 +81,19 @@ pub const ITEMS: &[Item] = &[
     item("separator", "Separator", "", "Separator line", Kind::Separator, false),
 ];
 
-pub fn find(id: &str) -> Option<&'static Item> {
-    ITEMS.iter().find(|i| i.id == id)
+pub fn find(id: &str) -> Option<Item> {
+    ITEMS.iter().find(|i| i.id == id).cloned().or_else(|| commands::from_toolbar(id).map(command))
+}
+
+/// The button of one of the user's commands.
+fn command(e: commands::Entry) -> Item {
+    let tooltip = if e.shortcut.is_empty() { e.line } else { format!("{} ({})", e.line, e.shortcut) };
+    Item { id: commands::toolbar_id(&e.id).into(), label: e.title.into(), icon: "system-run-symbolic", tooltip: tooltip.into(), kind: Kind::Command, action_label: true }
+}
+
+/// What Customize Toolbar offers: ShellShip's items, then the user's commands.
+fn palette() -> Vec<Item> {
+    ITEMS.iter().cloned().chain(commands::all(List::Commands).into_iter().map(command)).collect()
 }
 
 // ---- building the header bar ---------------------------------------------
@@ -103,14 +120,25 @@ fn build_item(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
 }
 
 fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
-    let labelled = layout.shows_label(item.id, item.action_label);
+    let labelled = layout.shows_label(&item.id, item.action_label);
     let style = layout.style;
     let content = |icon: &str, label: &str| content(icon, label, style);
     match item.kind {
         Kind::Action(action) => {
-            let b = gtk::Button::builder().action_name(format!("win.{action}")).tooltip_text(item.tooltip).css_classes(["flat"]).build();
+            let b = gtk::Button::builder().action_name(format!("win.{action}")).tooltip_text(&*item.tooltip).css_classes(["flat"]).build();
             if labelled {
-                b.set_child(Some(&content(item.icon, item.label)));
+                b.set_child(Some(&content(item.icon, &item.label)));
+                b.add_css_class("shellship-action");
+            } else {
+                b.set_icon_name(item.icon);
+            }
+            b.upcast()
+        }
+        Kind::Command => {
+            let b = gtk::Button::builder().action_name("win.run-command").tooltip_text(&*item.tooltip).css_classes(["flat"]).build();
+            b.set_action_target_value(item.id.strip_prefix("command:").map(|id| id.to_variant()).as_ref());
+            if labelled {
+                b.set_child(Some(&content(item.icon, &item.label)));
                 b.add_css_class("shellship-action");
             } else {
                 b.set_icon_name(item.icon);
@@ -118,9 +146,9 @@ fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
             b.upcast()
         }
         Kind::Toggle(action) => {
-            let b = gtk::ToggleButton::builder().action_name(format!("win.{action}")).tooltip_text(item.tooltip).css_classes(["flat"]).build();
+            let b = gtk::ToggleButton::builder().action_name(format!("win.{action}")).tooltip_text(&*item.tooltip).css_classes(["flat"]).build();
             if labelled {
-                b.set_child(Some(&content(item.icon, item.label)));
+                b.set_child(Some(&content(item.icon, &item.label)));
                 b.add_css_class("shellship-action");
             } else {
                 b.set_icon_name(item.icon);
@@ -176,7 +204,7 @@ fn zone_box(ids: &[String], layout: &ToolbarLayout) -> gtk::Box {
     let b = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).css_classes(["shellship-zone"]).build();
     for id in ids {
         if let Some(item) = find(id) {
-            b.append(&build_item(item, layout));
+            b.append(&build_item(&item, layout));
         }
     }
     b
@@ -209,7 +237,7 @@ pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
             }
             under = w.parent();
         }
-        crate::menus::popup_at(&header, &context_menu(item), x, y);
+        crate::menus::popup_at(&header, &context_menu(item.as_ref()), x, y);
     });
     header.add_controller(click);
     // tb.item-label(id): show or hide that item's label, whatever the style says.
@@ -219,7 +247,7 @@ pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
         let Some(id) = id.and_then(|v| v.get::<String>()) else { return };
         let Some(item) = find(&id) else { return };
         update_later(move |t| {
-            let shown = t.shows_label(item.id, item.action_label);
+            let shown = t.shows_label(&item.id, item.action_label);
             t.labels.insert(item.id.to_string(), !shown);
         });
     });
@@ -230,13 +258,13 @@ pub fn header(layout: &ToolbarLayout) -> adw::HeaderBar {
 
 /// Items with a label to show or hide (not spaces, separators, the search field or button groups).
 fn has_label(item: &Item) -> bool {
-    matches!(item.kind, Kind::Action(_) | Kind::Toggle(_) | Kind::Favorites)
+    matches!(item.kind, Kind::Action(_) | Kind::Command | Kind::Toggle(_) | Kind::Favorites)
 }
 
 fn context_menu(item: Option<&Item>) -> gio::Menu {
     let menu = gio::Menu::new();
     if let Some(item) = item.filter(|i| has_label(i)) {
-        let shown = settings::get().toolbar.shows_label(item.id, item.action_label);
+        let shown = settings::get().toolbar.shows_label(&item.id, item.action_label);
         let one = gio::Menu::new();
         let text = if shown { format!("Hide Text on “{}”", item.label) } else { format!("Show Text on “{}”", item.label) };
         one.append(Some(&text), Some(&format!("tb.item-label::{}", item.id)));
@@ -272,6 +300,9 @@ fn main_menu() -> gtk::MenuButton {
     b.append(Some("Settings"), Some("win.preferences"));
     b.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
     menu.append_section(None, &b);
+    let own = gio::Menu::new();
+    own.append_submenu(Some("Commands"), &crate::commands::menu());
+    menu.append_section(None, &own);
     let c = gio::Menu::new();
     c.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     c.append(Some("About ShellShip"), Some("win.about"));
@@ -337,7 +368,7 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView) {
         if st.view.upgrade().is_none() {
             return false;
         }
-        if change == Change::Toolbar {
+        if matches!(change, Change::Toolbar | Change::Commands) {
             rebuild(&st);
         }
         true
@@ -451,8 +482,8 @@ fn drag_source(widget: &impl IsA<gtk::Widget>, payload: String) {
     widget.as_ref().add_controller(source);
 }
 
-fn chip(item: &'static Item, zone: Zone, index: usize) -> gtk::Widget {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).css_classes(["shellship-tb-chip"]).valign(gtk::Align::Center).tooltip_text(item.label).build();
+fn chip(item: &Item, zone: Zone, index: usize) -> gtk::Widget {
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).css_classes(["shellship-tb-chip"]).valign(gtk::Align::Center).tooltip_text(&*item.label).build();
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&preview(item)));
     let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove from the toolbar").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["shellship-tb-remove", "flat"]).build();
@@ -468,18 +499,18 @@ fn chip(item: &'static Item, zone: Zone, index: usize) -> gtk::Widget {
     });
     overlay.add_overlay(&remove);
     b.append(&overlay);
-    b.append(&gtk::Label::builder().label(item.label).build());
+    b.append(&gtk::Label::builder().label(&*item.label).build());
     drag_source(&b, format!("tb:{}:{index}", zone.id()));
     b.upcast()
 }
 
-fn palette_item(item: &'static Item, used: bool) -> gtk::Widget {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(5).css_classes(["shellship-tb-item"]).tooltip_text(item.tooltip).build();
+fn palette_item(item: &Item, used: bool) -> gtk::Widget {
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(5).css_classes(["shellship-tb-item"]).tooltip_text(&*item.tooltip).build();
     if used {
         b.add_css_class("used");
     }
     b.append(&preview(item));
-    b.append(&gtk::Label::builder().label(item.label).justify(gtk::Justification::Center).wrap(true).max_width_chars(12).build());
+    b.append(&gtk::Label::builder().label(&*item.label).justify(gtk::Justification::Center).wrap(true).max_width_chars(12).build());
     drag_source(&b, format!("add:{}", item.id));
     b.upcast()
 }
@@ -496,7 +527,7 @@ fn fill(zones: &[(Zone, gtk::Box)], palette: &gtk::FlowBox, style: &gtk::DropDow
         clear(b);
         for (i, id) in s.toolbar.zone(*zone).iter().enumerate() {
             if let Some(item) = find(id) {
-                b.append(&chip(item, *zone, i));
+                b.append(&chip(&item, *zone, i));
             }
         }
         if s.toolbar.zone(*zone).is_empty() {
@@ -504,9 +535,9 @@ fn fill(zones: &[(Zone, gtk::Box)], palette: &gtk::FlowBox, style: &gtk::DropDow
         }
     }
     palette.remove_all();
-    for item in ITEMS {
-        let used = !item.repeatable() && s.toolbar.contains(item.id);
-        palette.append(&palette_item(item, used));
+    for item in self::palette() {
+        let used = !item.repeatable() && s.toolbar.contains(&item.id);
+        palette.append(&palette_item(&item, used));
     }
     let want = ToolbarStyle::ALL.iter().position(|x| *x == s.toolbar.style).unwrap_or(0) as u32;
     if style.selected() != want {
@@ -556,10 +587,9 @@ pub fn customize_dialog() -> adw::Dialog {
     content.append(&gtk::Label::builder().label("AVAILABLE ITEMS").xalign(0.0).css_classes(["shellship-tb-zone-title"]).margin_top(4).build());
     let palette = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).max_children_per_line(8).min_children_per_line(4).row_spacing(2).column_spacing(2).activate_on_single_click(true).css_classes(["shellship-tb-palette"]).build();
     palette.connect_child_activated(|_, child| {
-        // The palette lists ITEMS in order.
-        if let Some(id) = usize::try_from(child.index()).ok().and_then(|i| ITEMS.get(i)).map(|i| i.id) {
+        if let Some(id) = usize::try_from(child.index()).ok().and_then(|i| self::palette().into_iter().nth(i)).map(|i| i.id) {
             update_later(move |t| {
-                if !t.contains(id) || find(id).is_some_and(|i| i.repeatable()) {
+                if !t.contains(&id) || find(&id).is_some_and(|i| i.repeatable()) {
                     let n = t.end.len();
                     apply_drop(t, Payload::New(id.to_string()), Some((Zone::End, n)));
                 }
@@ -600,7 +630,7 @@ pub fn customize_dialog() -> adw::Dialog {
     let zw = Rc::downgrade(&zones);
     settings::listen(move |change| {
         let (Some(p), Some(s), Some(z)) = (pw.upgrade(), sw.upgrade(), zw.upgrade()) else { return false };
-        if change == Change::Toolbar {
+        if matches!(change, Change::Toolbar | Change::Commands) {
             fill(&z, &p, &s);
         }
         true
@@ -625,7 +655,7 @@ mod tests {
 
     #[test]
     fn items_are_unique_and_defaults_known() {
-        let mut ids: Vec<_> = ITEMS.iter().map(|i| i.id).collect();
+        let mut ids: Vec<_> = ITEMS.iter().map(|i| i.id.clone()).collect();
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), ITEMS.len());

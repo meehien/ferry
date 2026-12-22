@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use shellship_model::commands::List;
 use shellship_model::options::{self, FrontEnd};
 use gtk::{cairo, gio, glib};
 
@@ -16,7 +17,8 @@ use crate::pane::Ctx;
 use crate::settings::{self, Change};
 use crate::theme::{self, Rgb, RgbaExt};
 
-pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
+/// `page`: the id of the page to begin with.
+pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
     let stack = gtk::Stack::builder().vhomogeneous(false).build();
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&stack));
@@ -50,7 +52,8 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
                 match p.id {
                     "general" => page.add(&all_settings_group(&dialog, &toasts, ctx)),
                     "toolbar" => page.add(&customize_group()),
-                    "editing" => page.add(&editor_help()),
+                    "editing" => page.add(&crate::commands::group(List::Editors)),
+                    "commands" => page.add(&crate::commands::group(List::Commands)),
                     _ => {}
                 }
                 page
@@ -116,9 +119,10 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
         shown.set_title("Search");
         *found.borrow_mut() = Some(page);
     });
-    list.select_row(list.row_at_index(0).as_ref());
+    let first = page.and_then(|id| options::PAGES.iter().position(|p| p.id == id));
+    list.select_row(list.row_at_index(first.unwrap_or(0) as i32).as_ref());
     // Shown beside the list; in a narrow window the list comes first.
-    split.set_show_content(false);
+    split.set_show_content(first.is_some());
     dialog
 }
 
@@ -162,25 +166,6 @@ fn customize_group() -> adw::PreferencesGroup {
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
     g.add(&row);
-    g
-}
-
-/// How to fill in the editor command, with examples that can be copied.
-fn editor_help() -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title("Editor Commands").build();
-    for (title, text) in [
-        ("Empty", "VS Code (code, codium or code-oss) when installed, otherwise the default application for the file's type."),
-        ("A program", "Its name or path, with options, split like a shell command; quote words with spaces. The file is added at the end."),
-        ("{file}", "Put {file} where the file belongs, e.g. code --goto {file}. Without it, the file comes last."),
-        ("Graphical editors", "code -r  ·  zeditor  ·  kate  ·  gnome-text-editor  ·  subl  ·  gvim"),
-        ("Terminal editors", "Run them in a terminal: konsole -e nvim {file}  ·  kitty nvim {file}  ·  ptyxis -- micro {file}"),
-        ("Don't wait", "ShellShip starts the editor and carries on, so options such as code --wait are not needed."),
-        ("Server files", "ShellShip downloads a working copy to ~/.cache/shellship/edit, opens it, and uploads every save (see below)."),
-    ] {
-        let row = adw::ActionRow::builder().title(title).subtitle(gtk::glib::markup_escape_text(text)).subtitle_selectable(true).build();
-        row.add_css_class("property");
-        g.add(&row);
-    }
     g
 }
 
@@ -230,7 +215,7 @@ async fn ask_import(window: gtk::Window, dialog: glib::WeakRef<adw::Dialog>, ctx
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ask = adw::AlertDialog::builder()
         .heading("Import Settings?")
-        .body(format!("All settings are replaced with those in “{name}”. The file also sets the editor and terminal commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini."))
+        .body(format!("All settings are replaced with those in “{name}”. The file also sets the editor, the terminal and your own commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini."))
         .build();
     ask.add_responses(&[("cancel", "Cancel"), ("import", "Import")]);
     ask.set_response_appearance("import", adw::ResponseAppearance::Destructive);
@@ -247,7 +232,7 @@ async fn ask_import(window: gtk::Window, dialog: glib::WeakRef<adw::Dialog>, ctx
     if let Some(d) = dialog.upgrade() {
         d.force_close();
     }
-    self::dialog(&ctx).present(Some(&window));
+    self::dialog(&ctx, None).present(Some(&window));
 }
 
 // ---- theme previews ---------------------------------------------------------

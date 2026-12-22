@@ -6,28 +6,28 @@
 use std::path::PathBuf;
 use std::process::Stdio;
 
-
-use crate::settings;
+use crate::cmdline::{self, Values};
+use crate::settings::{self, Settings};
 use crate::vfs::Location;
 
-/// Known terminals: id, label, argv template. `{dir}` is the working
-/// directory, `{cmd}` the command and its arguments.
-pub const TERMINALS: &[(&str, &str, &[&str])] = &[
-    ("konsole", "Konsole", &["konsole", "--workdir", "{dir}", "-e", "{cmd}"]),
-    ("ptyxis", "Ptyxis", &["ptyxis", "--new-window", "--working-directory={dir}", "--", "{cmd}"]),
-    ("kgx", "Console (GNOME)", &["kgx", "--working-directory={dir}", "--", "{cmd}"]),
-    ("gnome-terminal", "GNOME Terminal", &["gnome-terminal", "--working-directory={dir}", "--", "{cmd}"]),
-    ("ghostty", "Ghostty", &["ghostty", "--working-directory={dir}", "-e", "{cmd}"]),
-    ("kitty", "kitty", &["kitty", "--directory", "{dir}", "{cmd}"]),
-    ("alacritty", "Alacritty", &["alacritty", "--working-directory", "{dir}", "-e", "{cmd}"]),
-    ("wezterm", "WezTerm", &["wezterm", "start", "--cwd", "{dir}", "--", "{cmd}"]),
-    ("foot", "foot", &["foot", "--working-directory={dir}", "{cmd}"]),
-    ("xfce4-terminal", "Xfce Terminal", &["xfce4-terminal", "--working-directory={dir}", "-x", "{cmd}"]),
-    ("xterm", "XTerm", &["xterm", "-e", "{cmd}"]),
+/// Known terminals: id, label and command line. `{dir}` is the working
+/// directory, `{cmd}` the command and its arguments (see cmdline.rs).
+pub const TERMINALS: &[(&str, &str, &str)] = &[
+    ("konsole", "Konsole", "konsole --workdir {dir} -e {cmd}"),
+    ("ptyxis", "Ptyxis", "ptyxis --new-window --working-directory={dir} -- {cmd}"),
+    ("kgx", "Console (GNOME)", "kgx --working-directory={dir} -- {cmd}"),
+    ("gnome-terminal", "GNOME Terminal", "gnome-terminal --working-directory={dir} -- {cmd}"),
+    ("ghostty", "Ghostty", "ghostty --working-directory={dir} -e {cmd}"),
+    ("kitty", "kitty", "kitty --directory {dir} {cmd}"),
+    ("alacritty", "Alacritty", "alacritty --working-directory {dir} -e {cmd}"),
+    ("wezterm", "WezTerm", "wezterm start --cwd {dir} -- {cmd}"),
+    ("foot", "foot", "foot --working-directory={dir} {cmd}"),
+    ("xfce4-terminal", "Xfce Terminal", "xfce4-terminal --working-directory={dir} -x {cmd}"),
+    ("xterm", "XTerm", "xterm -e {cmd}"),
 ];
 
 pub fn installed() -> Vec<(&'static str, &'static str)> {
-    TERMINALS.iter().filter(|(_, _, argv)| crate::util::find_program(argv[0]).is_some()).map(|(id, label, _)| (*id, *label)).collect()
+    TERMINALS.iter().filter(|(id, _, _)| crate::util::find_program(id).is_some()).map(|(id, label, _)| (*id, *label)).collect()
 }
 
 /// The terminal "Automatic" picks: the desktop's own first.
@@ -45,30 +45,62 @@ fn automatic() -> Option<&'static str> {
     order.into_iter().find(|id| installed.iter().any(|(i, _)| i == id))
 }
 
-/// Fill a template: `{dir}` anywhere in a word; a word that is exactly
-/// `{cmd}` becomes the whole command; `{cmdline}` the command as one string.
-pub fn expand(template: &[String], dir: &str, cmd: &[String]) -> Vec<String> {
-    let cmdline = cmd.iter().map(|c| shellship_core::ssh::shell_quote(c)).collect::<Vec<_>>().join(" ");
-    let mut out = Vec::new();
-    for word in template {
-        if word == "{cmd}" {
-            out.extend(cmd.iter().cloned());
-        } else {
-            out.push(word.replace("{dir}", dir).replace("{cmdline}", &cmdline));
-        }
+/// The terminal in use: one of [`TERMINALS`], "custom", or "" if there is none.
+fn in_use(s: &Settings) -> &str {
+    match s.terminal.as_str() {
+        "auto" => automatic().unwrap_or_default(),
+        id => id,
     }
-    out
 }
 
-fn template() -> Result<Vec<String>, String> {
-    let s = settings::get();
-    if s.terminal == "custom" {
-        return crate::util::shell_split(&s.terminal_custom).map_err(|e| format!("Terminal command: {e}"));
+/// The command line that ShellShip has for the terminal in use.
+fn ready_line(s: &Settings) -> &'static str {
+    TERMINALS.iter().find(|t| t.0 == in_use(s)).map_or("", |t| t.2)
+}
+
+/// The command line of the terminal in use: the user's own, or the ready one.
+pub(crate) fn line(s: &Settings) -> String {
+    s.terminal_lines.get(in_use(s)).cloned().unwrap_or_else(|| ready_line(s).into())
+}
+
+/// Each terminal keeps its own line. The ready one is not stored.
+pub(crate) fn set_line(s: &mut Settings, line: &str) {
+    let id = in_use(s).to_string();
+    if line == ready_line(s) || id.is_empty() {
+        s.terminal_lines.remove(&id);
+    } else {
+        s.terminal_lines.insert(id, line.into());
     }
-    let id = if s.terminal == "auto" { automatic() } else { Some(s.terminal.as_str()) };
-    let id = id.ok_or("No terminal found. Install one, or set a command in Settings > Editor and Terminal.")?;
-    let t = TERMINALS.iter().find(|t| t.0 == id).ok_or_else(|| format!("Unknown terminal “{id}”"))?;
-    Ok(t.2.iter().map(|s| s.to_string()).collect())
+}
+
+/// The user changed the line of the terminal in use.
+pub(crate) fn line_is_own(s: &Settings) -> bool {
+    s.terminal_lines.contains_key(in_use(s))
+}
+
+pub(crate) fn reset_line() {
+    settings::update(settings::Change::Editing, |s| {
+        let id = in_use(s).to_string();
+        s.terminal_lines.remove(&id);
+    });
+}
+
+fn arguments(v: &Values) -> Result<Vec<String>, String> {
+    let line = settings::peek(|s| Some(line(s)).filter(|l| !l.trim().is_empty()).unwrap_or_else(|| ready_line(s).into()));
+    if line.is_empty() {
+        return Err(if settings::peek(|s| s.terminal == "custom") { "Enter a command line for the terminal in Settings > Editor and Terminal." } else { "No terminal found. Install one, or set a command line in Settings > Editor and Terminal." }.into());
+    }
+    if !line.contains("{cmd}") && !line.contains("{cmdline}") {
+        return Err("The terminal's command line needs {cmd}, the command that it runs.".into());
+    }
+    cmdline::arguments(&line, v).map_err(|e| format!("Terminal command: {e}"))
+}
+
+/// What starts for an example on a server.
+pub(crate) fn example() -> String {
+    let v = Values { cmd: ["ssh", "-t", "web"].map(String::from).into(), dir: crate::places::home().display().to_string(), files: Vec::new(), ..cmdline::example(true) };
+    // It is shown in these settings.
+    arguments(&v).map_or_else(|e| e.replace(" in Settings > Editor and Terminal", ""), |a| cmdline::shown(&a))
 }
 
 /// Open a terminal for `loc`.
@@ -93,7 +125,7 @@ pub fn open(loc: &Location) -> Result<(), String> {
             };
             if built_in {
                 let cmd = crate::terminal_relay::command(server, &remote);
-                return start(&home, &cmd);
+                return start(loc, &home, cmd);
             }
             let master = match open {
                 Some(c) => c.master.clone(),
@@ -107,12 +139,18 @@ pub fn open(loc: &Location) -> Result<(), String> {
             (home, cmd)
         }
     };
-    start(&dir, &cmd)
+    start(loc, &dir, cmd)
 }
 
 /// Start the terminal program with `cmd` in it.
-fn start(dir: &str, cmd: &[String]) -> Result<(), String> {
-    let argv = expand(&template()?, dir, cmd);
+fn start(loc: &Location, dir: &str, cmd: Vec<String>) -> Result<(), String> {
+    let login = settings::peek(|s| cmdline::needs_login(&line(s)));
+    let place = loc.clone();
+    let mut v = crate::commands::for_place(&place)?;
+    if login && let Some(server) = loc.server() {
+        crate::commands::add_login(&mut v, server, crate::rt::block_on(crate::sshconfig::resolve(crate::conn::target_for(server))))?;
+    }
+    let argv = arguments(&Values { dir: dir.into(), cmd, ..v })?;
     let Some((program, args)) = argv.split_first() else { return Err("The terminal command is empty".into()) };
     let cwd = PathBuf::from(dir);
     if crate::util::find_program(program).is_none() {
@@ -134,11 +172,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn templates() {
-        let t: Vec<String> = ["konsole", "--workdir", "{dir}", "-e", "{cmd}"].iter().map(|s| s.to_string()).collect();
-        let cmd = vec!["ssh".to_string(), "-t".into(), "host".into(), "cd '/a b' && exec \"$SHELL\" -l".into()];
-        assert_eq!(expand(&t, "/home/u", &cmd), ["konsole", "--workdir", "/home/u", "-e", "ssh", "-t", "host", "cd '/a b' && exec \"$SHELL\" -l"]);
-        let one: Vec<String> = ["x", "--cwd={dir}", "-x", "{cmdline}"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(expand(&one, "/d", &["ls".into(), "a b".into()]), ["x", "--cwd=/d", "-x", "'ls' 'a b'"]);
+    fn known_lines() {
+        let v = Values { dir: "/a b".into(), cmd: ["ssh", "-t", "host", "cd '/a b' && exec \"$SHELL\" -l"].map(String::from).into(), ..Values::default() };
+        for (id, _, line) in TERMINALS {
+            let argv = cmdline::arguments(line, &v).unwrap();
+            assert_eq!(argv[0], *id);
+            assert!(argv.ends_with(&v.cmd), "{id}");
+            assert_eq!(argv.iter().any(|a| a.ends_with("/a b")), *id != "xterm");
+        }
+    }
+
+    #[test]
+    fn own_lines() {
+        let mut s = Settings { terminal: "konsole".into(), ..Settings::default() };
+        assert_eq!(line(&s), "konsole --workdir {dir} -e {cmd}");
+        set_line(&mut s, "konsole --new-tab --profile Work --workdir {dir} -e {cmd}");
+        assert!(line_is_own(&s) && line(&s).contains("--profile Work"));
+        // Another terminal has its own, and the first comes back.
+        s.terminal = "kitty".into();
+        assert!(!line_is_own(&s) && line(&s).starts_with("kitty "));
+        s.terminal = "konsole".into();
+        assert!(line(&s).contains("--profile Work"));
+        set_line(&mut s, "konsole --workdir {dir} -e {cmd}");
+        assert!(!line_is_own(&s));
     }
 }

@@ -25,7 +25,8 @@ typedef struct {
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
 enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
-       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16 };
+       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
+       SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19 };
 enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3 };
 
 typedef struct {
@@ -123,9 +124,23 @@ uint32_t shellship_jobs_active(void);
 
 // Opening and editing.
 void shellship_open_file(const char *encoded, bool editor);
+void shellship_open_files(uint64_t id, const uint32_t *idx, uint32_t n, bool editor);
 bool shellship_double_click_edits(void);
 char *shellship_open_terminal(const char *encoded);
 char *shellship_open_vscode(const char *encoded);
+
+// The user's own commands, and editors for file types: `list` is "commands" or "editors" (see commands.rs).
+char *shellship_commands(const char *list);
+void shellship_command_remove(const char *list, const char *id);
+void shellship_command_shift(const char *list, const char *id, int32_t step);
+char *shellship_command_begin(const char *list, const char *id);
+char *shellship_command_rows(void);
+char *shellship_command_row(const char *id);
+void shellship_command_set(const char *id, const char *value);
+char *shellship_command_save(void);
+void shellship_shortcuts_taken(const char *rows);
+void shellship_command_run(const char *id, uint64_t browser, const uint32_t *idx, uint32_t n);
+void shellship_command_stop(uint64_t window);
 
 // Settings, session, favorites, Quick Open.
 char *shellship_setting(const char *name);

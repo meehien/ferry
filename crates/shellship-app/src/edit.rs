@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
+use shellship_model::commands::{self, CommandUi, Item, Output};
 use shellship_model::edit::{Changed, EditUi};
 use shellship_model::secrets::LocalFuture;
 use gtk::{gio, glib};
@@ -81,24 +82,36 @@ impl EditUi for Ui {
     }
 }
 
-thread_local! {
-    /// One for the window, kept alive while edit sessions watch their files.
-    static UI: RefCell<Option<Rc<dyn EditUi>>> = const { RefCell::new(None) };
+impl CommandUi for Ui {
+    fn output(&self, title: &str, stop: Box<dyn Fn()>) -> Box<dyn Output> {
+        let window = self.ctx.upgrade().and_then(|c| c.toasts.root()).and_downcast::<gtk::Window>();
+        Box::new(crate::commands::Window::open(title, window.as_ref(), stop))
+    }
 }
 
-fn ui(ctx: &Rc<Ctx>) -> Rc<dyn EditUi> {
+thread_local! {
+    /// One for the window, kept alive while edit sessions watch their files.
+    static UI: RefCell<Option<Rc<Ui>>> = const { RefCell::new(None) };
+}
+
+fn ui(ctx: &Rc<Ctx>) -> Rc<Ui> {
     UI.with(|u| u.borrow_mut().get_or_insert_with(|| Rc::new(Ui { ctx: Rc::downgrade(ctx) })).clone())
 }
 
-/// The Edit button: the editor, for local and server files.
-pub fn edit(ctx: &Rc<Ctx>, loc: &Location) {
-    open(ctx, loc, With::Editor);
+/// Open files with the editor or the default application. A server file is
+/// downloaded to a working copy first, and saves are uploaded either way.
+pub fn open(ctx: &Rc<Ctx>, files: Vec<Location>, with: With) {
+    let ui: Rc<dyn EditUi> = ui(ctx);
+    shellship_model::edit::open(&ui, files, with);
 }
 
-/// Open a file with the editor or the default application. A server file is
-/// downloaded to a working copy first, and saves are uploaded either way.
-pub fn open(ctx: &Rc<Ctx>, loc: &Location, with: With) {
-    shellship_model::edit::open(&ui(ctx), loc, with);
+/// Run one of the user's commands on what is selected.
+pub fn run_command(ctx: &Rc<Ctx>, id: &str) {
+    let Some(t) = ctx.active_tab() else { return };
+    let dir = t.loc.borrow().clone();
+    let items = t.selected_entries().iter().map(|e| Item { place: dir.join(&e.name), is_dir: e.is_dir }).collect();
+    let ui: Rc<dyn CommandUi> = ui(ctx);
+    commands::run(&ui, id, &dir, items);
 }
 
 /// "Open in VS Code": the current folder; on servers with Remote-SSH.

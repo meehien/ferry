@@ -13,8 +13,8 @@ use shellship_model::vfs::Location;
 
 use crate::ffi::{arg, browser, out};
 
-const ROW: &str = "\u{1e}";
-const FIELD: &str = "\u{1f}";
+pub(crate) const ROW: &str = "\u{1e}";
+pub(crate) const FIELD: &str = "\u{1f}";
 /// Between the parts of the last field, and between a choice's value and label.
 const PART: &str = "\u{1d}";
 const PAIR: &str = "\u{1c}";
@@ -27,12 +27,13 @@ fn line(r: &Row) -> String {
         Shape::Text { hint, empty } => ("text", [hint.as_str(), empty].join(PART)),
         Shape::File { hint, folder } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }].join(PART)),
         Shape::Colour => ("colour", String::new()),
+        Shape::Example => ("example", String::new()),
     };
     let flag = |b: bool| if b { "1" } else { "0" };
     [&r.id, &r.page, options::page_title(&r.page), &r.section, &r.title, &r.help, kind, &r.value, flag(r.changed), flag(r.enabled), &detail].join(FIELD)
 }
 
-fn lines(rows: &[Row]) -> *mut c_char {
+pub(crate) fn lines(rows: &[Row]) -> *mut c_char {
     out(rows.iter().map(line).collect::<Vec<_>>().join(ROW))
 }
 
