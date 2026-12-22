@@ -1,201 +1,100 @@
-//! ShellShip's own key store: private keys in one file, encrypted under a master
-//! password. Optional; the files in `~/.ssh` need none of this.
+//! ShellShip's own key store: a folder of private keys, all encrypted under one
+//! master password. Optional; the other files in `~/.ssh` need none of this.
 //!
-//! The file is text:
+//! The files are ordinary OpenSSH keys (`name` and `name.pub`) and the master
+//! password is their passphrase, so `ssh -i`, `ssh-add` and `ssh-keygen` work
+//! with them as well. A key that somebody else put here, or that got another
+//! passphrase from `ssh-keygen -p`, is asked for by itself.
 //!
-//! ```text
-//! SHELLSHIP KEY STORE 1
-//! kdf argon2id <memory in KiB> <passes> <lanes> <salt>
-//! key ssh-ed25519 AAAA… comment        (one line per key: its public half)
-//! nonce <nonce>
-//! data <the private keys in OpenSSH's format, encrypted>
-//! ```
-//!
-//! Argon2id (RFC 9106) makes the key for AES-256-GCM from the password. The
-//! lines above `data` are authenticated with it, so nobody can swap a public
-//! key unnoticed. They stay readable so that a server can be asked whether it
-//! takes a key before the user has to type the password.
+//! `.master` is one more encrypted key, which is never offered to a server:
+//! it tells whether a password is the right one while the store is empty.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{Aes256Gcm, KeyInit};
 use anyhow::{Context, Result, anyhow, bail};
-use argon2::{Algorithm as Argon, Argon2, Params, Version};
-use data_encoding::BASE64;
-use russh::keys::ssh_key::LineEnding;
 use russh::keys::signature::Signer;
-use russh::keys::ssh_key::Signature;
+use russh::keys::ssh_key::{Cipher, Kdf, LineEnding, Signature};
 use russh::keys::{HashAlg, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
-const MAGIC: &str = "SHELLSHIP KEY STORE 1";
-const END: &str = "-----END OPENSSH PRIVATE KEY-----";
+use crate::native::keys::{Kind, new_key, public_path};
 
-/// Argon2's cost: 256 MiB, three passes.
-const COST: Cost = Cost { memory: 256 * 1024, passes: 3, lanes: 1 };
+const MASTER: &str = ".master";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cost {
-    memory: u32,
-    passes: u32,
-    lanes: u32,
-}
-
-#[derive(Clone)]
-struct Kdf {
-    cost: Cost,
-    salt: [u8; 16],
-}
-
-impl Kdf {
-    fn new(cost: Cost) -> Kdf {
-        Kdf { cost, salt: rand::random() }
-    }
-
-    fn derive(&self, password: &str) -> Result<Zeroizing<[u8; 32]>> {
-        let p = Params::new(self.cost.memory, self.cost.passes, self.cost.lanes, Some(32)).map_err(|e| anyhow!("Argon2: {e}"))?;
-        let mut key = Zeroizing::new([0u8; 32]);
-        Argon2::new(Argon::Argon2id, Version::V0x13, p).hash_password_into(password.as_bytes(), &self.salt, &mut *key).map_err(|e| anyhow!("Argon2: {e}"))?;
-        Ok(key)
-    }
-
-    fn line(&self) -> String {
-        format!("kdf argon2id {} {} {} {}\n", self.cost.memory, self.cost.passes, self.cost.lanes, BASE64.encode(&self.salt))
-    }
-}
-
-/// The file, as far as it can be read without the password.
-struct File {
-    kdf: Kdf,
-    public: Vec<PublicKey>,
-    nonce: [u8; 12],
-    /// Everything above the `data` line.
-    head: String,
-    data: Vec<u8>,
-}
-
-fn parse(text: &str) -> Result<File> {
-    let at = text.find("\ndata ").context("it has no data")? + 1;
-    let (head, data) = text.split_at(at);
-    let mut lines = head.lines();
-    match lines.next() {
-        Some(MAGIC) => {}
-        Some(l) if l.starts_with("SHELLSHIP KEY STORE ") => bail!("it was made by a newer version of ShellShip"),
-        _ => bail!("it is not a key store"),
-    }
-    let (mut kdf, mut nonce, mut public) = (None, None, Vec::new());
-    for l in lines {
-        let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
-        match word {
-            "kdf" => {
-                let f: Vec<&str> = rest.split(' ').collect();
-                let [name, memory, passes, lanes, salt] = f[..] else { bail!("bad kdf line") };
-                if name != "argon2id" {
-                    bail!("it was made by a newer version of ShellShip");
-                }
-                let cost = Cost { memory: memory.parse()?, passes: passes.parse()?, lanes: lanes.parse()? };
-                // A damaged file must not take all memory, or a day.
-                if cost.memory > 4 * 1024 * 1024 || cost.passes > 100 || cost.lanes > 64 {
-                    bail!("bad kdf line");
-                }
-                let salt = BASE64.decode(salt.as_bytes())?.try_into().map_err(|_| anyhow!("bad kdf line"))?;
-                kdf = Some(Kdf { cost, salt });
-            }
-            "key" => public.push(PublicKey::from_openssh(rest)?),
-            "nonce" => nonce = Some(BASE64.decode(rest.as_bytes())?.try_into().map_err(|_| anyhow!("bad nonce"))?),
-            _ => bail!("it was made by a newer version of ShellShip"),
-        }
-    }
-    Ok(File {
-        kdf: kdf.context("it has no kdf line")?,
-        public,
-        nonce: nonce.context("it has no nonce")?,
-        head: head.to_string(),
-        data: BASE64.decode(data["data ".len()..].trim_end().as_bytes())?,
-    })
-}
-
-/// None: a wrong password (or the file was changed).
-fn decrypt(f: &File, secret: &[u8; 32]) -> Result<Option<Vec<Arc<PrivateKey>>>> {
-    let cipher = Aes256Gcm::new(secret.into());
-    let Ok(plain) = cipher.decrypt(&f.nonce.into(), Payload { msg: &f.data, aad: f.head.as_bytes() }) else { return Ok(None) };
-    let plain = Zeroizing::new(plain);
-    let text = std::str::from_utf8(&plain)?;
-    let keys = text.split_inclusive(END).filter(|t| t.contains(END)).map(|t| Ok(Arc::new(PrivateKey::from_openssh(t.trim_start())?)));
-    Ok(Some(keys.collect::<Result<_>>()?))
-}
-
-fn encrypt(keys: &[Arc<PrivateKey>], kdf: &Kdf, secret: &[u8; 32]) -> Result<String> {
-    let mut head = format!("{MAGIC}\n{}", kdf.line());
-    // Reserved in advance, so that no copy of a key stays behind in freed memory.
-    let mut plain = Zeroizing::new(String::with_capacity(keys.len() * 16 * 1024));
-    for k in keys {
-        head.push_str(&format!("key {}\n", k.public_key().to_openssh()?));
-        plain.push_str(&k.to_openssh(LineEnding::LF)?);
-    }
-    let nonce: [u8; 12] = rand::random();
-    head.push_str(&format!("nonce {}\n", BASE64.encode(&nonce)));
-    let data = Aes256Gcm::new(secret.into()).encrypt(&nonce.into(), Payload { msg: plain.as_bytes(), aad: head.as_bytes() }).map_err(|_| anyhow!("encryption failed"))?;
-    Ok(format!("{head}data {}\n", BASE64.encode(&data)))
-}
+/// bcrypt's cost, as of `ssh-keygen -a 100`: about a second for each guess.
+const ROUNDS: u32 = 100;
 
 pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// A key's files, as far as they can be read without the password.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// With the comment of the `.pub` file: the private one hides its own.
+    pub public: PublicKey,
+}
+
 /// The unlocked store.
 struct Open {
-    kdf: Kdf,
-    secret: Zeroizing<[u8; 32]>,
-    keys: Vec<Arc<PrivateKey>>,
-    /// The file this was read from, to notice changes by another program.
-    text: String,
+    password: Zeroizing<String>,
+    /// The keys used so far, by fingerprint.
+    keys: HashMap<String, Arc<PrivateKey>>,
 }
 
 pub struct Store {
-    path: PathBuf,
-    cost: Cost,
+    dir: PathBuf,
+    rounds: u32,
     open: Mutex<Option<Open>>,
 }
 
 impl Store {
-    pub fn new(path: PathBuf) -> Store {
-        Store { path, cost: COST, open: Mutex::new(None) }
+    pub fn new(dir: PathBuf) -> Store {
+        Store { dir, rounds: ROUNDS, open: Mutex::new(None) }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn master(&self) -> PathBuf {
+        self.dir.join(MASTER)
     }
 
     pub fn exists(&self) -> bool {
-        self.path.exists()
+        self.master().exists()
     }
 
     pub fn is_unlocked(&self) -> bool {
         self.open.lock().unwrap().is_some()
     }
 
-    fn read(&self) -> Result<String> {
-        std::fs::read_to_string(&self.path).with_context(|| format!("reading {}", self.path.display()))
+    /// The keys, by file name; the store may be locked.
+    pub fn list(&self) -> Result<Vec<Entry>> {
+        let files = match std::fs::read_dir(&self.dir) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir.display())),
+        };
+        let mut all: Vec<Entry> = files.flatten().filter(|f| !f.file_name().as_encoded_bytes().starts_with(b".")).filter_map(|f| entry(f.path())).collect();
+        all.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(all)
     }
 
-    fn parse(&self, text: &str) -> Result<File> {
-        parse(text).with_context(|| format!("The key store {} can't be used", self.path.display()))
+    fn entry(&self, f: &str) -> Result<Entry> {
+        self.list()?.into_iter().find(|e| fingerprint(&e.public) == f).context("The key is not in the key store")
     }
 
-    /// The public halves; the store may be locked.
-    pub fn list(&self) -> Result<Vec<PublicKey>> {
-        if let Some(o) = &*self.open.lock().unwrap() {
-            return Ok(o.keys.iter().map(|k| k.public_key().clone()).collect());
-        }
-        if !self.exists() {
-            return Ok(Vec::new());
-        }
-        Ok(self.parse(&self.read()?)?.public)
+    /// The text of a private key's file, encrypted under `password`.
+    fn seal(&self, key: &PrivateKey, password: &str) -> Result<Zeroizing<String>> {
+        let kdf = Kdf::Bcrypt { salt: rand::random::<[u8; 16]>().to_vec(), rounds: self.rounds };
+        let sealed = key.encrypt_with(Cipher::Aes256Ctr, kdf, rand::random(), password)?;
+        Ok(sealed.to_openssh(LineEnding::LF)?)
     }
 
     /// Start an empty store, and leave it unlocked.
@@ -203,28 +102,21 @@ impl Store {
         if password.is_empty() {
             bail!("The master password is empty");
         }
-        let kdf = Kdf::new(self.cost);
-        let secret = kdf.derive(password)?;
+        let text = self.seal(&new_key(Kind::Ed25519, "")?, password)?;
         let mut open = self.open.lock().unwrap();
-        let text = encrypt(&[], &kdf, &secret)?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        }
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
         // Never over an existing store.
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&self.path).with_context(|| format!("creating {}", self.path.display()))?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        *open = Some(Open { kdf, secret, keys: Vec::new(), text });
+        write_new(&self.master(), &text, 0o600)?;
+        *open = Some(Open { password: Zeroizing::new(password.into()), keys: HashMap::new() });
         Ok(())
     }
 
     /// False: a wrong password. Takes a moment, by design.
     pub fn unlock(&self, password: &str) -> Result<bool> {
-        let text = self.read()?;
-        let f = self.parse(&text)?;
-        let secret = f.kdf.derive(password)?;
-        let Some(keys) = decrypt(&f, &secret)? else { return Ok(false) };
-        *self.open.lock().unwrap() = Some(Open { kdf: f.kdf, secret, keys, text });
+        if read(&self.master())?.decrypt(password).is_err() {
+            return Ok(false);
+        }
+        *self.open.lock().unwrap() = Some(Open { password: Zeroizing::new(password.into()), keys: HashMap::new() });
         Ok(true)
     }
 
@@ -233,49 +125,44 @@ impl Store {
         *self.open.lock().unwrap() = None;
     }
 
-    /// The private key that belongs to `key`; None: not in the store, or locked.
-    pub fn find(&self, key: &PublicKey) -> Option<Arc<PrivateKey>> {
-        self.open.lock().unwrap().as_ref()?.keys.iter().find(|k| k.public_key().key_data() == key.key_data()).cloned()
+    /// The private key of an entry. None: locked, or it has a passphrase of
+    /// its own; [`Store::open_with`] takes that. The first time takes a moment.
+    pub fn private(&self, e: &Entry) -> Result<Option<Arc<PrivateKey>>> {
+        let f = fingerprint(&e.public);
+        let password = match &*self.open.lock().unwrap() {
+            Some(o) => match o.keys.get(&f) {
+                Some(k) => return Ok(Some(k.clone())),
+                None => o.password.clone(),
+            },
+            None => return Ok(None),
+        };
+        self.open_with(e, &password)
     }
 
-    pub fn by_fingerprint(&self, f: &str) -> Option<Arc<PrivateKey>> {
-        self.open.lock().unwrap().as_ref()?.keys.iter().find(|k| fingerprint(k.public_key()) == f).cloned()
-    }
-
-    fn change(&self, f: impl FnOnce(&mut Vec<Arc<PrivateKey>>) -> Result<()>) -> Result<()> {
-        let mut guard = self.open.lock().unwrap();
-        let open = guard.as_mut().context("The key store is locked")?;
-        let mut keys = open.keys.clone();
-        f(&mut keys)?;
-        let text = encrypt(&keys, &open.kdf, &open.secret)?;
-        self.replace(&open.text, &text)?;
-        open.keys = keys;
-        open.text = text;
-        Ok(())
-    }
-
-    /// Write the file whole: after a crash it is the old one or the new one.
-    fn replace(&self, old: &str, new: &str) -> Result<()> {
-        if self.read()? != old {
-            bail!("Another program changed the key store. Lock and unlock it, then try again");
+    /// The same, with the key's own passphrase. None: a wrong one.
+    pub fn open_with(&self, e: &Entry, passphrase: &str) -> Result<Option<Arc<PrivateKey>>> {
+        let key = read(&e.path)?;
+        let key = if key.is_encrypted() {
+            match key.decrypt(passphrase) {
+                Ok(k) => k,
+                Err(_) => return Ok(None),
+            }
+        } else {
+            key
+        };
+        let key = Arc::new(key);
+        if let Some(o) = &mut *self.open.lock().unwrap() {
+            o.keys.insert(fingerprint(&e.public), key.clone());
         }
-        let path = self.path.canonicalize()?;
-        let tmp = path.with_extension("new");
-        let _ = std::fs::remove_file(&tmp);
-        let written = (|| {
-            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-            f.write_all(new.as_bytes())?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, &path)?;
-            // The rename itself has to reach the disk as well.
-            std::fs::File::open(path.parent().unwrap_or(Path::new("/")))?.sync_all()
-        })();
-        written.inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        }).with_context(|| format!("writing {}", path.display()))
+        Ok(Some(key))
     }
 
-    pub fn add(&self, mut key: PrivateKey, comment: &str) -> Result<()> {
+    fn password(&self) -> Result<Zeroizing<String>> {
+        Ok(self.open.lock().unwrap().as_ref().context("The key store is locked")?.password.clone())
+    }
+
+    /// Add a key, in a file named after `name` if that is free.
+    pub fn add(&self, mut key: PrivateKey, comment: &str, name: &str) -> Result<PathBuf> {
         if key.is_encrypted() {
             bail!("The key is still encrypted");
         }
@@ -283,28 +170,33 @@ impl Store {
         if Signer::<Signature>::try_sign(&key, b"").is_err() {
             bail!("{} keys can't be kept in the key store", key.algorithm().as_str());
         }
+        let password = self.password()?;
+        if self.entry(&fingerprint(key.public_key())).is_ok() {
+            bail!("The key is already in the key store");
+        }
         key.set_comment(clean(comment));
-        self.change(|keys| {
-            if keys.iter().any(|k| k.public_key().key_data() == key.public_key().key_data()) {
-                bail!("The key is already in the key store");
-            }
-            keys.push(Arc::new(key));
-            Ok(())
-        })
+        let text = self.seal(&key, &password)?;
+        let name = file_name(name);
+        let path = (1..)
+            .map(|n| self.dir.join(if n == 1 { name.clone() } else { format!("{name}_{n}") }))
+            .find(|p| !p.exists() && !public_path(p).exists())
+            .context("no free name")?;
+        write_new(&path, &text, 0o600)?;
+        write_new(&public_path(&path), &format!("{}\n", key.public_key().to_openssh()?), 0o644)?;
+        Ok(path)
     }
 
     pub fn remove(&self, f: &str) -> Result<()> {
-        self.change(|keys| {
-            let n = keys.len();
-            keys.retain(|k| fingerprint(k.public_key()) != f);
-            if keys.len() == n {
-                bail!("The key is not in the key store");
-            }
-            Ok(())
-        })
+        let e = self.entry(f)?;
+        std::fs::remove_file(&e.path).with_context(|| format!("deleting {}", e.path.display()))?;
+        let _ = std::fs::remove_file(public_path(&e.path));
+        if let Some(o) = &mut *self.open.lock().unwrap() {
+            o.keys.remove(f);
+        }
+        Ok(())
     }
 
-    /// False: `old` is wrong.
+    /// False: `old` is wrong. Keys with a passphrase of their own keep it.
     pub fn change_password(&self, old: &str, new: &str) -> Result<bool> {
         if new.is_empty() {
             bail!("The master password is empty");
@@ -312,15 +204,61 @@ impl Store {
         if !self.unlock(old)? {
             return Ok(false);
         }
-        let kdf = Kdf::new(self.cost);
-        let secret = kdf.derive(new)?;
-        let mut guard = self.open.lock().unwrap();
-        let open = guard.as_mut().context("The key store is locked")?;
-        let text = encrypt(&open.keys, &kdf, &secret)?;
-        self.replace(&open.text, &text)?;
-        *open = Open { kdf, secret, keys: std::mem::take(&mut open.keys), text };
+        // All the new files first, and `.master` last. If the renaming is cut
+        // short, the old password still opens the store, and the keys that
+        // have the new one already are asked for by themselves.
+        let mut files = Vec::new();
+        let written = (|| {
+            for path in self.list()?.into_iter().map(|e| e.path).chain([self.master()]) {
+                let key = read(&path)?;
+                let Ok(key) = (if key.is_encrypted() { key.decrypt(old) } else { continue }) else { continue };
+                let path = path.canonicalize()?;
+                let tmp = path.with_file_name(format!(".{}.new", path.file_name().unwrap_or_default().to_string_lossy()));
+                let _ = std::fs::remove_file(&tmp);
+                files.push((tmp.clone(), path));
+                write_new(&tmp, &self.seal(&key, new)?, 0o600)?;
+            }
+            for (tmp, path) in &files {
+                std::fs::rename(tmp, path).with_context(|| format!("writing {}", path.display()))?;
+            }
+            // The renames themselves have to reach the disk as well.
+            anyhow::Ok(std::fs::File::open(&self.dir)?.sync_all()?)
+        })();
+        if written.is_err() {
+            for (tmp, _) in &files {
+                let _ = std::fs::remove_file(tmp);
+            }
+        }
+        written?;
+        if let Some(o) = &mut *self.open.lock().unwrap() {
+            o.password = Zeroizing::new(new.into());
+        }
         Ok(true)
     }
+}
+
+fn read(path: &Path) -> Result<PrivateKey> {
+    let text = Zeroizing::new(std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?);
+    PrivateKey::from_openssh(&*text).map_err(|e| anyhow!("{}: {e}", path.display()))
+}
+
+/// None: not a private key in OpenSSH's format.
+fn entry(path: PathBuf) -> Option<Entry> {
+    if path.extension().is_some_and(|e| e == "pub") {
+        return None;
+    }
+    let mut public = read(&path).ok()?.public_key().clone();
+    let line = std::fs::read_to_string(public_path(&path)).ok().and_then(|t| PublicKey::from_openssh(t.trim()).ok());
+    if let Some(p) = line.filter(|p| p.key_data() == public.key_data()) {
+        public.set_comment(p.comment().clone());
+    }
+    Some(Entry { path, public })
+}
+
+fn write_new(path: &Path, text: &str, mode: u32) -> Result<()> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
+    f.write_all(text.as_bytes())?;
+    Ok(f.sync_all()?)
 }
 
 /// One line of text.
@@ -328,20 +266,32 @@ fn clean(comment: &str) -> String {
     comment.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
+/// A name that is safe in a folder and in `ssh_config`.
+fn file_name(name: &str) -> String {
+    let n: String = name.trim_end_matches(".pub").chars().map(|c| if c.is_alphanumeric() || "-_.@+".contains(c) { c } else { '_' }).collect();
+    let n = n.trim_start_matches(['.', '-']);
+    // `config` is the file for ssh (see shellship-model's keystore).
+    if n.is_empty() || n == "config" { "key".into() } else { n.into() }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::native::keys::{Kind, new_key};
 
     /// A store that opens fast.
     pub(crate) fn store(name: &str) -> Store {
         let dir = std::env::temp_dir().join(format!("shellship-store-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Store { cost: Cost { memory: 64, passes: 1, lanes: 1 }, ..Store::new(dir.join("sub/keys")) }
+        Store { rounds: 1, ..Store::new(dir.join("sub/keys")) }
     }
 
     fn gone(s: &Store) {
-        std::fs::remove_dir_all(s.path().parent().unwrap().parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(s.dir().parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
     #[test]
@@ -352,60 +302,49 @@ pub(crate) mod tests {
         s.create("one").unwrap();
         assert!(s.create("two").is_err(), "never over an existing store");
         let (a, b) = (new_key(Kind::Ed25519, "").unwrap(), new_key(Kind::Ecdsa, "").unwrap());
-        s.add(a.clone(), "me@here\nkey x").unwrap();
-        s.add(b.clone(), "ünï").unwrap();
-        assert!(s.add(a.clone(), "again").is_err());
-
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(s.path()).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(s.path().parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        assert!(!s.read().unwrap().contains("PRIVATE"));
+        let first = s.add(a.clone(), "me@here\nkey x", "id_ed25519").unwrap();
+        assert_eq!(s.add(b.clone(), "ünï", "id_ed25519.pub").unwrap(), s.dir().join("id_ed25519_2"));
+        assert!(s.add(a.clone(), "again", "x").is_err());
+        assert_eq!((mode(s.dir()), mode(&first), mode(&s.master())), (0o700, 0o600, 0o600));
 
         s.lock();
-        assert!(!s.is_unlocked() && s.find(a.public_key()).is_none());
-        assert!(s.add(a.clone(), "x").is_err() && s.remove("x").is_err());
-        let names: Vec<String> = s.list().unwrap().iter().map(|k| k.comment().to_string()).collect();
+        let all = s.list().unwrap();
+        assert!(!s.is_unlocked() && s.private(&all[0]).unwrap().is_none());
+        assert!(s.add(new_key(Kind::Ed25519, "").unwrap(), "x", "x").is_err());
+        let names: Vec<String> = all.iter().map(|e| e.public.comment().to_string()).collect();
         assert_eq!(names, ["me@here key x", "ünï"], "listed while locked");
         assert!(!s.unlock("two").unwrap() && !s.is_unlocked());
         assert!(s.unlock("one").unwrap());
-        assert_eq!(s.find(a.public_key()).unwrap().key_data(), a.key_data());
-        assert_eq!(s.find(b.public_key()).unwrap().key_data(), b.key_data());
+        for (e, k) in all.iter().zip([&a, &b]) {
+            assert_eq!(s.private(e).unwrap().unwrap().key_data(), k.key_data());
+        }
+
+        // One with a passphrase of its own, and a file that is no key.
+        let c = new_key(Kind::Ed25519, "").unwrap();
+        crate::native::keys::save_pair(&c, &s.dir().join("theirs"), "own").unwrap();
+        std::fs::write(s.dir().join("config"), "Host x\n").unwrap();
+        let theirs = s.list().unwrap().pop().unwrap();
+        assert!(s.private(&theirs).unwrap().is_none() && s.open_with(&theirs, "no").unwrap().is_none());
+        assert!(s.open_with(&theirs, "own").unwrap().is_some() && s.private(&theirs).unwrap().is_some());
 
         assert!(!s.change_password("two", "three").unwrap());
         assert!(s.change_password("one", "three").unwrap());
         s.remove(&fingerprint(a.public_key())).unwrap();
         s.lock();
         assert!(!s.unlock("one").unwrap() && s.unlock("three").unwrap());
-        assert_eq!(s.list().unwrap().len(), 1);
+        let all = s.list().unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(s.private(&all[0]).unwrap().is_some() && s.private(&all[1]).unwrap().is_none());
+        assert!(s.open_with(&all[1], "own").unwrap().is_some());
+        let left: Vec<_> = std::fs::read_dir(s.dir()).unwrap().flatten().map(|f| f.file_name()).collect();
+        assert_eq!(left.len(), 6, "{left:?}");
         gone(&s);
     }
 
     #[test]
-    fn changes_to_the_file_are_noticed() {
-        let s = store("tamper");
-        s.create("one").unwrap();
-        s.add(new_key(Kind::Ed25519, "").unwrap(), "mine").unwrap();
-        let good = s.read().unwrap();
-        s.lock();
-        let other = format!("key {}\n", new_key(Kind::Ed25519, "").unwrap().public_key().to_openssh().unwrap());
-        for bad in [good.replacen("mine", "yours", 1), good.replacen("nonce ", &format!("{other}nonce "), 1)] {
-            std::fs::write(s.path(), &bad).unwrap();
-            assert!(!s.unlock("one").unwrap());
+    fn names() {
+        for (given, name) in [("id_rsa.pub", "id_rsa"), ("../a b", "_a_b"), (".hidden", "hidden"), ("-o", "o"), ("config", "key"), ("", "key")] {
+            assert_eq!(file_name(given), name);
         }
-        for bad in [good.replacen("STORE 1", "STORE 2", 1), good.replacen("argon2id 64", "argon2id 99999999", 1), good.replacen("data ", "", 1), String::new()] {
-            std::fs::write(s.path(), &bad).unwrap();
-            assert!(s.unlock("one").is_err() && s.list().is_err());
-        }
-        std::fs::write(s.path(), &good).unwrap();
-        assert!(s.unlock("one").unwrap());
-
-        // Two ShellShips: the second write must not undo the first.
-        let t = Store { cost: s.cost, ..Store::new(s.path().into()) };
-        assert!(t.unlock("one").unwrap());
-        t.add(new_key(Kind::Ed25519, "").unwrap(), "theirs").unwrap();
-        assert!(s.add(new_key(Kind::Ed25519, "").unwrap(), "ours").is_err());
-        s.lock();
-        assert_eq!(s.list().unwrap().len(), 2);
-        gone(&s);
     }
 }

@@ -281,7 +281,7 @@ void KeysWindow::storeButton() {
     } else {
         QString password;
         if (askNew(this, tr("Set Up the Key Store"),
-                   tr("Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace."),
+                   take(shellship_keystore_set_up_text()),
                    tr("Set Up"), nullptr, &password, false))
             shellship_keystore_create(u8(password).constData());
     }

@@ -548,6 +548,12 @@ pub extern "C" fn shellship_engine_hint() -> *mut c_char {
     out(shellship_model::engine::HINT)
 }
 
+/// What to know before choosing the master password.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_set_up_text() -> *mut c_char {
+    out(shellship_model::keystore::SET_UP)
+}
+
 /// What the key store setting does.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keystore_hint() -> *mut c_char {

@@ -365,7 +365,7 @@ impl Parser {
         let identity_files = if given {
             self.files.iter().filter(|f| *f != "none").map(|f| self.file(f)).collect::<Result<_>>()?
         } else {
-            ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_mldsa44_ed25519"].iter().map(|n| ssh.join(n)).collect()
+            super::keys::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).collect()
         };
         let mut methods: Vec<String> = match self.get("preferredauthentications") {
             Some(l) => l.split(',').map(|m| m.trim().to_string()).collect(),

@@ -283,8 +283,7 @@ fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
     b.connect_clicked(move |_| match state {
         _ if set_up => set_up_dialog(&u),
         State::Off => {
-            keystore::turn(true);
-            refresh(&u);
+            change(&u, async { keystore::turn(true).map(|()| String::new()) });
         }
         State::Locked => change(&u, async { keystore::unlock().await.map(|_| String::new()) }),
         _ => {
@@ -316,8 +315,7 @@ fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
         act("password", Box::new(move || master_password_dialog(&u)));
         let u = ui.clone();
         act("off", Box::new(move || {
-            keystore::turn(false);
-            refresh(&u);
+            change(&u, async { keystore::turn(false).map(|()| String::new()) });
         }));
         row.insert_action_group("store", Some(&actions));
         let menu = gio::Menu::new();
@@ -369,8 +367,7 @@ async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: 
 fn set_up_dialog(ui: &Rc<Ui>) {
     let u = ui.clone();
     glib::spawn_future_local(async move {
-        let body = "Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.";
-        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", body, "Set Up", None, false).await else { return };
+        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", keystore::SET_UP, "Set Up", None, false).await else { return };
         change(&u, async move { keystore::create(new).await.map(|_| "The key store is ready".into()) });
     });
 }

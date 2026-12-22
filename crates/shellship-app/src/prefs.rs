@@ -586,7 +586,13 @@ fn general_page() -> adw::PreferencesPage {
     });
     ssh.add(&engine);
     let store = adw::SwitchRow::builder().title("Encrypted key store").subtitle(keystore::HINT).active(s.key_store).build();
-    store.connect_active_notify(|r| keystore::turn(r.is_active()));
+    store.connect_active_notify(|r| {
+        if let Err(e) = keystore::turn(r.is_active())
+            && let Some(d) = r.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
+        {
+            d.add_toast(adw::Toast::builder().title(gtk::glib::markup_escape_text(&e)).timeout(0).build());
+        }
+    });
     ssh.add(&store);
     page.add(&ssh);
 

@@ -239,14 +239,14 @@ async fn key_store() {
     use shellship_core::{keystore, native::keys, native::prompt::Prompter};
     let mut l = login!("store", KEYS, "key pass\nkey pass\n").trusting().option("IdentityFile=none").option("PreferredAuthentications=publickey");
     let ask = Prompter { env: l.target.env.clone(), silent: false };
-    let store = keystore::Store::new(l.tmp.join("keystore"));
+    let store = keystore::Store::new(l.tmp.join("store"));
     store.create("master").unwrap();
     let mut prints = Vec::new();
     for name in ["other", "locked", "locked_pem"] {
         let (key, comment) = keys::read(&l.dir.join(name), &ask).await.unwrap();
         assert!(comment.starts_with("dev@"), "{comment}");
         prints.push(keystore::fingerprint(key.public_key()));
-        store.add(key, &comment).unwrap();
+        store.add(key, &comment, name).unwrap();
     }
     let answers = |l: &Login, a: &str| std::fs::write(l.tmp.join("answers"), a).unwrap();
     let questions = |l: &Login| l.asked().matches(QUESTION).count();
@@ -281,7 +281,7 @@ async fn key_store() {
     // engine takes it from the environment.
     assert!(store.store.unlock("master").unwrap());
     let (key, _) = keys::read(&l.dir.join("ed25519"), &Prompter { env: vec![], silent: true }).await.unwrap();
-    store.store.add(key, "").unwrap();
+    store.store.add(key, "", "ed25519").unwrap();
     store.store.lock();
     answers(&l, "master\n");
     l.target.options.retain(|o| !o.starts_with("Identity"));

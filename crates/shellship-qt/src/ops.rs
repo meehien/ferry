@@ -425,7 +425,9 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
     let (name, value) = unsafe { (arg(name), arg(value)) };
     let on = value == "true";
     if name == "key-store" {
-        shellship_model::keystore::turn(on);
+        if let Err(e) = shellship_model::keystore::turn(on) {
+            toast(&e);
+        }
         return true;
     }
     let num = value.parse::<u32>().ok();

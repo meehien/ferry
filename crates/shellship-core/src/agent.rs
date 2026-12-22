@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use zeroize::Zeroizing;
 
-use crate::keystore::Store;
+use crate::keystore::{Entry, Store};
 use crate::native::prompt::Prompter;
 
 const FAILURE: u8 = 5;
@@ -57,15 +57,31 @@ impl Keys {
         Ok(true)
     }
 
+    /// A key of the unlocked store, asking for its passphrase if that is not
+    /// the master password. None: cancelled.
+    pub async fn private(self: &Arc<Self>, entry: &Entry) -> Result<Option<Arc<PrivateKey>>> {
+        let _one = self.asking.lock().await;
+        let (me, e) = (self.clone(), entry.clone());
+        let mut key = tokio::task::spawn_blocking(move || me.store.private(&e)).await??;
+        while key.is_none() {
+            // In ssh's words, for which the app can keep the answer.
+            let question = format!("Enter passphrase for key '{}': ", entry.path.display());
+            let Some(passphrase) = self.ask.ask(&question, false).await?.filter(|p| !p.is_empty()) else { return Ok(None) };
+            let (me, e) = (self.clone(), entry.clone());
+            key = tokio::task::spawn_blocking(move || me.store.open_with(&e, &passphrase)).await??;
+        }
+        Ok(key)
+    }
+
     /// The answer for one of the store's keys; None: it is not one of them.
     async fn sign(self: &Arc<Self>, body: &[u8]) -> Result<Option<Vec<u8>>> {
         let mut r = body;
         let (blob, data, flags) = (string(&mut r)?, string(&mut r)?, uint(&mut r)?);
-        let Some(public) = self.store.list()?.into_iter().find(|k| k.to_bytes().is_ok_and(|b| b == blob)) else { return Ok(None) };
+        let Some(entry) = self.store.list()?.into_iter().find(|e| e.public.to_bytes().is_ok_and(|b| b == blob)) else { return Ok(None) };
         if !self.unlock().await? {
             bail!("the key store stays locked");
         }
-        let key = self.store.find(&public).context("the key is gone")?;
+        let key = self.private(&entry).await?.context("the key stays locked")?;
         let signature = Vec::try_from(sign(&key, data, flags)?)?;
         let mut out = vec![SIGN_RESPONSE];
         put(&mut out, &signature);
@@ -75,7 +91,7 @@ impl Keys {
     /// The store's keys, then those of the user's agent (its answer).
     fn identities(&self, upstream: Option<&[u8]>) -> Result<Vec<u8>> {
         let mut list: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        for k in self.store.list().unwrap_or_default() {
+        for k in self.store.list().unwrap_or_default().into_iter().map(|e| e.public) {
             list.push((k.to_bytes()?, k.comment().as_bytes().to_vec()));
         }
         if let Some([IDENTITIES_ANSWER, rest @ ..]) = upstream {
@@ -234,13 +250,13 @@ mod tests {
         theirs.create("x").unwrap();
         let keys = [Kind::Ed25519, Kind::Rsa, Kind::Ecdsa, Kind::Ed25519].map(|k| new_key(k, "").unwrap());
         for k in &keys[..3] {
-            mine.add(k.clone(), "mine").unwrap();
+            mine.add(k.clone(), "mine", "k").unwrap();
         }
         // One key is in both.
-        theirs.add(keys[0].clone(), "theirs").unwrap();
-        theirs.add(keys[3].clone(), "theirs").unwrap();
+        theirs.add(keys[0].clone(), "theirs", "k").unwrap();
+        theirs.add(keys[3].clone(), "theirs", "k").unwrap();
         mine.lock();
-        let dir = mine.path().parent().unwrap().to_path_buf();
+        let dir = mine.dir().parent().unwrap().to_path_buf();
         let (up, l) = listen(&dir, "up");
         let silent = Prompter { env: vec![], silent: true };
         tokio::spawn(serve(l, Arc::new(Keys::new(theirs, silent)), None));

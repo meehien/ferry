@@ -31,13 +31,13 @@ One connection is limited by the send buffer of the server. The first seconds ar
 
 ## A server with a slow processor (1200 MiB)
 
-The processor of the server is 76 to 92 % busy with 4 connections, so it is the limit. OpenSSH uploads over SFTP are slower with 4 connections here.
+The link is faster than these speeds, so the processor of the server is probably the limit.
 
 | Engine and protocol | upload, 1 | upload, 4 | download, 1 | download, 4 |
 |---|---|---|---|---|
-| OpenSSH, SFTP | 128 | 102 to 114 | 80 | 114 |
-| OpenSSH, SCP | 97 | 130 | 77 | 136 |
-| built-in, SFTP | 119 | 153 | 90 | 122 |
-| built-in, SCP | 123 | 169 | 83 | 110 |
+| OpenSSH, SFTP | 126 | 112 | 109 | 171 |
+| OpenSSH, SCP | 128 | 124 | 138 | 216 |
+| built-in, SFTP | 125 | 152 | 116 | 176 |
+| built-in, SCP | 127 | 161 | 150 | 214 |
 
-With `Ciphers aes128-gcm@openssh.com` the same server has 123 to 189 for uploads and 128 to 144 for downloads with 4 connections. The default order of the ciphers was not changed, because AES is slower than ChaCha20 on processors without AES instructions.
+`scp` with one connection has 108 (upload) and 121 (download) with ChaCha20, and 175 and 195 with `aes128-gcm@openssh.com` (its time includes the login). The default order of the ciphers was not changed, because AES is slower than ChaCha20 on processors without AES instructions.

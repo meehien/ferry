@@ -1,13 +1,17 @@
 //! ShellShip's encrypted key store in the app: the setting, its state, and what
 //! the SSH Keys window does with it. Connections reach its keys through
 //! ShellShip's own ssh-agent (`shellship_core::agent`), whichever engine they use.
+//!
+//! So does every other `ssh` of the user (a terminal, VS Code): `~/.ssh/config`
+//! includes `~/.ssh/shellship/config`, which names the agent while ShellShip runs, and
+//! otherwise the key files, for which `ssh` asks for the passphrase itself.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use shellship_core::agent::{self, Keys};
-use shellship_core::keystore::Store;
+use shellship_core::keystore::{Store, fingerprint};
 use shellship_core::native::keys as native;
 use shellship_core::native::prompt::Prompter;
 use shellship_core::ssh::Target;
@@ -16,7 +20,10 @@ use crate::keys::{Key, KeyType};
 use crate::settings::{self, Change};
 
 /// Shown with the setting.
-pub const HINT: &str = "Private keys in one file, encrypted under a master password. Set it up in SSH Keys (Ctrl+Shift+K)";
+pub const HINT: &str = "Private keys encrypted under one master password, for ShellShip, VS Code and ssh in a terminal. Set it up in SSH Keys (Ctrl+Shift+K)";
+
+/// Shown before the master password is chosen.
+pub const SET_UP: &str = "Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.\n\nThe keys are kept in ~/.ssh/shellship. ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.";
 
 /// The server name in the store's prompts; the dialogs know it.
 pub const PROMPT_HOST: &str = "Key Store";
@@ -24,7 +31,7 @@ pub const PROMPT_HOST: &str = "Key Store";
 pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let store = Store::new(crate::util::data_dir().join("shellship/keystore"));
+        let store = Store::new(crate::keys::ssh_dir().join("shellship"));
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
 }
@@ -73,7 +80,7 @@ pub fn state() -> State {
 /// The state in a sentence.
 pub fn describe() -> String {
     match state() {
-        State::Off => "Keeps private keys in one file, encrypted under a master password.".into(),
+        State::Off => "Keeps private keys encrypted under one master password.".into(),
         State::New => "Choose a master password to start it.".into(),
         s => match store().list() {
             Err(e) => format!("{e:#}"),
@@ -99,15 +106,16 @@ fn text<T>(r: anyhow::Result<T>) -> Result<T, String> {
 /// Start the store with its master password, and turn it on.
 pub async fn create(password: String) -> Result<(), String> {
     text(crate::rt::blocking(move || store().create(&password)).await)?;
-    turn(true);
-    Ok(())
+    turn(true)
 }
 
-pub fn turn(on: bool) {
+/// Err: it is on or off, but `~/.ssh/config` could not be changed.
+pub fn turn(on: bool) -> Result<(), String> {
     settings::update(Change::Session, |s| s.key_store = on);
     if !on {
         store().lock();
     }
+    share()
 }
 
 pub fn lock() {
@@ -137,14 +145,15 @@ pub fn list() -> Vec<Key> {
         return Vec::new();
     }
     let keys = store().list().unwrap_or_default();
-    keys.iter().filter_map(|k| Key::stored(&k.to_openssh().ok()?)).collect()
+    keys.iter().filter_map(|k| Key::stored(&k.public.to_openssh().ok()?)).collect()
 }
 
 /// A new key that never leaves the store.
 pub async fn generate(kind: KeyType, comment: String) -> Result<(), String> {
-    let kind = kind.native().ok_or("Keys on a security key can't be kept in the key store")?;
+    let (kind, name) = (kind.native().ok_or("Keys on a security key can't be kept in the key store")?, kind.file());
     opened().await?;
-    text(crate::rt::blocking(move || store().add(native::new_key(kind, "")?, &comment)).await)
+    text(crate::rt::blocking(move || store().add(native::new_key(kind, "")?, &comment, name)).await)?;
+    share()
 }
 
 /// Copy a key file into the store.
@@ -153,32 +162,171 @@ pub async fn import(path: PathBuf) -> Result<(), String> {
     let ask = Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false };
     let r = crate::rt::run(async move {
         let (key, comment) = native::read(&path, &ask).await?;
-        let name = || path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let comment = if comment.is_empty() { name() } else { comment };
-        store().add(key, &comment)
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let comment = if comment.is_empty() { name.clone() } else { comment };
+        store().add(key, &comment, &name)
     });
-    text(r.await)
+    text(r.await)?;
+    share()
 }
 
 /// Write a key of the store to `path` (and `path.pub`).
-pub async fn export(fingerprint: String, path: PathBuf, passphrase: String) -> Result<(), String> {
+pub async fn export(id: String, path: PathBuf, passphrase: String) -> Result<(), String> {
     opened().await?;
-    let r = crate::rt::blocking(move || {
-        let key = store().by_fingerprint(&fingerprint).ok_or_else(|| anyhow::anyhow!("The key is not in the key store"))?;
+    let r = crate::rt::run(async move {
+        let entry = store().list()?.into_iter().find(|e| fingerprint(&e.public) == id).ok_or_else(|| anyhow::anyhow!("The key is not in the key store"))?;
+        let key = keys().private(&entry).await?.ok_or_else(|| anyhow::anyhow!("The key stays locked"))?;
         native::save_pair(&key, &path, &passphrase)
     });
     text(r.await)
 }
 
-pub async fn remove(fingerprint: String) -> Result<(), String> {
-    opened().await?;
-    text(crate::rt::blocking(move || store().remove(&fingerprint)).await)
+pub async fn remove(id: String) -> Result<(), String> {
+    text(crate::rt::blocking(move || store().remove(&id)).await)?;
+    share()
+}
+
+// ---- every other ssh ----------------------------------------------------------------------------
+
+/// Where the other programs' `ssh` finds the agent: the same in every run.
+fn shared_socket() -> PathBuf {
+    crate::askpass::socket_dir().join("agent.sock")
+}
+
+/// At the end of `~/.ssh/config`: ssh takes the first value it finds, so the
+/// user's own settings come first.
+const INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude shellship/config\n";
+
+/// `~/.ssh/config` with or without the lines above. None: nothing to change.
+fn with_include(text: &str, on: bool) -> Option<String> {
+    let has = text.contains(INCLUDE);
+    if on && !has && !text.lines().any(|l| l.trim() == "Include shellship/config") {
+        let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+        return Some(format!("{text}{end}{INCLUDE}"));
+    }
+    (!on && has).then(|| text.replacen(INCLUDE, "", 1))
+}
+
+/// `~/.ssh/shellship/config`. `files`: the store's keys, then those ssh would try
+/// without this list, as it replaces ssh's own.
+fn ssh_config(socket: &Path, files: &[PathBuf]) -> String {
+    let quoted = |p: &Path| p.display().to_string().replace('%', "%%");
+    let sock = quoted(socket);
+    // ssh-add ends with 2 if nobody answers there.
+    // The user's shell runs this, whichever it is.
+    let runs = format!("exec \"env 'SSH_AUTH_SOCK={sock}' sh -c 'ssh-add -l >/dev/null 2>&1; test $? -lt 2'\"");
+    let mut s = format!("# Written by ShellShip, which replaces it when the key store changes.\n# While ShellShip runs its agent has the keys.\nMatch {runs}\n    IdentityAgent \"{sock}\"\n");
+    s.push_str(&format!("# Otherwise ssh asks for the master password as the keys' passphrase.\nMatch !{runs}\n"));
+    for f in files {
+        s.push_str(&format!("    IdentityFile \"{}\"\n", quoted(f)));
+    }
+    s
+}
+
+/// Write `text` whole, through a link too.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let path = path.canonicalize().unwrap_or_else(|_| path.into());
+    let mode = std::fs::metadata(&path).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".shellship-new");
+    let _ = std::fs::remove_file(&tmp);
+    let written = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    written.inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Make the store's keys work in every other ssh, or no longer.
+fn share() -> Result<(), String> {
+    let ssh = crate::keys::ssh_dir();
+    let (config, own) = (ssh.join("config"), store().dir().join("config"));
+    let on = in_use();
+    let write = || -> std::io::Result<()> {
+        if on {
+            let mut files: Vec<PathBuf> = store().list().unwrap_or_default().into_iter().map(|e| e.path).collect();
+            if !files.is_empty() {
+                files.extend(native::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).filter(|p| p.exists()));
+            }
+            let text = ssh_config(&shared_socket(), &files);
+            if std::fs::read_to_string(&own).ok().as_deref() != Some(&text) {
+                write_whole(&own, &text)?;
+            }
+        }
+        let text = match std::fs::read_to_string(&config) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            r => r?,
+        };
+        if let Some(t) = with_include(&text, on) {
+            write_whole(&config, &t)?;
+        }
+        if !on {
+            let _ = std::fs::remove_file(&own);
+        }
+        Ok(())
+    };
+    if on {
+        crate::rt::spawn(async { listen() });
+    }
+    write().map_err(|e| match on {
+        true => format!("VS Code and ssh in a terminal can't use the key store, because {} can't be changed ({e}). Add “Include shellship/config” at its end", config.display()),
+        false => format!("{} can't be changed ({e}). Remove “Include shellship/config” from it", config.display()),
+    })
+}
+
+/// At the start of the app.
+pub(crate) fn start() {
+    if in_use()
+        && let Err(e) = share()
+    {
+        eprintln!("shellship: {e}");
+    }
 }
 
 // ---- connections --------------------------------------------------------------------------------
 
 /// ShellShip's agent sockets, by the user's agent behind them.
 static SOCKETS: Mutex<Option<HashMap<Option<PathBuf>, PathBuf>>> = Mutex::new(None);
+
+fn usual_agent() -> Option<PathBuf> {
+    std::env::var_os("SSH_AUTH_SOCK").filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| *p != shared_socket())
+}
+
+fn serve(path: &Path, upstream: Option<PathBuf>) -> std::io::Result<()> {
+    crate::askpass::make_socket_dir();
+    let _ = std::fs::remove_file(path);
+    let listener = tokio::net::UnixListener::bind(path)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    tokio::spawn(agent::serve(listener, keys().clone(), upstream));
+    Ok(())
+}
+
+/// Answer the other programs, unless another ShellShip does.
+fn listen() {
+    static OURS: Mutex<bool> = Mutex::new(false);
+    let mut ours = OURS.lock().unwrap();
+    let path = shared_socket();
+    if *ours || std::os::unix::net::UnixStream::connect(&path).is_ok() {
+        return;
+    }
+    match serve(&path, usual_agent()) {
+        Ok(()) => {
+            *ours = true;
+            SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Err(e) => eprintln!("shellship: {}: {e}", path.display()),
+    }
+}
+
+/// This process made the shared socket.
+static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn socket(upstream: Option<PathBuf>) -> std::io::Result<PathBuf> {
     let mut sockets = SOCKETS.lock().unwrap();
@@ -187,16 +335,15 @@ fn socket(upstream: Option<PathBuf>) -> std::io::Result<PathBuf> {
         return Ok(p.clone());
     }
     let path = crate::askpass::socket_dir().join(format!("agent-{}-{}.sock", std::process::id(), sockets.len()));
-    let _ = std::fs::remove_file(&path);
-    let listener = tokio::net::UnixListener::bind(&path)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    tokio::spawn(agent::serve(listener, keys().clone(), upstream.clone()));
+    serve(&path, upstream.clone())?;
     sockets.insert(upstream, path.clone());
     Ok(path)
 }
 
 pub(crate) fn remove_sockets() {
+    if SHARED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let _ = std::fs::remove_file(shared_socket());
+    }
     for p in SOCKETS.lock().unwrap().take().into_iter().flat_map(HashMap::into_values) {
         let _ = std::fs::remove_file(p);
     }
@@ -209,12 +356,14 @@ pub(crate) fn in_use() -> bool {
 
 /// Put ShellShip's agent before the user's for this connection. On the runtime.
 pub(crate) async fn attach(target: &mut Target) -> std::io::Result<()> {
-    let usual = std::env::var_os("SSH_AUTH_SOCK").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let usual = usual_agent();
     // The configuration may name another agent for this server.
     let t = target.clone();
     let theirs = tokio::task::spawn_blocking(move || shellship_core::native::config::resolve(&t).map(|c| c.agent)).await?;
     // The option is for this server, the variable for its jump hosts.
-    let own = socket(theirs.unwrap_or_else(|_| usual.clone()))?;
+    // `~/.ssh/shellship/config` names ShellShip's own.
+    let theirs = theirs.ok().filter(|a| *a != Some(shared_socket())).unwrap_or_else(|| usual.clone());
+    let own = socket(theirs)?;
     target.options.push(identity_agent(&own));
     target.env.push(("SSH_AUTH_SOCK".into(), socket(usual)?.display().to_string()));
     Ok(())
@@ -222,4 +371,22 @@ pub(crate) async fn attach(target: &mut Target) -> std::io::Result<()> {
 
 fn identity_agent(path: &Path) -> String {
     format!("IdentityAgent=\"{}\"", path.display().to_string().replace('%', "%%"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn include() {
+        for before in ["", "Host a\n  User b\n", "Host a"] {
+            let on = with_include(before, true).unwrap();
+            assert!(on.starts_with(before) && on.ends_with("Match all\nInclude shellship/config\n"));
+            assert_eq!(with_include(&on, true), None);
+            let off = with_include(&on, false).unwrap();
+            assert_eq!(off.trim_end(), before.trim_end());
+            assert_eq!(with_include(&off, false), None);
+        }
+        assert_eq!(with_include("  Include shellship/config\n", true), None, "put there by hand");
+    }
 }

@@ -42,6 +42,14 @@ pub(crate) fn socket_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("shellship")
 }
 
+/// Only for the user.
+pub(crate) fn make_socket_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = socket_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+}
+
 fn socket_path() -> PathBuf {
     socket_dir().join(format!("askpass-{}.sock", std::process::id()))
 }
@@ -126,11 +134,7 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
     let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
     let path = socket_path();
     crate::rt::spawn(async move {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-        }
+        make_socket_dir();
         let _ = std::fs::remove_file(&path);
         let listener = match tokio::net::UnixListener::bind(&path) {
             Ok(l) => l,
@@ -156,6 +160,7 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
             });
         }
     });
+    crate::keystore::start();
     crate::exec::spawn_local(async move {
         while let Some(req) = rx.recv().await {
             let answer = answer(&*prompts, &*store, &req.host, &req.prompt, &req.kind).await;

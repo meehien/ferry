@@ -13,6 +13,9 @@ use zeroize::Zeroizing;
 use super::auth::{KeyFile, is_encrypted};
 use super::prompt::Prompter;
 
+/// In `~/.ssh`, the keys ssh tries when the configuration names none.
+pub const DEFAULT_NAMES: [&str; 6] = ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_mldsa44_ed25519"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Ed25519,
@@ -52,7 +55,8 @@ pub fn from_text(text: &str, passphrase: &str) -> Result<PrivateKey> {
     Ok(decode_secret_key(text, None)?)
 }
 
-fn public_path(path: &Path) -> PathBuf {
+/// `path.pub`.
+pub fn public_path(path: &Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();
     p.push(".pub");
     p.into()

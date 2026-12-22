@@ -88,6 +88,7 @@ char *shellship_places(void);
 char *shellship_engines(void);
 char *shellship_engine_hint(void);
 char *shellship_keystore_hint(void);
+char *shellship_keystore_set_up_text(void);
 char *shellship_protocols(void);
 char *shellship_protocol_hint(void);
 char *shellship_protocol(const char *server, const char *port);

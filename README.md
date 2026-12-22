@@ -23,11 +23,11 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **Compare and sync** two folders: mirror in either direction or both ways.
 - **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editing, to open it with the default application). **Open in VS Code** uses Remote-SSH.
 - **SSH keys:** create keys, add them to the agent, change passphrases, install them on servers; manage known_hosts and forget changed host keys.
-- **Encrypted key store (optional):** private keys in one file (`~/.local/share/shellship/keystore`) under a master password, set up in the SSH Keys window. The file is encrypted with AES-256-GCM and the key comes from the password through Argon2id (256 MiB).
-  - ShellShip asks for the master password only when a server accepts one of the stored keys, because the public halves are readable. The store stays unlocked until Lock or until ShellShip quits;
-  - both SSH engines use it, also through jump hosts and in the terminal. Your own ssh-agent stays available;
-  - keys can be created in the store, copied from `~/.ssh` and exported with their own passphrase;
-  - a host with `IdentitiesOnly yes` uses a stored key only if `IdentityFile` names its public key file. FIDO keys can't be stored, and Open in VS Code can't use the store because it runs its own `ssh`.
+- **Encrypted key store (optional):** private keys under one master password, set up in the SSH Keys window. They are ordinary OpenSSH key files in `~/.ssh/shellship` and the master password is their passphrase, so `ssh`, `ssh-add` and `ssh-keygen` can use them too.
+  - While ShellShip runs, it asks for the master password once, when a server accepts one of the keys. This includes `ssh` in a terminal and Open in VS Code, because ShellShip adds an Include line at the end of `~/.ssh/config` which points them to its ssh-agent. The store stays unlocked until Lock or until ShellShip quits;
+  - when ShellShip does not run, `ssh` and VS Code ask for the passphrase themselves;
+  - keys can be created in the store, copied from `~/.ssh` and exported with another passphrase. A key in the folder can have its own passphrase;
+  - a host with `IdentitiesOnly yes` or its own `IdentityAgent` needs an `IdentityFile` line with the key from `~/.ssh/shellship`. FIDO keys can't be stored.
 - **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
 ## Install
@@ -51,7 +51,7 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store. `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store (a folder of OpenSSH keys). `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |

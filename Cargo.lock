@@ -111,7 +111,6 @@ dependencies = [
  "blake2",
  "cpufeatures",
  "password-hash",
- "zeroize",
 ]
 
 [[package]]
@@ -668,9 +667,7 @@ dependencies = [
 name = "shellship-core"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "anyhow",
- "argon2",
  "bytes",
  "data-encoding",
  "hmac",
