@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shellship_core::sftp::{Attrs, Session, StatusCode, StatusError};
-use shellship_core::ssh::{Engine, Master, Protocol, Target};
+use shellship_core::attributes::{self, Change, Modes, Target};
+use shellship_core::ssh::{Engine, Master, Protocol};
 use shellship_core::transfer::{self, Options, Pool, Progress, is_not_found};
 
 struct Env {
@@ -27,7 +28,7 @@ fn env(name: &str) -> Option<Env> {
     let local = std::env::temp_dir().join(format!("shellship-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&local);
     std::fs::create_dir_all(&local).unwrap();
-    let mut target = Target::new(host);
+    let mut target = shellship_core::ssh::Target::new(host);
     target.protocol = Protocol::parse(&std::env::var("SHELLSHIP_TEST_PROTOCOL").unwrap_or_default());
     target.engine = Engine::parse(&std::env::var("SHELLSHIP_TEST_ENGINE").unwrap_or_default());
     Some(Env { master: Master::new(target).unwrap(), dir: format!("{base}/{name}"), local })
@@ -499,6 +500,84 @@ async fn broken_transfers_go_on() {
 }
 
 /// Pause, resume and stop act in the middle of a file.
+/// Runs commands on servers that have none too: they are on this computer.
+async fn prepare(e: &Env, script: &str) {
+    if e.master.exec(script).await.is_err() {
+        assert!(std::process::Command::new("sh").args(["-c", script]).status().unwrap().success(), "{script}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_and_owners() {
+    let e = need_env!("permissions");
+    let s = Session::open(&e.master).await.unwrap();
+    let d = &e.dir;
+    let script = format!(
+        "chmod -R u+rwx {d} 2>/dev/null; rm -rf {d}; umask 022; mkdir -p {d}/other {d}/tree/closed/deep {d}/tree/-dash && cd {d} && \
+         for f in \"tree/it's a file\" tree/run tree/closed/deep/file tree/-dash/-R other/file alone; do echo x > \"$f\"; done && \
+         i=0 && while [ $i -lt 600 ]; do : > tree/closed/$i; i=$((i+1)); done && \
+         ln -s ../other tree/link && ln -s nowhere tree/broken && ln -s tree top && chmod 700 tree/run && chmod 600 other/file && chmod 0 tree/closed"
+    );
+    prepare(&e, &script).await;
+    let names = attributes::remote_names(&e.master, &s).await;
+    let item = |name: &str, is_dir: bool| Target { path: format!("{d}/{name}"), is_dir, is_link: name == "top" };
+    let modes = |text: &str| Modes::parse(text).unwrap();
+    let change = async |targets: &[Target<String>], c: &Change| {
+        let p = Arc::new(Progress::default());
+        let errors = attributes::change_remote(&e.master, &s, targets, c, &names, &p).await.unwrap();
+        (errors, p.files.load(std::sync::atomic::Ordering::Relaxed))
+    };
+    let mode = async |name: &str| s.stat(&format!("{d}/{name}")).await.unwrap().permissions.unwrap() & 0o7777;
+
+    // A folder that lets nobody in is opened first.
+    let c = Change { modes: modes("750"), enclosed: Some(modes("u=rwX,go=rX")), ..Change::default() };
+    let (errors, n) = change(&[item("tree", true)], &c).await;
+    assert_eq!(errors, [""; 0]);
+    assert!((608..=610).contains(&n), "{n} items");
+    for (name, m) in [("tree", 0o750), ("tree/it's a file", 0o644), ("tree/run", 0o755), ("tree/closed", 0o755), ("tree/closed/599", 0o644),
+        ("tree/closed/deep/file", 0o644), ("tree/-dash", 0o755), ("tree/-dash/-R", 0o644), ("other", 0o755), ("other/file", 0o600)]
+    {
+        assert_eq!(format!("{:o}", mode(name).await), format!("{m:o}"), "{name}");
+    }
+    // Several at once, the link for the folder it leads to only.
+    let c = Change { modes: modes("g+w,o="), enclosed: Some(modes("a=")), ..Change::default() };
+    assert_eq!(change(&[item("alone", false), item("top", true)], &c).await, (vec![], 2));
+    assert_eq!((mode("alone").await, mode("tree").await, mode("tree/run").await), (0o660, 0o770, 0o755));
+    // Sticky and set-group-ID; three digits leave them.
+    let special = Change { modes: modes("g+s,+t"), ..Change::default() };
+    change(&[item("other", true)], &special).await;
+    let plain = Change { modes: modes("700"), ..Change::default() };
+    change(&[item("other", true)], &plain).await;
+    assert_eq!(mode("other").await, 0o3700);
+
+    // A group for everything, links too, but not for what they lead to.
+    let gid = s.stat(&format!("{d}/other")).await.unwrap().gid;
+    let c = Change { group: "shellshiptest".into(), enclosed: Some(Default::default()), ..Change::default() };
+    assert_eq!(change(&[item("tree", true)], &c).await.0, [""; 0]);
+    let new = names.groups.get("shellshiptest").copied();
+    assert!(new.is_some() && new != gid);
+    for name in ["tree", "tree/run", "tree/closed/deep", "tree/closed/deep/file", "tree/link", "tree/broken"] {
+        assert_eq!(s.lstat(&format!("{d}/{name}")).await.unwrap().gid, new, "{name}");
+    }
+    assert_eq!(s.stat(&format!("{d}/other")).await.unwrap().gid, gid);
+
+    // What is not allowed is told for each item, and the others go on.
+    let c = Change { user: "root".into(), modes: modes("u+rwx"), enclosed: Some(modes("o-r")), ..Change::default() };
+    let (errors, _) = change(&[item("tree/closed", true), item("missing", false)], &c).await;
+    assert!(errors.len() > 600, "{errors:?}");
+    assert!(errors.iter().any(|l| l.contains(&format!("{d}/tree/closed/deep/file"))), "{errors:?}");
+    assert!(errors.iter().any(|l| l.contains(&format!("{d}/missing"))), "{errors:?}");
+
+    // Folders are closed after what is in them.
+    let c = Change { modes: modes("u+rwx"), enclosed: Some(modes("0")), ..Change::default() };
+    assert_eq!(change(&[item("tree", true)], &c).await.0, [""; 0]);
+    assert_eq!((mode("tree/closed").await, mode("tree/run").await), (0, 0));
+    let stopped = Arc::new(Progress::default());
+    stopped.cancel();
+    assert!(transfer::is_cancelled(&attributes::change_remote(&e.master, &s, &[item("tree", true)], &c, &names, &stopped).await.unwrap_err()));
+    prepare(&e, &format!("chmod -R u+rwx {d}; rm -rf {d}")).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn pause_and_stop() {
     use std::sync::atomic::Ordering;
@@ -542,7 +621,7 @@ async fn login_failure_is_reported() {
     if std::env::var("SHELLSHIP_TEST_HOST").is_err() {
         return;
     }
-    let mut t = Target::new("nobody-shellship-test@127.0.0.1");
+    let mut t = shellship_core::ssh::Target::new("nobody-shellship-test@127.0.0.1");
     t.options = vec!["BatchMode=yes".into(), "ConnectTimeout=5".into(), "ControlMaster=no".into(), "StrictHostKeyChecking=no".into(), "UserKnownHostsFile=/dev/null".into()];
     t.engine = Engine::parse(&std::env::var("SHELLSHIP_TEST_ENGINE").unwrap_or_default());
     t.port = std::env::var("SHELLSHIP_TEST_PORT").ok().and_then(|p| p.parse().ok());

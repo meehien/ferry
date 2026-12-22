@@ -10,12 +10,14 @@ class QAction;
 class QComboBox;
 class QLineEdit;
 class QLabel;
+class QPushButton;
+class QVBoxLayout;
 class QListWidget;
 class TabView;
 
 // Get Info (Ctrl+I): where, size (folders counted in the background), dates,
 // owner, and permissions with an editable grid, applied locally or on the
-// server (and to enclosed items if asked). Nothing selected: the folder.
+// server (and to what is in the folders if asked). Nothing selected: the folder.
 class InfoDialog : public QDialog {
     Q_OBJECT
 public:
@@ -23,7 +25,16 @@ public:
 
 signals:
     void applied();
+    // The change of what is in the folders runs in the transfers.
+    void queued();
+
+private:
+    void fit();
+    void permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, QPushButton *apply);
 };
+
+// What went wrong, one per line, for reading and copying.
+void showErrors(const QString &lines, QWidget *parent);
 
 // Preview (Space): an image, the text of a text file (first 512 KB), or the
 // file's details; server files are fetched first (up to 50 MB).

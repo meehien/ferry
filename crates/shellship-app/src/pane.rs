@@ -1345,7 +1345,7 @@ fn text_column(
     col
 }
 
-fn kind_of(e: &FileEntry) -> String {
+pub fn kind_of(e: &FileEntry) -> String {
     if e.is_dir {
         return "Folder".into();
     }

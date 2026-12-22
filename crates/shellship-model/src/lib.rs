@@ -26,6 +26,7 @@ pub mod options;
 pub mod places;
 pub mod platform;
 pub mod preview;
+pub mod properties;
 pub mod protocol;
 pub mod proxy;
 pub mod quickopen;

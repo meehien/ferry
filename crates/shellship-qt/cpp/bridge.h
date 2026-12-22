@@ -109,11 +109,13 @@ typedef struct {
     char *status;
     double fraction; // -1: unknown
     int32_t state;   // 0 queued, 1 running, 2 paused, 3 done, 4 failed, 5 stopped
-    int32_t op;      // 0 copy, 1 move, 2 delete
+    int32_t op;      // 0 copy, 1 move, 2 delete, 3 permissions and owners
+    uint32_t errors; // for shellship_job_errors
 } ShellShipJob;
 uint32_t shellship_job_count(void);
 bool shellship_job(uint32_t index, ShellShipJob *job);
 void shellship_job_clear(ShellShipJob *job);
+char *shellship_job_errors(uint64_t id);
 void shellship_job_action(uint64_t id, int32_t action); // 0 pause, 1 resume, 2 stop, 3 retry, 4 remove, 5 start now
 void shellship_jobs_clear_finished(void);
 void shellship_jobs_pause_all(bool pause);
@@ -218,8 +220,14 @@ char *shellship_location_display(const char *encoded);
 
 // Get Info, Preview, listing (results come as SHELLSHIP_EVENT_DONE / SHELLSHIP_EVENT_LISTED).
 void shellship_total_size(uint64_t req, const char *targets);
-void shellship_chmod(uint64_t req, const char *targets, uint32_t mode, bool recursive);
-char *shellship_mode_string(uint32_t mode);
+// Permissions and owners (shellship-model's properties.rs). `form`: user, group, mode, enclosed (1/0), files inside, folders inside, by tabs.
+void shellship_properties_load(uint64_t req, uint64_t id, const uint32_t *idx, uint32_t n);
+char *shellship_properties_about(uint64_t req);
+char *shellship_properties_rows(void);
+char *shellship_properties_view(uint64_t req, const char *form);
+char *shellship_properties_click(uint64_t req, const char *mode, uint32_t bit);
+void shellship_properties_apply(uint64_t req, uint64_t sheet, const char *form);
+void shellship_properties_free(uint64_t req);
 void shellship_preview_fetch(uint64_t req, const char *encoded, uint64_t size);
 bool shellship_is_image(const char *name);
 char *shellship_text_of(const char *path, bool *cut);

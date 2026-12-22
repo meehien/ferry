@@ -9,18 +9,21 @@
 #   nosubsystem OpenSSH without the SFTP subsystem, sftp-server installed
 #   shell       OpenSSH without any SFTP: ShellShip falls back to SCP
 #   busybox     Dropbear and BusyBox as on a small router: no SFTP, scp or stat
+#   sftponly    OpenSSH that allows SFTP and no commands (permissions only)
 #   login       prompts, keys, certificates, agent, jump hosts
 # ENGINES picks the SSH engines (default: openssh builtin).
 set -euo pipefail
 SRC=${SRC:-$(cd "$(dirname "$0")/.." && pwd)}
-KINDS=${KINDS:-openssh scp nosubsystem shell busybox login}
+KINDS=${KINDS:-openssh scp nosubsystem shell busybox sftponly login}
 ENGINES=${ENGINES:-openssh builtin}
 ARGS="${*:-}"
 U=dev
 D=/itest
 SFTP_SERVER=/usr/lib/ssh/sftp-server
+rm -rf $D/data/run   # no connection of an earlier run
 mkdir -p $D/data/run && chown $U $D $D/data $D/data/run && chmod 755 $D
 ssh-keygen -A >/dev/null
+groupadd -f shellshiptest && usermod -aG shellshiptest $U
 usermod -p "*" $U   # useradd leaves the account locked ("!"), which sshd refuses
 cd "$SRC"
 for t in core/sftp_server core/login model/queue; do
@@ -125,7 +128,7 @@ for kind in $KINDS; do
         chmod 755 $D/router-shell
         grep -q $D/router-shell /etc/shells || echo $D/router-shell >> /etc/shells
         id router >/dev/null 2>&1 || useradd -m -s $D/router-shell router
-        usermod -p "*" router
+        usermod -p "*" -aG shellshiptest router
         install -d -m 700 -o router ~router/.ssh
         install -m 600 -o router "$home/.ssh/id_ed25519.pub" ~router/.ssh/authorized_keys
         [ -f $D/dropbear_key ] || dropbearkey -t ed25519 -f $D/dropbear_key >/dev/null 2>&1
@@ -134,6 +137,10 @@ for kind in $KINDS; do
         mv $SFTP_SERVER $SFTP_SERVER.off
         run busybox 2225 auto SCP router
         mv $SFTP_SERVER.off $SFTP_SERVER
+        ;;
+    sftponly)
+        openssh 2230 "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
+        ARGS=permissions_and_owners run sftponly 2230 sftp SFTP $U
         ;;
     login) login ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;

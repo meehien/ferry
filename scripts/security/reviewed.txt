@@ -20,6 +20,8 @@ crates/shellship-cli/src/main.rs	eprintln!("{:.1} MiB in {:.2} s = {:.1} MiB/s (
 crates/shellship-cli/src/main.rs	eprintln!("skipped {} symlinks", st.skipped_links);
 crates/shellship-cli/src/main.rs	eprintln!("error: {e}");
 crates/shellship-cli/src/main.rs	eprintln!("{} errors", st.errors.len());
+crates/shellship-core/src/attributes.rs	let set = |mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+crates/shellship-core/src/attributes.rs	let mut old = m.mode() & 0o7777;
 crates/shellship-core/src/keystore.rs	std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
 crates/shellship-core/src/keystore.rs	let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
 crates/shellship-core/src/native/auth.rs	if std::fs::metadata(path).is_ok_and(|m| m.uid() == uid() && m.mode() & 0o077 != 0) {
@@ -62,7 +64,6 @@ crates/shellship-model/src/browser.rs	unsafe: 1
 crates/shellship-model/src/edit.rs	} else if let Err(e) = crate::util::app_command(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
 crates/shellship-model/src/edit.rs	crate::util::app_command(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
 crates/shellship-model/src/encoding.rs	unsafe: 5
-crates/shellship-model/src/fileops.rs	std::fs::set_permissions(p, std::fs::Permissions::from_mode(if rec { eff } else { mode }))?;
 crates/shellship-model/src/fmt.rs	unsafe: 5
 crates/shellship-model/src/jobs.rs	std::fs::set_permissions(dst, meta.permissions())?;
 crates/shellship-model/src/jobs.rs	let to = LocalFile::create(dst, temporary, meta.mode())?;
@@ -80,6 +81,7 @@ crates/shellship-model/src/keystore.rs	let mut f = std::fs::OpenOptions::new().w
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/keystore.rs	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
+crates/shellship-model/src/properties.rs	let found = local.iter().map(|p| p.metadata().ok().map(|m| (Some(m.uid()), Some(m.gid()), Some(m.mode()), m.is_dir()))).collect();
 crates/shellship-model/src/proxy.rs	eprintln!("ssh: {}", e.replace(char::is_control, " "));
 crates/shellship-model/src/settings.rs	eprintln!("shellship: cannot save {}: {e}", p.display());
 crates/shellship-model/src/sshconfig.rs	let out = tokio::process::Command::new("ssh").arg("-G")
@@ -107,8 +109,8 @@ crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/src/exec.rs	unsafe: 2
 crates/shellship-qt/src/ffi.rs	unsafe: 68
 crates/shellship-qt/src/keys_sync.rs	unsafe: 52
-crates/shellship-qt/src/more.rs	unsafe: 69
-crates/shellship-qt/src/ops.rs	unsafe: 88
+crates/shellship-qt/src/more.rs	unsafe: 80
+crates/shellship-qt/src/ops.rs	unsafe: 89
 crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
 crates/shellship-qt/src/watch.rs	unsafe: 7

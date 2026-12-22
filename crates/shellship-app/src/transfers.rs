@@ -56,12 +56,7 @@ fn build_row(job: &Rc<Job>) -> Row {
     let top = gtk::Box::builder().spacing(10).build();
     top.append(&gtk::Image::builder().icon_name(icon).pixel_size(16).valign(gtk::Align::Start).margin_top(2).css_classes(["state-icon"]).build());
     let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).spacing(1).build();
-    let verb = match job.op {
-        Op::Copy => "",
-        Op::Move => "Move · ",
-        Op::Delete => "Delete · ",
-    };
-    text.append(&gtk::Label::builder().label(format!("{verb}{}", job.title())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["name"]).build());
+    text.append(&gtk::Label::builder().label(format!("{}{}", job.verb(), job.title())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["name"]).build());
     text.append(&gtk::Label::builder().label(job.route()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["meta"]).build());
     let progress = gtk::ProgressBar::builder().margin_top(5).build();
     let status = gtk::Label::builder().xalign(0.0).margin_top(3).wrap(true).css_classes(["meta", "status"]).build();
@@ -80,7 +75,9 @@ fn build_row(job: &Rc<Job>) -> Row {
     };
     match &state {
         State::Running => {
-            add("media-playback-pause-symbolic", "Pause", |j| jobs::pause(j));
+            if job.can_pause() {
+                add("media-playback-pause-symbolic", "Pause", |j| jobs::pause(j));
+            }
             add("process-stop-symbolic", "Stop", |j| jobs::stop(j));
         }
         State::Paused => {
@@ -96,6 +93,12 @@ fn build_row(job: &Rc<Job>) -> Row {
         }
         State::Done => add("window-close-symbolic", "Remove from the list", |j| jobs::remove(j)),
         State::Failed(_) | State::Stopped => {
+            if job.errors.borrow().len() > 1 {
+                let b = small_button("view-list-symbolic", "Show all errors");
+                let j = job.clone();
+                b.connect_clicked(move |b| crate::info::show_errors(&j.errors.borrow(), b.root().as_ref()));
+                top.append(&b);
+            }
             add("view-refresh-symbolic", "Retry", jobs::retry);
             add("window-close-symbolic", "Remove from the list", |j| jobs::remove(j));
         }
@@ -254,6 +257,7 @@ pub fn activity_bar() -> gtk::Box {
                     Op::Delete => "Deleting",
                     Op::Move => "Moving",
                     Op::Copy => "Copying",
+                    Op::Properties => "Changing permissions of",
                 };
                 what.set_label(&format!("{verb} {}", j.title()));
                 what.remove_css_class("meta");

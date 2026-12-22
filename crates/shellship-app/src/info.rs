@@ -1,6 +1,6 @@
-//! Get Info (Ctrl+I): size (folders counted in the background), dates,
-//! owner, and permissions with an editable grid, applied locally or on the
-//! server (and to enclosed items if asked).
+//! Get Info (Ctrl+I): size (folders counted in the background), dates, and
+//! the owner and permissions, which can be changed for all selected items and
+//! for what is in their folders (shellship-model's properties.rs).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,18 +11,174 @@ use gtk::glib;
 use crate::fmt;
 use crate::pane::Ctx;
 use crate::vfs::{FileEntry, Location};
-use shellship_model::fileops::{chmod, mode_string};
+use shellship_model::properties::{self, COLUMNS, Form, MODE_HELP, ROWS, Sheet};
+
+/// A row with a text field, and names to choose from.
+fn field(title: &str, now: &str, names: Vec<String>) -> (adw::ActionRow, gtk::Entry) {
+    let entry = gtk::Entry::builder().placeholder_text(now).valign(gtk::Align::Center).width_chars(18).build();
+    let row = adw::ActionRow::builder().title(title).activatable_widget(&entry).build();
+    let b = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
+    b.append(&entry);
+    if !names.is_empty() {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let model = gtk::StringList::new(&names);
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(|_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                item.set_child(Some(&gtk::Label::builder().xalign(0.0).build()));
+            }
+        });
+        factory.connect_bind(|_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>()
+                && let (Some(label), Some(s)) = (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>())
+            {
+                label.set_label(&s.string());
+            }
+        });
+        let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(model.clone()))).factory(&factory).single_click_activate(true).build();
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).max_content_height(280).propagate_natural_height(true).width_request(200).build();
+        let popover = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
+        let (e, p) = (entry.clone(), popover.downgrade());
+        list.connect_activate(move |_, i| {
+            if let Some(s) = model.string(i) {
+                e.set_text(&s);
+            }
+            if let Some(p) = p.upgrade() {
+                p.popdown();
+            }
+        });
+        b.append(&gtk::MenuButton::builder().icon_name("pan-down-symbolic").tooltip_text("Choose").popover(&popover).build());
+    }
+    row.add_suffix(&b);
+    (row, entry)
+}
+
+/// The fields for owner and permissions, below the general facts.
+fn editor(page: &adw::PreferencesPage, sheet: Sheet, apply: &gtk::Button) -> impl Fn() -> (Rc<Sheet>, Form) + use<> {
+    let shown = |now: &str| if now.is_empty() { "Different or unknown".to_string() } else { now.to_string() };
+    let owner = adw::PreferencesGroup::builder().title("Owner").build();
+    let (row, user) = field("User", &shown(&sheet.user), sheet.users());
+    owner.add(&row);
+    let (row, group) = field("Group", &shown(&sheet.group), sheet.groups());
+    owner.add(&row);
+    page.add(&owner);
+
+    let perms = adw::PreferencesGroup::builder().title("Permissions").build();
+    let grid = gtk::Grid::builder().column_spacing(18).row_spacing(6).margin_top(6).halign(gtk::Align::Center).build();
+    for (c, h) in COLUMNS.iter().enumerate() {
+        grid.attach(&gtk::Label::builder().label(*h).css_classes(["caption", "dim-label"]).build(), c as i32 + 1, 0, 1, 1);
+    }
+    let mut checks = Vec::new();
+    for (r, (who, bits, special, meaning)) in ROWS.iter().enumerate() {
+        grid.attach(&gtk::Label::builder().label(*who).xalign(0.0).build(), 0, r as i32 + 1, 1, 1);
+        for (c, bit) in bits.iter().enumerate() {
+            let check = gtk::CheckButton::new();
+            if c == 3 {
+                check.set_label(Some(special));
+                check.set_tooltip_text(Some(meaning));
+            } else {
+                check.set_halign(gtk::Align::Center);
+                check.update_property(&[gtk::accessible::Property::Label(&format!("{who}: {}", COLUMNS[c]))]);
+            }
+            grid.attach(&check, c as i32 + 1, r as i32 + 1, 1, 1);
+            checks.push((*bit, check));
+        }
+    }
+    let preview = gtk::Label::builder().css_classes(["monospace"]).selectable(true).build();
+    grid.attach(&preview, 0, 4, 5, 1);
+    perms.add(&grid);
+    let note = gtk::Label::builder().justify(gtk::Justification::Center).wrap(true).margin_top(6).build();
+    perms.add(&note);
+    page.add(&perms);
+    // (A group shows its rows above everything else in it.)
+    let perms = adw::PreferencesGroup::new();
+    let (mode_row, mode) = field("Change", "No change", Vec::new());
+    mode_row.set_subtitle(MODE_HELP);
+    perms.add(&mode_row);
+    let enclosed = adw::SwitchRow::builder().title("Apply to enclosed items").subtitle("User, group and permissions of everything in the folders").visible(sheet.has_folder()).build();
+    perms.add(&enclosed);
+    let (files_row, files) = field("Files inside", "No change", Vec::new());
+    let (folders_row, folders) = field("Folders inside", "No change", Vec::new());
+    for row in [&files_row, &folders_row] {
+        enclosed.bind_property("active", row, "visible").sync_create().build();
+        perms.add(row);
+    }
+    page.add(&perms);
+
+    let sheet = Rc::new(sheet);
+    let form = {
+        let (user, group, mode, enclosed, files, folders) = (user.clone(), group.clone(), mode.clone(), enclosed.clone(), files.clone(), folders.clone());
+        move || Form {
+            user: user.text().into(),
+            group: group.text().into(),
+            mode: mode.text().into(),
+            enclosed: enclosed.is_active(),
+            files: files.text().into(),
+            folders: folders.text().into(),
+        }
+    };
+    // Set while the boxes follow the text, which must not write it again.
+    let following = Rc::new(Cell::new(false));
+    let show = {
+        let (sheet, form, following, apply, checks) = (sheet.clone(), form.clone(), following.clone(), apply.clone(), checks.clone());
+        let (files, folders) = (files.downgrade(), folders.downgrade());
+        Rc::new(move || {
+            let v = sheet.view(&form());
+            following.set(true);
+            for (bit, check) in &checks {
+                check.set_inconsistent(v.cells[*bit] == properties::Cell::Mixed);
+                check.set_active(v.cells[*bit] == properties::Cell::On);
+            }
+            following.set(false);
+            preview.set_label(&v.preview);
+            preview.set_css_classes(&[if v.preview.starts_with('0') { "monospace" } else { "dim-label" }]);
+            for (e, hint) in [(&files, &v.files_hint), (&folders, &v.folders_hint)] {
+                if let Some(e) = e.upgrade() {
+                    e.set_placeholder_text(Some(if hint.is_empty() { "No change" } else { hint }));
+                }
+            }
+            apply.set_sensitive(v.changes && v.problem.is_none());
+            let (text, class) = match (&v.problem, v.warning) {
+                (Some(p), _) => (p.as_str(), "error"),
+                (None, Some(w)) => (w, "warning"),
+                _ => ("", ""),
+            };
+            note.set_css_classes(&[class]);
+            note.set_label(text);
+        })
+    };
+    for (bit, check) in checks {
+        let (sheet, following, mode) = (sheet.clone(), following.clone(), mode.downgrade());
+        check.connect_toggled(move |_| {
+            if following.get() {
+                return;
+            }
+            if let Some(mode) = mode.upgrade() {
+                mode.set_text(&sheet.click(&mode.text(), bit));
+            }
+        });
+    }
+    for e in [&user, &group, &mode, &files, &folders] {
+        let (show, apply) = (show.clone(), apply.downgrade());
+        e.connect_changed(move |_| show());
+        e.connect_activate(move |_| {
+            if let Some(b) = apply.upgrade().filter(|b| b.is_sensitive()) {
+                b.emit_clicked();
+            }
+        });
+    }
+    let s = show.clone();
+    enclosed.connect_active_notify(move |_| s());
+    show();
+    move || (sheet.clone(), form())
+}
 
 pub fn dialog(ctx: &Rc<Ctx>) {
     let Some(tab) = ctx.active_tab() else { return };
     let dir = tab.loc.borrow().clone();
-    let mut entries = tab.selected_entries();
+    let entries = tab.selected_entries();
+    // Nothing selected: the folder itself.
     let this_folder = entries.is_empty();
-    if this_folder {
-        // Nothing selected: the folder itself.
-        entries.push(FileEntry { name: dir.name(), is_dir: true, ..Default::default() });
-    }
-    let targets: Vec<Location> = if this_folder { vec![dir.clone()] } else { entries.iter().map(|e| dir.join(&e.name)).collect() };
 
     let page = adw::PreferencesPage::new();
     let general = adw::PreferencesGroup::new();
@@ -32,22 +188,24 @@ pub fn dialog(ctx: &Rc<Ctx>) {
         r
     };
     let title = match entries.as_slice() {
+        [] => dir.name(),
         [one] => one.name.clone(),
         many => format!("{} items", many.len()),
     };
     row("Where", &if this_folder { dir.parent().map(|p| p.display()).unwrap_or_default() } else { dir.display() });
-    if let [one] = entries.as_slice()
-        && !this_folder {
-            row("Modified", &fmt::time(one.mtime));
-            if let Some(o) = &one.owner {
-                row("Owner", o);
+    if let [one] = entries.as_slice() {
+        row("Kind", &crate::pane::kind_of(one));
+        for (title, time) in [("Modified", one.mtime), ("Created", one.created), ("Accessed", one.accessed)] {
+            if time.is_some() {
+                row(title, &fmt::time(time));
             }
         }
+    }
     let size_row = row("Size", "Counting…");
     page.add(&general);
 
     // Size in the background (folders can be large).
-    let items: Vec<(Location, bool, u64)> = targets.iter().zip(&entries).map(|(t, e)| (t.clone(), e.is_dir, e.size)).collect();
+    let items: Vec<(Location, bool, u64)> = if this_folder { vec![(dir.clone(), true, 0)] } else { entries.iter().map(|e| (dir.join(&e.name), e.is_dir, e.size)).collect() };
     let weak = size_row.downgrade();
     glib::spawn_future_local(async move {
         let total = shellship_model::fileops::total_size(items).await;
@@ -58,71 +216,64 @@ pub fn dialog(ctx: &Rc<Ctx>) {
             });
         }
     });
-    // Permissions grid.
-    let start = entries.iter().find_map(|e| e.mode).or(if this_folder { None } else { Some(0o644) });
-    let perms = adw::PreferencesGroup::builder().title("Permissions").build();
-    let mode = Rc::new(Cell::new(start.unwrap_or(0o755)));
-    let grid = gtk::Grid::builder().column_spacing(18).row_spacing(6).margin_top(6).margin_bottom(6).halign(gtk::Align::Center).build();
-    for (c, h) in ["Read", "Write", "Execute"].iter().enumerate() {
-        grid.attach(&gtk::Label::builder().label(*h).css_classes(["caption", "dim-label"]).build(), c as i32 + 1, 0, 1, 1);
-    }
-    let octal = gtk::Label::builder().css_classes(["monospace"]).build();
-    let mut checks = Vec::new();
-    for (r, who) in ["Owner", "Group", "Others"].iter().enumerate() {
-        grid.attach(&gtk::Label::builder().label(*who).xalign(0.0).build(), 0, r as i32 + 1, 1, 1);
-        for c in 0..3 {
-            let bit = 1u32 << (8 - (r * 3 + c));
-            let check = gtk::CheckButton::builder().active(mode.get() & bit != 0).halign(gtk::Align::Center).build();
-            let (m, o) = (mode.clone(), octal.clone());
-            check.connect_toggled(move |b| {
-                m.set(if b.is_active() { m.get() | bit } else { m.get() & !bit });
-                o.set_label(&format!("{:o}  {}", m.get() & 0o777, mode_string(m.get())));
-            });
-            grid.attach(&check, c as i32 + 1, r as i32 + 1, 1, 1);
-            checks.push(check);
-        }
-    }
-    octal.set_label(&format!("{:o}  {}", mode.get() & 0o777, mode_string(mode.get())));
-    grid.attach(&octal, 0, 4, 4, 1);
-    perms.add(&grid);
-    let recursive = adw::SwitchRow::builder().title("Apply to enclosed items").subtitle("Folders keep their search (x) permission").visible(entries.iter().any(|e| e.is_dir)).build();
-    perms.add(&recursive);
-    if start.is_none() {
-        perms.set_description(Some("The current permissions are not known; choose them and Apply."));
-    }
-    page.add(&perms);
 
-    let apply = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build();
+    let apply = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).sensitive(false).build();
     let header = adw::HeaderBar::new();
     header.pack_end(&apply);
-    let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&page));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
-    view.set_content(Some(&toasts));
-    let dialog = adw::Dialog::builder().title(title).content_width(460).content_height(620).child(&view).build();
+    view.set_content(Some(&page));
+    let dialog = adw::Dialog::builder().title(title).content_width(520).content_height(760).child(&view).build();
+    dialog.present(ctx.toasts.root().as_ref());
 
-    let (ctx2, dialog2) = (ctx.clone(), dialog.clone());
+    let ctx = ctx.clone();
+    glib::spawn_future_local(load(ctx, dir, entries, page, apply, dialog.downgrade()));
+}
+
+async fn load(ctx: Rc<Ctx>, dir: Location, entries: Vec<FileEntry>, page: adw::PreferencesPage, apply: gtk::Button, dialog: glib::WeakRef<adw::Dialog>) {
+    let sheet = match Sheet::load(&dir, &entries).await {
+        Ok(s) => s,
+        Err(e) => {
+            page.add(&adw::PreferencesGroup::builder().title("Permissions").description(glib::markup_escape_text(&e)).build());
+            return;
+        }
+    };
+    let form = editor(&page, sheet, &apply);
     apply.connect_clicked(move |b| {
-        let (m, rec, targets, ctx, dialog, toasts, b) = (mode.get() & 0o7777, recursive.is_active(), targets.clone(), ctx2.clone(), dialog2.clone(), toasts.clone(), b.clone());
+        let (sheet, form) = form();
+        let (ctx, dialog, b) = (ctx.clone(), dialog.clone(), b.clone());
         b.set_sensitive(false);
         glib::spawn_future_local(async move {
-            let mut errors = Vec::new();
-            for t in &targets {
-                if let Err(e) = chmod(t, m, rec).await {
-                    errors.push(e);
-                }
-            }
+            let result = sheet.apply(&form).await;
             b.set_sensitive(true);
-            if errors.is_empty() {
-                if let Some(t) = ctx.active_tab() {
-                    t.reload();
+            let Some(dialog) = dialog.upgrade() else { return };
+            let errors = match result {
+                Ok(None) => {
+                    ctx.toast("The change runs in the transfers");
+                    Vec::new()
                 }
+                Ok(Some(errors)) => errors,
+                Err(e) => vec![e],
+            };
+            if let Some(t) = ctx.active_tab() {
+                t.reload();
+            }
+            if errors.is_empty() {
                 dialog.close();
             } else {
-                toasts.add_toast(adw::Toast::new(&glib::markup_escape_text(&errors.join("; "))));
+                show_errors(&errors, Some(&dialog));
             }
         });
     });
-    dialog.present(ctx.toasts.root().as_ref());
+}
+
+/// A window with what went wrong, for reading and copying.
+pub fn show_errors(errors: &[String], parent: Option<&impl IsA<gtk::Widget>>) {
+    let text = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).build();
+    text.buffer().set_text(&errors.join("\n"));
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&gtk::ScrolledWindow::builder().child(&text).vexpand(true).build()));
+    let title = if errors.len() == 1 { "1 Error".to_string() } else { format!("{} Errors", errors.len()) };
+    adw::Dialog::builder().title(title).content_width(640).content_height(420).child(&view).build().present(parent);
 }

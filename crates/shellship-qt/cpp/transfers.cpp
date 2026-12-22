@@ -11,11 +11,12 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "dialogs.h"
 
 namespace {
 
 enum Column { What, Progress, Status, Actions };
-enum Action { Pause = 0, Resume = 1, Stop = 2, Retry = 3, Remove = 4 };
+enum Action { Pause = 0, Resume = 1, Stop = 2, Retry = 3, Remove = 4, Errors = 100 };
 enum State { Queued = 0, Running = 1, Paused = 2, Done = 3, Failed = 4, Stopped = 5 };
 
 QToolButton *actionButton(const char *icon, const QString &tip) {
@@ -81,7 +82,7 @@ QTreeWidgetItem *TransfersPanel::rowFor(quint64 id, int op) {
     if (QTreeWidgetItem *r = m_rows.value(id))
         return r;
     auto *r = new QTreeWidgetItem(m_list);
-    r->setIcon(What, QIcon::fromTheme(op == 2 ? QStringLiteral("edit-delete") : op == 1 ? QStringLiteral("edit-cut") : QStringLiteral("edit-copy")));
+    r->setIcon(What, QIcon::fromTheme(op == 3 ? QStringLiteral("document-properties") : op == 2 ? QStringLiteral("edit-delete") : op == 1 ? QStringLiteral("edit-cut") : QStringLiteral("edit-copy")));
     auto *bar = new QProgressBar();
     bar->setTextVisible(false);
 
@@ -97,12 +98,17 @@ QTreeWidgetItem *TransfersPanel::rowFor(quint64 id, int op) {
     bl->setContentsMargins(0, 0, 0, 0);
     bl->setSpacing(0);
     struct B { const char *icon; QString tip; int action; };
-    for (const B &b : {B{"media-playback-pause", tr("Pause"), Pause}, B{"media-playback-start", tr("Resume"), Resume}, B{"view-refresh", tr("Retry"), Retry},
+    for (const B &b : {B{"view-list-text", tr("Show All Errors"), Errors}, B{"media-playback-pause", tr("Pause"), Pause}, B{"media-playback-start", tr("Resume"), Resume}, B{"view-refresh", tr("Retry"), Retry},
                        B{"media-playback-stop", tr("Stop"), Stop}, B{"edit-clear", tr("Remove from List"), Remove}}) {
         QToolButton *t = actionButton(b.icon, b.tip);
         t->setObjectName(QString::number(b.action));
         const int action = b.action;
-        connect(t, &QToolButton::clicked, this, [id, action] { shellship_job_action(id, action); });
+        connect(t, &QToolButton::clicked, this, [this, id, action] {
+            if (action == Errors)
+                showErrors(take(shellship_job_errors(id)), window());
+            else
+                shellship_job_action(id, action);
+        });
         bl->addWidget(t);
     }
     m_list->setItemWidget(r, Actions, buttons);
@@ -145,7 +151,7 @@ void TransfersPanel::update() {
         QWidget *buttons = m_list->itemWidget(r, Actions);
         for (QToolButton *t : buttons->findChildren<QToolButton *>()) {
             const int a = t->objectName().toInt();
-            const bool show = (a == Pause && (j.state == Running || j.state == Queued)) || (a == Resume && j.state == Paused) ||
+            const bool show = (a == Errors && j.errors > 1) || (a == Pause && j.op != 3 && (j.state == Running || j.state == Queued)) || (a == Resume && j.state == Paused) ||
                               (a == Retry && (j.state == Failed || j.state == Stopped)) || (a == Stop && !finished) || (a == Remove && finished);
             t->setVisible(show);
         }

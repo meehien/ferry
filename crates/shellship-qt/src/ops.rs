@@ -23,7 +23,7 @@ pub(crate) fn toast(text: &str) {
 }
 
 /// Entry indices from C.
-unsafe fn indices<'a>(idx: *const u32, n: u32) -> &'a [u32] {
+pub(crate) unsafe fn indices<'a>(idx: *const u32, n: u32) -> &'a [u32] {
     if idx.is_null() || n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(idx, n as usize) } }
 }
 
@@ -244,8 +244,10 @@ pub struct ShellShipJob {
     pub fraction: f64,
     /// 0 queued, 1 running, 2 paused, 3 done, 4 failed, 5 stopped.
     pub state: i32,
-    /// 0 copy, 1 move, 2 delete.
+    /// 0 copy, 1 move, 2 delete, 3 permissions and owners.
     pub op: i32,
+    /// How many errors shellship_job_errors has.
+    pub errors: u32,
 }
 
 #[unsafe(no_mangle)]
@@ -269,9 +271,10 @@ pub unsafe extern "C" fn shellship_job(i: u32, out_job: *mut ShellShipJob) -> bo
         Op::Copy => 0,
         Op::Move => 1,
         Op::Delete => 2,
+        Op::Properties => 3,
     };
     unsafe {
-        *out_job = ShellShipJob { id: j.id, title: out(j.title()), status: out(jobs::status(j)), fraction: jobs::fraction(j).unwrap_or(-1.0), state, op };
+        *out_job = ShellShipJob { id: j.id, title: out(format!("{}{}", j.verb(), j.title())), status: out(jobs::status(j)), fraction: jobs::fraction(j).unwrap_or(-1.0), state, op, errors: j.errors.borrow().len() as u32 };
     }
     true
 }
@@ -285,6 +288,12 @@ pub unsafe extern "C" fn shellship_job_clear(j: *mut ShellShipJob) {
     }
     j.title = std::ptr::null_mut();
     j.status = std::ptr::null_mut();
+}
+
+/// Everything that went wrong in a job, one per line.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_job_errors(id: u64) -> *mut c_char {
+    out(jobs::jobs().iter().find(|j| j.id == id).map(|j| j.errors.borrow().join("\n")).unwrap_or_default())
 }
 
 /// 0 pause, 1 resume, 2 stop, 3 retry, 4 remove, 5 start now.

@@ -66,6 +66,12 @@ struct Sftp {
 #[derive(Debug)]
 pub struct SessionEnded(String);
 
+impl SessionEnded {
+    pub(crate) fn new(why: String) -> Self {
+        SessionEnded(why)
+    }
+}
+
 impl std::fmt::Display for SessionEnded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -415,6 +421,19 @@ impl Session {
             put_string(b, &self.enc(path));
             attrs.encode(b);
         })
+    }
+
+    /// The attributes of a link itself. None: the server can't.
+    pub fn send_link_attrs(&self, path: &str, attrs: &Attrs) -> Result<Option<Pending>> {
+        if !self.has_extension("lsetstat@openssh.com") {
+            return Ok(None);
+        }
+        self.send(SSH_FXP_EXTENDED, |b| {
+            put_string(b, b"lsetstat@openssh.com");
+            put_string(b, &self.enc(path));
+            attrs.encode(b);
+        })
+        .map(Some)
     }
 
     // ---- convenience calls (send and wait) -----------------------------------

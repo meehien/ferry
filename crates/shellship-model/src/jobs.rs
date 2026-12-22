@@ -15,6 +15,7 @@ use anyhow::Context;
 use shellship_core::place::LocalFile;
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
 
+use crate::properties::Properties;
 use crate::settings;
 use crate::vfs::Location;
 
@@ -23,6 +24,8 @@ pub enum Op {
     Copy,
     Move,
     Delete,
+    /// Permissions and owners, of everything in folders too.
+    Properties,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -59,6 +62,10 @@ pub struct Job {
     pub dest: Option<Location>,
     /// Local deletes go to the trash unless this is false.
     pub trash: bool,
+    /// What [`Op::Properties`] changes.
+    properties: Option<Properties>,
+    /// Every single thing that went wrong, when there are several.
+    pub errors: RefCell<Vec<String>>,
     pub state: RefCell<State>,
     pub progress: RefCell<Arc<Progress>>,
     /// Total bytes, once known.
@@ -113,6 +120,7 @@ impl Job {
         let src_dir = self.items.first().and_then(|i| i.src.parent()).map(|l| l.display()).unwrap_or_default();
         match (&self.op, &self.dest) {
             (Op::Delete, _) => format!("from {src_dir}"),
+            (Op::Properties, _) => format!("in {src_dir}"),
             (_, Some(d)) => match (self.items.first().map(|i| i.src.server().is_some()), d.server().is_some()) {
                 (Some(true), false) => format!("from {src_dir} to {}", d.display()),
                 _ => format!("to {}", d.display()),
@@ -126,11 +134,27 @@ impl Job {
         let dest_remote = self.dest.as_ref().is_some_and(|d| d.server().is_some());
         match self.op {
             Op::Delete => "user-trash-symbolic",
+            Op::Properties => "document-properties-symbolic",
             _ if dest_remote && !src_remote => "shellship-upload-symbolic",
             _ if src_remote && !dest_remote => "shellship-download-symbolic",
             Op::Move => "edit-cut-symbolic",
             Op::Copy => "edit-copy-symbolic",
         }
+    }
+
+    /// Before the title, for all but plain copies.
+    pub fn verb(&self) -> &'static str {
+        match self.op {
+            Op::Copy => "",
+            Op::Move => "Move · ",
+            Op::Delete => "Delete · ",
+            Op::Properties => "Permissions · ",
+        }
+    }
+
+    /// A single command at work on the server goes on or stops.
+    pub fn can_pause(&self) -> bool {
+        self.op != Op::Properties
     }
 
     pub fn bytes(&self) -> u64 {
@@ -180,7 +204,7 @@ impl Job {
     /// Locations whose listings change when the job runs.
     fn touched(&self) -> Vec<Location> {
         let mut out: Vec<Location> = self.dest.iter().cloned().collect();
-        if matches!(self.op, Op::Move | Op::Delete) {
+        if matches!(self.op, Op::Move | Op::Delete | Op::Properties) {
             out.extend(self.items.iter().filter_map(|i| i.src.parent()));
         }
         out.dedup();
@@ -241,7 +265,16 @@ pub fn watch_settings() {
         true
     });
 }
+
 pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<Job> {
+    enqueue(op, items, dest, trash, None)
+}
+
+pub fn add_properties(items: Vec<Item>, properties: Properties) -> Rc<Job> {
+    enqueue(Op::Properties, items, None, false, Some(properties))
+}
+
+fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>) -> Rc<Job> {
     let id = NEXT_ID.with(|n| {
         let id = n.get();
         n.set(id + 1);
@@ -253,6 +286,8 @@ pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<
         items,
         dest,
         trash,
+        properties,
+        errors: RefCell::default(),
         state: RefCell::new(State::Queued),
         progress: RefCell::new(Arc::new(Progress::default())),
         total: Cell::new(None),
@@ -291,6 +326,7 @@ fn start(job: &Rc<Job>) {
         job.started.set(Some(Instant::now()));
     }
     job.finished.set(None);
+    job.errors.take();
     job.speed.set(0.0);
     job.sample.set(None);
     job.attempts.set(job.attempts.get() + 1);
@@ -302,6 +338,12 @@ fn start(job: &Rc<Job>) {
         let state = match result {
             Ok(()) => State::Done,
             Err(Failure::Stopped) => State::Stopped,
+            Err(Failure::Several(errors)) => {
+                let e = FileErrors(errors);
+                let short = e.to_string();
+                *job.errors.borrow_mut() = e.0;
+                State::Failed(short)
+            }
             Err(Failure::Error(e, retryable)) => {
                 // Only tries that came no further count.
                 let skipped = job.progress.borrow().skipped.load(Ordering::Relaxed);
@@ -363,7 +405,7 @@ fn tick() {
 // ---- controls ------------------------------------------------------------------------
 
 pub fn pause(job: &Job) {
-    if *job.state.borrow() == State::Running {
+    if *job.state.borrow() == State::Running && job.can_pause() {
         job.progress.borrow().pause();
         *job.state.borrow_mut() = State::Paused;
         changed();
@@ -440,14 +482,20 @@ enum Failure {
     Stopped,
     /// Message, and whether a retry may help (the connection dropped).
     Error(String, bool),
+    /// Some files or folders, while the others went well.
+    Several(Vec<String>),
 }
 
 fn fail(e: anyhow::Error) -> Failure {
     if transfer::is_cancelled(&e) {
         return Failure::Stopped;
     }
+    let e = match e.downcast::<FileErrors>() {
+        Ok(several) => return Failure::Several(several.0),
+        Err(e) => e,
+    };
     let msg = format!("{e:#}");
-    let retryable = (transfer::has_lost(&e) || is_lost(&msg)) && transfer::broke_off(&e) && !e.chain().any(|c| c.is::<FileErrors>());
+    let retryable = (transfer::has_lost(&e) || is_lost(&msg)) && transfer::broke_off(&e);
     Failure::Error(msg, retryable)
 }
 
@@ -472,6 +520,10 @@ fn options(server: Option<&crate::vfs::Server>, within: &Arc<Finished>) -> Optio
 
 async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     let progress = job.progress.borrow().clone();
+    if let Some(p) = &job.properties {
+        let errors = p.run(&progress).await.map_err(fail)?;
+        return if errors.is_empty() { Ok(()) } else { Err(Failure::Several(errors)) };
+    }
     // Totals for the progress bar. Items that were moved have no size any more.
     let done = job.done.borrow().items;
     if done == 0 {
@@ -486,6 +538,7 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
             return Err(Failure::Stopped);
         }
         match job.op {
+            Op::Properties => unreachable!("see above"),
             Op::Delete => delete(item, job.trash, &progress).await?,
             Op::Copy | Op::Move => {
                 let dest = job.dest.clone().expect("copy and move have a destination");
@@ -690,7 +743,7 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, pr
 }
 
 /// Wait while the job is paused; Err when it is stopped.
-fn gate(progress: &Arc<Progress>) -> anyhow::Result<()> {
+pub(crate) fn gate(progress: &Arc<Progress>) -> anyhow::Result<()> {
     if progress.is_paused() || progress.is_cancelled() {
         let p = progress.clone();
         crate::rt::block_on(async move { p.gate().await })?;
@@ -775,12 +828,16 @@ pub fn status(job: &Job) -> String {
     let amount = match job.total.get() {
         Some(t) if t > 0 => format!("{} of {}", crate::fmt::human_size(bytes.min(t)), crate::fmt::human_size(t)),
         _ if job.op == Op::Delete => format!("{files} deleted"),
+        _ if job.op == Op::Properties => format!("{files} item{}", if files == 1 { "" } else { "s" }),
         _ => crate::fmt::human_size(bytes),
     };
     match &*job.state.borrow() {
         State::Queued if job.attempts.get() > 0 => format!("Waiting to retry (attempt {} failed)", job.attempts.get()),
         State::Queued => "Waiting".into(),
         State::Running => {
+            if job.op == Op::Properties {
+                return amount;
+            }
             if job.total.get().is_none() && bytes == 0 && job.op != Op::Delete {
                 return "Preparing…".into();
             }
@@ -803,7 +860,7 @@ pub fn status(job: &Job) -> String {
                 (Some(a), Some(b)) => format!(" in {}", duration(b.duration_since(a).as_secs_f64())),
                 _ => String::new(),
             };
-            let what = if job.op == Op::Delete { format!("{files} deleted") } else { crate::fmt::human_size(bytes) };
+            let what = if matches!(job.op, Op::Delete | Op::Properties) { amount } else { crate::fmt::human_size(bytes) };
             format!("Done · {what}{took}")
         }
         State::Failed(e) => format!("Failed: {e}"),
@@ -837,7 +894,7 @@ mod tests {
         assert!(!again(anyhow::anyhow!("/srv/x is a directory")));
         assert!(!again(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()));
         // Names of files must not count.
-        assert!(!again(FileErrors(vec!["/srv/connection: Permission denied".into()]).into()));
+        assert!(matches!(fail(FileErrors(vec!["/srv/connection: Permission denied".into()]).into()), Failure::Several(_)));
         assert!(is_lost("ssh: Could not resolve hostname box: Temporary failure in name resolution"));
         assert!(!is_lost("dev@box: Permission denied (publickey). Connection closed"));
         assert_eq!(FileErrors(vec!["a".into(), "b".into(), "c".into()]).to_string(), "a (and 2 more errors)");

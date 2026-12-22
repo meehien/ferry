@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
 use crate::channel::{Channel, Output, Reader, Stderr, Writer};
-use crate::sftp::{Attrs, DirEntry, StatusCode, status_error};
+use crate::sftp::{Attrs, DirEntry, SessionEnded, StatusCode, status_error};
 use crate::place::TempName;
 use crate::ssh::Master;
 use crate::transfer::{Progress, beside, split_remote};
@@ -137,6 +137,57 @@ fn framed(script: &[u8]) -> Vec<u8> {
 
 pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output> {
     finished(master.open_exec(b"exec sh").await?.output(&framed(script)).await?)
+}
+
+/// Run a script that goes on for long, and hand over each line that it prints
+/// (errors too) as it comes. Stopping ends it on the server. The result is the
+/// reason why it could not run at all, if so.
+pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, mut line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
+    progress.gate().await?;
+    let mut channel = match master.open_exec(b"exec sh").await {
+        Ok(c) => c,
+        Err(e) => return Ok(Some(e)),
+    };
+    let errors = channel.watch_stderr();
+    let (mut stdin, stdout) = (channel.stdin.take().context("stdin")?, channel.stdout.take().context("stdout")?);
+    let input = framed(&[b"{\n", script, b"\n} 2>&1"].concat());
+    let feed = async {
+        let _ = stdin.write_all(&input).await;
+        let _ = stdin.shutdown().await;
+    };
+    let read = async {
+        let mut lines = tokio::io::BufReader::new(stdout);
+        let (mut buf, mut begun) = (Vec::new(), false);
+        loop {
+            buf.clear();
+            if lines.read_until(b'\n', &mut buf).await? == 0 {
+                return Ok((begun, false));
+            }
+            if !begun {
+                begun = buf.ends_with(BEGIN);
+            } else if buf.starts_with(&END[1..]) {
+                return Ok((true, true));
+            } else {
+                line(master.decode(&buf).trim_end());
+            }
+        }
+    };
+    let (_, end): (_, std::io::Result<(bool, bool)>) = tokio::select! {
+        r = async { tokio::join!(feed, read) } => r,
+        // Dropping the channel ends the script.
+        _ = progress.stopped() => return Err(crate::transfer::Cancelled.into()),
+    };
+    match end {
+        Ok((true, true)) => Ok(None),
+        Ok((false, _)) => {
+            let code = channel.wait().await?;
+            Ok(Some(not_run(code, &errors.finish().await)))
+        }
+        _ => {
+            let why = errors.finish().await;
+            Err(SessionEnded::new(if why.is_empty() { "connection closed".into() } else { why }).into())
+        }
+    }
 }
 
 /// The script's own output and status.
@@ -646,7 +697,7 @@ fn touch(t: i64) -> String {
 }
 
 /// Slices of `items` whose names fit one command line.
-fn chunks<T>(items: &[T], len: impl Fn(&T) -> usize) -> Vec<&[T]> {
+pub(crate) fn chunks<T>(items: &[T], len: impl Fn(&T) -> usize) -> Vec<&[T]> {
     let mut out = Vec::new();
     let (mut start, mut total) = (0, 0);
     for (i, it) in items.iter().enumerate() {

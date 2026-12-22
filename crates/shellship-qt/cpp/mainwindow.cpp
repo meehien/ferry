@@ -1123,6 +1123,7 @@ void MainWindow::getInfo() {
     auto *d = new InfoDialog(t, this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     connect(d, &InfoDialog::applied, t, &TabView::refresh);
+    connect(d, &InfoDialog::queued, this, [this] { toast(tr("The change runs in the transfers")); });
     d->open();
 }
 

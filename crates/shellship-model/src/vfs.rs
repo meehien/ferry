@@ -246,15 +246,7 @@ impl FileEntry {
     pub fn perms(&self) -> String {
         let Some(m) = self.mode else { return String::new() };
         let kind = if self.is_link { 'l' } else if self.is_dir { 'd' } else { '-' };
-        let mut s = String::with_capacity(10);
-        s.push(kind);
-        for shift in [6, 3, 0] {
-            let b = (m >> shift) & 7;
-            s.push(if b & 4 != 0 { 'r' } else { '-' });
-            s.push(if b & 2 != 0 { 'w' } else { '-' });
-            s.push(if b & 1 != 0 { 'x' } else { '-' });
-        }
-        s
+        format!("{kind}{}", shellship_core::attributes::mode_text(m))
     }
 }
 

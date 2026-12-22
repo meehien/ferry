@@ -5,7 +5,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CString, c_char};
+use std::rc::Rc;
 
+use shellship_model::properties::{self, Cell, Form, Sheet};
 use shellship_model::settings::{self, Change, Workspace};
 use shellship_model::vfs::Location;
 
@@ -212,26 +214,101 @@ pub unsafe extern "C" fn shellship_total_size(req: u64, targets: *const c_char) 
     });
 }
 
-/// Set permissions on `targets` (encoded, one per line): EVENT_DONE "req\t"
-/// when done, or "req\t<errors>".
+thread_local! {
+    /// By the request that loaded them, until shellship_properties_free.
+    static SHEETS: RefCell<HashMap<u64, Rc<Sheet>>> = RefCell::new(HashMap::new());
+}
+
+/// Read owners and permissions of entries `idx` of browser `id` (none: of its
+/// folder): EVENT_DONE "req\t" or "req\t<error>". The other shellship_properties
+/// calls then take `req` for them.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_chmod(req: u64, targets: *const c_char, mode: u32, recursive: bool) {
-    let targets: Vec<Location> = unsafe { lines(targets) }.iter().filter_map(|l| Location::decode(l)).collect();
+pub unsafe extern "C" fn shellship_properties_load(req: u64, id: u64, idx: *const u32, n: u32) {
+    let Some(b) = browser(id) else { return };
+    let entries = b.entries();
+    let chosen: Vec<_> = unsafe { crate::ops::indices(idx, n) }.iter().filter_map(|&i| entries.get(i as usize).cloned()).collect();
+    let dir = b.location();
     shellship_model::exec::spawn_local(async move {
-        let mut errors = Vec::new();
-        for t in &targets {
-            if let Err(e) = shellship_model::fileops::chmod(t, mode, recursive).await {
-                errors.push(e);
+        match Sheet::load(&dir, &chosen).await {
+            Ok(s) => {
+                SHEETS.with(|m| m.borrow_mut().insert(req, Rc::new(s)));
+                done(req, "");
             }
+            Err(e) => done(req, &e),
         }
-        done(req, &errors.join("; "));
     });
 }
 
-/// "rwxr-xr-x" for a mode.
+fn sheet(req: u64) -> Option<Rc<Sheet>> {
+    SHEETS.with(|m| m.borrow().get(&req).cloned())
+}
+
+/// Lines: the user now, the group now (empty: they differ), whether a folder
+/// is among them (1/0), the users and the groups to choose from (by tabs).
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_mode_string(mode: u32) -> *mut c_char {
-    out(shellship_model::fileops::mode_string(mode))
+pub extern "C" fn shellship_properties_about(req: u64) -> *mut c_char {
+    let Some(s) = sheet(req) else { return std::ptr::null_mut() };
+    out([s.user.clone(), s.group.clone(), u8::from(s.has_folder()).to_string(), s.users().join("\t"), s.groups().join("\t")].join("\n"))
+}
+
+/// The grid: a line with the columns' titles, then one per row: title, four
+/// bits, name and meaning of the last. A last line explains the mode's text.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_properties_rows() -> *mut c_char {
+    let mut lines = vec![properties::COLUMNS.join("\t")];
+    lines.extend(properties::ROWS.iter().map(|(who, b, name, meaning)| format!("{who}\t{}\t{}\t{}\t{}\t{name}\t{meaning}", b[0], b[1], b[2], b[3])));
+    lines.push(properties::MODE_HELP.into());
+    out(lines.join("\n"))
+}
+
+fn form(text: &str) -> Form {
+    let mut f = text.split('\t').map(String::from);
+    let mut next = || f.next().unwrap_or_default();
+    Form { user: next(), group: next(), mode: next(), enclosed: next() == "1", files: next(), folders: next() }
+}
+
+/// What the form shows, by lines: the twelve boxes (0, 1 or - for mixed, from
+/// bit 0), the preview, the hints for files and folders inside, the problem,
+/// the warning, and whether it changes anything (1/0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_properties_view(req: u64, text: *const c_char) -> *mut c_char {
+    let Some(s) = sheet(req) else { return std::ptr::null_mut() };
+    let v = s.view(&form(&unsafe { arg(text) }));
+    let cells: String = v.cells.iter().map(|c| match c {
+        Cell::Off => '0',
+        Cell::On => '1',
+        Cell::Mixed => '-',
+    }).collect();
+    out([cells, v.preview, v.files_hint, v.folders_hint, clean(&v.problem.unwrap_or_default()), v.warning.unwrap_or_default().into(), u8::from(v.changes).to_string()].join("\n"))
+}
+
+/// The mode's text after a click on the box of `bit`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_properties_click(req: u64, mode: *const c_char, bit: u32) -> *mut c_char {
+    let mode = unsafe { arg(mode) };
+    match sheet(req) {
+        Some(s) if bit < 12 => out(s.click(&mode, bit as usize)),
+        _ => out(mode),
+    }
+}
+
+/// Apply the form: EVENT_DONE "req\t" when done, "req\tqueued", or "req\t!<errors by lines>".
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_properties_apply(req: u64, sheet_req: u64, text: *const c_char) {
+    let (Some(s), form) = (sheet(sheet_req), form(&unsafe { arg(text) })) else { return };
+    shellship_model::exec::spawn_local(async move {
+        match s.apply(&form).await {
+            Ok(None) => done(req, "queued"),
+            Ok(Some(errors)) if errors.is_empty() => done(req, ""),
+            Ok(Some(errors)) => done(req, &format!("!{}", errors.join("\n"))),
+            Err(e) => done(req, &format!("!{e}")),
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_properties_free(req: u64) {
+    SHEETS.with(|m| m.borrow_mut().remove(&req));
 }
 
 /// A local copy to preview `encoded` from: EVENT_DONE "req\t<path>" or "req\t!<error>".

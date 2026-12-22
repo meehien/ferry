@@ -162,6 +162,17 @@ impl Progress {
         (done > allowed).then(|| Duration::from_secs_f64((done - allowed) as f64 / limit as f64))
     }
 
+    /// Wait until it is cancelled.
+    pub async fn stopped(&self) {
+        loop {
+            let woken = self.wake.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            woken.await;
+        }
+    }
+
     /// Wait here while paused; fail once cancelled. Transfers call it before
     /// each batch of requests.
     pub async fn gate(&self) -> Result<()> {

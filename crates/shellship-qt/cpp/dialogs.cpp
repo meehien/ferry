@@ -77,8 +77,6 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
             general->addRow(tr("Created:"), selectable(one.createdText, this));
         if (!one.accessedText.isEmpty())
             general->addRow(tr("Accessed:"), selectable(one.accessedText, this));
-        if (!one.owner.isEmpty())
-            general->addRow(tr("Owner:"), selectable(one.owner + (one.group.isEmpty() ? QString() : QStringLiteral(" : ") + one.group), this));
     }
     auto *size = selectable(tr("Counting…"), this);
     general->addRow(tr("Size:"), size);
@@ -94,84 +92,185 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
     });
     shellship_total_size(sreq, u8(sizeLines.join(QLatin1Char('\n'))).constData());
 
-    // Permissions grid.
+    // Owner and permissions, once they are read.
+    auto *error = new QLabel(tr("Reading the permissions…"), this);
+    error->setTextFormat(Qt::PlainText);
+    error->setWordWrap(true);
+    auto *editor = new QVBoxLayout();
+    layout->addLayout(editor);
+    layout->addWidget(error);
+    layout->addStretch(1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    QPushButton *apply = buttons->addButton(QDialogButtonBox::Apply);
+    apply->setEnabled(false);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    const QVector<quint32> idx = view->selectedIndices();
+    auto id = std::make_shared<quint64>(0);
+    *id = Hub::instance()->request(this, [this, id, editor, error, apply](const QString &problem) {
+        error->setText(problem);
+        error->setVisible(!problem.isEmpty());
+        if (problem.isEmpty())
+            permissions(*id, editor, error, apply);
+    });
+    const quint64 sheet = *id;
+    connect(this, &QObject::destroyed, [sheet] { shellship_properties_free(sheet); });
+    shellship_properties_load(sheet, view->id(), idx.constData(), idx.size());
+    setMinimumWidth(500);
+    fit();
+}
+
+// As high as its texts need at this width.
+void InfoDialog::fit() {
+    layout()->activate();
+    resize(width(), qMax(minimumSizeHint().height(), layout()->totalHeightForWidth(width())));
+}
+
+void InfoDialog::permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, QPushButton *apply) {
+    const QStringList about = take(shellship_properties_about(sheet)).split(QLatin1Char('\n'));
+    const QStringList rows = take(shellship_properties_rows()).split(QLatin1Char('\n'));
+    if (about.size() < 5 || rows.size() < 5)
+        return;
+
+    auto *owner = new QGroupBox(tr("Owner"), this);
+    auto *names = new QFormLayout(owner);
+    names->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto combo = [&](const QString &title, const QString &now, const QString &choices) {
+        auto *c = new QComboBox(owner);
+        c->setEditable(true);
+        c->setInsertPolicy(QComboBox::NoInsert);
+        c->addItems(choices.split(QLatin1Char('\t'), Qt::SkipEmptyParts));
+        c->setCurrentIndex(-1);
+        c->clearEditText();
+        c->lineEdit()->setPlaceholderText(now.isEmpty() ? tr("Different or unknown") : now);
+        names->addRow(title, c);
+        return c;
+    };
+    QComboBox *user = combo(tr("User:"), about[0], about[3]);
+    QComboBox *group = combo(tr("Group:"), about[1], about[4]);
+    editor->addWidget(owner);
+
     auto *perms = new QGroupBox(tr("Permissions"), this);
     auto *grid = new QGridLayout(perms);
-    quint32 start = 0;
-    bool known = false;
-    for (const FileItem &f : items)
-        if (f.hasMode) {
-            start = f.mode;
-            known = true;
-            break;
-        }
-    if (!known)
-        start = thisFolder ? 0755 : 0644;
-    auto mode = std::make_shared<quint32>(start & 07777);
-    const QStringList columns{tr("Read"), tr("Write"), tr("Execute")};
-    for (int c = 0; c < 3; ++c) {
+    const QStringList columns = rows[0].split(QLatin1Char('\t'));
+    for (int c = 0; c < columns.size(); ++c) {
         auto *h = new QLabel(columns[c], perms);
         h->setEnabled(false);
         grid->addWidget(h, 0, c + 1, Qt::AlignCenter);
     }
-    auto *octal = new QLabel(perms);
-    QFont mono(QStringLiteral("monospace"));
-    mono.setStyleHint(QFont::Monospace);
-    octal->setFont(mono);
-    auto showOctal = [octal, mode] { octal->setText(QStringLiteral("%1  %2").arg(QString::number(*mode & 0777, 8).rightJustified(3, QLatin1Char('0')), take(shellship_mode_string(*mode)))); };
-    const QStringList who{tr("Owner"), tr("Group"), tr("Others")};
+    auto *mode = new QLineEdit(perms);
+    mode->setPlaceholderText(tr("No change"));
+    QVector<QCheckBox *> checks(12, nullptr);
     for (int r = 0; r < 3; ++r) {
-        grid->addWidget(new QLabel(who[r], perms), r + 1, 0);
-        for (int c = 0; c < 3; ++c) {
-            const quint32 bit = 1u << (8 - (r * 3 + c));
+        const QStringList f = rows[r + 1].split(QLatin1Char('\t'));
+        grid->addWidget(new QLabel(f[0], perms), r + 1, 0);
+        for (int c = 0; c < 4; ++c) {
+            const quint32 bit = f[c + 1].toUInt();
             auto *check = new QCheckBox(perms);
-            check->setChecked(*mode & bit);
-            connect(check, &QCheckBox::toggled, this, [mode, bit, showOctal](bool on) {
-                *mode = on ? (*mode | bit) : (*mode & ~bit);
-                showOctal();
+            if (c == 3) {
+                check->setText(f[5]);
+                check->setToolTip(f[6]);
+            } else {
+                check->setAccessibleName(f[0] + QStringLiteral(": ") + columns[c]);
+            }
+            // The text decides; the box follows it.
+            connect(check, &QCheckBox::clicked, this, [sheet, bit, mode] {
+                const QString now = mode->text();
+                const QString next = take(shellship_properties_click(sheet, u8(now).constData(), bit));
+                mode->setText(next);
+                if (next == now)
+                    emit mode->textChanged(next);
             });
-            grid->addWidget(check, r + 1, c + 1, Qt::AlignCenter);
+            grid->addWidget(check, r + 1, c + 1, c == 3 ? Qt::AlignLeft : Qt::AlignCenter);
+            checks[bit] = check;
         }
     }
-    showOctal();
-    grid->addWidget(octal, 4, 0, 1, 4);
-    auto *recursive = new QCheckBox(tr("Apply to enclosed items (folders keep their search permission)"), perms);
-    bool anyDir = false;
-    for (const FileItem &f : items)
-        anyDir |= f.isDir;
-    recursive->setVisible(anyDir);
-    grid->addWidget(recursive, 5, 0, 1, 4);
-    if (!known) {
-        auto *note = new QLabel(tr("The current permissions are not known; choose them and Apply."), perms);
-        note->setEnabled(false);
-        grid->addWidget(note, 6, 0, 1, 4);
-    }
-    layout->addWidget(perms);
-    auto *error = new QLabel(this);
-    error->setWordWrap(true);
-    error->hide();
-    layout->addWidget(error);
-    layout->addStretch(1);
+    auto *preview = selectable(QString(), perms);
+    QFont mono(QStringLiteral("monospace"));
+    mono.setStyleHint(QFont::Monospace);
+    grid->addWidget(preview, 4, 0, 1, 5);
+    auto *texts = new QFormLayout();
+    texts->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    texts->addRow(tr("Change:"), mode);
+    auto *help = new QLabel(QString(rows[4]).replace(QStringLiteral(". "), QStringLiteral(".\n")), perms);
+    help->setForegroundRole(QPalette::PlaceholderText);
+    texts->addRow(QString(), help);
+    auto *enclosed = new QCheckBox(tr("Apply to enclosed items"), perms);
+    enclosed->setToolTip(tr("User, group and permissions of everything in the folders"));
+    enclosed->setVisible(about[2] == QLatin1String("1"));
+    texts->addRow(enclosed);
+    auto *files = new QLineEdit(perms);
+    auto *folders = new QLineEdit(perms);
+    texts->addRow(tr("Files inside:"), files);
+    texts->addRow(tr("Folders inside:"), folders);
+    grid->addLayout(texts, 5, 0, 1, 5);
+    editor->addWidget(perms);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    QPushButton *apply = buttons->addButton(QDialogButtonBox::Apply);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(apply, &QPushButton::clicked, this, [this, apply, error, targets, mode, recursive] {
-        apply->setEnabled(false);
-        const quint64 req = Hub::instance()->request(this, [this, apply, error](const QString &errors) {
-            apply->setEnabled(true);
-            if (errors.isEmpty()) {
-                emit applied();
-                accept();
-            } else {
-                error->setText(errors);
-                error->show();
-            }
-        });
-        shellship_chmod(req, u8(targets.join(QLatin1Char('\n'))).constData(), *mode & 07777, recursive->isChecked());
+    auto form = [user, group, mode, enclosed, files, folders] {
+        QStringList f{user->currentText(), group->currentText(), mode->text(), enclosed->isChecked() ? QStringLiteral("1") : QStringLiteral("0"), files->text(), folders->text()};
+        f.replaceInStrings(QStringLiteral("\t"), QStringLiteral(" "));
+        return u8(f.join(QLatin1Char('\t')));
+    };
+    auto show = [this, sheet, form, checks, preview, enclosed, files, folders, texts, note, apply, mono] {
+        const QStringList v = take(shellship_properties_view(sheet, form().constData())).split(QLatin1Char('\n'));
+        if (v.size() < 7)
+            return;
+        for (int bit = 0; bit < 12; ++bit) {
+            const QChar c = v[0].at(bit);
+            checks[bit]->setTristate(c == QLatin1Char('-'));
+            checks[bit]->setCheckState(c == QLatin1Char('-') ? Qt::PartiallyChecked : c == QLatin1Char('1') ? Qt::Checked : Qt::Unchecked);
+        }
+        preview->setText(v[1]);
+        preview->setFont(v[1].startsWith(QLatin1Char('0')) ? mono : font());
+        files->setPlaceholderText(v[2].isEmpty() ? tr("No change") : v[2]);
+        folders->setPlaceholderText(v[3].isEmpty() ? tr("No change") : v[3]);
+        texts->setRowVisible(files, enclosed->isChecked());
+        texts->setRowVisible(folders, enclosed->isChecked());
+        note->setText(v[4].isEmpty() ? v[5] : v[4]);
+        note->setVisible(!note->text().isEmpty());
+        apply->setEnabled(v[6] == QLatin1String("1") && v[4].isEmpty());
+    };
+    for (QLineEdit *e : {user->lineEdit(), group->lineEdit(), mode, files, folders})
+        connect(e, &QLineEdit::textChanged, this, show);
+    connect(enclosed, &QCheckBox::toggled, this, [this, show] {
+        show();
+        fit();
     });
-    resize(460, sizeHint().height());
+    show();
+    connect(apply, &QPushButton::clicked, this, [this, sheet, form, apply] {
+        apply->setEnabled(false);
+        const quint64 req = Hub::instance()->request(this, [this, apply](const QString &result) {
+            apply->setEnabled(true);
+            emit applied();
+            if (result.startsWith(QLatin1Char('!'))) {
+                showErrors(result.mid(1), this);
+                return;
+            }
+            if (!result.isEmpty())
+                emit queued();
+            accept();
+        });
+        shellship_properties_apply(req, sheet, form().constData());
+    });
+    apply->setDefault(true);
+    fit();
+}
+
+void showErrors(const QString &lines, QWidget *parent) {
+    auto *d = new QDialog(parent);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    const int n = lines.count(QLatin1Char('\n')) + 1;
+    d->setWindowTitle(n == 1 ? QObject::tr("1 Error") : QObject::tr("%1 Errors").arg(n));
+    auto *layout = new QVBoxLayout(d);
+    auto *text = new QPlainTextEdit(lines, d);
+    text->setReadOnly(true);
+    layout->addWidget(text);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, d);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    layout->addWidget(buttons);
+    d->resize(640, 360);
+    d->open();
 }
 
 // ---- Server Information --------------------------------------------------------------------------

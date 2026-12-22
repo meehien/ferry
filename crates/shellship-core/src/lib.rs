@@ -13,6 +13,7 @@
 //! * [`ops`]: recursive delete and size scans
 
 pub mod agent;
+pub mod attributes;
 pub mod channel;
 pub mod sftp;
 pub mod shell;
