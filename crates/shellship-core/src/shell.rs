@@ -112,13 +112,23 @@ pub(crate) fn not_run(code: i32, stderr: &str) -> anyhow::Error {
     }
 }
 
-pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output> {
+/// What `sh` reads to run a script between the two markers. It ends with the
+/// script's own status: only for a failed command is the whole stderr waited for.
+fn framed(script: &[u8]) -> Vec<u8> {
     let mut input = Vec::with_capacity(script.len() + 128);
     // C messages and dates; the commands must not eat the rest of the script.
     input.extend(b"LC_ALL=C; TZ=UTC0; export LC_ALL TZ\nprintf 'SHELLSHIP-BEGIN\\n'\n{\n");
     input.extend(script);
-    input.extend(b"\n} </dev/null\nprintf '\\nSHELLSHIP-END %s\\n' \"$?\"\n");
-    let mut out = master.open_exec(b"exec sh").await?.output(&input).await?;
+    input.extend(b"\n} </dev/null\nshellship_status=$?\nprintf '\\nSHELLSHIP-END %s\\n' \"$shellship_status\"\nexit \"$shellship_status\"\n");
+    input
+}
+
+pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output> {
+    finished(master.open_exec(b"exec sh").await?.output(&framed(script)).await?)
+}
+
+/// The script's own output and status.
+fn finished(mut out: Output) -> Result<Output> {
     let begin = find(&out.stdout, BEGIN).map(|i| i + BEGIN.len());
     let end = rfind(&out.stdout, END);
     let (Some(begin), Some(end)) = (begin, end) else { return Err(not_run(out.code, &out.stderr)) };
@@ -891,6 +901,23 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command's message can arrive after its output and its exit status.
+    #[tokio::test]
+    async fn late_messages() {
+        for (script, code, message) in [("rm /shellship/nope", 1, "No such file"), ("echo why >&2; false", 1, "why"), ("true", 0, "")] {
+            let done = std::process::Command::new("sh").arg("-c").arg(std::str::from_utf8(&framed(script.as_bytes())).unwrap()).output().unwrap();
+            let (mut late, stderr) = tokio::io::duplex(4096);
+            let exit = async move {
+                late.write_all(&done.stderr).await?;
+                Ok(done.status.code().unwrap())
+            };
+            let channel = Channel::new(Box::new(tokio::io::sink()), Box::new(std::io::Cursor::new(done.stdout)), Box::new(stderr), exit);
+            let out = finished(channel.output(b"").await.unwrap()).unwrap();
+            assert_eq!(out.code, code, "{script}");
+            assert!(out.stderr.contains(message), "{script}: {:?}", out.stderr);
+        }
+    }
 
     #[test]
     fn damaged_listings() {
