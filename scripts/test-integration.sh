@@ -37,15 +37,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-listening() { # port: wait until the kernel's table shows the server
-    local hex
-    hex=$(printf ':%04X 00000000:0000 0A' "$1")
-    until grep -q "$hex" /proc/net/tcp; do kill -0 "${pids[-1]}"; done
+in_table() { # port: the kernel's table has a server on it
+    grep -q "$(printf ':%04X 00000000:0000 0A' "$1")" /proc/net/tcp
+}
+free() { # port: with another server there, the tests would talk to the wrong one
+    ! in_table "$1" || { echo "port $1 is in use" >&2; exit 2; }
+}
+listening() { # port: wait for the server
+    until in_table "$1"; do kill -0 "${pids[-1]}"; done
 }
 openssh() { # port, extra configuration
     # The first value counts, so the extra configuration goes first.
     printf '%s\n' "Port $1" "ListenAddress 127.0.0.1" "$2" "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
         "UsePAM no" "PidFile none" "MaxStartups 100" "PerSourcePenalties no" > "$D/sshd_$1"
+    free "$1"
     /usr/sbin/sshd -D -f "$D/sshd_$1" & pids+=($!)
     listening "$1"
 }
@@ -132,6 +137,7 @@ for kind in $KINDS; do
         install -d -m 700 -o router ~router/.ssh
         install -m 600 -o router "$home/.ssh/id_ed25519.pub" ~router/.ssh/authorized_keys
         [ -f $D/dropbear_key ] || dropbearkey -t ed25519 -f $D/dropbear_key >/dev/null 2>&1
+        free 2225
         dropbear -F -E -s -p 127.0.0.1:2225 -r $D/dropbear_key -P $D/dropbear.pid 2>$D/dropbear.log & pids+=($!)
         listening 2225
         mv $SFTP_SERVER $SFTP_SERVER.off

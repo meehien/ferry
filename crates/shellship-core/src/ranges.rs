@@ -114,8 +114,11 @@ impl Job {
         }
         .await;
         match r {
-            // Another stream has the rest: dropping this one ends it.
-            Ok(()) if !at_end => Ok(()),
+            // Another stream has the rest.
+            Ok(()) if !at_end => {
+                t.stop().await;
+                Ok(())
+            }
             r => t.finish(r).await,
         }
     }
@@ -140,7 +143,7 @@ impl Job {
     }
 
     async fn stream(&self, t: Transfer, part: usize) -> Result<()> {
-        if self.upload { self.send(t, part).await } else { self.receive(t, part).await }
+        if self.upload { self.send(t.upload(), part).await } else { self.receive(t, part).await }
     }
 
     /// Move parts as long as there is something left.

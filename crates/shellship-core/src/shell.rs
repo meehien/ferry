@@ -66,7 +66,8 @@ pub(crate) fn command_line(path: &[u8], body: &str) -> Vec<u8> {
 fn command_line_on(paths: &[(char, &[u8])], body: &str) -> Vec<u8> {
     debug_assert!(!body.contains(['\'', '!']));
     let set: String = paths.iter().map(|(v, path)| format!("{v}=$(printf \"{}x\"); {v}=${{{v}%x}}; ", printf_word(path))).collect();
-    format!("exec sh -c 'printf \"SHELLSHIP-BEGIN\\n\"; {set}{body}'").into_bytes()
+    // Without a group of its own the command can stay when nobody reads it: see Remote.
+    format!("exec sh -c 'kill -0 -$$ 2>/dev/null || echo \"SHELLSHIP-PID $$\"; printf \"SHELLSHIP-BEGIN\\n\"; {set}{body}'").into_bytes()
 }
 
 /// A path as the format of printf.
@@ -88,21 +89,67 @@ fn printf_word(path: &[u8]) -> String {
     word
 }
 
-/// Skip everything up to and including the marker line.
-pub(crate) async fn skip_to_marker(r: &mut Reader) -> std::io::Result<bool> {
+/// Skip everything up to and including the marker line. The result is the end
+/// of what was skipped, or None without a marker.
+pub(crate) async fn skip_to_marker(r: &mut Reader) -> std::io::Result<Option<Vec<u8>>> {
     let mut last = Vec::new();
     // One byte at a time: what follows belongs to the command.
     let mut b = [0u8; 1];
     while r.read(&mut b).await? == 1 {
         last.push(b[0]);
         if last.ends_with(BEGIN) {
-            return Ok(true);
+            return Ok(Some(last));
         }
         if last.len() > 4096 {
             last.drain(..2048);
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+/// A command of [`command_line`] that writes to us. OpenSSH closes the pipe of
+/// a program that nobody reads any more, and that ends it. Dropbear leaves it
+/// waiting, and the connection with it, so there it is ended when this is
+/// dropped before its own end.
+pub(crate) struct Remote {
+    master: Master,
+    pid: Option<u32>,
+}
+
+impl Remote {
+    /// From what came before the marker.
+    pub(crate) fn new(master: &Master, before: &[u8]) -> Remote {
+        let text = String::from_utf8_lossy(before);
+        let pid = text.lines().rev().find_map(|l| l.strip_prefix("SHELLSHIP-PID ")).and_then(|n| n.trim().parse().ok());
+        Remote { master: master.clone(), pid }
+    }
+
+    /// It ended by itself, or does when its input ends.
+    pub(crate) fn ended(&mut self) {
+        self.pid = None;
+    }
+
+    /// End it now.
+    pub(crate) async fn stop(mut self) {
+        if let Some(pid) = self.pid.take() {
+            stop(&self.master, pid).await;
+        }
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let master = self.master.clone();
+            runtime.spawn(async move { stop(&master, pid).await });
+        }
+    }
+}
+
+async fn stop(master: &Master, pid: u32) {
+    let _ = run_script(master, format!("p={pid}\n{STOP}").as_bytes()).await;
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -143,7 +190,7 @@ pub(crate) async fn run_script(master: &Master, script: &[u8]) -> Result<Output>
 /// (errors too) as it comes. Stopping ends it on the server. The result is the
 /// reason why it could not run at all, if so.
 pub(crate) async fn run_lines(master: &Master, script: &[u8], progress: &Progress, line: impl FnMut(&str)) -> Result<Option<anyhow::Error>> {
-    Ok(stream(master, &framed(&[b"{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
+    Ok(stream(master, &framed(&[b"echo $$\n{\n", script, b"\n} 2>&1"].concat()), progress, line).await?.err())
 }
 
 /// Run a command of the user's in a folder (empty: the login folder), and hand
@@ -157,14 +204,9 @@ pub async fn run_command(master: &Master, dir: &str, text: &str, progress: &Prog
     // With eval, a mistake in the text ends only the ( ), and a long text is no argument.
     input.extend([b"(eval ".as_slice(), &quote_text(&master.encode(text)), b"); } </dev/null 2>&1\nshellship_status=$?\n"].concat());
     input.extend(b"printf '\nSHELLSHIP-END %s\n' \"$shellship_status\"\nexit \"$shellship_status\"\n");
-    let mut group: Option<u32> = None;
     // An empty line is held back: the last one belongs to the end marker.
     let mut empty = false;
-    let result = stream(master, &input, progress, |l| {
-        if group.is_none() {
-            group = l.trim().parse().ok();
-            return;
-        }
+    stream(master, &input, progress, |l| {
         if std::mem::replace(&mut empty, l.is_empty()) {
             line("");
         }
@@ -172,13 +214,7 @@ pub async fn run_command(master: &Master, dir: &str, text: &str, progress: &Prog
             line(l);
         }
     })
-    .await;
-    if let (Err(e), Some(pid)) = (&result, group)
-        && crate::transfer::is_cancelled(e)
-    {
-        let _ = run_script(master, format!("p={pid}\n{STOP}").as_bytes()).await;
-    }
-    result?
+    .await?
 }
 
 /// End the shell `$p` and all that it started. OpenSSH gives it a group of its
@@ -220,7 +256,8 @@ pub fn end_group(leader: u32) {
 }
 
 /// Send `input` to `sh`, and hand over the lines between its two markers. The
-/// result is the exit status, or why nothing ran.
+/// first one is the number of the shell, for Stop. The result is the exit
+/// status, or why nothing ran.
 async fn stream(master: &Master, input: &[u8], progress: &Progress, mut line: impl FnMut(&str)) -> Result<Result<i32>> {
     progress.gate().await?;
     let mut channel = match master.open_exec(b"exec sh").await {
@@ -233,6 +270,7 @@ async fn stream(master: &Master, input: &[u8], progress: &Progress, mut line: im
         let _ = stdin.write_all(input).await;
         let _ = stdin.shutdown().await;
     };
+    let mut shell: Option<u32> = None;
     let read = async {
         let mut lines = tokio::io::BufReader::new(stdout);
         let (mut buf, mut begun) = (Vec::new(), false);
@@ -245,15 +283,22 @@ async fn stream(master: &Master, input: &[u8], progress: &Progress, mut line: im
                 begun = buf.ends_with(BEGIN);
             } else if let Some(code) = buf.strip_prefix(&END[1..]) {
                 return Ok((true, Some(String::from_utf8_lossy(code).trim().parse().unwrap_or(-1))));
+            } else if shell.is_none() {
+                shell = Some(String::from_utf8_lossy(&buf).trim().parse().unwrap_or(0));
             } else {
                 line(master.decode(&buf).trim_end());
             }
         }
     };
-    let (_, end): (_, std::io::Result<(bool, Option<i32>)>) = tokio::select! {
-        r = async { tokio::join!(feed, read) } => r,
-        // Dropping the channel ends the script.
-        _ = progress.stopped() => return Err(crate::transfer::Cancelled.into()),
+    let end: Option<std::io::Result<(bool, Option<i32>)>> = tokio::select! {
+        r = async { tokio::join!(feed, read) } => Some(r.1),
+        _ = progress.stopped() => None,
+    };
+    let Some(end) = end else {
+        if let Some(pid) = shell.filter(|p| *p > 1) {
+            stop(master, pid).await;
+        }
+        return Err(crate::transfer::Cancelled.into());
     };
     match end {
         Ok((true, Some(code))) => Ok(Ok(code)),
@@ -641,7 +686,7 @@ impl Shell {
         // An upload that ends early must not look complete, so its size is checked.
         let body = format!("{LOOK}{}{copy} || {{ [ \"$q\" = \"$p\" ] || rm -f \"$q\"; exit 1; }}; {}exit 0", create(mode), commit(size, mode, mtime));
         let line = command_line_on(&[('p', &self.master.encode(remote)), ('q', &self.master.encode(&q))], &body);
-        let mut t = self.begin(self.master.open_bulk(&line).await?).await?;
+        let mut t = self.begin(self.master.open_bulk(&line).await?).await?.upload();
         let r = async {
             if scp {
                 t.status().await?;
@@ -707,12 +752,12 @@ impl Shell {
         let errors = channel.watch_stderr();
         let stdin = channel.stdin.take().context("stdin")?;
         let mut stdout = channel.stdout.take().context("stdout")?;
-        if !skip_to_marker(&mut stdout).await? {
+        let Some(before) = skip_to_marker(&mut stdout).await? else {
             let code = channel.wait().await?;
             self.closed.store(true, Ordering::Relaxed);
             return Err(not_run(code, &errors.finish().await));
-        }
-        Ok(Transfer { channel, errors, stdin, stdout, buf: Vec::new() })
+        };
+        Ok(Transfer { channel, errors, stdin, stdout, buf: Vec::new(), remote: Remote::new(&self.master, &before) })
     }
 }
 
@@ -800,12 +845,27 @@ pub(crate) struct Transfer {
     stdin: Writer,
     stdout: Reader,
     buf: Vec<u8>,
+    remote: Remote,
 }
 
 /// Bytes moved between two looks at pause, stop and the speed limit.
 pub(crate) const BLOCK: usize = 256 * 1024;
 
 impl Transfer {
+    /// The end of its input ends it, and lets it tidy up.
+    pub(crate) fn upload(mut self) -> Self {
+        self.remote.ended();
+        self
+    }
+
+    /// The rest is not needed.
+    pub(crate) async fn stop(self) {
+        let Transfer { channel, errors, stdin, stdout, remote, .. } = self;
+        // Output that nobody reads would hold up the connection, and with it the request to stop.
+        drop((channel, errors, stdin, stdout));
+        remote.stop().await;
+    }
+
     async fn send(&mut self, data: &[u8]) -> Result<()> {
         self.stdin.write_all(data).await?;
         self.stdin.flush().await?;
@@ -902,7 +962,7 @@ impl Transfer {
 
     /// Close the stream, wait for the command, and pick the error that says most.
     pub(crate) async fn finish<T>(self, result: Result<T>) -> Result<T> {
-        let Transfer { mut channel, errors, mut stdin, stdout, .. } = self;
+        let Transfer { mut channel, errors, mut stdin, stdout, mut remote, .. } = self;
         match &result {
             Err(e) if crate::transfer::is_cancelled(e) || e.is::<crate::sftp::StatusError>() => return result,
             // Our side failed: ending the channel stops the command.
@@ -913,6 +973,7 @@ impl Transfer {
         drop(stdin);
         drop(stdout);
         let code = channel.wait().await?;
+        remote.ended();
         if code == 0 {
             return result;
         }
@@ -1150,7 +1211,7 @@ mod tests {
         assert_eq!(quote_path(b"-rf"), b"'./-rf'");
         assert_eq!(quote_path(b""), b"'.'");
         let c = String::from_utf8(command_line("/é 'x'!\n".as_bytes(), "exec cat \"$p\"")).unwrap();
-        assert_eq!(c, r#"exec sh -c 'printf "SHELLSHIP-BEGIN\n"; p=$(printf "/\303\251\040\047x\047\041\012x"); p=${p%x}; exec cat "$p"'"#);
+        assert_eq!(c, r#"exec sh -c 'kill -0 -$$ 2>/dev/null || echo "SHELLSHIP-PID $$"; printf "SHELLSHIP-BEGIN\n"; p=$(printf "/\303\251\040\047x\047\041\012x"); p=${p%x}; exec cat "$p"'"#);
     }
 
     #[test]
@@ -1163,7 +1224,8 @@ mod tests {
                 "-x" => "./-x".to_string(),
                 p => p.to_string(),
             };
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("SHELLSHIP-BEGIN\n{want}"));
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(text.split_once("SHELLSHIP-BEGIN\n").unwrap().1, want);
         }
     }
 

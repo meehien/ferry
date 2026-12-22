@@ -626,6 +626,60 @@ async fn commands_of_the_user() {
     e.master.exec(&format!("rm -rf {d}")).await.unwrap();
 }
 
+/// Nothing goes on reading on the server after a download, whole or stopped.
+/// (Dropbear does not close the pipe of a program that nobody reads any more.)
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_end_on_the_server() {
+    let e = need_env!(&format!("ending-{}", std::process::id()));
+    if e.master.exec("true").await.is_err() {
+        return;
+    }
+    let s = Session::open(&e.master).await.unwrap();
+    fresh_dir(&s, &e.dir).await;
+    let pool = Pool::open(e.master.clone(), 4).await.unwrap();
+    let (src, remote) = (e.local.join("big"), format!("{}/big", e.dir));
+    std::fs::write(&src, pattern(80 << 20, 3)).unwrap();
+    let p = Arc::new(Progress::default());
+    transfer::put_file(&pool, &src, &remote, &Options::default(), &p).await.unwrap();
+    let ended = async |what: &str| {
+        let script = format!("for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' <$f; echo; done 2>/dev/null | grep '[e]nding-{}' | grep -v sftp-server; :", std::process::id());
+        let mut asked = 0;
+        loop {
+            let left = e.master.exec(&script).await.unwrap();
+            if left.is_empty() {
+                break;
+            }
+            asked += 1;
+            assert!(asked < 100, "after {what}: {}", String::from_utf8_lossy(&left));
+        }
+    };
+    // With a limit there is always more on the way than has been read.
+    for limit in [0, 40 << 20] {
+        let p = Arc::new(Progress::default());
+        p.set_limit(limit);
+        let o = Options { connections: 3, ..Default::default() };
+        transfer::get_file(&pool, &remote, &e.local.join("whole"), &o, &p).await.unwrap();
+        ended("a whole file").await;
+    }
+    for tree in [false, true] {
+        let p = Arc::new(Progress::default());
+        p.set_limit(8 << 20);
+        let job = tokio::spawn({
+            let (pool, master, p, remote, dir, to) = (pool.clone(), e.master.clone(), p.clone(), remote.clone(), e.dir.clone(), e.local.join(format!("stopped{tree}")));
+            async move {
+                if tree { shellship_core::tarstream::get_tree(&master, &dir, &to, p).await } else { transfer::get_file(&pool, &remote, &to, &Options::default(), &p).await.map(|_| ()) }
+            }
+        });
+        while p.bytes.load(std::sync::atomic::Ordering::Relaxed) == 0 && !job.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        p.cancel();
+        assert!(transfer::is_cancelled(&job.await.unwrap().unwrap_err()));
+        ended(if tree { "a stopped tar stream" } else { "a stopped file" }).await;
+    }
+    rm_rf(&s, &e.dir).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn pause_and_stop() {
     use std::sync::atomic::Ordering;

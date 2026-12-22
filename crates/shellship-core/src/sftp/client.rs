@@ -205,7 +205,7 @@ impl Session {
         init.put_u8(SSH_FXP_INIT);
         init.put_u32(3);
         let handshake = async {
-            if marker && !shell::skip_to_marker(&mut stdout).await? {
+            if marker && shell::skip_to_marker(&mut stdout).await?.is_none() {
                 return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
             }
             stdin.write_all(&init).await?;

@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Handle;
 
 use crate::channel::Channel;
-use crate::shell::{command_line, not_run, skip_to_marker};
+use crate::shell::{Remote, command_line, not_run, skip_to_marker};
 use crate::ssh::Master;
 use crate::transfer::{Cancelled, Progress};
 
@@ -51,9 +51,9 @@ impl<S: tokio::io::AsyncWrite + Unpin> Write for Blocking<S> {
 }
 
 /// The result of the local side, unless the remote tar says why it ended.
-async fn finish(mut channel: Channel, errors: crate::channel::Stderr, local: Result<()>, progress: &Progress) -> Result<()> {
+async fn finish(mut channel: Channel, errors: crate::channel::Stderr, remote: Option<Remote>, local: Result<()>, progress: &Progress) -> Result<()> {
     if progress.is_cancelled() {
-        // Dropping the channel ends the remote tar.
+        // Dropping both ends the remote tar.
         return Err(Cancelled.into());
     }
     // A full disk here also makes the remote tar fail.
@@ -64,6 +64,9 @@ async fn finish(mut channel: Channel, errors: crate::channel::Stderr, local: Res
         return local;
     }
     let code = channel.wait().await?;
+    if let Some(mut r) = remote {
+        r.ended();
+    }
     if code != 0 {
         let text = errors.finish().await;
         if code == 255 {
@@ -80,10 +83,11 @@ pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progr
     let errors = channel.watch_stderr();
     drop(channel.stdin.take());
     let mut stdout = channel.stdout.take().context("ssh stdout")?;
-    if !skip_to_marker(&mut stdout).await? {
+    let Some(before) = skip_to_marker(&mut stdout).await? else {
         let code = channel.wait().await?;
         return Err(not_run(code, &errors.finish().await));
-    }
+    };
+    let remote = Remote::new(master, &before);
     let local_dir = local_dir.to_owned();
     let stream = Blocking { inner: stdout, runtime: Handle::current(), progress: progress.clone() };
     let unpacked = tokio::task::spawn_blocking(move || -> Result<()> {
@@ -100,7 +104,7 @@ pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progr
         Ok(())
     })
     .await?;
-    finish(channel, errors, unpacked, &progress).await
+    finish(channel, errors, Some(remote), unpacked, &progress).await
 }
 
 /// Upload `local_dir` into `remote_dir` (created if needed) as one tar stream.
@@ -123,5 +127,5 @@ pub async fn put_tree(master: &Master, local_dir: &Path, remote_dir: &str, progr
         Ok(())
     })
     .await?;
-    finish(channel, errors, packed, &progress).await
+    finish(channel, errors, None, packed, &progress).await
 }
