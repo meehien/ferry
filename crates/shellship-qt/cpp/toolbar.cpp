@@ -221,6 +221,7 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     for (int z = 0; z < 3; ++z) {
         auto *col = new QVBoxLayout();
         auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(titles[z]), this);
+        title->setTextFormat(Qt::RichText);
         col->addWidget(title);
         m_zones[z] = new ToolDropList(QString::fromLatin1(ZONE_IDS[z]), this);
         col->addWidget(m_zones[z]);
@@ -233,7 +234,9 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     menuNote->setEnabled(false);
     layout->addWidget(menuNote);
 
-    layout->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Available Items")), this));
+    auto *available = new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Available Items")), this);
+    available->setTextFormat(Qt::RichText);
+    layout->addWidget(available);
     m_palette = new ToolDropList(QString(), this);
     m_palette->setMinimumHeight(240);
     layout->addWidget(m_palette, 1);

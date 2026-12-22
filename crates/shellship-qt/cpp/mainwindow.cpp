@@ -254,9 +254,11 @@ void MainWindow::buildActions() {
     });
     act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
     act("help-about", tr("About ShellShip"), {}, [this] {
-        QMessageBox::about(this, tr("About ShellShip"),
-                           tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
-                               .arg(QString::fromLatin1(qVersion())));
+        QMessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
+                               .arg(QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
+        box.setTextFormat(Qt::RichText);
+        box.setIconPixmap(windowIcon().pixmap(64));
+        box.exec();
     })->setObjectName(QStringLiteral("about"));
 
     // Tab switches panes, as in two-pane file managers.
@@ -750,6 +752,7 @@ QString MainWindow::askName(TabView *view, const QString &title, const QString &
     d.setWindowTitle(title);
     auto *layout = new QVBoxLayout(&d);
     auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(title.toHtmlEscaped()), &d);
+    heading->setTextFormat(Qt::RichText);
     layout->addWidget(heading);
     auto *edit = new QLineEdit(initial, &d);
     layout->addWidget(edit);
@@ -910,6 +913,7 @@ void MainWindow::transferAnswer(int result, quint64 plan, const QString &heading
     if (result != SHELLSHIP_TRANSFER_ASK)
         return;
     QMessageBox box(QMessageBox::Question, tr("Names Already Taken"), QStringLiteral("<b>%1</b>").arg(heading.toHtmlEscaped()), QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::RichText);
     box.setInformativeText(body);
     QPushButton *replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
     QPushButton *keep = box.addButton(tr("Keep Both"), QMessageBox::AcceptRole);
@@ -933,6 +937,7 @@ void MainWindow::deleteSelection(bool permanent) {
     char *button = nullptr;
     if (shellship_delete_question(t->id(), idx.constData(), idx.size(), permanent, &heading, &body, &button)) {
         QMessageBox box(QMessageBox::Warning, tr("Delete"), QStringLiteral("<b>%1</b>").arg(take(heading).toHtmlEscaped()), QMessageBox::NoButton, this);
+        box.setTextFormat(Qt::RichText);
         box.setInformativeText(take(body));
         QPushButton *go = box.addButton(take(button), QMessageBox::DestructiveRole);
         go->setIcon(QIcon::fromTheme(permanent || t->remote() ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")));

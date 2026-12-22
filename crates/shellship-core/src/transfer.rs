@@ -440,7 +440,7 @@ async fn read_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &
             inflight.push_back((at, len, s.send_read(h, at, len as u32)?));
         }
         let Some((off, len, p)) = inflight.pop_front() else { return Ok(()) };
-        match expect_data(p.wait().await?)? {
+        match expect_data(p.wait().await?, len)? {
             Some(data) => {
                 file.write_all_at(&data, off)?;
                 let got = data.len() as u64;
@@ -658,20 +658,30 @@ async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &A
         let mut off = 0;
         while off < size.max(1) {
             let len = chunk.min(size.max(1) - off);
-            reads.push((off, s.send_read(&h, off, len as u32)?));
+            reads.push((off, len, s.send_read(&h, off, len as u32)?));
             off += len;
         }
         let close = s.send_close(&h)?;
-        let mut reached = 0;
-        for (off, p) in reads {
-            if let Some(data) = expect_data(p.wait().await?)? {
+        let (mut reached, mut got) = (0, 0);
+        for (off, len, p) in reads {
+            if let Some(data) = expect_data(p.wait().await?, len)? {
+                got += data.len() as u64;
                 file.write_all_at(&data, off)?;
                 progress.add(data.len() as u64);
                 reached = reached.max(off + data.len() as u64);
             }
         }
         expect_ok(close.wait().await?)?;
-        file.set_len(reached)?;
+        if got < size {
+            // The server sent less than asked, or the file shrank: read it
+            // with a request for each missing part, up to its real end.
+            progress.bytes.fetch_sub(got, Ordering::Relaxed);
+            let file = Arc::new(file);
+            reached = read_file(pool, vec![s.clone()], remote, attrs, &file, o, progress).await?;
+            file.set_len(reached)?;
+        } else {
+            file.set_len(reached)?;
+        }
         // A tree copy works from the listing's snapshot (like rsync): a file
         // that grew meanwhile is copied up to its listed size.
         reached
@@ -689,8 +699,9 @@ async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &A
 fn keep_attributes(local: &Path, attrs: &Attrs, o: &Options) {
     if o.preserve {
         set_local_times(local, attrs);
+        // Without set-user-ID and the like: a server does not decide that here.
         if let Some(p) = attrs.permissions {
-            let _ = std::fs::set_permissions(local, std::fs::Permissions::from_mode(p & 0o7777));
+            let _ = std::fs::set_permissions(local, std::fs::Permissions::from_mode(p & 0o777));
         }
     }
 }

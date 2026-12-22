@@ -125,16 +125,8 @@ pub struct Master {
 
 impl Master {
     pub fn new(target: Target) -> Result<Self> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let control_dir = base.join("shellship");
-        std::fs::create_dir_all(&control_dir).with_context(|| format!("creating {}", control_dir.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&control_dir, std::fs::Permissions::from_mode(0o700))?;
-        }
+        let control_dir = crate::private::runtime_dir();
+        crate::private::make_dir(&control_dir).with_context(|| format!("creating {}", control_dir.display()))?;
         let native = target.engine.is_built_in().then(|| Arc::new(Native::new(target.clone())));
         Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default() })
     }

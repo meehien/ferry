@@ -7,6 +7,7 @@
 //! * [`shell`]: scp and shell commands, for servers without SFTP
 //! * [`transfer`]: pipelined, optionally multi-channel file and tree transfers
 //! * [`tarstream`]: tar-over-ssh for trees of many small files
+//! * [`private`]: folders only for the user
 //! * [`ops`]: recursive delete and size scans
 
 pub mod agent;
@@ -17,7 +18,11 @@ pub mod codec;
 pub mod keystore;
 pub mod native;
 pub mod ops;
+pub mod private;
 mod ranges;
 pub mod ssh;
 pub mod tarstream;
 pub mod transfer;
+
+#[cfg(test)]
+mod noise;

@@ -287,14 +287,6 @@ impl KeyType {
             KeyType::Ed25519Sk => None,
         }
     }
-    fn args(self) -> &'static [&'static str] {
-        match self {
-            KeyType::Ed25519 => &["-t", "ed25519"],
-            KeyType::Ed25519Sk => &["-t", "ed25519-sk"],
-            KeyType::Rsa4096 => &["-t", "rsa", "-b", "4096"],
-            KeyType::Ecdsa => &["-t", "ecdsa", "-b", "256"],
-        }
-    }
 }
 
 /// Create a key pair. An empty passphrase leaves it unencrypted.
@@ -307,23 +299,37 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    if !has("ssh-keygen") {
-        let kind = kind.native().ok_or("Keys on a security key need OpenSSH (ssh-keygen)")?;
+    // Not with ssh-keygen: it takes a passphrase only as an argument, which
+    // every user of the computer can read, or by asking again.
+    if let Some(kind) = kind.native() {
         return native::new_key(kind, comment).and_then(|k| native::save_pair(&k, path, passphrase)).map_err(|e| format!("{e:#}"));
     }
+    if !has("ssh-keygen") {
+        return Err("Keys on a security key need OpenSSH (ssh-keygen)".into());
+    }
     let mut cmd = Command::new("ssh-keygen");
-    cmd.args(kind.args()).arg("-q").arg("-f").arg(path).arg("-C").arg(comment).arg("-N").arg(passphrase);
-    // Security keys ask for a touch (and maybe a PIN) through askpass.
+    cmd.args(["-t", "ed25519-sk", "-q", "-f"]).arg(path).arg("-C").arg(comment).args(["-N", ""]);
+    // It asks for a touch (and maybe a PIN) through askpass.
     cmd.envs(crate::askpass::env("security key"));
-    run(&mut cmd).map(|_| ())
+    run(&mut cmd)?;
+    // The file only refers to the key in the device.
+    if !passphrase.is_empty()
+        && let Err(e) = native::change_passphrase(path, "", passphrase)
+    {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(native::public_path(path));
+        return Err(format!("The passphrase could not be set: {e:#}"));
+    }
+    Ok(())
 }
 
 /// Change (or add, or remove with an empty new one) a key's passphrase.
 pub fn change_passphrase(key: &Path, old: &str, new: &str) -> Result<(), String> {
-    if !has("ssh-keygen") {
-        return native::change_passphrase(key, old, new).map_err(|e| format!("{e:#}"));
+    if !native::knows(key) && has("ssh-keygen") {
+        // ssh-keygen asks for both itself, see `generate`.
+        return run(Command::new("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
     }
-    run(Command::new("ssh-keygen").arg("-p").arg("-q").arg("-f").arg(key).arg("-P").arg(old).arg("-N").arg(new)).map(|_| ())
+    native::change_passphrase(key, old, new).map_err(|e| format!("{e:#}"))
 }
 
 // ---- installing a key on a server ---------------------------------------------------------
@@ -418,7 +424,8 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
         let s = &conn.session;
         let _ = s.mkdir(".ssh").await;
         let path = ".ssh/authorized_keys";
-        let tmp = std::env::temp_dir().join(format!("shellship-ak-{}", std::process::id()));
+        let dir = shellship_core::private::new_temp_dir("shellship-ak")?;
+        let tmp = dir.join("authorized_keys");
         let pool = shellship_core::transfer::Pool::open(conn.master.clone(), 1).await?;
         let progress = std::sync::Arc::new(shellship_core::transfer::Progress::default());
         let mut text = match shellship_core::transfer::get_file(&pool, path, &tmp, &Default::default(), &progress).await {
@@ -436,7 +443,7 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
             shellship_core::transfer::put_file(&pool, &tmp, path, &shellship_core::transfer::Options { preserve: false, ..Default::default() }, &progress).await?;
         }
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_dir_all(&dir);
         anyhow::Ok(())
     })
     .await
@@ -445,6 +452,24 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passphrases_without_arguments() {
+        let dir = shellship_core::private::new_temp_dir("shellship-pass").unwrap();
+        for kind in [KeyType::Ed25519, KeyType::Rsa4096, KeyType::Ecdsa] {
+            let path = dir.join(kind.file());
+            generate(kind, &path, "a comment", "first").unwrap();
+            assert!(generate(kind, &path, "", "").is_err());
+            let opens = |pass: &str| native::from_text(&std::fs::read_to_string(&path).unwrap(), pass);
+            assert!(opens("first").is_ok() && opens("").is_err());
+            assert!(change_passphrase(&path, "wrong", "second").is_err());
+            change_passphrase(&path, "first", "second").unwrap();
+            assert!(opens("second").is_ok() && opens("first").is_err());
+            change_passphrase(&path, "second", "").unwrap();
+            assert_eq!(opens("").unwrap().comment().to_string(), "a comment");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()

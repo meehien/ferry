@@ -892,6 +892,24 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn damaged_listings() {
+        let caps = Caps::parse("home=/home/u\nlist=full\nscp=1\nuser=1000 u\ngroup=1000 g\n");
+        let samples: Vec<Vec<u8>> = [
+            &b"81a4|12|1000|1000|1700000000|1700000001|u|g|name/\n41ed|4096|0|0|1|2|root|root|a dir/\n"[..],
+            b"-rw-r--r-- 1 1000 1000 12 2026-01-02 03:04:05.000000000 +0100 name",
+            b"lrwxrwxrwx 1 0 0 4 Jan  2 03:04 a -> b",
+            b"crw-rw-rw- 1 0 0 1, 3 Jan  2 2024 null",
+            b"home=/x\nlist=c\nuser=0 root\n",
+        ].iter().map(|s| s.to_vec()).collect();
+        crate::noise::damaged(&samples, 200_000, |d| {
+            parse_stat(d);
+            parse_ls(d, true, 1_700_000_000, &caps);
+            parse_ls(d, false, 1_700_000_000, &caps);
+            Caps::parse(&String::from_utf8_lossy(d));
+        });
+    }
+
     fn caps() -> Caps {
         Caps::parse("home=/root\nlist=ls\nuser=0 root\ngroup=0 wheel\nuser=1000 ann\nscp=1\n")
     }

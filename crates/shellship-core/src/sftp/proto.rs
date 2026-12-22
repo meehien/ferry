@@ -284,6 +284,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn damaged_replies() {
+        let text = |b: &mut BytesMut, s: &[u8]| {
+            b.put_u32(s.len() as u32);
+            b.put_slice(s);
+        };
+        let attrs = Attrs { size: Some(5), uid: Some(1), gid: Some(2), permissions: Some(0o100644), atime: Some(3), mtime: Some(4) };
+        let (mut status, mut names, mut one) = (BytesMut::new(), BytesMut::new(), BytesMut::new());
+        status.put_u32(4);
+        text(&mut status, b"Failure");
+        names.put_u32(2);
+        for n in ["a", "two words"] {
+            text(&mut names, n.as_bytes());
+            text(&mut names, b"-rw-r--r-- 1 u g 5 a");
+            attrs.encode(&mut names);
+        }
+        attrs.encode(&mut one);
+        for (typ, body) in [(SSH_FXP_STATUS, status), (SSH_FXP_NAME, names), (SSH_FXP_ATTRS, one)] {
+            assert!(Response::decode(typ, body.clone().freeze()).is_ok());
+            crate::noise::damaged(&[body.to_vec()], 50_000, |d| {
+                // An error or an answer, never a panic or a huge allocation.
+                let _ = Response::decode(typ, Bytes::copy_from_slice(d));
+            });
+        }
+    }
+
+    #[test]
     fn attrs_roundtrip() {
         let a = Attrs { size: Some(1 << 40), uid: Some(1000), gid: Some(100), permissions: Some(0o100644), atime: Some(1), mtime: Some(2) };
         let mut b = BytesMut::new();

@@ -582,8 +582,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: 
         }
         (Location::Remote { .. }, Location::Remote { .. }) => {
             // Between two servers: through a temporary local folder.
-            let tmp = std::env::temp_dir().join(format!("shellship-relay-{}-{}", std::process::id(), crate::util::unique()));
-            std::fs::create_dir_all(&tmp).map_err(|e| fail(e.into()))?;
+            let tmp = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail(e.into()))?;
             let local = Location::Local(tmp.join(&item.target_name));
             let hop = Item { src: item.src.clone(), is_dir: item.is_dir, size: item.size, target_name: item.target_name.clone() };
             let r = async {

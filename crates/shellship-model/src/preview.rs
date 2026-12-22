@@ -36,9 +36,7 @@ pub async fn fetch(loc: &crate::vfs::Location, size: u64) -> Result<std::path::P
             let conn = crate::conn::get(server).await?;
             let (p, l) = (path.clone(), local.clone());
             crate::rt::run(async move {
-                if let Some(d) = l.parent() {
-                    std::fs::create_dir_all(d)?;
-                }
+                crate::util::make_copy_dir(&l)?;
                 let pool = shellship_core::transfer::Pool::open(conn.master.clone(), 1).await?;
                 shellship_core::transfer::get_file(&pool, &p, &l, &Default::default(), &Default::default()).await.map(|_| ())
             })

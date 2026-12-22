@@ -1,0 +1,54 @@
+# Security
+
+This is the list of what ShellShip promises about security, and how each promise is checked. `scripts/security-check.sh` runs the checks and prints PASS or FAIL for each one. A pass is evidence that the promise holds for the cases that were tried. It is not a proof that ShellShip has no other faults.
+
+## Who could attack
+
+| Attacker | What they can do |
+|---|---|
+| A hostile server | Answers anything it likes after the login: names, sizes, file modes, broken packets |
+| Somebody on the network | Reads and changes the traffic, or answers in the place of the server |
+| Another user of the same computer | Sees the list of processes and the shared temporary folder |
+| Whoever wrote the files | Picks file names with quotes, line breaks or formatting in them |
+| A dependency | Has a published vulnerability |
+
+ShellShip does not protect against a program that runs as the same user, or as root. Such a program can read the memory of ShellShip and the files of the user.
+
+## Promises
+
+| | Promise | Check |
+|---|---|---|
+| S1 | A download writes only inside the folder that the user picked | `scripts/security/hostile-sftp.py` sends names that lead out of it, to both SSH engines; the unit tests `names_outside_the_folder` and `server_copies_stay_in_the_cache` |
+| S2 | A server can't make a program with the set-user-ID bit on this computer | The same server offers one |
+| S3 | Broken or endless answers give an error. They never crash ShellShip or fill the memory, and a short answer never cuts a file | The same server sends wrong lengths, wrong counts, random bytes, half packets, too much data, empty data and a folder inside itself, with 4 GiB of address space and one minute for each; the `damaged_*` unit tests give 450,000 damaged inputs to the parsers of SFTP answers, shell listings and `known_hosts` |
+| S4 | A server whose key changed is refused. An unknown one is refused until the user accepts it | Integration tests `changed_server_key`, `untrusted_server`, `unknown_then_known_server` |
+| S5 | File names never run as commands on the server | The unit test `command_lines_in_a_shell`, and the integration tests with odd names on five kinds of servers |
+| S6 | Passphrases are never in the arguments of a program, where other users can read them | A wrapper writes down the arguments of each `ssh-keygen` during the unit tests; `passphrases_without_arguments` |
+| S7 | Sockets, copies on the way between two servers and saved keys are only for the user | The unit test `only_for_the_user`, the integration test `key_store` |
+| S8 | No dependency has a published vulnerability | `cargo audit` on `Cargo.lock` |
+| S9 | Code that can break a promise is read before it is accepted | `scripts/security/reviewed.txt`, see below |
+
+## The list of reviewed code
+
+`scripts/security/reviewed.txt` holds each line that starts a program, uses a shell or the temporary folder, sets file modes, prints something or shows formatted text, and the number of `unsafe` in each file. The check fails when the code and the list differ. Then read the new lines and ask:
+
+- Can a server, a file name or another user pick any part of it?
+- Does a secret end up in an argument, a message or a file that others can read?
+- For `unsafe`: is the pointer valid for the whole call, and who frees it?
+
+When the answers are fine, `scripts/security-check.sh accept` writes the new list, which goes in the same commit as the code.
+
+## When to run it
+
+Before each release, when `Cargo.lock` changes, and after each change in `shellship-core`, `askpass.rs`, `keys.rs`, `keystore.rs`, `jobs.rs` or `edit.rs`. S8 can fail without any change here, because new vulnerabilities are published all the time.
+
+A security bug gets a check that fails with the bug and passes without it, before the fix is merged. To see that the attacks still find an old bug, run them with an old program: `SHELLSHIP_CLI=/path/to/old/shellship-cli scripts/security-check.sh hostile`.
+
+## What is not checked
+
+- The cryptography. It comes from OpenSSH, or from the library `russh` for the built-in engine, and only its published vulnerabilities are looked up.
+- The windows. That they show names from a server as plain text was read in the code, no test covers it.
+- The `unsafe` code between Rust and Qt or GTK is counted and read, and no tool looks for memory errors in it.
+- A hostile server that speaks SCP. The attack server speaks SFTP only, and for SCP the unit tests damage the listings.
+- Timing, and what stays in memory or swap after a passphrase was used.
+- Nobody from outside has reviewed ShellShip.

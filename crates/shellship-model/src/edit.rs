@@ -143,9 +143,7 @@ fn edit_remote(ui: &Rc<dyn EditUi>, server: Server, remote: String, with: With) 
             let conn = crate::conn::get(&server).await?;
             let (r, l) = (remote.clone(), local.clone());
             crate::rt::run(async move {
-                if let Some(dir) = l.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
+                crate::util::make_copy_dir(&l)?;
                 let attrs = conn.session.stat(&r).await?;
                 let pool = Pool::open(conn.master.clone(), 1).await?;
                 transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;

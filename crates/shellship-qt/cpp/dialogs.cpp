@@ -178,6 +178,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
     setWindowTitle(item.name);
     auto *layout = new QVBoxLayout(this);
     auto *title = new QLabel(QStringLiteral("<b>%1</b> — %2 · %3").arg(item.name.toHtmlEscaped(), place.toHtmlEscaped(), item.sizeText), this);
+    title->setTextFormat(Qt::RichText);
     layout->addWidget(title);
     auto *pages = new QStackedWidget(this);
     auto *busy = new QLabel(tr("Loading…"), pages);
@@ -234,6 +235,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
         pic->setAlignment(Qt::AlignCenter);
         il->addWidget(pic);
         auto *n = new QLabel(QStringLiteral("<b>%1</b><br>%2").arg(name.toHtmlEscaped(), details), info);
+        n->setTextFormat(Qt::RichText);
         n->setAlignment(Qt::AlignCenter);
         il->addWidget(n);
         il->addStretch(1);

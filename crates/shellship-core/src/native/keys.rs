@@ -55,6 +55,13 @@ pub fn from_text(text: &str, passphrase: &str) -> Result<PrivateKey> {
     Ok(decode_secret_key(text, None)?)
 }
 
+/// Whether [`change_passphrase`] knows the kind of key in this file. The
+/// newest kinds need ssh-keygen.
+pub fn knows(path: &Path) -> bool {
+    let text = Zeroizing::new(std::fs::read_to_string(path).unwrap_or_default());
+    !text.contains("BEGIN OPENSSH PRIVATE KEY") || PrivateKey::from_openssh(text.as_str()).is_ok()
+}
+
 /// `path.pub`.
 pub fn public_path(path: &Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();

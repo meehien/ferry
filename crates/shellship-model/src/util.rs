@@ -33,6 +33,13 @@ pub fn server_copy(kind: &str, server: &str, path: &str) -> PathBuf {
     p
 }
 
+/// The folder of [`server_copy`]'s `file`, made only for the user: on the
+/// server others may not be allowed to read it.
+pub fn make_copy_dir(file: &Path) -> std::io::Result<()> {
+    shellship_core::private::make_dir(&cache_dir().join("shellship"))?;
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)
+}
+
 /// `$XDG_DATA_HOME`, or ~/.local/share.
 pub fn data_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share")

@@ -299,7 +299,7 @@ fn usual_agent() -> Option<PathBuf> {
 }
 
 fn serve(path: &Path, upstream: Option<PathBuf>) -> std::io::Result<()> {
-    crate::askpass::make_socket_dir();
+    shellship_core::private::make_dir(&crate::askpass::socket_dir())?;
     let _ = std::fs::remove_file(path);
     let listener = tokio::net::UnixListener::bind(path)?;
     use std::os::unix::fs::PermissionsExt;

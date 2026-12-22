@@ -36,6 +36,7 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     auto *bar = new QHBoxLayout();
     bar->setContentsMargins(8, 4, 8, 4);
     auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Transfers")), this);
+    title->setTextFormat(Qt::RichText);
     bar->addWidget(title);
     bar->addStretch(1);
     m_pauseAll = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-pause")), tr("Pause All"), this);

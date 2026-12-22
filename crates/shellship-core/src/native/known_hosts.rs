@@ -260,6 +260,20 @@ mod tests {
     use crate::native::config;
     use crate::ssh::Target;
 
+    #[test]
+    fn damaged_lines() {
+        let samples: Vec<Vec<u8>> = [
+            "[host]:2222,10.0.0.? ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl a comment",
+            "@cert-authority *.example ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAAQDf",
+            "|1|JfKTdBh7rNbXkVAQCRp4OQoPfmI=|USECr3SWf1JUPsms5AqfD5QfxkM= ssh-ed25519 AAAA",
+        ].iter().map(|s| s.as_bytes().to_vec()).collect();
+        crate::noise::damaged(&samples, 100_000, |d| {
+            if let Some(l) = parse(&String::from_utf8_lossy(d)) {
+                covers(l.hosts, "[host]:2222");
+            }
+        });
+    }
+
     const A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
     const B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
 

@@ -91,7 +91,8 @@ pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, progr
         let mut stream = std::io::BufReader::with_capacity(1 << 20, stream);
         let mut archive = tar::Archive::new(&mut stream);
         archive.set_preserve_mtime(true);
-        archive.set_preserve_permissions(true);
+        // Read, write and execute only: no set-user-ID from a server.
+        archive.set_preserve_permissions(false);
         archive.set_overwrite(true);
         archive.unpack(&local_dir).context("unpacking")?;
         // The padding after the archive, so that the remote tar ends well.

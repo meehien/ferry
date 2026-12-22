@@ -43,6 +43,7 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
         cap->setEnabled(false);
         l->addWidget(cap);
         auto *name = new QLabel(QStringLiteral("<b>%1</b>").arg(where.toHtmlEscaped()), w);
+        name->setTextFormat(Qt::RichText);
         name->setTextInteractionFlags(Qt::TextSelectableByMouse);
         l->addWidget(name);
         return w;

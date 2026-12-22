@@ -5,6 +5,7 @@
 #include <QDBusConnection>
 #include <QDesktopServices>
 #include <QFile>
+#include <QLabel>
 #include <QPointer>
 #include <QStyleFactory>
 #include <QTimer>
@@ -100,6 +101,19 @@ void secretStore(uint64_t req, const char *label, const char *attributes, const 
     keyring::store(req, QString::fromUtf8(label), QString::fromUtf8(attributes), QString::fromUtf8(secret));
 }
 
+/// Labels, message boxes and tooltips show their text as it is, unless they
+/// ask for rich text: names and messages come from servers.
+class PlainLabels : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::Polish)
+            if (auto *l = qobject_cast<QLabel *>(o); l && l->textFormat() == Qt::AutoText)
+                l->setTextFormat(Qt::PlainText);
+        return false;
+    }
+};
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -109,6 +123,8 @@ int main(int argc, char **argv) {
         return askpass;
 
     QApplication app(argc, argv);
+    PlainLabels plainLabels;
+    app.installEventFilter(&plainLabels);
     QApplication::setApplicationName(QStringLiteral("shellship"));
     QApplication::setApplicationDisplayName(QStringLiteral("ShellShip"));
     QApplication::setDesktopFileName(QStringLiteral("io.github.meehien.ShellShip"));

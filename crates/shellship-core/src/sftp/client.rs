@@ -554,9 +554,11 @@ pub fn expect_attrs(r: Response) -> Result<Attrs> {
     }
 }
 
-/// `Some(data)`, or `None` at end of file.
-pub fn expect_data(r: Response) -> Result<Option<Bytes>> {
+/// `Some(data)`, or `None` at end of file. More than the `asked` bytes would
+/// go over other parts of the file, and none at all would never end.
+pub fn expect_data(r: Response, asked: u64) -> Result<Option<Bytes>> {
     match r {
+        Response::Data(d) if d.is_empty() || d.len() as u64 > asked => bail!("the server sent {} bytes instead of {asked}", d.len()),
         Response::Data(d) => Ok(Some(d)),
         Response::Status { code: StatusCode::Eof, .. } => Ok(None),
         r => Err(unexpected(r)),

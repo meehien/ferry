@@ -34,6 +34,7 @@ static void secret(quint64 req, const QString &host, const QString &prompt, bool
     d->setWindowTitle(heading);
     auto *layout = new QVBoxLayout(d);
     auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(heading.toHtmlEscaped()), d);
+    title->setTextFormat(Qt::RichText);
     layout->addWidget(title);
     QString body = prompt.trimmed();
     if (body.endsWith(QLatin1Char(':')))
@@ -74,6 +75,7 @@ static void hostKey(quint64 req, const QString &host, const QString &text) {
         fingerprint.chop(1);
     auto *box = new QMessageBox(QMessageBox::Question, QObject::tr("Unknown Server"), QStringLiteral("<b>%1</b>").arg(QObject::tr("Trust %1?").arg(host).toHtmlEscaped()),
                                 QMessageBox::NoButton, parentWindow());
+    box->setTextFormat(Qt::RichText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QObject::tr("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server "
                                         "administrator gave you. Once trusted, it is saved in your known_hosts file.") +
@@ -109,6 +111,7 @@ static void notice(const QString &host, const QString &text) {
 static void changed(quint64 req, const QString &server, const QString &name) {
     auto *box = new QMessageBox(QMessageBox::Warning, QObject::tr("File Changed on Server"),
                                 QStringLiteral("<b>%1</b>").arg(QObject::tr("“%1” Changed on %2").arg(name, server).toHtmlEscaped()), QMessageBox::NoButton, parentWindow());
+    box->setTextFormat(Qt::RichText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QObject::tr("Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?"));
     QPushButton *mine = box->addButton(QObject::tr("Overwrite Server"), QMessageBox::DestructiveRole);
