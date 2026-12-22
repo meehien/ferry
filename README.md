@@ -11,8 +11,9 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
 - **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour and a colour editor (GTK).
 - **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). Both front ends share the layout.
-- **SFTP over the system's OpenSSH:**
-  - everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
+- **SSH through the system's OpenSSH or built in:** Settings > General > Connections has Automatic, OpenSSH and Built-in. Automatic uses OpenSSH, or the built-in SSH (the Rust library [russh](https://github.com/Eugeny/russh)) where OpenSSH is not installed.
+  - with OpenSSH everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
+  - the built-in SSH reads the same `~/.ssh` files: `config` (with Include, Match, ProxyJump and ProxyCommand), keys, certificates, the agent and `known_hosts`. FIDO keys work through an agent, and GSSAPI logins need OpenSSH;
   - one login per server is shared by all tabs, transfers and the terminal;
   - password, passphrase and host-key prompts appear as ShellShip dialogs, and passwords can be kept in the keyring;
   - servers without the SFTP subsystem are reached through their `sftp-server` program.
@@ -45,14 +46,14 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: OpenSSH ControlMaster handling. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
 | `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
-| `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox |
+| `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox, and logins of every kind, each with both SSH engines |
 | `docker/Dockerfile` | Build/test image (Arch: Rust, GTK4, libadwaita, OpenSSH, Dropbear, BusyBox, rsync) |
 
 ## Build
@@ -64,7 +65,7 @@ The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
     build-qt/shellship-qt
 
-`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
+`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, `--engine` for OpenSSH or the built-in SSH, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`).
 
 ## Tests and benchmarks
     docker build -t shellship-dev docker/
@@ -84,6 +85,7 @@ Benchmark results are in `docs/bench/`.
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
+| M8 | In progress: SCP for servers without SFTP and a protocol choice per server (done), a built-in SSH as an alternative to OpenSSH (done), an optional encrypted key store, faster transfers of large files |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

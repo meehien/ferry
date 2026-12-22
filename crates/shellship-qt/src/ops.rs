@@ -400,6 +400,7 @@ pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
         "restore-session" => b(s.restore_session),
         "confirm-quit" => b(s.confirm_quit),
         "front-end" => s.front_end,
+        "ssh-engine" => s.ssh_engine,
         "at-once" => s.transfers_at_once.to_string(),
         "retries" => s.transfer_retries.to_string(),
         "upload-limit" => s.upload_limit.to_string(),
@@ -427,7 +428,7 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
         "show-hidden" | "parent-row" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,
         "at-once" | "retries" | "upload-limit" | "download-limit" | "tar-folders" | "confirm-delete" => Change::Transfers,
         "terminal" | "terminal-custom" | "editor" | "upload-on-save" | "double-click" => Change::Editing,
-        "restore-session" | "confirm-quit" | "front-end" | "view-mode" => Change::Session,
+        "restore-session" | "confirm-quit" | "front-end" | "ssh-engine" | "view-mode" => Change::Session,
         "highlight" => Change::Theme,
         _ => return false,
     };
@@ -435,6 +436,9 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
         return false;
     }
     if name == "front-end" && !["auto", "gtk", "qt"].contains(&value.as_str()) {
+        return false;
+    }
+    if name == "ssh-engine" && !shellship_model::engine::CHOICES.iter().any(|(id, _)| *id == value) {
         return false;
     }
     settings::update(change, |s| match name.as_str() {
@@ -447,6 +451,7 @@ pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *cons
         "restore-session" => s.restore_session = on,
         "confirm-quit" => s.confirm_quit = on,
         "front-end" => s.front_end = value.clone(),
+        "ssh-engine" => s.ssh_engine = value.clone(),
         "at-once" => s.transfers_at_once = num.unwrap_or(3).clamp(1, 8),
         "retries" => s.transfer_retries = num.unwrap_or(0).min(10),
         "upload-limit" => s.upload_limit = num.unwrap_or(0),

@@ -37,9 +37,13 @@ pub trait Prompts {
 const SOCKET_VAR: &str = "SHELLSHIP_ASKPASS_SOCKET";
 const HOST_VAR: &str = "SHELLSHIP_ASKPASS_HOST";
 
+/// Private to the user, made at start.
+pub(crate) fn socket_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("shellship")
+}
+
 fn socket_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("shellship").join(format!("askpass-{}.sock", std::process::id()))
+    socket_dir().join(format!("askpass-{}.sock", std::process::id()))
 }
 
 /// Environment for ssh processes connecting to `host`.
@@ -60,9 +64,13 @@ fn put(w: &mut impl Write, s: &str) -> std::io::Result<()> {
     w.write_all(s.as_bytes())
 }
 
-/// If this process was started by ssh as its askpass program, ask the app and
-/// return the exit code; otherwise None (a normal start).
+/// If this process was started by ssh as its askpass program, or to show a
+/// server's terminal, do that and return the exit code; otherwise None (a
+/// normal start).
 pub fn client_main() -> Option<i32> {
+    if let Some(code) = crate::terminal_relay::client_main() {
+        return Some(code);
+    }
     let socket = std::env::var(SOCKET_VAR).ok()?;
     let prompt = std::env::args().nth(1).unwrap_or_default();
     let host = std::env::var(HOST_VAR).unwrap_or_default();
@@ -158,6 +166,7 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
 
 pub fn remove_socket() {
     let _ = std::fs::remove_file(socket_path());
+    crate::terminal_relay::remove_socket();
 }
 
 thread_local! {

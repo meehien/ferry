@@ -537,6 +537,17 @@ pub unsafe extern "C" fn shellship_server_location(server: *const c_char, port: 
     }
 }
 
+/// The SSH engines: "id\tlabel" per line, the first is automatic.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_engines() -> *mut c_char {
+    out(shellship_model::engine::CHOICES.iter().map(|(id, l)| format!("{id}\t{l}")).collect::<Vec<_>>().join("\n"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_engine_hint() -> *mut c_char {
+    out(shellship_model::engine::HINT)
+}
+
 /// The protocol choices: "id\tlabel" per line, the first is automatic.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_protocols() -> *mut c_char {

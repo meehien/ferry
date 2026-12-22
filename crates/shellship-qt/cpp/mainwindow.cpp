@@ -255,7 +255,7 @@ void MainWindow::buildActions() {
     act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
     act("help-about", tr("About ShellShip"), {}, [this] {
         QMessageBox::about(this, tr("About ShellShip"),
-                           tr("<h3>ShellShip</h3><p>A dual-pane SFTP file manager over OpenSSH.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
+                           tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
                                .arg(QString::fromLatin1(qVersion())));
     })->setObjectName(QStringLiteral("about"));
 
@@ -690,7 +690,7 @@ void MainWindow::connectDialog(Pane *pane) {
     QDialog d(this);
     d.setWindowTitle(tr("Connect to Server"));
     auto *layout = new QVBoxLayout(&d);
-    auto *intro = new QLabel(tr("ShellShip connects with your OpenSSH setup: ~/.ssh/config, keys, agent, jump hosts and known_hosts all apply."), &d);
+    auto *intro = new QLabel(tr("Your SSH setup applies: ~/.ssh/config, keys, agent, jump hosts and known_hosts."), &d);
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *form = new QFormLayout();

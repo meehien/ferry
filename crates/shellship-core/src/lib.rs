@@ -1,6 +1,7 @@
 //! ShellShip's engine, independent of any UI.
 //!
-//! * [`ssh`]: OpenSSH processes sharing one ControlMaster connection per host
+//! * [`ssh`]: a server's connection, over OpenSSH or the built-in engine
+//! * [`native`]: the built-in SSH engine
 //! * [`sftp`]: an SFTP v3 client speaking over `ssh -s <host> sftp`
 //! * [`shell`]: scp and shell commands, for servers without SFTP
 //! * [`transfer`]: pipelined, optionally multi-channel file and tree transfers
@@ -11,6 +12,7 @@ pub mod channel;
 pub mod sftp;
 pub mod shell;
 pub mod codec;
+pub mod native;
 pub mod ops;
 pub mod ssh;
 pub mod tarstream;

@@ -340,7 +340,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             .application_name("ShellShip")
             .application_icon("io.github.meehien.ShellShip")
             .version(env!("CARGO_PKG_VERSION"))
-            .comments("Dual-pane SFTP and SCP file manager over OpenSSH")
+            .comments("Dual-pane SFTP and SCP file manager")
             .license_type(gtk::License::Gpl30)
             .build()
             .present(Some(&w));

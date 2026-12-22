@@ -4,14 +4,15 @@
 pkgname=shellship-git
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
-pkgdesc="Dual-pane SFTP and SCP file manager over OpenSSH (Qt 6 on Plasma and LXQt, GTK 4 elsewhere)"
+pkgdesc="Dual-pane SFTP and SCP file manager (Qt 6 on Plasma and LXQt, GTK 4 elsewhere)"
 arch=(x86_64 aarch64)
 url="https://github.com/meehien/shellship"
 license=(GPL-3.0-or-later)
 options=(!debug)
-depends=(gtk4 libadwaita glib2 qt6-base openssh hicolor-icon-theme)
+depends=(gtk4 libadwaita glib2 qt6-base hicolor-icon-theme)
 makedepends=(git cargo cmake ninja)
 optdepends=(
+    'openssh: use OpenSSH for connections, and keys on security keys'
     'gnome-keyring: remember passwords (or KWallet / KeePassXC with Secret Service)'
     'code: Edit and Open in VS Code'
     'python-nautilus: "Open in ShellShip" in the Files context menu'

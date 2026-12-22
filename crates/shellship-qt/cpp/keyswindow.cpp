@@ -163,7 +163,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
             QMessageBox::warning(this, tr("Forget Host Key"), err);
         refreshHosts();
     });
-    // Keys and the agent change in the background (ssh-keygen, ssh-add).
+    // Keys and the agent change in the background.
     connect(Hub::instance(), &Hub::keysChanged, this, [this](const QString &text) {
         // After a passphrase change the saved one is wrong: forget it.
         if (text.startsWith(QLatin1String("passphrase:")))
@@ -267,7 +267,7 @@ void KeysWindow::newKey() {
     QDialog d(this);
     d.setWindowTitle(tr("New SSH Key"));
     auto *layout = new QVBoxLayout(&d);
-    auto *intro = new QLabel(tr("ShellShip runs ssh-keygen. A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it."), &d);
+    auto *intro = new QLabel(tr("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it."), &d);
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *form = new QFormLayout();

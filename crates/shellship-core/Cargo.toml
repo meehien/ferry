@@ -1,6 +1,6 @@
 [package]
 name = "shellship-core"
-description = "ShellShip's engine: OpenSSH-backed SFTP/SCP client and transfer engine"
+description = "ShellShip's engine: SFTP/SCP client over OpenSSH or built-in SSH, and transfer engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +11,10 @@ anyhow.workspace = true
 bytes.workspace = true
 tokio.workspace = true
 tar.workspace = true
+libc = "0.2"
+russh = "0.66.2"
+hmac = "0.13"
+sha1 = "0.11"
+data-encoding = "2.11"
+rand = "0.10"
+zeroize = "1.9"

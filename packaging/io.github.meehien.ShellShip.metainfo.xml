@@ -4,9 +4,9 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>ShellShip</name>
-  <summary>Dual-pane SFTP and SCP file manager over OpenSSH</summary>
+  <summary>Dual-pane SFTP and SCP file manager</summary>
   <description>
-    <p>ShellShip browses local folders and servers side by side and moves files between them quickly. It uses your OpenSSH setup as it is: ~/.ssh/config, keys, agent, jump hosts and known_hosts.</p>
+    <p>ShellShip browses local folders and servers side by side and moves files between them quickly. It connects through OpenSSH or its built-in SSH and uses your setup as it is: ~/.ssh/config, keys, agent, jump hosts and known_hosts.</p>
     <ul>
       <li>Two panes with tabs; list, icon and column views</li>
       <li>Fast pipelined SFTP transfers with a queue you can pause, resume and retry</li>

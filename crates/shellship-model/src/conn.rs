@@ -1,4 +1,4 @@
-//! One shared connection per server: an OpenSSH ControlMaster plus a
+//! One shared connection per server (see `shellship_core::ssh::Master`) plus a
 //! session for browsing. Tabs on the same server share it; a second tab that
 //! asks while the first is still connecting waits for the same attempt (one
 //! password prompt, not two).
@@ -78,6 +78,7 @@ pub fn target_for(server: &Server) -> Target {
     t.env = crate::askpass::env(&server.label());
     t.codec = crate::encoding::codec_for(&server.label());
     t.protocol = crate::protocol::for_server(server);
+    t.engine = crate::engine::current();
     t
 }
 
@@ -153,7 +154,7 @@ pub fn check(server: &Server) {
     }
 }
 
-/// Close the server's connection (`ssh -O exit`).
+/// Close the server's connection.
 pub fn disconnect(server: &Server) {
     let slot = SLOTS.with(|m| m.borrow_mut().remove(server));
     if let Some(Slot::Ready(c)) = slot {

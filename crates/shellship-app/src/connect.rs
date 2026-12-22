@@ -50,7 +50,7 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
     let page = adw::PreferencesPage::new();
 
     let group = adw::PreferencesGroup::builder()
-        .description("ShellShip connects with your OpenSSH setup: ~/.ssh/config, keys, agent, jump hosts and known_hosts all apply.")
+        .description("Your SSH setup applies: ~/.ssh/config, keys, agent, jump hosts and known_hosts.")
         .build();
     let server = adw::EntryRow::builder().title("Server (alias, host or user@host)").build();
     let port = adw::EntryRow::builder().title("Port (optional)").input_purpose(gtk::InputPurpose::Digits).build();

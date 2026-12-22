@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
-use shellship_core::ssh::{Master, Protocol, Target};
+use shellship_core::ssh::{Engine, Master, Protocol, Target};
 use shellship_core::transfer::{self, Options, Pool, Progress};
 use shellship_core::{sftp::Session, tarstream};
 
@@ -24,6 +24,9 @@ struct Cli {
     /// auto, sftp or scp.
     #[arg(long, default_value = "auto", value_parser = ["auto", "sftp", "scp"])]
     protocol: String,
+    /// What carries the connection: auto (OpenSSH where installed), openssh or builtin.
+    #[arg(long, default_value = "auto", value_parser = ["auto", "openssh", "builtin"])]
+    engine: String,
     /// Print throughput when done.
     #[arg(long)]
     stats: bool,
@@ -96,6 +99,7 @@ async fn main() -> Result<()> {
     let mut target = Target::new(&cli.host);
     target.port = cli.port;
     target.protocol = Protocol::parse(&cli.protocol);
+    target.engine = Engine::parse(&cli.engine);
     target.options = cli.ssh_options.clone();
     let master = Master::new(target)?;
     let progress = Arc::new(Progress::default());
@@ -118,6 +122,7 @@ async fn main() -> Result<()> {
             let l = s.limits();
             println!("max read {}  max write {}  max packet {}  max handles {}", l.max_read, l.max_write, l.max_packet, l.max_handles);
             println!("protocol {}", s.protocol());
+            println!("engine {}", if master.native().is_some() { "built-in" } else { "OpenSSH" });
             println!("home {}", s.realpath(".").await?);
         }
         Cmd::Ls { path } => {

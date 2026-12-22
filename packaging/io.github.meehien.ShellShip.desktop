@@ -2,7 +2,7 @@
 Type=Application
 Name=ShellShip
 GenericName=SFTP File Manager
-Comment=Dual-pane SFTP and SCP file manager over OpenSSH
+Comment=Dual-pane SFTP and SCP file manager
 Exec=shellship %U
 Icon=io.github.meehien.ShellShip
 Terminal=false

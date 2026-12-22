@@ -16,8 +16,11 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QHBoxLayout>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -79,6 +82,18 @@ QLineEdit *text(const char *name, const QString &placeholder, const QString &aut
         set(name, t.isEmpty() ? autoValue : t);
     });
     return e;
+}
+
+// A page in a scroll area: a small screen scrolls it instead of squashing it.
+QScrollArea *page(QWidget *content, QTabWidget *tabs) {
+    auto *a = new QScrollArea(tabs);
+    a->setFrameShape(QFrame::NoFrame);
+    a->setWidgetResizable(true);
+    a->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    a->setWidget(content);
+    a->viewport()->setAutoFillBackground(false);
+    content->setAutoFillBackground(false);
+    return a;
 }
 
 } // namespace
@@ -156,6 +171,17 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     sf->addRow(QString(), check(tr("Reopen the last tabs"), "restore-session", start));
     sf->addRow(QString(), check(tr("Ask before quitting during transfers"), "confirm-quit", start));
     g->addWidget(start);
+    auto *connections = new QGroupBox(tr("Connections"), general);
+    auto *nf = new QFormLayout(connections);
+    QList<QPair<QString, QString>> engines;
+    for (const QString &line : take(shellship_engines()).split(QLatin1Char('\n')))
+        engines << qMakePair(line.section(QLatin1Char('\t'), 0, 0), line.section(QLatin1Char('\t'), 1));
+    nf->addRow(tr("SSH:"), choice(engines, "ssh-engine", connections));
+    auto *engineNote = new QLabel(take(shellship_engine_hint()) + QLatin1Char('.'), connections);
+    engineNote->setWordWrap(true);
+    engineNote->setEnabled(false);
+    nf->addRow(QString(), engineNote);
+    g->addWidget(connections);
     auto *files = new QGroupBox(tr("Files"), general);
     auto *ff = new QFormLayout(files);
     ff->addRow(QString(), check(tr("Show hidden files"), "show-hidden", files, browsing));
@@ -166,7 +192,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
                                      [browsing](const QString &) { browsing(); }));
     g->addWidget(files);
     g->addStretch(1);
-    tabs->addTab(general, QIcon::fromTheme(QStringLiteral("preferences-system")), tr("General"));
+    tabs->addTab(page(general, tabs), QIcon::fromTheme(QStringLiteral("preferences-system")), tr("General"));
 
     // Transfers.
     auto *transfers = new QWidget(tabs);
@@ -181,7 +207,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     qf->addRow(QString(), check(tr("Ask before moving to the Trash"), "confirm-delete", queue));
     t->addWidget(queue);
     t->addStretch(1);
-    tabs->addTab(transfers, QIcon::fromTheme(QStringLiteral("folder-sync")), tr("Transfers"));
+    tabs->addTab(page(transfers, tabs), QIcon::fromTheme(QStringLiteral("folder-sync")), tr("Transfers"));
 
     // Editing.
     auto *editing = new QWidget(tabs);
@@ -213,7 +239,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     tf->addRow(tr("Command:"), custom);
     e->addWidget(term);
     e->addStretch(1);
-    tabs->addTab(editing, QIcon::fromTheme(QStringLiteral("document-edit")), tr("Editing"));
+    tabs->addTab(page(editing, tabs), QIcon::fromTheme(QStringLiteral("document-edit")), tr("Editing"));
 
     // Columns: which, and in what order, for local folders and for servers.
     auto *columns = new QWidget(tabs);
@@ -266,12 +292,20 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
         connect(upButton, &QPushButton::clicked, this, [move] { move(-1); });
         connect(downButton, &QPushButton::clicked, this, [move] { move(1); });
     }
-    tabs->addTab(columns, QIcon::fromTheme(QStringLiteral("view-file-columns")), tr("Columns"));
+    tabs->addTab(page(columns, tabs), QIcon::fromTheme(QStringLiteral("view-file-columns")), tr("Columns"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
     layout->addWidget(buttons);
-    resize(620, 520);
+    // Wide enough for every page and tall enough for the General page, as far
+    // as the screen allows.
+    int width = 580;
+    for (const QWidget *w : {general, transfers, editing, columns})
+        width = qMax(width, w->minimumSizeHint().width());
+    width += 40;
+    const int rest = layout->sizeHint().height() - tabs->sizeHint().height() + tabs->tabBar()->sizeHint().height();
+    const int wanted = qMax(520, rest + g->heightForWidth(width - 40) + 24);
+    resize(width, qMin(wanted, this->screen()->availableGeometry().height() * 9 / 10));
 }
 
 void applyHighlight() {

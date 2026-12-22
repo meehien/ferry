@@ -85,6 +85,8 @@ void shellship_set_setting_bool(const char *name, bool value);
 void shellship_apply_settings(void);
 char *shellship_servers(void);
 char *shellship_places(void);
+char *shellship_engines(void);
+char *shellship_engine_hint(void);
 char *shellship_protocols(void);
 char *shellship_protocol_hint(void);
 char *shellship_protocol(const char *server, const char *port);

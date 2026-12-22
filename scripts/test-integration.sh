@@ -9,9 +9,12 @@
 #   nosubsystem OpenSSH without the SFTP subsystem, sftp-server installed
 #   shell       OpenSSH without any SFTP: ShellShip falls back to SCP
 #   busybox     Dropbear and BusyBox as on a small router: no SFTP, scp or stat
+#   login       prompts, keys, certificates, agent, jump hosts
+# ENGINES picks the SSH engines (default: openssh builtin).
 set -euo pipefail
 SRC=${SRC:-$(cd "$(dirname "$0")/.." && pwd)}
-KINDS=${KINDS:-openssh scp nosubsystem shell busybox}
+KINDS=${KINDS:-openssh scp nosubsystem shell busybox login}
+ENGINES=${ENGINES:-openssh builtin}
 ARGS="${*:-}"
 U=dev
 D=/itest
@@ -20,8 +23,10 @@ mkdir -p $D/data/run && chown $U $D $D/data $D/data/run && chmod 755 $D
 ssh-keygen -A >/dev/null
 usermod -p "*" $U   # useradd leaves the account locked ("!"), which sshd refuses
 cd "$SRC"
-TEST=$(cargo test --release -p shellship-core --test sftp_server --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
-install -m 755 "$TEST" $D/sftp_server
+for t in sftp_server login; do
+    TEST=$(cargo test --release -p shellship-core --test $t --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
+    install -m 755 "$TEST" $D/$t
+done
 pids=()
 cleanup() {
     [ "${#pids[@]}" = 0 ] || kill "${pids[@]}" 2>/dev/null || true
@@ -35,8 +40,9 @@ listening() { # port: wait until the kernel's table shows the server
     until grep -q "$hex" /proc/net/tcp; do kill -0 "${pids[-1]}"; done
 }
 openssh() { # port, extra configuration
-    printf '%s\n' "Port $1" "ListenAddress 127.0.0.1" "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
-        "UsePAM no" "PidFile none" "$2" > "$D/sshd_$1"
+    # The first value counts, so the extra configuration goes first.
+    printf '%s\n' "Port $1" "ListenAddress 127.0.0.1" "$2" "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
+        "UsePAM no" "PidFile none" "MaxStartups 100" "PerSourcePenalties no" > "$D/sshd_$1"
     /usr/sbin/sshd -D -f "$D/sshd_$1" & pids+=($!)
     listening "$1"
 }
@@ -49,11 +55,46 @@ su $U -c "$keys_and_config"
 home=$(getent passwd $U | cut -d: -f6)
 
 run() { # kind, port, protocol, expected protocol, login user
-    echo "=== $1"
     printf 'Host itest-%s\n  Port %s\n  User %s\n' "$1" "$2" "$5" >> "$home/.ssh/config"
     install -d -o "$5" "$D/data-$5"
-    su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-$1 SHELLSHIP_TEST_USER=$5 SHELLSHIP_TEST_DIR=$D/data-$5 SHELLSHIP_TEST_PORT=$2 \
-        SHELLSHIP_TEST_PROTOCOL=$3 SHELLSHIP_TEST_EXPECT=$4 $D/sftp_server --test-threads=1 $ARGS"
+    for engine in $ENGINES; do
+        echo "=== $1, $engine"
+        su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-$1 SHELLSHIP_TEST_USER=$5 SHELLSHIP_TEST_DIR=$D/data-$5 SHELLSHIP_TEST_PORT=$2 \
+            SHELLSHIP_TEST_PROTOCOL=$3 SHELLSHIP_TEST_EXPECT=$4 SHELLSHIP_TEST_ENGINE=$engine $D/sftp_server --test-threads=1 $ARGS"
+    done
+}
+
+login() {
+    local L=$D/login-data k
+    rm -rf $L && install -d -m 700 -o $U $L
+    printf '%s\n' '#!/bin/sh' '# Answers with the next line of $ANSWERS/answers; "-" is Cancel.' \
+        'printf "%s\n" "$1" >> "$ANSWERS/asked"' 'a=$(head -n 1 "$ANSWERS/answers"); sed -i 1d "$ANSWERS/answers"' \
+        '[ "$a" != - ] && [ -n "$a" ] && printf "%s\n" "$a"' > $L/askpass
+    chmod 755 $L/askpass
+    su $U -c "cd $L && for t in ed25519 rsa ecdsa; do ssh-keygen -q -t \$t -N '' -f \$t; done
+        for k in ca signed other agent_only; do ssh-keygen -q -t ed25519 -N '' -f \$k; done
+        ssh-keygen -q -t ed25519 -N 'key pass' -f locked
+        ssh-keygen -q -t ed25519 -N 'key pass' -f other_locked
+        ssh-keygen -q -t rsa -b 2048 -m PEM -N 'key pass' -f locked_pem
+        ssh-keygen -q -s ca -I shellship-user -n $U signed.pub
+        cat ed25519.pub rsa.pub ecdsa.pub locked.pub locked_pem.pub agent_only.pub >> ~/.ssh/authorized_keys
+        printf 'Host itest-jump\n  Port 2223\n  User $U\n' >> ~/.ssh/config"
+    rm -f $D/host_ed25519*
+    ssh-keygen -q -t ed25519 -N '' -f $D/host_ed25519
+    ssh-keygen -q -s $L/ca -I shellship-host -h -n 127.0.0.1 $D/host_ed25519.pub
+    usermod -p "$(openssl passwd -6 shellship-test-pw)" $U
+    openssh 2226 "$(printf 'PasswordAuthentication yes\nMaxSessions 1\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh 2227 "$(printf 'PasswordAuthentication yes\nAuthenticationMethods publickey,password\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh 2228 "$(printf 'KbdInteractiveAuthentication yes\nUsePAM yes\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh 2229 "$(printf 'HostKey %s\nHostCertificate %s\nTrustedUserCAKeys %s\nAuthorizedKeysFile none\nSubsystem sftp %s' \
+        $D/host_ed25519 $D/host_ed25519-cert.pub $L/ca.pub $SFTP_SERVER)"
+    for engine in $ENGINES; do
+        echo "=== login, $engine"
+        su $U -c "eval \$(ssh-agent) >/dev/null && ssh-add -q $L/agent_only && mv $L/agent_only $L/agent_only.hidden && echo \$SSH_AUTH_SOCK > $L/agent
+            XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_LOGIN_DIR=$L SHELLSHIP_TEST_ENGINE=$engine $D/login --test-threads=1 $ARGS; r=\$?
+            mv $L/agent_only.hidden $L/agent_only; ssh-agent -k >/dev/null; exit \$r"
+    done
+    usermod -p "*" $U
 }
 
 openssh 2223 "Subsystem sftp $SFTP_SERVER"
@@ -88,6 +129,7 @@ for kind in $KINDS; do
         run busybox 2225 auto SCP router
         mv $SFTP_SERVER.off $SFTP_SERVER
         ;;
+    login) login ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;
     esac
 done

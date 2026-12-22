@@ -71,7 +71,7 @@ pub unsafe extern "C" fn shellship_key_public(path: *const c_char) -> *mut c_cha
     out(key_at(&unsafe { arg(path) }).map(|k| k.public_line).unwrap_or_default())
 }
 
-/// Add to the agent (or remove); ssh-add may ask for the passphrase.
+/// Add to the agent (or remove); it may ask for the passphrase.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_key_agent(path: *const c_char, add: bool) {
     let p = PathBuf::from(unsafe { arg(path) });
@@ -104,7 +104,7 @@ pub extern "C" fn shellship_key_default_comment() -> *mut c_char {
     out(format!("{user}@{}", shellship_model::browser::device_name(&Location::home())))
 }
 
-/// Create a key with ssh-keygen (type index from shellship_key_types).
+/// Create a key (type index from shellship_key_types).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_key_generate(kind: u32, file: *const c_char, comment: *const c_char, passphrase: *const c_char) {
     let Some(&kind) = KeyType::ALL.get(kind as usize) else { return };
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn shellship_key_generate(kind: u32, file: *const c_char, 
         let p = path.clone();
         match shellship_model::rt::blocking(move || keys::generate(kind, &p, &comment, &pass)).await {
             Ok(()) => toast(&format!("Created {}", path.display())),
-            Err(e) => toast(&format!("ssh-keygen: {e}")),
+            Err(e) => toast(&format!("Can't create the key: {e}")),
         }
         keys_changed(None);
     });

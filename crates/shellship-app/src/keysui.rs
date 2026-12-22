@@ -247,7 +247,7 @@ fn labelled(label: &str, w: &impl IsA<gtk::Widget>) -> gtk::Box {
 }
 
 fn new_key_dialog(ui: &Rc<Ui>) {
-    let d = adw::AlertDialog::builder().heading("New SSH Key").body("ShellShip runs ssh-keygen. A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.").build();
+    let d = adw::AlertDialog::builder().heading("New SSH Key").body("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.").build();
     let kinds = gtk::DropDown::from_strings(&KeyType::ALL.map(|k| k.label()));
     let free_name = |base: &str| -> String {
         let dir = keys::ssh_dir();
@@ -308,7 +308,7 @@ fn new_key_dialog(ui: &Rc<Ui>) {
         }
         match crate::rt::blocking(move || keys::generate(kind, &path2, &c, &p)).await {
             Ok(()) => ui.toast(&format!("Created {}", path.display())),
-            Err(e) => ui.toast(&format!("ssh-keygen: {e}")),
+            Err(e) => ui.toast(&format!("Can't create the key: {e}")),
         }
         refresh(&ui);
     });

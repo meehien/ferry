@@ -1,9 +1,17 @@
 //! SSH keys, the agent and known_hosts: reading them (fingerprints computed
-//! here, as OpenSSH prints them) and changing them through OpenSSH's own
-//! tools (ssh-keygen, ssh-add), so files keep OpenSSH's formats exactly.
+//! here, as OpenSSH prints them) and changing them. OpenSSH's own tools
+//! (ssh-keygen, ssh-add) do that where they are installed, and ShellShip's
+//! built-in SSH elsewhere; the files have the same format either way.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use shellship_core::native::keys as native;
+use shellship_core::native::prompt::Prompter;
+
+fn has(tool: &str) -> bool {
+    crate::util::find_program(tool).is_some()
+}
 
 // ---- base64 and SHA-256 (small, so no dependencies) -------------------------------------
 
@@ -177,6 +185,9 @@ pub fn list_keys() -> Vec<Key> {
 /// Fingerprints loaded in ssh-agent; None when no agent is reachable.
 pub fn agent_fingerprints() -> Option<Vec<String>> {
     std::env::var_os("SSH_AUTH_SOCK")?;
+    if !has("ssh-add") {
+        return crate::rt::block_on(native::agent_fingerprints());
+    }
     let out = Command::new("ssh-add").arg("-l").arg("-E").arg("sha256").stdin(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // Exit status 1 with "The agent has no identities." is an empty agent.
@@ -196,14 +207,22 @@ fn run(cmd: &mut Command) -> Result<String, String> {
     }
 }
 
-/// `ssh-add key`; a passphrase is asked through ShellShip's askpass dialog.
+/// Add a key to the agent; a passphrase is asked through ShellShip's askpass dialog.
 pub fn agent_add(key: &Path) -> Result<(), String> {
+    if !has("ssh-add") {
+        let (key, ask) = (key.to_path_buf(), Prompter { env: crate::askpass::env("ssh-agent"), silent: false });
+        return crate::rt::block_on(async move { native::agent_add(&key, &ask).await }).map_err(|e| format!("{e:#}"));
+    }
     let mut cmd = Command::new("ssh-add");
     cmd.arg("--").arg(key).envs(crate::askpass::env("ssh-agent"));
     run(&mut cmd).map(|_| ())
 }
 
 pub fn agent_remove(key: &Path) -> Result<(), String> {
+    if !has("ssh-add") {
+        let key = key.to_path_buf();
+        return crate::rt::block_on(async move { native::agent_remove(&key).await }).map_err(|e| format!("{e:#}"));
+    }
     // ssh-add -d wants the public key next to the private one.
     run(Command::new("ssh-add").arg("-d").arg("--").arg(key)).map(|_| ())
 }
@@ -246,7 +265,7 @@ impl KeyType {
     }
 }
 
-/// Create a key pair with ssh-keygen. An empty passphrase leaves it unencrypted.
+/// Create a key pair. An empty passphrase leaves it unencrypted.
 pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> Result<(), String> {
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
@@ -255,6 +274,15 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    if !has("ssh-keygen") {
+        let kind = match kind {
+            KeyType::Ed25519 => native::Kind::Ed25519,
+            KeyType::Rsa4096 => native::Kind::Rsa,
+            KeyType::Ecdsa => native::Kind::Ecdsa,
+            KeyType::Ed25519Sk => return Err("Keys on a security key need OpenSSH (ssh-keygen)".into()),
+        };
+        return native::new_key(kind, comment).and_then(|k| native::save_pair(&k, path, passphrase)).map_err(|e| format!("{e:#}"));
     }
     let mut cmd = Command::new("ssh-keygen");
     cmd.args(kind.args()).arg("-q").arg("-f").arg(path).arg("-C").arg(comment).arg("-N").arg(passphrase);
@@ -265,6 +293,9 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
 
 /// Change (or add, or remove with an empty new one) a key's passphrase.
 pub fn change_passphrase(key: &Path, old: &str, new: &str) -> Result<(), String> {
+    if !has("ssh-keygen") {
+        return native::change_passphrase(key, old, new).map_err(|e| format!("{e:#}"));
+    }
     run(Command::new("ssh-keygen").arg("-p").arg("-q").arg("-f").arg(key).arg("-P").arg(old).arg("-N").arg(new)).map(|_| ())
 }
 
@@ -336,15 +367,11 @@ pub fn remove_known_host_lines(file: &Path, lines: &[usize]) -> Result<(), Strin
     std::fs::rename(&tmp, file).map_err(|e| e.to_string())
 }
 
-/// Forget a host's keys (`ssh-keygen -R`), in every known_hosts file ssh uses for it.
+/// Forget a host's keys in every known_hosts file ssh uses for it.
 pub fn forget_host(host: &str, port: u16, files: &[PathBuf]) -> Result<(), String> {
-    let name = if port == 22 { host.to_string() } else { format!("[{host}]:{port}") };
-    let mut errors = Vec::new();
-    for f in files.iter().filter(|f| f.exists()) {
-        if let Err(e) = run(Command::new("ssh-keygen").arg("-R").arg(&name).arg("-f").arg(f)) {
-            errors.push(e);
-        }
-    }
+    use shellship_core::native::known_hosts::{forget, name_with_port};
+    let name = name_with_port(host, port);
+    let errors: Vec<String> = files.iter().filter_map(|f| forget(f, &name).err().map(|e| format!("{}: {e}", f.display()))).collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 

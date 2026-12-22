@@ -95,7 +95,7 @@ pub fn rank<'a>(query: &str, all: &'a [Cand], limit: usize) -> Vec<&'a Cand> {
 /// "*.php *.js, README*": case-insensitive globs.
 pub fn matches(patterns: &str, name: &str) -> bool {
     let name = name.to_lowercase();
-    patterns.split([' ', ',', ';']).filter(|p| !p.is_empty()).any(|p| crate::sshconfig::glob(&p.to_lowercase(), &name))
+    patterns.split([' ', ',', ';']).filter(|p| !p.is_empty()).any(|p| shellship_core::native::config::glob(&p.to_lowercase(), &name))
 }
 
 #[cfg(test)]

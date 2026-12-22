@@ -39,6 +39,19 @@ where
     }
 }
 
+/// Wait for `f` on a thread that may block (see [`blocking`]).
+pub fn block_on<F, T>(f: F) -> T
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    spawn(async move {
+        let _ = tx.send(f.await);
+    });
+    rx.recv().expect("the runtime runs until the program ends")
+}
+
 /// Run blocking work (local file system) off the main thread.
 pub async fn blocking<F, T>(f: F) -> T
 where

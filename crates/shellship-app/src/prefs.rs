@@ -9,6 +9,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::cairo;
 
+use shellship_model::engine;
+
 use crate::settings::{self, Change, Density, ToolbarStyle};
 use crate::theme::{self, Rgb, RgbaExt};
 
@@ -568,6 +570,22 @@ fn general_page() -> adw::PreferencesPage {
     });
     group.add(&front);
     page.add(&group);
+
+    // What carries the connections.
+    let ssh = adw::PreferencesGroup::builder().title("Connections").build();
+    let engine = adw::ComboRow::builder()
+        .title("SSH")
+        .subtitle(engine::HINT)
+        .model(&gtk::StringList::new(&engine::CHOICES.iter().map(|(_, l)| *l).collect::<Vec<_>>()))
+        .selected(engine::index_of(&s.ssh_engine) as u32)
+        .build();
+    engine.connect_selected_notify(|r| {
+        if let Some((id, _)) = engine::CHOICES.get(r.selected() as usize) {
+            settings::update(Change::Session, |s| s.ssh_engine = id.to_string());
+        }
+    });
+    ssh.add(&engine);
+    page.add(&ssh);
 
     // How folders are shown, in every pane and view.
     let files = adw::PreferencesGroup::builder().title("Files").build();

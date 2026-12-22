@@ -1,8 +1,10 @@
 //! Servers from `~/.ssh/config`: every concrete `Host` alias (no wildcards),
-//! following `Include`. Details (address, user, jump host) come from
-//! `ssh -G`, so they are exactly what OpenSSH will use.
+//! following `Include`. Details (address, user, jump host) come from the
+//! engine that connects: `ssh -G`, or the built-in one's own reading.
 
 use std::path::{Path, PathBuf};
+
+use shellship_core::native::config::{self, Proxy, glob_files, split_keyword, words};
 
 /// Host aliases in the order they appear.
 pub fn hosts() -> Vec<String> {
@@ -45,75 +47,15 @@ fn read(file: &Path, ssh_dir: &Path, home: &Path, out: &mut Vec<String>, depth: 
     }
 }
 
-/// "Keyword args" or "Keyword=args".
-fn split_keyword(line: &str) -> (&str, &str) {
-    let end = line.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(line.len());
-    let rest = line[end..].trim_start().trim_start_matches('=').trim_start();
-    (&line[..end], rest)
-}
-
-/// Whitespace-separated words, honouring double quotes.
-fn words(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quoted = false;
-    for c in s.chars() {
-        match c {
-            '"' => quoted = !quoted,
-            c if c.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-/// An Include pattern: `~` expanded, relative to ~/.ssh, `*`/`?` in the file name.
+/// An Include pattern: `~` expanded, relative to ~/.ssh, `*` and `?`.
 fn expand(pattern: &str, ssh_dir: &Path, home: &Path) -> Vec<PathBuf> {
-    let p = if let Some(rest) = pattern.strip_prefix("~/") {
-        home.join(rest)
-    } else if Path::new(pattern).is_absolute() {
-        PathBuf::from(pattern)
-    } else {
-        ssh_dir.join(pattern)
-    };
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if !name.contains(['*', '?']) {
-        return vec![p];
-    }
-    let Some(dir) = p.parent() else { return Vec::new() };
-    let mut matches: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| glob(&name, &e.file_name().to_string_lossy()))
-        .map(|e| e.path())
-        .collect();
-    matches.sort();
-    matches
+    glob_files(&match pattern.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => ssh_dir.join(pattern),
+    })
 }
 
-pub fn glob(pattern: &str, name: &str) -> bool {
-    fn m(p: &[char], n: &[char]) -> bool {
-        match (p.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => m(&p[1..], n) || (!n.is_empty() && m(p, &n[1..])),
-            (Some('?'), Some(_)) => m(&p[1..], &n[1..]),
-            (Some(a), Some(b)) if a == b => m(&p[1..], &n[1..]),
-            _ => false,
-        }
-    }
-    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
-    m(&p, &n)
-}
-
-/// What OpenSSH resolves an alias to.
+/// What an alias stands for.
 #[derive(Clone, Debug, Default)]
 pub struct Resolved {
     pub hostname: String,
@@ -138,8 +80,26 @@ impl Resolved {
     }
 }
 
-/// `ssh -G alias`, parsed. Runs no connection.
+/// Look an alias up, without connecting.
 pub async fn resolve(alias: String) -> Option<Resolved> {
+    resolve_with(alias, crate::engine::current().is_built_in()).await
+}
+
+async fn resolve_with(alias: String, built_in: bool) -> Option<Resolved> {
+    if built_in {
+        let target = shellship_core::ssh::Target::new(alias);
+        let c = tokio::task::spawn_blocking(move || config::resolve(&target)).await.ok()?.ok()?;
+        return Some(Resolved {
+            hostname: c.hostname,
+            user: c.user,
+            port: c.port,
+            proxy_jump: match c.proxy {
+                Proxy::Jump(hosts) => Some(hosts.join(",")),
+                _ => None,
+            },
+            known_hosts: c.known_hosts,
+        });
+    }
     let out = tokio::process::Command::new("ssh").arg("-G").arg("--").arg(&alias).output().await.ok()?;
     if !out.status.success() {
         return None;
@@ -192,10 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn globbing_and_g_output() {
-        assert!(glob("*.conf", "a.conf"));
-        assert!(!glob("*.conf", "a.txt"));
-        assert!(glob("h?st*", "host-1"));
+    fn g_output() {
         let r = parse_g("user deploy\nhostname 10.0.0.5\nport 2222\nproxyjump bastion\n");
         assert_eq!(r.summary(), "deploy@10.0.0.5:2222 via bastion");
         assert_eq!(parse_g("user a\nhostname h\nport 22\nproxyjump none\n").summary(), "a@h");

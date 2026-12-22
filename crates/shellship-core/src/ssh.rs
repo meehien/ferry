@@ -1,9 +1,10 @@
-//! OpenSSH as ShellShip's transport.
+//! A server's shared connection.
 //!
-//! Every connection to a host goes through one OpenSSH ControlMaster, so
-//! `~/.ssh/config` (aliases, ProxyJump, agents, FIDO keys, certificates…)
+//! With OpenSSH, every connection to a host goes through one ControlMaster,
+//! so `~/.ssh/config` (aliases, ProxyJump, agents, FIDO keys, certificates…)
 //! applies unchanged, authentication happens once, and further channels
 //! (more SFTP sessions, an `exec`, the terminal button) open instantly.
+//! [`crate::native`] does the same without OpenSSH.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -15,7 +16,44 @@ use anyhow::{Context, Result, bail};
 use tokio::process::Command;
 
 use crate::channel::Channel;
+use crate::native::{Native, Request};
 use crate::shell::Caps;
+
+/// What carries the connections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    /// OpenSSH where it is installed, else the built-in one.
+    #[default]
+    Auto,
+    OpenSsh,
+    BuiltIn,
+}
+
+impl Engine {
+    pub fn parse(s: &str) -> Engine {
+        match s {
+            "openssh" => Engine::OpenSsh,
+            "builtin" => Engine::BuiltIn,
+            _ => Engine::Auto,
+        }
+    }
+
+    pub fn is_built_in(self) -> bool {
+        match self {
+            Engine::Auto => !openssh_installed(),
+            Engine::OpenSsh => false,
+            Engine::BuiltIn => true,
+        }
+    }
+}
+
+/// Is `ssh` in the PATH?
+pub fn openssh_installed() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| std::fs::metadata(d.join("ssh")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    })
+}
 
 /// How files are accessed on a server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,15 +99,16 @@ pub struct Target {
     /// How the server encodes file names (None: UTF-8).
     pub codec: Option<crate::codec::NameCodec>,
     pub protocol: Protocol,
+    pub engine: Engine,
 }
 
 impl Target {
     pub fn new(host: impl Into<String>) -> Self {
-        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new(), codec: None, protocol: Protocol::Auto }
+        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new(), codec: None, protocol: Protocol::Auto, engine: Engine::Auto }
     }
 }
 
-/// A host's shared OpenSSH connection.
+/// A host's shared connection.
 #[derive(Clone)]
 pub struct Master {
     target: Target,
@@ -77,6 +116,8 @@ pub struct Master {
     /// Which of the host's parallel TCP connections this is (0 = the main one).
     slot: usize,
     negotiated: Arc<Mutex<Option<Negotiated>>>,
+    /// The built-in engine, when it is in use.
+    native: Option<Arc<Native>>,
 }
 
 impl Master {
@@ -91,7 +132,8 @@ impl Master {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&control_dir, std::fs::Permissions::from_mode(0o700))?;
         }
-        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default() })
+        let native = target.engine.is_built_in().then(|| Arc::new(Native::new(target.clone())));
+        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native })
     }
 
     /// The same destination over a separate TCP connection (its own
@@ -170,6 +212,9 @@ impl Master {
 
     /// Start an SFTP subsystem channel. The caller speaks SFTP over stdin/stdout.
     pub async fn open_sftp(&self) -> Result<Channel> {
+        if let Some(n) = &self.native {
+            return n.open(self.slot, Request::Subsystem("sftp")).await;
+        }
         let mut cmd = self.command();
         // -T: no tty even if the config says RequestTTY yes (it would mangle the stream).
         cmd.arg("-T").arg("-s").arg("--").arg(&self.target.host).arg("sftp");
@@ -178,6 +223,9 @@ impl Master {
 
     /// Start a remote command.
     pub async fn open_exec(&self, remote_command: &[u8]) -> Result<Channel> {
+        if let Some(n) = &self.native {
+            return n.open(self.slot, Request::Exec(remote_command)).await;
+        }
         let mut cmd = self.command();
         cmd.arg("-T").arg("--").arg(&self.target.host).arg(OsStr::from_bytes(remote_command));
         self.spawn(cmd)
@@ -186,7 +234,16 @@ impl Master {
     /// A remote command that streams file data, and may stand still while a
     /// transfer is paused.
     pub async fn open_bulk(&self, remote_command: &[u8]) -> Result<Channel> {
-        self.open_exec(remote_command).await
+        match &self.native {
+            Some(n) => n.open_bulk(self.slot, remote_command).await,
+            // OpenSSH gives each channel its own process and buffer.
+            None => self.open_exec(remote_command).await,
+        }
+    }
+
+    /// The built-in engine, if it carries this connection.
+    pub fn native(&self) -> Option<&Arc<Native>> {
+        self.native.as_ref()
     }
 
     fn spawn(&self, mut cmd: Command) -> Result<Channel> {
@@ -242,15 +299,22 @@ impl Master {
         crate::shell::run_script(self, script).await
     }
 
-    /// Is the shared connection up (`ssh -O check`)?
+    /// Is the shared connection up?
     pub async fn is_connected(&self) -> bool {
+        if let Some(n) = &self.native {
+            return n.is_connected(self.slot).await;
+        }
         let mut cmd = self.command();
         cmd.arg("-O").arg("check").arg("--").arg(&self.target.host).stdout(Stdio::null()).stderr(Stdio::null());
         cmd.status().await.map(|s| s.success()).unwrap_or(false)
     }
 
-    /// Close the shared connection (`ssh -O exit`).
+    /// Close the shared connection.
     pub async fn close(&self) -> Result<()> {
+        if let Some(n) = &self.native {
+            n.close().await;
+            return Ok(());
+        }
         let mut cmd = self.command();
         cmd.arg("-O").arg("exit").arg("--").arg(&self.target.host)
             .stdout(Stdio::null())

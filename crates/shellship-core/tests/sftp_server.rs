@@ -4,6 +4,7 @@
 //! no prompts) and SHELLSHIP_TEST_DIR to a writable scratch directory on it.
 //! SHELLSHIP_TEST_PROTOCOL (auto, sftp, scp) chooses the protocol, and
 //! SHELLSHIP_TEST_EXPECT (SFTP, SCP) is the one that must come out of it.
+//! SHELLSHIP_TEST_ENGINE (auto, openssh, builtin) chooses the SSH engine.
 //! Without them the tests are skipped. `scripts/test-integration.sh` runs
 //! them against a throwaway sshd in the dev container.
 
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shellship_core::sftp::{Attrs, Session, StatusCode, StatusError};
-use shellship_core::ssh::{Master, Protocol, Target};
+use shellship_core::ssh::{Engine, Master, Protocol, Target};
 use shellship_core::transfer::{self, Options, Pool, Progress, is_not_found};
 
 struct Env {
@@ -28,6 +29,7 @@ fn env(name: &str) -> Option<Env> {
     std::fs::create_dir_all(&local).unwrap();
     let mut target = Target::new(host);
     target.protocol = Protocol::parse(&std::env::var("SHELLSHIP_TEST_PROTOCOL").unwrap_or_default());
+    target.engine = Engine::parse(&std::env::var("SHELLSHIP_TEST_ENGINE").unwrap_or_default());
     Some(Env { master: Master::new(target).unwrap(), dir: format!("{base}/{name}"), local })
 }
 
@@ -336,6 +338,7 @@ async fn login_failure_is_reported() {
     }
     let mut t = Target::new("nobody-shellship-test@127.0.0.1");
     t.options = vec!["BatchMode=yes".into(), "ConnectTimeout=5".into(), "ControlMaster=no".into(), "StrictHostKeyChecking=no".into(), "UserKnownHostsFile=/dev/null".into()];
+    t.engine = Engine::parse(&std::env::var("SHELLSHIP_TEST_ENGINE").unwrap_or_default());
     t.port = std::env::var("SHELLSHIP_TEST_PORT").ok().and_then(|p| p.parse().ok());
     let err = Session::open(&Master::new(t).unwrap()).await.err().expect("login must fail");
     let msg = format!("{err:#}");
