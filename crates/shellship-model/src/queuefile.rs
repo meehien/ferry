@@ -26,6 +26,8 @@ pub(crate) struct Saved {
     pub rules: Rules,
     /// So many items are done, and the next one may be in part.
     pub done: usize,
+    /// Those of them that had errors.
+    pub again: Vec<usize>,
     pub begun: bool,
     pub limit: Option<u32>,
     /// It had failed with this.
@@ -67,10 +69,13 @@ pub(crate) fn fixed(op: Op, items: &[Item], dest: Option<&Location>, trash: bool
 }
 
 /// What changes, to follow [`fixed`].
-pub(crate) fn changing(done: usize, begun: bool, limit: Option<u32>, error: Option<&str>) -> String {
+pub(crate) fn changing(done: usize, again: &[usize], begun: bool, limit: Option<u32>, error: Option<&str>) -> String {
     let f = KeyFile::new();
     let g = "x";
     f.set_string(g, "done", &done.to_string());
+    if !again.is_empty() {
+        f.set_string(g, "again", &again.iter().map(usize::to_string).collect::<Vec<_>>().join(" "));
+    }
     f.set_boolean(g, "begun", begun);
     if let Some(l) = limit {
         f.set_string(g, "limit", &l.to_string());
@@ -107,6 +112,7 @@ fn read(f: &KeyFile, g: &str) -> Option<Saved> {
     let mode = |key: &str| f.string(g, key).ok().and_then(|m| u32::from_str_radix(&m, 8).ok());
     let replace = f.string(g, "replace").unwrap_or_default();
     let items = items.collect::<Option<Vec<Item>>>()?;
+    let done = f.string(g, "done").ok().and_then(|n| n.parse().ok()).unwrap_or(0).min(items.len());
     Some(Saved {
         op,
         dest,
@@ -123,7 +129,8 @@ fn read(f: &KeyFile, g: &str) -> Option<Saved> {
             safe_names: on("safe-names", plain.safe_names),
             verify: on("verify", plain.verify),
         },
-        done: f.string(g, "done").ok().and_then(|n| n.parse().ok()).unwrap_or(0).min(items.len()),
+        done,
+        again: f.string(g, "again").unwrap_or_default().split(' ').filter_map(|n| n.parse().ok()).filter(|n| *n < done).collect(),
         items,
         begun: on("begun", false),
         limit: f.string(g, "limit").ok().and_then(|l| l.parse().ok()),
@@ -228,15 +235,16 @@ mod tests {
         ];
         let rules = Rules { masks: Masks::parse("*.log; /.git/"), hidden: false, replace: Replace::Older, file_mode: Some(0o640), safe_names: true, verify: true, ..Rules::default() };
         let dest = Location::Local("/tmp/to".into());
-        let text = format!("[1]\n{}{}\n[2]\n{}{}", fixed(Op::Move, &items, Some(&dest), false, &rules).unwrap(), changing(1, true, Some(500), Some("no\nspace")),
-            fixed(Op::Delete, &items[..1], None, true, &Rules::default()).unwrap(), changing(0, false, None, None));
+        let text = format!("[1]\n{}{}\n[2]\n{}{}", fixed(Op::Move, &items, Some(&dest), false, &rules).unwrap(), changing(1, &[0], true, Some(500), Some("no\nspace")),
+            fixed(Op::Delete, &items[..1], None, true, &Rules::default()).unwrap(), changing(0, &[], false, None, None));
         let back = parse(&text);
         assert_eq!(back.len(), 2);
         let (a, b) = (&back[0], &back[1]);
         let same = |a: &Item, b: &Item| (&a.src, a.is_dir, a.size, &a.target_name) == (&b.src, b.is_dir, b.size, &b.target_name);
         assert!(a.items.iter().zip(&items).all(|(a, b)| same(a, b)) && a.items.len() == 2, "{a:?}");
         assert_eq!((a.op, a.dest.as_ref(), a.trash, &a.rules), (Op::Move, Some(&dest), false, &rules));
-        assert_eq!((a.done, a.begun, a.limit, a.error.as_deref()), (1, true, Some(500), Some("no\nspace")));
+        assert_eq!((a.done, a.again.as_slice(), a.begun, a.limit, a.error.as_deref()), (1, &[0][..], true, Some(500), Some("no\nspace")));
+        assert!(b.again.is_empty());
         assert_eq!((b.op, b.trash, b.done, b.begun, b.limit, b.error.is_none()), (Op::Delete, true, 0, false, None, true));
         // Nothing comes of a damaged one.
         assert!(parse(&text.replace("names=", "nam=")).is_empty() && parse("[1]\nop=copy\nfrom=local|/x;\nnames=x;\nsizes=1;\n").is_empty());

@@ -3,6 +3,7 @@
 //! progress. The transfers panel and the activity bar show it.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -94,16 +95,34 @@ pub struct Job {
 /// What the next try of a job does not need to do again.
 #[derive(Default)]
 struct Done {
-    /// So many items, with their bytes and files.
+    /// So many items had their turn.
     items: usize,
+    /// Of the ones that are complete.
     bytes: u64,
     files: u64,
-    /// Files within the folder being transferred.
-    within: Arc<Finished>,
+    /// The items that are complete in part. One before `items` had errors, and
+    /// is tried again.
+    parts: BTreeMap<usize, Part>,
     /// What the last try began with.
     skipped: u64,
-    /// The item on its way from one server to another.
+}
+
+#[derive(Default)]
+struct Part {
+    /// Its files that are complete.
+    within: Arc<Finished>,
+    /// On its way from one server to another.
     relay: Option<Relay>,
+}
+
+impl Done {
+    fn again(&self) -> Vec<usize> {
+        self.parts.range(..self.items).map(|p| *p.0).collect()
+    }
+
+    fn part(&mut self, item: usize) -> &mut Part {
+        self.parts.entry(item).or_default()
+    }
 }
 
 /// The copy on this computer; removed when this is dropped.
@@ -692,7 +711,7 @@ pub fn restore() -> usize {
         }
         let job = new_job(s.op, s.items, s.dest, s.trash, None, rules);
         job.own_limit.set(s.limit);
-        job.done.borrow_mut().items = s.done;
+        *job.done.borrow_mut() = Done { items: s.done, parts: s.again.into_iter().map(|n| (n, Part::default())).collect(), ..Done::default() };
         *job.state.borrow_mut() = s.error.map_or(State::Paused, State::Failed);
         JOBS.with(|j| j.borrow_mut().push(job));
     }
@@ -717,7 +736,7 @@ fn queue_text() -> String {
         let error = if let State::Failed(e) = &state { Some(e.as_str()) } else { None };
         // It may have begun in an earlier run, too.
         let begun = j.attempts.get() > 0 || j.done.borrow().items > 0 || j.rules.replace == Replace::Different;
-        out.push_str(&format!("[{n}]\n{fixed}{}\n", queuefile::changing(j.done.borrow().items, begun, j.own_limit.get(), error)));
+        out.push_str(&format!("[{n}]\n{fixed}{}\n", queuefile::changing(j.done.borrow().items, &j.done.borrow().again(), begun, j.own_limit.get(), error)));
     }
     out
 }
@@ -831,7 +850,22 @@ enum Failure {
     Several(Vec<String>),
 }
 
+/// What went wrong with one item. The others still have their turn, unless they
+/// would end in the same way.
 fn fail(e: anyhow::Error) -> Failure {
+    let full = |c: &(dyn std::error::Error + 'static)| {
+        use std::io::ErrorKind::*;
+        c.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), StorageFull | QuotaExceeded | ReadOnlyFilesystem))
+    };
+    let all = transfer::has_lost(&e) || e.chain().any(full);
+    match fail_all(e) {
+        Failure::Error(message, false) if !all && !is_lost(&message) => Failure::Several(vec![message]),
+        other => other,
+    }
+}
+
+/// The whole job ends with this.
+fn fail_all(e: anyhow::Error) -> Failure {
     if transfer::is_cancelled(&e) {
         return Failure::Stopped;
     }
@@ -866,47 +900,71 @@ fn options(server: Option<&crate::vfs::Server>, within: &Arc<Finished>, rules: &
 async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     let progress = job.progress.borrow().clone();
     if let Some(p) = &job.properties {
-        let errors = p.run(&progress).await.map_err(fail)?;
+        let errors = p.run(&progress).await.map_err(fail_all)?;
         return if errors.is_empty() { Ok(()) } else { Err(Failure::Several(errors)) };
     }
+    let (done, mut work) = { let d = job.done.borrow(); (d.items, d.again()) };
+    work.extend(done..job.items.len());
     // Totals for the progress bar. Items that were moved have no size any more.
-    let done = job.done.borrow().items;
     if done == 0 || job.total.get().is_none() {
         let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some() && d.server().is_some() && i.src.server() != d.server()));
         let before = job.done.borrow().bytes;
-        job.total.set(size_of(&job.items[done..], &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
+        job.total.set(size_of(&work.iter().map(|n| job.items[*n].clone()).collect::<Vec<_>>(), &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
     }
     progress.skip(job.done.borrow().bytes);
     progress.files.fetch_add(job.done.borrow().files, Ordering::Relaxed);
-    for item in &job.items[done..] {
-        let before = job.there();
+    let mut errors = Vec::new();
+    for n in work {
+        let item = &job.items[n];
+        let before = (job.there(), job.files());
         // (The gate itself runs on the I/O runtime: its speed limit sleeps on a tokio timer.)
         if progress.is_cancelled() {
             return Err(Failure::Stopped);
         }
-        match job.op {
-            Op::Properties => unreachable!("see above"),
-            Op::Delete => delete(item, job.trash, &progress).await?,
-            Op::Copy | Op::Move => {
-                let dest = job.dest.clone().expect("copy and move have a destination");
-                let target = dest.join(&item.target_name);
-                let within = job.done.borrow().within.clone();
-                match (&item.src, &target) {
-                    (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
-                        if a != b || !on_server(a, from, to, item, job.op == Op::Move, &job.rules, &within, &progress).await? {
-                            relay(job, item, &target, &progress).await?;
-                        }
-                    }
-                    _ => transfer_item(item, &target, job.op == Op::Move, false, &job.rules, &within, &progress).await?,
+        let result = execute_item(job, n, &progress).await;
+        {
+            let mut d = job.done.borrow_mut();
+            match result {
+                Ok(()) => {
+                    log::transfer(false, item_text(job, item, job.there() - before.0));
+                    d.parts.remove(&n);
+                    d.bytes += job.there() - before.0;
+                    d.files += job.files() - before.1;
                 }
+                Err(Failure::Several(some)) => {
+                    let name = item.src.name();
+                    errors.extend(some.into_iter().map(|e| if job.items.len() == 1 || e.contains(&name) { e } else { format!("{name}: {e}") }));
+                    d.part(n);
+                }
+                Err(e) => return Err(e),
+            }
+            d.items = d.items.max(n + 1);
+        }
+        save();
+    }
+    if errors.is_empty() { Ok(()) } else { Err(Failure::Several(errors)) }
+}
+
+async fn execute_item(job: &Job, n: usize, progress: &Arc<Progress>) -> Result<(), Failure> {
+    let item = &job.items[n];
+    match job.op {
+        Op::Properties => unreachable!("see execute"),
+        Op::Delete => delete(item, job.trash, progress).await,
+        Op::Copy | Op::Move => {
+            let dest = job.dest.clone().expect("copy and move have a destination");
+            let target = dest.join(&item.target_name);
+            let within = job.done.borrow_mut().part(n).within.clone();
+            match (&item.src, &target) {
+                (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
+                    if a == b && on_server(a, from, to, item, job.op == Op::Move, &job.rules, &within, progress).await? {
+                        return Ok(());
+                    }
+                    relay(job, n, &target, progress).await
+                }
+                _ => transfer_item(item, &target, job.op == Op::Move, false, &job.rules, &within, progress).await,
             }
         }
-        log::transfer(false, item_text(job, item, job.there() - before));
-        save();
-        let mut d = job.done.borrow_mut();
-        *d = Done { items: d.items + 1, bytes: job.there(), files: job.files(), skipped: d.skipped, ..Done::default() };
     }
-    Ok(())
 }
 
 /// An item that is done, for the log.
@@ -965,13 +1023,18 @@ async fn checked(from: Option<&Pool>, to: Option<&Pool>, o: &Options, progress: 
 }
 
 /// Between two servers: through a temporary folder on this computer.
-async fn relay(job: &Job, item: &Item, target: &Location, progress: &Arc<Progress>) -> Result<(), Failure> {
-    if job.done.borrow().relay.is_none() {
-        let folder = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail(e.into()))?;
-        job.done.borrow_mut().relay = Some(Relay { folder, fetched: false });
-    }
-    let (folder, fetched) = job.done.borrow().relay.as_ref().map(|r| (r.folder.clone(), r.fetched)).expect("set above");
-    let within = job.done.borrow().within.clone();
+async fn relay(job: &Job, n: usize, target: &Location, progress: &Arc<Progress>) -> Result<(), Failure> {
+    let item = &job.items[n];
+    let (within, folder, fetched) = {
+        let mut done = job.done.borrow_mut();
+        let part = done.part(n);
+        if part.relay.is_none() {
+            let folder = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail_all(e.into()))?;
+            part.relay = Some(Relay { folder, fetched: false });
+        }
+        let r = part.relay.as_ref().expect("set above");
+        (part.within.clone(), r.folder.clone(), r.fetched)
+    };
     let here = Item { src: Location::Local(folder.join(item.src.name())), ..item.clone() };
     if fetched {
         progress.skip(size_of(std::slice::from_ref(&here), &job.rules).await.unwrap_or(0));
@@ -979,7 +1042,7 @@ async fn relay(job: &Job, item: &Item, target: &Location, progress: &Arc<Progres
         // What is already at the target counts there.
         let first = Arc::new(Rules { replace: Replace::All, ..(*job.rules).clone() });
         transfer_item(item, &here.src, false, true, &first, &within, progress).await?;
-        if let Some(r) = &mut job.done.borrow_mut().relay {
+        if let Some(r) = &mut job.done.borrow_mut().part(n).relay {
             r.fetched = true;
         }
     }
@@ -1059,7 +1122,7 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
 
 async fn pool_for(server: &crate::vfs::Server) -> Result<Pool, Failure> {
     let conn = connect(server).await?;
-    crate::rt::run(async move { Pool::open(conn.master.clone(), 4).await }).await.map_err(fail)
+    crate::rt::run(async move { Pool::open(conn.master.clone(), 4).await }).await.map_err(fail_all)
 }
 
 /// What went wrong with single files of a folder.

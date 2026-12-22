@@ -138,6 +138,58 @@ fn lost_connections() {
 }
 
 #[test]
+fn errors_of_single_items() {
+    let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        exec::install(TestLoop);
+        let base = std::env::temp_dir().join(format!("shellship-queue-errors-{}", std::process::id()));
+        let there = PathBuf::from(there).join("errors-queue");
+        for d in [&base, &there] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        for d in [base.join("from/tree"), there.join("up"), base.join("down")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let closed = |p: &Path, yes: bool| std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(if yes { 0 } else { 0o644 })).unwrap();
+        let names = ["file", "tree", "last"];
+        for f in ["file", "tree/closed", "tree/open", "last"] {
+            std::fs::write(base.join("from").join(f), f).unwrap();
+        }
+        let up = Location::Remote { server: Server::new(&host), path: there.join("up").to_string_lossy().into_owned() };
+        let end = async |job: &Job| while !job.state.borrow().finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        for (from, from_path, to, to_path) in [(Location::Local(base.join("from")), base.join("from"), up.clone(), there.join("up")), (up, there.join("up"), Location::Local(base.join("down")), base.join("down"))] {
+            closed(&from_path.join("file"), true);
+            closed(&from_path.join("tree/closed"), true);
+            let items = names.map(|n| Item { src: from.join(n), is_dir: n == "tree", size: 4, target_name: n.into() }).to_vec();
+            let job = jobs::add(Op::Move, items, Some(to), false);
+            end(&job).await;
+            assert!(matches!(&*job.state.borrow(), State::Failed(why) if why.contains("1 more")), "{:?}", job.state.borrow());
+            assert!(job.errors.borrow()[0].contains("file") && job.errors.borrow()[1].contains("closed"), "{:?}", job.errors.borrow());
+            let is = |d: &Path| ["file", "tree/closed", "tree/open", "last"].map(|n| d.join(n).exists());
+            assert_eq!((is(&from_path), is(&to_path)), ([true, true, true, false], [false, false, true, true]));
+            // Only what had errors has another turn.
+            let inode = || std::os::unix::fs::MetadataExt::ino(&to_path.join("tree/open").metadata().unwrap());
+            let before = inode();
+            closed(&from_path.join("file"), false);
+            closed(&from_path.join("tree/closed"), false);
+            jobs::retry(&job);
+            end(&job).await;
+            assert_eq!(*job.state.borrow(), State::Done);
+            assert_eq!((is(&from_path), is(&to_path), inode()), ([false; 4], [true; 4], before));
+        }
+        for d in [&base, &there] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    });
+}
+
+#[test]
 fn links_between_computers() {
     let (Ok(host), Ok(there), Ok(port)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR"), std::env::var("SHELLSHIP_TEST_PORT")) else {
         eprintln!("skipped: set SHELLSHIP_TEST_HOST, SHELLSHIP_TEST_DIR and SHELLSHIP_TEST_PORT");
