@@ -14,6 +14,7 @@ mod exec;
 mod keys_sync;
 mod more;
 mod ops;
+mod options;
 mod toolbar;
 mod watch;
 mod ffi;

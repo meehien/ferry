@@ -28,6 +28,7 @@
 #include <algorithm>
 
 #include "bridge.h"
+#include "hub.h"
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "syncdialog.h"
@@ -211,11 +212,9 @@ void MainWindow::buildActions() {
     m_hidden->setObjectName(QStringLiteral("show-hidden"));
     m_hidden->setCheckable(true);
     m_hidden->setChecked(shellship_setting_bool("show-hidden"));
-    connect(m_hidden, &QAction::toggled, this, [this](bool on) {
-        shellship_set_setting_bool("show-hidden", on);
-        for (Pane *p : m_panes)
-            p->setShowHidden(on);
-    });
+    connect(m_hidden, &QAction::toggled, this, [](bool on) { shellship_set_setting_bool("show-hidden", on); });
+    m_browsingTexts = browsingTexts();
+    connect(Hub::instance(), &Hub::settingsChanged, this, &MainWindow::settingsChanged);
     m_sidebarAction = act("sidebar-show", tr("Show Sidebar"), {Qt::Key_F9}, [] {});
     m_sidebarAction->setObjectName(QStringLiteral("show-sidebar"));
     m_sidebarAction->setIcon(QIcon::fromTheme(QStringLiteral("sidebar-show"), QIcon::fromTheme(QStringLiteral("sidebar-expand-left"))));
@@ -841,19 +840,45 @@ void MainWindow::showSettings() {
     auto *d = new SettingsDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     connect(d, &SettingsDialog::columnsChanged, this, &MainWindow::columnsChanged);
-    connect(d, &SettingsDialog::browsingChanged, this, [this] {
+    connect(d, &SettingsDialog::customizeToolbar, this, &MainWindow::customizeToolbar);
+    connect(d, &SettingsDialog::serverChanged, this, [](const QString &server) {
+        for (TabView *t : TabView::all())
+            if (shellship_browser_on_server(t->id(), utf8(server).constData()))
+                t->reload();
+    });
+    d->open();
+}
+
+// Settings changed, in the Settings window, a menu or an import.
+void MainWindow::settingsChanged(const QString &kind) {
+    if (kind == QLatin1String("Theme")) {
+        applyHighlight();
+        for (TabView *t : TabView::all())
+            t->applyLook();
+    } else if (kind == QLatin1String("Toolbar")) {
+        const ToolLayout l = ToolLayout::load();
+        m_menuBarAction->setChecked(l.menuBar);
+        m_toolbarAction->setChecked(l.visible);
+        toolbarChanged();
+    } else if (kind == QLatin1String("Browsing")) {
+        m_hidden->setChecked(shellship_setting_bool("show-hidden"));
         const bool hidden = shellship_setting_bool("show-hidden");
         const bool first = shellship_setting_bool("folders-first");
-        m_hidden->blockSignals(true);
-        m_hidden->setChecked(hidden);
-        m_hidden->blockSignals(false);
+        const QString texts = browsingTexts();
         for (TabView *t : TabView::all()) {
             t->setShowHidden(hidden);
             t->setFoldersFirst(first);
-            t->refresh();
+            // These are part of the rows: read the folder again.
+            if (texts != m_browsingTexts)
+                t->refresh();
         }
-    });
-    d->open();
+        m_browsingTexts = texts;
+    }
+}
+
+// The settings that the texts of the rows depend on.
+QString MainWindow::browsingTexts() {
+    return take(shellship_setting("parent-row")) + take(shellship_setting("relative-dates")) + take(shellship_setting("binary-sizes"));
 }
 
 // ---- files ---------------------------------------------------------------------------------

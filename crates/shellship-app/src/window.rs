@@ -212,7 +212,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&hidden);
-    // Settings > General > Files: hidden files (kept in step with Ctrl+H and the
+    // Settings > Files: hidden files (kept in step with Ctrl+H and the
     // menu), folders first, date and size formats.
     let weak = hidden.downgrade();
     settings::listen(move |change| {
@@ -331,7 +331,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // Dialogs.
     let w = window.clone();
-    add(window, ctx, "preferences", move |_| crate::prefs::dialog().present(Some(&w)));
+    add(window, ctx, "preferences", move |ctx| crate::prefs::dialog(ctx).present(Some(&w)));
     let w = window.clone();
     add(window, ctx, "customize-toolbar", move |_| crate::toolbar::customize_dialog().present(Some(&w)));
     let w = window.clone();

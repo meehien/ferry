@@ -517,7 +517,7 @@ fn tree_result(stats: anyhow::Result<transfer::TreeStats>) -> anyhow::Result<()>
 
 async fn transfer_item(item: &Item, target: &Location, is_move: bool, progress: &Arc<Progress>) -> Result<(), Failure> {
     let o = options();
-    let tar = settings::get().tar_folders;
+    let tar = crate::options::on_server(item.src.server().or(target.server()), "tar-folders");
     match (&item.src, target) {
         (Location::Local(src), Location::Local(dst)) => {
             let (src, dst, progress) = (src.clone(), dst.clone(), progress.clone());

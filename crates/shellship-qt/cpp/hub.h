@@ -22,6 +22,8 @@ public:
 signals:
     void keysChanged(const QString &text);
     void syncDone(const QString &error);
+    // Which kind: a settings::Change of shellship-model ("Theme", "Browsing", ...).
+    void settingsChanged(const QString &kind);
 
 private:
     struct Pending {

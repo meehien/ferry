@@ -1,0 +1,536 @@
+//! Every option of the Settings window, described once: its name, help, page,
+//! kind, range and place in the settings file. The front ends build their
+//! windows from [`rows`], and `settings.rs` loads and saves from the same list,
+//! so a new option is one entry here and one field in `Settings`.
+
+use std::sync::LazyLock;
+
+use crate::settings::{self, Change, Density, Settings, ToolbarStyle};
+use crate::vfs::Server;
+
+type Pairs = Vec<(String, String)>;
+
+pub enum Kind {
+    Switch,
+    /// (value, label) pairs, in the order shown.
+    Choice(fn() -> Pairs),
+    /// `zero` is shown in place of 0 if it is not empty.
+    Number { min: u32, max: u32, step: u32, unit: &'static str, zero: &'static str },
+    /// An empty field stores `empty`.
+    Text { hint: &'static str, empty: &'static str },
+    /// #rrggbb, or empty for the desktop's.
+    Colour,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FrontEnd {
+    Gtk,
+    Qt,
+}
+
+pub struct Opt {
+    pub id: &'static str,
+    /// Group and key in settings.ini.
+    file: (&'static str, &'static str),
+    pub page: &'static str,
+    pub section: &'static str,
+    pub title: &'static str,
+    pub help: &'static str,
+    pub kind: Kind,
+    change: Change,
+    /// Only this front end has it.
+    only: Option<FrontEnd>,
+    /// Usable while another option has this value.
+    needs: Option<(&'static str, &'static str)>,
+    get: fn(&Settings) -> String,
+    set: fn(&mut Settings, &str),
+}
+
+pub struct Page {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Names in the icon themes of GTK and Qt.
+    pub icons: (&'static str, &'static str),
+    /// Found by the search too, for what is on the page besides options.
+    pub words: &'static str,
+}
+
+const fn page(id: &'static str, title: &'static str, gtk: &'static str, qt: &'static str, words: &'static str) -> Page {
+    Page { id, title, icons: (gtk, qt), words }
+}
+
+pub const PAGES: &[Page] = &[
+    page("general", "General", "preferences-system-symbolic", "preferences-system", "export import all settings"),
+    page("appearance", "Appearance", "applications-graphics-symbolic", "preferences-desktop-color", ""),
+    page("files", "Files", "folder-symbolic", "folder", ""),
+    page("columns", "Columns", "view-list-symbolic", "view-file-columns", "list view columns order name size modified owner permissions"),
+    page("toolbar", "Toolbar", "shellship-toolbar-symbolic", "configure-toolbars", "customize toolbar buttons items"),
+    page("connections", "Connections", "network-wired-symbolic", "network-connect", ""),
+    page("servers", "Servers", "network-workgroup-symbolic", "network-server", "each server protocol sftp scp encoding ssh engine tar upload"),
+    page("transfers", "Transfers", "shellship-activities-symbolic", "folder-sync", ""),
+    page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", ""),
+];
+
+fn pairs(p: &[(&str, &str)]) -> Pairs {
+    p.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
+}
+
+macro_rules! opt {
+    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $get:expr, $set:expr $(, $field:ident = $value:expr)*) => {{
+        #[allow(unused_mut)]
+        let mut o = Opt { id: $id, file: $file, page: $page, section: $section, title: $title, help: $help, kind: $kind, change: Change::$change, only: None, needs: None, get: $get, set: $set };
+        $(o.$field = Some($value);)*
+        o
+    }};
+}
+macro_rules! switch {
+    ($id:literal, $group:literal, $page:literal / $section:literal, $title:literal, $help:expr, $change:ident, $field:ident) => {
+        opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$field.to_string(), |s, v| s.$field = v == "true")
+    };
+}
+macro_rules! number {
+    ($id:literal, $page:literal / $section:literal, $title:literal, $help:expr, $min:literal..=$max:literal step $step:literal, $unit:literal, $zero:literal, $field:ident) => {
+        opt!($id, ("transfers", $id), $page / $section, $title, $help, Kind::Number { min: $min, max: $max, step: $step, unit: $unit, zero: $zero },
+             Transfers, |s| s.$field.to_string(), |s, v| if let Ok(n) = v.parse() { s.$field = n })
+    };
+}
+macro_rules! text {
+    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $field:ident $(, $extra:ident = $value:expr)*) => {
+        opt!($id, $file, $page / $section, $title, $help, $kind, $change, |s| s.$field.clone(), |s, v| s.$field = v.to_string() $(, $extra = $value)*)
+    };
+}
+
+pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
+    vec![
+        switch!("restore-session", "general", "general" / "Start and Quit", "Reopen the last tabs", "Otherwise both panes start in your home folder", Session, restore_session),
+        switch!("confirm-quit", "general", "general" / "Start and Quit", "Ask before quitting during transfers", "", Session, confirm_quit),
+        text!("front-end", ("general", "front-end"), "general" / "Start and Quit", "Interface", "Takes effect when ShellShip starts again",
+              Kind::Choice(|| pairs(&[("auto", "Match the desktop (Qt on Plasma)"), ("gtk", "GTK"), ("qt", "Qt")])), Session, front_end),
+        text!("theme", ("appearance", "theme"), "appearance" / "Theme", "Theme", "Automatic follows the desktop: ShellShip Dark in dark mode, Light in light mode",
+              Kind::Choice(|| crate::theme::PRESETS.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain([("system".to_string(), "Automatic".to_string())]).collect()),
+              Theme, theme, only = FrontEnd::Gtk),
+        text!("highlight", ("appearance", "highlight"), "appearance" / "Colours", "Highlight colour", "Selection, focus and the active pane's path bar", Kind::Colour, Theme, highlight, only = FrontEnd::Qt),
+        opt!("density", ("appearance", "density"), "appearance" / "File Lists", "Row height", "", Kind::Choice(|| Density::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
+             Theme, |s| s.density.id().to_string(), |s, v| s.density = Density::parse(v)),
+        opt!("list-text", ("appearance", "list-text"), "appearance" / "File Lists", "Text size", "Compared to the text in the rest of the window",
+             Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }, only = FrontEnd::Gtk),
+        switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colours", "Every other row slightly darker", Theme, zebra),
+        switch!("show-hidden", "places", "files" / "File Lists", "Show hidden files", "Names starting with a dot. Also Ctrl+H", Browsing, show_hidden),
+        switch!("folders-first", "files", "files" / "File Lists", "Folders first", "Otherwise folders and files are sorted together", Browsing, folders_first),
+        switch!("parent-row", "places", "files" / "File Lists", "Show “..”", "A row at the top of each list for the enclosing folder", Browsing, parent_row),
+        switch!("relative-dates", "files", "files" / "Dates and Sizes", "Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", Browsing, relative_dates),
+        opt!("binary-sizes", ("files", "binary-sizes"), "files" / "Dates and Sizes", "Size units", "", Kind::Choice(|| pairs(&[("false", "KB, MB (1000)"), ("true", "KiB, MiB (1024)")])),
+             Browsing, |s| s.binary_sizes.to_string(), |s, v| s.binary_sizes = v == "true"),
+        switch!("confirm-delete", "transfers", "files" / "Deleting", "Ask before moving to the Trash", "Permanent deletes, and deletes on servers, always ask", Transfers, confirm_delete),
+        opt!("toolbar-style", ("toolbar", "style"), "toolbar" / "Buttons", "Show", "", Kind::Choice(|| ToolbarStyle::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
+             Toolbar, |s| s.toolbar.style.id().to_string(), |s, v| s.toolbar.style = ToolbarStyle::parse(v)),
+        text!("ssh-engine", ("general", "ssh-engine"), "connections" / "SSH", "SSH", crate::engine::HINT, Kind::Choice(|| pairs(crate::engine::CHOICES)), Session, ssh_engine),
+        switch!("key-store", "general", "connections" / "Keys", "Encrypted key store", crate::keystore::HINT, Session, key_store),
+        number!("at-once", "transfers" / "Queue", "Transfers at once", "More wait in the queue; Start Now runs one anyway", 1..=16 step 1, "", "", transfers_at_once),
+        number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=10 step 1, "", "None", transfer_retries),
+        number!("upload-limit", "transfers" / "Speed Limits", "Uploads", "Also applies to running transfers", 0..=10_000_000 step 500, "KB/s", "No limit", upload_limit),
+        number!("download-limit", "transfers" / "Speed Limits", "Downloads", "Also applies to running transfers", 0..=10_000_000 step 500, "KB/s", "No limit", download_limit),
+        switch!("tar-folders", "transfers", "transfers" / "Folders", "Send folders as a tar stream",
+                "Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream", Transfers, tar_folders),
+        text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", "For example kate {file}. Without {file}, the file is added at the end. A terminal editor needs a terminal: konsole -e nvim {file}",
+              Kind::Text { hint: "VS Code if installed, else the default application", empty: "auto" }, Editing, editor),
+        text!("double-click", ("editing", "double-click"), "editing" / "Editor", "Double-click on a file", "Folders always open in the pane",
+              Kind::Choice(|| pairs(&[("edit", "Edit in the editor"), ("open", "Open with the default application")])), Editing, double_click),
+        switch!("upload-on-save", "editing", "editing" / "Editor", "Upload server files when saved", "ShellShip checks first that nobody else changed the server copy", Editing, upload_on_save),
+        text!("terminal", ("editing", "terminal"), "editing" / "Terminal", "Terminal", "On a server it opens in the same folder, already logged in", Kind::Choice(terminals), Editing, terminal),
+        text!("terminal-custom", ("editing", "terminal-command"), "editing" / "Terminal", "Command", "{dir} is the folder and {cmd} the command to run",
+              Kind::Text { hint: "konsole --workdir {dir} -e {cmd}", empty: "" }, Editing, terminal_custom, needs = ("terminal", "custom")),
+    ]
+});
+
+/// Installed terminals, and the chosen one even if it was removed since.
+fn terminals() -> Pairs {
+    let mut all = pairs(&[("auto", "Automatic")]);
+    all.extend(pairs(&crate::terminal::installed()));
+    let chosen = settings::peek(|s| s.terminal.clone());
+    if chosen != "custom" && !all.iter().any(|(id, _)| *id == chosen) {
+        let label = crate::terminal::TERMINALS.iter().find(|t| t.0 == chosen).map_or(chosen.as_str(), |t| t.1);
+        all.push((chosen.clone(), format!("{label} (not installed)")));
+    }
+    all.push(("custom".into(), "Custom command".into()));
+    all
+}
+
+impl Opt {
+    /// The value as it is stored, or None if this option can't have it.
+    fn accept(&self, value: &str) -> Option<String> {
+        match &self.kind {
+            Kind::Switch => matches!(value, "true" | "false").then(|| value.into()),
+            // Another computer has other terminals.
+            Kind::Choice(_) if self.id == "terminal" => (value == "auto" || value == "custom" || crate::terminal::TERMINALS.iter().any(|t| t.0 == value)).then(|| value.into()),
+            Kind::Choice(all) => all().iter().any(|(v, _)| v == value).then(|| value.into()),
+            Kind::Number { min, max, .. } => value.trim().parse::<i64>().ok().map(|n| n.clamp(*min as i64, *max as i64).to_string()),
+            Kind::Text { empty, .. } => Some(if value.trim().is_empty() { empty.to_string() } else { value.trim().to_string() }),
+            Kind::Colour => (value.is_empty() || crate::theme::Rgb::parse(value).is_some() && value.len() == 7).then(|| value.to_ascii_lowercase()),
+        }
+    }
+
+    pub(crate) fn load(&self, kf: &crate::keyfile::KeyFile, s: &mut Settings) {
+        let stored = kf.string(self.file.0, self.file.1).ok().map(|v| match (&self.kind, v.trim()) {
+            // As GLib wrote booleans.
+            (Kind::Switch, "1") => "true".into(),
+            (Kind::Switch, "0") => "false".into(),
+            _ => v,
+        });
+        if let Some(v) = stored.and_then(|v| self.accept(&v)) {
+            (self.set)(s, &v);
+        }
+    }
+
+    pub(crate) fn save(&self, kf: &crate::keyfile::KeyFile, s: &Settings) {
+        kf.set_string(self.file.0, self.file.1, &(self.get)(s));
+    }
+}
+
+fn find(id: &str) -> Option<&'static Opt> {
+    OPTIONS.iter().find(|o| o.id == id)
+}
+
+/// An option's value as text; None if there is no such option.
+pub fn get(id: &str) -> Option<String> {
+    find(id).map(|o| settings::peek(o.get))
+}
+
+/// Change an option: saved, and active at once. Err says why not.
+pub fn set(id: &str, value: &str) -> Result<(), String> {
+    let o = find(id).ok_or_else(|| format!("Unknown option “{id}”"))?;
+    let v = o.accept(value).ok_or_else(|| format!("“{value}” is not possible for {}", o.title))?;
+    if settings::peek(o.get) == v {
+        return Ok(());
+    }
+    if id == "key-store" {
+        return crate::keystore::turn(v == "true");
+    }
+    settings::update(o.change, |s| (o.set)(s, &v));
+    Ok(())
+}
+
+pub fn reset(id: &str) -> Result<(), String> {
+    set(id, &default_of(find(id).ok_or("Unknown option")?))
+}
+
+fn default_of(o: &Opt) -> String {
+    (o.get)(&Settings::default())
+}
+
+// ---- what the windows show ---------------------------------------------------------------------
+
+/// One option as a front end shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub id: String,
+    pub page: String,
+    pub section: String,
+    pub title: String,
+    pub help: String,
+    pub kind: Shape,
+    pub value: String,
+    /// It differs from the default.
+    pub changed: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Switch,
+    Choice(Pairs),
+    Number { min: u32, max: u32, step: u32, unit: String, zero: String },
+    Text { hint: String, empty: String },
+    Colour,
+}
+
+fn row(o: &Opt) -> Row {
+    let value = settings::peek(o.get);
+    Row {
+        id: o.id.into(),
+        page: o.page.into(),
+        section: o.section.into(),
+        title: o.title.into(),
+        help: o.help.into(),
+        kind: match &o.kind {
+            Kind::Switch => Shape::Switch,
+            Kind::Choice(all) => Shape::Choice(all()),
+            Kind::Number { min, max, step, unit, zero } => Shape::Number { min: *min, max: *max, step: *step, unit: unit.to_string(), zero: zero.to_string() },
+            Kind::Text { hint, empty } => Shape::Text { hint: hint.to_string(), empty: empty.to_string() },
+            Kind::Colour => Shape::Colour,
+        },
+        changed: value != default_of(o),
+        enabled: o.needs.is_none_or(|(id, v)| get(id).as_deref() == Some(v)),
+        value,
+    }
+}
+
+/// The options of a page, in order.
+pub fn rows(page: &str, front: FrontEnd) -> Vec<Row> {
+    OPTIONS.iter().filter(|o| o.page == page && o.only.is_none_or(|f| f == front)).map(row).collect()
+}
+
+/// One option, to show it again after a change.
+pub fn row_of(id: &str) -> Option<Row> {
+    find(id).map(row)
+}
+
+/// Every word of the search is in the option's name, help, section, page or choices.
+pub fn search(text: &str, front: FrontEnd) -> Vec<Row> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let has = |hay: &str| {
+        let hay = hay.to_lowercase();
+        words.iter().all(|w| hay.contains(w.as_str()))
+    };
+    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| o.only.is_none_or(|f| f == front)).map(row).filter(|r| {
+        let page = page_title(&r.page);
+        let choices = match &r.kind {
+            Shape::Choice(all) => all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(" "),
+            _ => String::new(),
+        };
+        has(&format!("{} {} {} {page} {choices}", r.title, r.help, r.section))
+    }).collect();
+    // Names first: "terminal" is the option before those that mention one.
+    found.sort_by_key(|r| !has(&r.title));
+    // One group per section, in the order of its best hit.
+    let sections: Vec<(String, String)> = found.iter().map(|r| (r.page.clone(), r.section.clone())).collect();
+    found.sort_by_key(|r| sections.iter().position(|(p, s)| *p == r.page && *s == r.section));
+    found
+}
+
+/// Pages that have something for the search besides their options.
+pub fn search_pages(text: &str) -> Vec<&'static Page> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    PAGES.iter().filter(|p| !words.is_empty() && !p.words.is_empty() && words.iter().all(|w| p.words.contains(w.as_str()) || p.title.to_lowercase().contains(w.as_str()))).collect()
+}
+
+pub fn page_title(id: &str) -> &'static str {
+    PAGES.iter().find(|p| p.id == id).map_or("", |p| p.title)
+}
+
+// ---- options for one server ----------------------------------------------------------------------
+
+/// Options that a server can have its own value for, stored in [server:NAME].
+const PER_SERVER: [&str; 3] = ["ssh-engine", "tar-folders", "upload-on-save"];
+
+/// The value for a server: its own, or the one from the settings.
+pub fn for_server(label: &str, id: &str) -> String {
+    settings::peek(|s| s.servers.get(label).and_then(|m| m.get(id)).cloned()).or_else(|| get(id)).unwrap_or_default()
+}
+
+pub(crate) fn on_server(server: Option<&Server>, id: &str) -> bool {
+    match server {
+        Some(s) => for_server(&s.label(), id) == "true",
+        None => get(id).as_deref() == Some("true"),
+    }
+}
+
+/// Servers to choose from: those in ~/.ssh/config, and others with options of their own.
+pub fn servers() -> Vec<String> {
+    let mut all: Vec<String> = crate::places::servers().iter().map(Server::label).collect();
+    let more = settings::peek(|s| {
+        let favorites = s.favorites.iter().filter_map(|f| crate::vfs::Location::decode(f)?.server().map(Server::label));
+        s.servers.keys().chain(s.protocols.keys()).chain(s.encodings.keys()).cloned().chain(favorites).collect::<std::collections::BTreeSet<_>>()
+    });
+    all.extend(more.into_iter().filter(|l| !all.contains(l)).collect::<Vec<_>>());
+    all
+}
+
+/// The options of one server. The first choice of each is the default.
+pub fn server_rows(label: &str) -> Vec<Row> {
+    let make = |id: &str, title: &str, help: &str, all: Pairs, value: String| Row {
+        id: id.into(),
+        page: "servers".into(),
+        section: "Options".into(),
+        title: title.into(),
+        help: help.into(),
+        kind: Shape::Choice(all),
+        changed: !value.is_empty(),
+        enabled: true,
+        value,
+    };
+    let (protocol, encoding) = settings::peek(|s| (s.protocols.get(label).cloned().unwrap_or_default(), s.encodings.get(label).cloned().unwrap_or_default()));
+    let mut rows = vec![
+        make("protocol", "Protocol", crate::protocol::HINT, pairs(crate::protocol::CHOICES), protocol),
+        make("encoding", "File name encoding", "For old servers that store file names in another character set. Names look garbled when this is wrong", pairs(crate::encoding::CHARSETS), encoding),
+    ];
+    for id in PER_SERVER {
+        let Some(o) = find(id) else { continue };
+        let all = match &o.kind {
+            Kind::Choice(all) => all(),
+            _ => pairs(&[("true", "On"), ("false", "Off")]),
+        };
+        let now = settings::peek(o.get);
+        let now = all.iter().find(|(v, _)| *v == now).map_or(now.as_str(), |(_, l)| l.as_str());
+        let mut choices = vec![(String::new(), format!("Default ({now})"))];
+        choices.extend(all.iter().cloned());
+        let value = settings::peek(|s| s.servers.get(label).and_then(|m| m.get(id)).cloned()).unwrap_or_default();
+        rows.push(make(id, o.title, o.help, choices, value));
+    }
+    rows
+}
+
+/// Change an option of one server ("" = the default). True: its connection
+/// was closed for this, so lists of its files have to be read again.
+pub fn set_for_server(label: &str, id: &str, value: &str) -> Result<bool, String> {
+    let server = Server::parse(label).ok_or_else(|| format!("“{label}” is not a server"))?;
+    let known = |all: Pairs| all.iter().any(|(v, _)| v == value);
+    let open = crate::conn::peek(&server).is_some();
+    match id {
+        "protocol" if known(pairs(crate::protocol::CHOICES)) => {
+            crate::protocol::set(&server, value);
+            Ok(open && crate::conn::peek(&server).is_none())
+        }
+        "encoding" if known(pairs(crate::encoding::CHARSETS)) => {
+            crate::encoding::set(&server, value);
+            Ok(open)
+        }
+        _ if PER_SERVER.contains(&id) && (value.is_empty() || find(id).is_some_and(|o| o.accept(value).is_some())) => {
+            settings::update(Change::Session, |s| {
+                let m = s.servers.entry(label.to_string()).or_default();
+                if value.is_empty() {
+                    m.remove(id);
+                } else {
+                    m.insert(id.to_string(), value.to_string());
+                }
+                s.servers.retain(|_, m| !m.is_empty());
+            });
+            Ok(false)
+        }
+        _ => Err(format!("“{value}” is not possible for {id}")),
+    }
+}
+
+pub(crate) fn is_server_option(id: &str, value: &str) -> bool {
+    PER_SERVER.contains(&id) && find(id).is_some_and(|o| o.accept(value).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn in_a_file<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
+        let _env = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = shellship_core::private::new_temp_dir("shellship-options").unwrap();
+        // SAFETY: tests that set this variable hold TEST_ENV.
+        unsafe { std::env::set_var("SHELLSHIP_SETTINGS", dir.join("settings.ini")) };
+        settings::forget();
+        let r = f(&dir);
+        settings::forget();
+        std::fs::remove_dir_all(&dir).unwrap();
+        r
+    }
+
+    /// Another value that the option can have.
+    fn other(o: &Opt) -> String {
+        let now = default_of(o);
+        match &o.kind {
+            Kind::Switch => (now != "true").to_string(),
+            Kind::Choice(all) => all().into_iter().map(|(v, _)| v).find(|v| *v != now).unwrap(),
+            Kind::Number { min, max, .. } => if now == max.to_string() { min } else { max }.to_string(),
+            Kind::Text { .. } => "some \\ text; {file}".into(),
+            Kind::Colour => "#a0b1c2".into(),
+        }
+    }
+
+    #[test]
+    fn every_option_is_described_saved_and_reset() {
+        in_a_file(|_| {
+            for (i, o) in OPTIONS.iter().enumerate() {
+                assert!(PAGES.iter().any(|p| p.id == o.page), "{}: page", o.id);
+                assert!(!OPTIONS[..i].iter().any(|p| p.id == o.id || p.file == o.file), "{} is there twice", o.id);
+                assert!(!o.help.ends_with('.') && !o.title.ends_with(':'), "{}: style of the texts", o.id);
+                assert!(o.accept(&default_of(o)).is_some(), "{}: its default is possible", o.id);
+                // The key store writes to ~/.ssh.
+                if o.id == "key-store" {
+                    continue;
+                }
+                assert!(!row(o).changed, "{}", o.id);
+                let v = other(o);
+                set(o.id, &v).unwrap();
+                settings::forget();
+                assert_eq!(get(o.id).as_deref(), Some(v.as_str()), "{} was read back", o.id);
+                assert!(row(o).changed);
+                reset(o.id).unwrap();
+                settings::forget();
+                assert_eq!(get(o.id), Some(default_of(o)));
+            }
+            for (id, bad) in [("at-once", "many"), ("theme", "nice"), ("show-hidden", "yes"), ("highlight", "red"), ("nothing", "1")] {
+                assert!(set(id, bad).is_err(), "{id}={bad}");
+            }
+            set("at-once", "500").unwrap();
+            assert_eq!(get("at-once").unwrap(), "16");
+        });
+    }
+
+    #[test]
+    fn found_by_name_help_and_choice() {
+        in_a_file(|_| {
+            let ids = |t: &str| search(t, FrontEnd::Qt).into_iter().map(|r| r.id).collect::<Vec<_>>();
+            assert_eq!(ids("terminal")[0], "terminal");
+            assert!(ids("HIDDEN files").contains(&"show-hidden".to_string()));
+            assert!(ids("1024").contains(&"binary-sizes".to_string()));
+            assert!(ids("tar small").contains(&"tar-folders".to_string()));
+            assert!(ids("list-text").is_empty() && ids("").is_empty() && ids("theme").iter().all(|i| i != "theme"));
+            assert!(search("theme", FrontEnd::Gtk).iter().any(|r| r.id == "theme"));
+            assert!(search_pages("encoding").iter().any(|p| p.id == "servers"));
+        });
+    }
+
+    #[test]
+    fn options_of_a_server() {
+        in_a_file(|_| {
+            assert_eq!(for_server("box", "ssh-engine"), "auto");
+            set_for_server("box", "ssh-engine", "builtin").unwrap();
+            set_for_server("box", "encoding", "ISO-8859-1").unwrap();
+            settings::forget();
+            assert_eq!(for_server("box", "ssh-engine"), "builtin");
+            assert_eq!(for_server("other", "ssh-engine"), "auto");
+            assert_eq!(server_rows("box").iter().filter(|r| r.changed).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["encoding", "ssh-engine"]);
+            assert!(servers().contains(&"box".to_string()));
+            // Follows the settings again.
+            set_for_server("box", "tar-folders", "false").unwrap();
+            set("tar-folders", "true").unwrap();
+            assert_eq!(for_server("box", "tar-folders"), "false");
+            set_for_server("box", "tar-folders", "").unwrap();
+            assert_eq!(for_server("box", "tar-folders"), "true");
+            assert!(set_for_server("box", "ssh-engine", "fast").is_err());
+            assert!(set_for_server("box", "editor", "vi").is_err());
+        });
+    }
+
+    #[test]
+    fn export_and_import() {
+        in_a_file(|dir| {
+            let file = dir.join("exported.ini");
+            set("zebra", "false").unwrap();
+            set("editor", "kate {file}").unwrap();
+            set_for_server("box", "ssh-engine", "openssh").unwrap();
+            settings::update(Change::Session, |s| {
+                s.recent = vec!["local|/private".into()];
+                s.window_size = (900, 700);
+            });
+            settings::export(&file).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(!text.contains("/private") && !text.contains("[window]"), "nothing about this window: {text}");
+            // Another computer.
+            for id in ["zebra", "editor"] {
+                reset(id).unwrap();
+            }
+            set_for_server("box", "ssh-engine", "").unwrap();
+            settings::import(&file).unwrap();
+            settings::forget();
+            assert_eq!((get("zebra").unwrap(), get("editor").unwrap(), for_server("box", "ssh-engine")), ("false".into(), "kate {file}".into(), "openssh".into()));
+            assert_eq!(settings::get().window_size, (900, 700));
+            assert_eq!(settings::get().recent, ["local|/private"]);
+            // The settings before the import are kept.
+            assert!(std::fs::read_to_string(dir.join("settings.before-import.ini")).unwrap().contains("zebra=true"));
+            std::fs::write(&file, "just text\n[other]\nprogram=1\n").unwrap();
+            assert!(settings::import(&file).is_err());
+            assert_eq!(get("zebra").unwrap(), "false");
+        });
+    }
+}

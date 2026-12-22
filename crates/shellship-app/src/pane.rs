@@ -307,7 +307,7 @@ impl Pane {
 // ---- tab -----------------------------------------------------------------------
 
 thread_local! {
-    // Settings > General > Files: folders before files (copied here, the sorters run often).
+    // Settings > Files: folders before files (copied here, the sorters run often).
     static FOLDERS_FIRST: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -798,7 +798,7 @@ impl Tab {
             self.navigate(target);
             return;
         }
-        // Settings > Editing: the editor (default) or the default application.
+        // Settings > Editor and Terminal: the editor (default) or the default application.
         // Server files open from a working copy whose saves are uploaded.
         let with = if settings::get().double_click == "open" { crate::edit::With::DefaultApp } else { crate::edit::With::Editor };
         if let Some(c) = self.ctx() {

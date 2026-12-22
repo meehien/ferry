@@ -1,28 +1,298 @@
-//! Settings window. Appearance: theme, accent colour, a colour editor for
-//! every theme colour, list density; Toolbar: label style and Customize
-//! Toolbar…. Every change applies live and is saved at once.
+//! The Settings window: pages at the left, a search over all of them, and the
+//! options as shellship-model describes them (optrows.rs). Only the theme editor
+//! and the columns are made here. Every change is active and saved at once.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::cairo;
+use shellship_model::options::{self, FrontEnd};
+use gtk::{cairo, gio, glib};
 
-use shellship_model::{engine, keystore};
-
-use crate::settings::{self, Change, Density, ToolbarStyle};
+use crate::optrows::Rows;
+use crate::pane::Ctx;
+use crate::settings::{self, Change};
 use crate::theme::{self, Rgb, RgbaExt};
 
-pub fn dialog() -> adw::PreferencesDialog {
-    let d = adw::PreferencesDialog::builder().search_enabled(false).content_width(700).content_height(800).build();
-    d.add(&general_page());
-    d.add(&appearance_page());
-    d.add(&transfers_page());
-    d.add(&editing_page());
-    d.add(&columns_page());
-    d.add(&toolbar_page());
-    d
+pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
+    let stack = gtk::Stack::builder().vhomogeneous(false).build();
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&stack));
+    let dialog = adw::Dialog::builder().title("Settings").content_width(920).content_height(720).width_request(360).height_request(300).build();
+
+    let rows = {
+        let (toasts, ctx) = (toasts.downgrade(), Rc::downgrade(ctx));
+        Rows::new(
+            &dialog,
+            move |text| {
+                if let Some(t) = toasts.upgrade() {
+                    t.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(0).build());
+                }
+            },
+            move |label| {
+                if let (Some(ctx), Some(server)) = (ctx.upgrade(), shellship_model::vfs::Server::parse(label)) {
+                    ctx.reconnect(&server);
+                }
+            },
+        )
+    };
+
+    // The pages.
+    let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+    for p in options::PAGES {
+        let line = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).build();
+        line.append(&gtk::Image::from_icon_name(p.icons.0));
+        line.append(&gtk::Label::builder().label(p.title).xalign(0.0).build());
+        list.append(&gtk::ListBoxRow::builder().child(&line).build());
+        let groups = rows.groups(&page_rows(p.id), |r| r.section.clone());
+        let page = match p.id {
+            "appearance" => appearance_page(&groups),
+            "columns" => columns_page(),
+            "servers" => servers_page(&rows),
+            _ => {
+                let page = adw::PreferencesPage::new();
+                for g in &groups {
+                    page.add(g);
+                }
+                match p.id {
+                    "general" => page.add(&all_settings_group(&dialog, &toasts, ctx)),
+                    "toolbar" => page.add(&customize_group()),
+                    "editing" => page.add(&editor_help()),
+                    _ => {}
+                }
+                page
+            }
+        };
+        stack.add_named(&page, Some(p.id));
+    }
+
+    let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
+    let side = adw::ToolbarView::new();
+    side.add_top_bar(&adw::HeaderBar::builder().show_end_title_buttons(false).build());
+    side.add_top_bar(&search);
+    side.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()));
+    let content = adw::ToolbarView::builder().content(&toasts).build();
+    content.add_top_bar(&adw::HeaderBar::new());
+    let shown = adw::NavigationPage::builder().title("General").child(&content).build();
+    let split = adw::NavigationSplitView::builder()
+        .min_sidebar_width(210.0)
+        .max_sidebar_width(260.0)
+        .sidebar(&adw::NavigationPage::builder().title("Settings").child(&side).build())
+        .content(&shown)
+        .build();
+    dialog.set_child(Some(&split));
+    if let Ok(narrow) = adw::BreakpointCondition::parse("max-width: 620sp") {
+        let b = adw::Breakpoint::new(narrow);
+        b.add_setter(&split, "collapsed", Some(&true.to_value()));
+        dialog.add_breakpoint(b);
+    }
+
+    let last = Rc::new(Cell::new(0));
+    let (weak_stack, weak_shown, weak_split, l, s) = (stack.downgrade(), shown.downgrade(), split.downgrade(), last.clone(), search.downgrade());
+    list.connect_row_selected(move |_, row| {
+        let (Some(row), Some(stack), Some(shown), Some(split)) = (row, weak_stack.upgrade(), weak_shown.upgrade(), weak_split.upgrade()) else { return };
+        let Some(p) = options::PAGES.get(row.index() as usize) else { return };
+        l.set(row.index());
+        stack.set_visible_child_name(p.id);
+        shown.set_title(p.title);
+        split.set_show_content(true);
+        if let Some(s) = s.upgrade()
+            && !s.text().is_empty()
+        {
+            s.set_text("");
+        }
+    });
+    let found: Rc<RefCell<Option<adw::PreferencesPage>>> = Rc::default();
+    let (weak_list, weak_stack, weak_shown) = (list.downgrade(), stack.downgrade(), shown.downgrade());
+    search.connect_search_changed(move |s| {
+        let (Some(list), Some(stack), Some(shown)) = (weak_list.upgrade(), weak_stack.upgrade(), weak_shown.upgrade()) else { return };
+        let text = s.text();
+        if text.trim().is_empty() {
+            if list.selected_row().is_none() {
+                list.select_row(list.row_at_index(last.get()).as_ref());
+            }
+            return;
+        }
+        list.unselect_all();
+        if let Some(old) = found.borrow_mut().take() {
+            stack.remove(&old);
+        }
+        let page = found_page(&rows, &text, &list);
+        stack.add_child(&page);
+        stack.set_visible_child(&page);
+        shown.set_title("Search");
+        *found.borrow_mut() = Some(page);
+    });
+    list.select_row(list.row_at_index(0).as_ref());
+    // Shown beside the list; in a narrow window the list comes first.
+    split.set_show_content(false);
+    dialog
+}
+
+/// The options of a page; the theme has its own cards.
+fn page_rows(page: &str) -> Vec<options::Row> {
+    options::rows(page, FrontEnd::Gtk).into_iter().filter(|r| r.id != "theme").collect()
+}
+
+fn found_page(rows: &Rows, text: &str, list: &gtk::ListBox) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    let found = options::search(text, FrontEnd::Gtk);
+    for g in rows.groups(&found, |r| format!("{} › {}", options::page_title(&r.page), r.section)) {
+        page.add(&g);
+    }
+    let pages = options::search_pages(text);
+    if !pages.is_empty() {
+        let g = adw::PreferencesGroup::builder().title("Pages").build();
+        for p in &pages {
+            let row = adw::ActionRow::builder().title(p.title).activatable(true).build();
+            row.add_prefix(&gtk::Image::from_icon_name(p.icons.0));
+            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let (list, index) = (list.downgrade(), options::PAGES.iter().position(|q| q.id == p.id).unwrap_or(0) as i32);
+            row.connect_activated(move |_| {
+                if let Some(list) = list.upgrade() {
+                    list.select_row(list.row_at_index(index).as_ref());
+                }
+            });
+            g.add(&row);
+        }
+        page.add(&g);
+    }
+    if found.is_empty() && pages.is_empty() {
+        page.add(&adw::PreferencesGroup::builder().title("Nothing Found").description(glib::markup_escape_text(&format!("No setting has “{}”", text.trim()))).build());
+    }
+    page
+}
+
+/// The options of one server; the rest follow the other pages.
+fn servers_page(rows: &Rows) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    let servers = options::servers();
+    if servers.is_empty() {
+        page.add(&adw::PreferencesGroup::builder().title("No Servers Yet").description("Hosts from ~/.ssh/config and servers among the favorites appear here.").build());
+        return page;
+    }
+    let choose = adw::PreferencesGroup::new();
+    let which = adw::ComboRow::builder()
+        .title("Server")
+        .model(&gtk::StringList::new(&servers.iter().map(String::as_str).collect::<Vec<_>>()))
+        .enable_search(true)
+        .expression(gtk::PropertyExpression::new(gtk::StringObject::static_type(), gtk::Expression::NONE, "string"))
+        .build();
+    choose.add(&which);
+    page.add(&choose);
+    let shown: Rc<RefCell<Option<adw::PreferencesGroup>>> = Rc::default();
+    let (weak, rows) = (page.downgrade(), rows.clone());
+    let fill = move |i: u32| {
+        let (Some(page), Some(server)) = (weak.upgrade(), servers.get(i as usize)) else { return };
+        if let Some(old) = shown.borrow_mut().take() {
+            page.remove(&old);
+        }
+        let g = adw::PreferencesGroup::builder().title("Options").build();
+        for r in options::server_rows(server) {
+            g.add(&rows.row(&r, Some(server)));
+        }
+        page.add(&g);
+        *shown.borrow_mut() = Some(g);
+    };
+    fill(0);
+    which.connect_selected_notify(move |r| fill(r.selected()));
+    page
+}
+
+fn customize_group() -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::builder().title("Items").build();
+    let row = adw::ActionRow::builder().title("Customize Toolbar…").subtitle("Add, remove and arrange toolbar items").activatable(true).build();
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    row.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
+    g.add(&row);
+    g
+}
+
+/// How to fill in the editor command, with examples that can be copied.
+fn editor_help() -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::builder().title("Editor Commands").build();
+    for (title, text) in [
+        ("Empty", "VS Code (code, codium or code-oss) when installed, otherwise the default application for the file's type."),
+        ("A program", "Its name or path, with options, split like a shell command; quote words with spaces. The file is added at the end."),
+        ("{file}", "Put {file} where the file belongs, e.g. code --goto {file}. Without it, the file comes last."),
+        ("Graphical editors", "code -r  ·  zeditor  ·  kate  ·  gnome-text-editor  ·  subl  ·  gvim"),
+        ("Terminal editors", "Run them in a terminal: konsole -e nvim {file}  ·  kitty nvim {file}  ·  ptyxis -- micro {file}"),
+        ("Don't wait", "ShellShip starts the editor and carries on, so options such as code --wait are not needed."),
+        ("Server files", "ShellShip downloads a working copy to ~/.cache/shellship/edit, opens it, and uploads every save (see below)."),
+    ] {
+        let row = adw::ActionRow::builder().title(title).subtitle(gtk::glib::markup_escape_text(text)).subtitle_selectable(true).build();
+        row.add_css_class("property");
+        g.add(&row);
+    }
+    g
+}
+
+// ---- export and import -------------------------------------------------------------------
+
+fn ini_files() -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("ShellShip settings"));
+    filter.add_pattern("*.ini");
+    let all = gio::ListStore::new::<gtk::FileFilter>();
+    all.append(&filter);
+    all
+}
+
+fn all_settings_group(dialog: &adw::Dialog, toasts: &adw::ToastOverlay, ctx: &Rc<Ctx>) -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::builder().title("All Settings").description("The file has favorites and server options too. Passwords and keys are not in it.").build();
+    let export = adw::ActionRow::builder().title("Export…").activatable(true).build();
+    let weak = toasts.downgrade();
+    export.connect_activated(move |row| {
+        let window = row.root().and_downcast::<gtk::Window>();
+        let weak = weak.clone();
+        gtk::FileDialog::builder().title("Export Settings").initial_name("shellship-settings.ini").filters(&ini_files()).build().save(window.as_ref(), gio::Cancellable::NONE, move |r| {
+            let Some(file) = r.ok().and_then(|f| f.path()) else { return };
+            let text = settings::export(&file).map_or_else(|e| e, |()| format!("Saved to {}", file.display()));
+            if let Some(t) = weak.upgrade() {
+                t.add_toast(adw::Toast::new(&glib::markup_escape_text(&text)));
+            }
+        });
+    });
+    let import = adw::ActionRow::builder().title("Import…").activatable(true).build();
+    let (weak, ctx) = (dialog.downgrade(), Rc::downgrade(ctx));
+    import.connect_activated(move |row| {
+        let Some(window) = row.root().and_downcast::<gtk::Window>() else { return };
+        let (weak, ctx) = (weak.clone(), ctx.clone());
+        gtk::FileDialog::builder().title("Import Settings").filters(&ini_files()).build().open(Some(&window.clone()), gio::Cancellable::NONE, move |r| {
+            if let Some(file) = r.ok().and_then(|f| f.path()) {
+                glib::spawn_future_local(ask_import(window, weak, ctx, file));
+            }
+        });
+    });
+    g.add(&export);
+    g.add(&import);
+    g
+}
+
+async fn ask_import(window: gtk::Window, dialog: glib::WeakRef<adw::Dialog>, ctx: std::rc::Weak<Ctx>, file: PathBuf) {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ask = adw::AlertDialog::builder()
+        .heading("Import Settings?")
+        .body(format!("All settings are replaced with those in “{name}”. The file also sets the editor and terminal commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini."))
+        .build();
+    ask.add_responses(&[("cancel", "Cancel"), ("import", "Import")]);
+    ask.set_response_appearance("import", adw::ResponseAppearance::Destructive);
+    ask.set_close_response("cancel");
+    if ask.choose_future(Some(&window)).await != "import" {
+        return;
+    }
+    let Some(ctx) = ctx.upgrade() else { return };
+    if let Err(e) = settings::import(&file) {
+        ctx.toast(&e);
+        return;
+    }
+    // The lists of servers and terminals may be others now.
+    if let Some(d) = dialog.upgrade() {
+        d.force_close();
+    }
+    self::dialog(&ctx).present(Some(&window));
 }
 
 // ---- theme previews ---------------------------------------------------------
@@ -166,8 +436,9 @@ fn set_colour(key: &'static str, value: Rgb) {
     });
 }
 
-fn appearance_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Appearance").icon_name("applications-graphics-symbolic").build();
+/// `more`: the options of the page besides the theme's own editor.
+fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
     // True while widgets are being set from the settings, so their change
     // handlers do not write the same values back.
     let syncing = Rc::new(Cell::new(false));
@@ -231,6 +502,9 @@ fn appearance_page() -> adw::PreferencesPage {
     accent_row.add_suffix(&swatches_box);
     accent_group.add(&accent_row);
     page.add(&accent_group);
+    for g in more {
+        page.add(g);
+    }
 
     // Colour editor, one row per colour, grouped as in theme::KEYS.
     let mut rows: Vec<ColourRow> = Vec::new();
@@ -269,29 +543,6 @@ fn appearance_page() -> adw::PreferencesPage {
     });
     groups[0].set_header_suffix(Some(&reset_all));
 
-    // File list options.
-    let lists = adw::PreferencesGroup::builder().title("File lists").build();
-    let density = adw::ComboRow::builder().title("Row height").model(&gtk::StringList::new(&Density::ALL.map(|d| d.label()))).build();
-    let sync = syncing.clone();
-    density.connect_selected_notify(move |r| {
-        if !sync.get() {
-            let d = Density::ALL[r.selected() as usize];
-            settings::update(Change::Theme, |s| s.density = d);
-        }
-    });
-    const SIZES: [u32; 7] = [85, 90, 95, 100, 105, 110, 120];
-    let text_size = adw::ComboRow::builder().title("Text size").model(&gtk::StringList::new(&SIZES.map(|p| format!("{p} %")).iter().map(String::as_str).collect::<Vec<_>>())).build();
-    let sync = syncing.clone();
-    text_size.connect_selected_notify(move |r| {
-        if !sync.get() {
-            let v = SIZES[r.selected() as usize];
-            settings::update(Change::Theme, |s| s.list_text = v);
-        }
-    });
-    lists.add(&density);
-    lists.add(&text_size);
-    page.add(&lists);
-
     // Show the settings in the widgets, now and after every change.
     let refresh = {
         let (groups, syncing) = (groups.clone(), syncing.clone());
@@ -321,8 +572,6 @@ fn appearance_page() -> adw::PreferencesPage {
             }
             let which = if s.theme == "system" { format!("“{}” (Automatic, currently)", preset.name) } else { format!("“{}”", preset.name) };
             groups[0].set_description(Some(&format!("Changes apply to the {which} theme. Every other colour in the window is derived from these.")));
-            density.set_selected(Density::ALL.iter().position(|d| *d == s.density).unwrap_or(1) as u32);
-            text_size.set_selected(SIZES.iter().position(|p| *p == s.list_text).unwrap_or(2) as u32);
             syncing.set(false);
         }
     };
@@ -340,326 +589,12 @@ fn appearance_page() -> adw::PreferencesPage {
     page
 }
 
-// ---- toolbar page ------------------------------------------------------------------
-
-fn toolbar_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Toolbar").icon_name("shellship-toolbar-symbolic").build();
-    let group = adw::PreferencesGroup::builder()
-        .title("Toolbar")
-        .description("Right-click the toolbar for the same options.")
-        .build();
-    let style = adw::ComboRow::builder().title("Show").model(&gtk::StringList::new(&ToolbarStyle::ALL.map(|s| s.label()))).build();
-    style.set_selected(ToolbarStyle::ALL.iter().position(|s| *s == settings::get().toolbar.style).unwrap_or(0) as u32);
-    style.connect_selected_notify(|r| {
-        let want = ToolbarStyle::ALL[r.selected() as usize];
-        if settings::get().toolbar.style != want {
-            settings::update(Change::Toolbar, |s| s.toolbar.style = want);
-        }
-    });
-    let customize = adw::ActionRow::builder().title("Customize Toolbar…").subtitle("Add, remove and arrange toolbar items").activatable(true).build();
-    customize.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    customize.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
-    group.add(&style);
-    group.add(&customize);
-    page.add(&group);
-
-    let weak = style.downgrade();
-    settings::listen(move |change| {
-        let Some(style) = weak.upgrade() else { return false };
-        if change == Change::Toolbar {
-            let want = ToolbarStyle::ALL.iter().position(|s| *s == settings::get().toolbar.style).unwrap_or(0) as u32;
-            if style.selected() != want {
-                style.set_selected(want);
-            }
-        }
-        true
-    });
-    page
-}
-
-// ---- transfers page ---------------------------------------------------------------
-
-fn transfers_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Transfers").icon_name("shellship-activities-symbolic").build();
-    let s = settings::get();
-
-    let queue = adw::PreferencesGroup::builder().title("Queue").build();
-    let at_once = adw::SpinRow::builder()
-        .title("Transfers at once")
-        .subtitle("More wait in the queue; Start Now runs one anyway")
-        .adjustment(&gtk::Adjustment::new(s.transfers_at_once as f64, 1.0, 8.0, 1.0, 1.0, 0.0))
-        .build();
-    at_once.connect_value_notify(|r| {
-        let v = r.value() as u32;
-        settings::update(Change::Transfers, |s| s.transfers_at_once = v);
-    });
-    let retries = adw::SpinRow::builder()
-        .title("Retries after a dropped connection")
-        .adjustment(&gtk::Adjustment::new(s.transfer_retries as f64, 0.0, 10.0, 1.0, 1.0, 0.0))
-        .build();
-    retries.connect_value_notify(|r| {
-        let v = r.value() as u32;
-        settings::update(Change::Transfers, |s| s.transfer_retries = v);
-    });
-    queue.add(&at_once);
-    queue.add(&retries);
-    page.add(&queue);
-
-    let speed = adw::PreferencesGroup::builder().title("Speed limits").description("In MB/s; 0 means no limit. Changes apply to running transfers too.").build();
-    for (title, current, set) in [
-        ("Uploads", s.upload_limit, (|s: &mut settings::Settings, v| s.upload_limit = v) as fn(&mut settings::Settings, u32)),
-        ("Downloads", s.download_limit, |s: &mut settings::Settings, v| s.download_limit = v),
-    ] {
-        let row = adw::SpinRow::builder().title(title).digits(1).adjustment(&gtk::Adjustment::new(current as f64 / 1000.0, 0.0, 10_000.0, 0.5, 10.0, 0.0)).build();
-        row.connect_value_notify(move |r| {
-            let kb = (r.value() * 1000.0).round() as u32;
-            settings::update(Change::Transfers, |s| set(s, kb));
-        });
-        speed.add(&row);
-    }
-    page.add(&speed);
-
-    let method = adw::PreferencesGroup::builder().title("Folders").build();
-    let tar = adw::SwitchRow::builder()
-        .title("Send folders as a tar stream")
-        .subtitle("Fastest for thousands of small files, especially on slow links. Needs tar on the server; pausing waits for the stream.")
-        .active(s.tar_folders)
-        .build();
-    tar.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Transfers, |s| s.tar_folders = v);
-    });
-    method.add(&tar);
-    page.add(&method);
-
-    let delete = adw::PreferencesGroup::builder().title("Deleting").build();
-    let confirm = adw::SwitchRow::builder()
-        .title("Ask before moving to the Trash")
-        .subtitle("Permanent deletes, and deletes on servers, always ask")
-        .active(s.confirm_delete)
-        .build();
-    confirm.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Transfers, |s| s.confirm_delete = v);
-    });
-    delete.add(&confirm);
-    page.add(&delete);
-    page
-}
-
-// ---- editing page --------------------------------------------------------------------
-
-fn editing_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Editing").icon_name("document-edit-symbolic").build();
-    let s = settings::get();
-
-    let term = adw::PreferencesGroup::builder().title("Terminal").description("On a server, the terminal opens over the tab's connection: already logged in, in the same folder.").build();
-    let mut ids = vec!["auto".to_string()];
-    let mut labels = vec!["Automatic".to_string()];
-    for (id, label) in crate::terminal::installed() {
-        ids.push(id.into());
-        labels.push(label.into());
-    }
-    ids.push("custom".into());
-    labels.push("Custom Command".into());
-    let which = adw::ComboRow::builder().title("Terminal").model(&gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>())).build();
-    which.set_selected(ids.iter().position(|i| *i == s.terminal).unwrap_or(0) as u32);
-    let custom = adw::EntryRow::builder().title("Command ({dir} = folder, {cmd} = command to run)").text(&s.terminal_custom).visible(s.terminal == "custom").build();
-    let c = custom.clone();
-    which.connect_selected_notify(move |r| {
-        let id = ids[r.selected() as usize].clone();
-        c.set_visible(id == "custom");
-        settings::update(Change::Editing, |s| s.terminal = id);
-    });
-    custom.connect_changed(|e| {
-        let v = e.text().to_string();
-        settings::update(Change::Editing, |s| s.terminal_custom = v);
-    });
-    term.add(&which);
-    term.add(&custom);
-    page.add(&term);
-
-    let editor = adw::PreferencesGroup::builder()
-        .title("Editor")
-        .description("Used by Edit and, if chosen below, by double-clicking a file, on this computer and on servers.")
-        .build();
-    let command = adw::EntryRow::builder()
-        .title("Editor command (empty: VS Code if installed)")
-        .text(if s.editor == "auto" { "" } else { s.editor.as_str() })
-        .build();
-
-    // How to fill in the command, with examples that can be copied.
-    let help = adw::ExpanderRow::builder()
-        .title("How to set the editor")
-        .subtitle("Placeholders, examples, and what happens with server files")
-        .build();
-    for (title, text) in [
-        ("Empty", "VS Code (code, codium or code-oss) when installed, otherwise the default application for the file's type."),
-        ("A program", "Its name or path, with options, split like a shell command; quote words with spaces. The file is added at the end."),
-        ("{file}", "Put {file} where the file belongs, e.g. code --goto {file}. Without it, the file comes last."),
-        ("Graphical editors", "code -r  ·  zeditor  ·  kate  ·  gnome-text-editor  ·  subl  ·  gvim"),
-        ("Terminal editors", "Run them in a terminal: konsole -e nvim {file}  ·  kitty nvim {file}  ·  ptyxis -- micro {file}"),
-        ("Don't wait", "ShellShip starts the editor and carries on, so options such as code --wait are not needed."),
-        ("Server files", "ShellShip downloads a working copy to ~/.cache/shellship/edit, opens it, and uploads every save (see below)."),
-    ] {
-        let row = adw::ActionRow::builder().title(title).subtitle(gtk::glib::markup_escape_text(text)).subtitle_selectable(true).build();
-        row.add_css_class("property");
-        help.add_row(&row);
-    }
-
-    let double = adw::ComboRow::builder()
-        .title("Double-click on a file")
-        .subtitle("Folders always open in the pane")
-        .model(&gtk::StringList::new(&["Edit in the editor", "Open with the default application"]))
-        .selected(if s.double_click == "open" { 1 } else { 0 })
-        .build();
-    double.connect_selected_notify(|r| {
-        let v = if r.selected() == 1 { "open" } else { "edit" };
-        settings::update(Change::Editing, |s| s.double_click = v.into());
-    });
-    command.connect_changed(|e| {
-        let v = e.text().trim().to_string();
-        settings::update(Change::Editing, |s| s.editor = if v.is_empty() { "auto".into() } else { v });
-    });
-    let upload = adw::SwitchRow::builder()
-        .title("Upload server files when saved")
-        .subtitle("ShellShip checks first that nobody else changed the server copy")
-        .active(s.upload_on_save)
-        .build();
-    upload.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Editing, |s| s.upload_on_save = v);
-    });
-    editor.add(&command);
-    editor.add(&help);
-    editor.add(&double);
-    editor.add(&upload);
-    page.add(&editor);
-    page
-}
-
-// ---- general page ------------------------------------------------------------------------
-
-fn general_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("General").icon_name("preferences-system-symbolic").build();
-    let s = settings::get();
-    let group = adw::PreferencesGroup::builder().title("Start and Quit").build();
-    let restore = adw::SwitchRow::builder().title("Reopen the last tabs").subtitle("Otherwise both panes start in your home folder").active(s.restore_session).build();
-    restore.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Session, |s| s.restore_session = v);
-    });
-    let quit = adw::SwitchRow::builder().title("Ask before quitting during transfers").active(s.confirm_quit).build();
-    quit.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Session, |s| s.confirm_quit = v);
-    });
-    group.add(&restore);
-    group.add(&quit);
-    // Which toolkit `shellship` uses; takes effect at the next start.
-    const FRONT_ENDS: [(&str, &str); 3] = [("auto", "Match the desktop (Qt on Plasma)"), ("gtk", "GTK"), ("qt", "Qt")];
-    let front = adw::ComboRow::builder()
-        .title("Interface")
-        .subtitle("Takes effect when ShellShip starts again")
-        .model(&gtk::StringList::new(&FRONT_ENDS.map(|(_, l)| l)))
-        .selected(FRONT_ENDS.iter().position(|(id, _)| *id == s.front_end).unwrap_or(0) as u32)
-        .build();
-    front.connect_selected_notify(|r| {
-        let v = FRONT_ENDS[r.selected() as usize].0;
-        settings::update(Change::Session, |s| s.front_end = v.into());
-    });
-    group.add(&front);
-    page.add(&group);
-
-    // What carries the connections.
-    let ssh = adw::PreferencesGroup::builder().title("Connections").build();
-    let engine = adw::ComboRow::builder()
-        .title("SSH")
-        .subtitle(engine::HINT)
-        .model(&gtk::StringList::new(&engine::CHOICES.iter().map(|(_, l)| *l).collect::<Vec<_>>()))
-        .selected(engine::index_of(&s.ssh_engine) as u32)
-        .build();
-    engine.connect_selected_notify(|r| {
-        if let Some((id, _)) = engine::CHOICES.get(r.selected() as usize) {
-            settings::update(Change::Session, |s| s.ssh_engine = id.to_string());
-        }
-    });
-    ssh.add(&engine);
-    let store = adw::SwitchRow::builder().title("Encrypted key store").subtitle(keystore::HINT).active(s.key_store).build();
-    store.connect_active_notify(|r| {
-        if let Err(e) = keystore::turn(r.is_active())
-            && let Some(d) = r.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
-        {
-            d.add_toast(adw::Toast::builder().title(gtk::glib::markup_escape_text(&e)).timeout(0).build());
-        }
-    });
-    ssh.add(&store);
-    page.add(&ssh);
-
-    // How folders are shown, in every pane and view.
-    let files = adw::PreferencesGroup::builder().title("Files").build();
-    let switch = |title: &str, subtitle: &str, on: bool, set: fn(&mut settings::Settings, bool)| {
-        let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(on).build();
-        row.connect_active_notify(move |r| {
-            let v = r.is_active();
-            settings::update(Change::Browsing, |s| set(s, v));
-        });
-        files.add(&row);
-        row
-    };
-    let hidden = switch("Show hidden files", "Names starting with a dot. Also Ctrl+H and the main menu", s.show_hidden, |s, v| s.show_hidden = v);
-    switch("Folders first", "Otherwise folders and files are sorted together", s.folders_first, |s, v| s.folders_first = v);
-    switch("Show “..”", "A row at the top of each list for the enclosing folder", s.parent_row, |s, v| s.parent_row = v);
-    switch("Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", s.relative_dates, |s, v| s.relative_dates = v);
-    // A colour option, so it goes through the theme (Change::Theme).
-    let zebra = adw::SwitchRow::builder()
-        .title("Alternating row colours")
-        .subtitle("Every other row slightly darker, in the list and column views")
-        .active(s.zebra)
-        .build();
-    zebra.connect_active_notify(|r| {
-        let v = r.is_active();
-        settings::update(Change::Theme, |s| s.zebra = v);
-    });
-    files.add(&zebra);
-    let units = adw::ComboRow::builder()
-        .title("Size units")
-        .model(&gtk::StringList::new(&["KB, MB (1000)", "KiB, MiB (1024)"]))
-        .selected(if s.binary_sizes { 1 } else { 0 })
-        .build();
-    units.connect_selected_notify(|r| {
-        let v = r.selected() == 1;
-        settings::update(Change::Browsing, |s| s.binary_sizes = v);
-    });
-    files.add(&units);
-    page.add(&files);
-    // Ctrl+H or the menu while Settings is open.
-    let weak = hidden.downgrade();
-    settings::listen(move |change| {
-        let Some(row) = weak.upgrade() else { return false };
-        if change == Change::Browsing {
-            let v = settings::get().show_hidden;
-            if row.is_active() != v {
-                row.set_active(v);
-            }
-        }
-        true
-    });
-
-    let about = adw::PreferencesGroup::builder()
-        .title("Opening ShellShip")
-        .description("shellship PATH, shellship sftp://user@host:port/path or shellship shellship://alias/path opens a tab in the running window. Dolphin and Files offer “Open in ShellShip”; scripts can use D-Bus: gapplication action io.github.meehien.ShellShip open-location \"'sftp://host/path'\".")
-        .build();
-    page.add(&about);
-    page
-}
-
 // ---- list columns ---------------------------------------------------------------------------
 
 /// The list view's columns: order (up/down), and which show in local folders
 /// and on servers. The same as dragging headers or right-clicking them.
 fn columns_page() -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Columns").icon_name("view-list-symbolic").build();
+    let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
         .title("List View Columns")
         .description("Top to bottom is left to right. Local folders and servers each have their own set. In the list you can also drag a header to move it, drag its edge to resize it, or right-click it.")

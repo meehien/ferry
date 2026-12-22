@@ -22,6 +22,7 @@ pub mod jobs;
 pub mod keyfile;
 pub mod keys;
 pub mod keystore;
+pub mod options;
 pub mod places;
 pub mod platform;
 pub mod preview;

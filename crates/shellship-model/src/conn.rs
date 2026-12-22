@@ -78,7 +78,7 @@ pub fn target_for(server: &Server) -> Target {
     t.env = crate::askpass::env(&server.label());
     t.codec = crate::encoding::codec_for(&server.label());
     t.protocol = crate::protocol::for_server(server);
-    t.engine = crate::engine::current();
+    t.engine = crate::engine::for_server(&server.label());
     t
 }
 

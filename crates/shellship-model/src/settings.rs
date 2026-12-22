@@ -55,7 +55,7 @@ impl Density {
             Density::Large => 33,
         }
     }
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         Self::ALL.into_iter().find(|d| d.id() == s).unwrap_or_default()
     }
 }
@@ -314,6 +314,8 @@ pub struct Settings {
     pub encodings: BTreeMap<String, String>,
     /// File protocols chosen for servers: server label → "sftp" or "scp" (others: automatic).
     pub protocols: BTreeMap<String, String>,
+    /// Options that a server has its own value for: server label → option id → value (see options.rs).
+    pub servers: BTreeMap<String, BTreeMap<String, String>>,
     /// Jobs running at once; more wait in the queue.
     pub transfers_at_once: u32,
     /// Automatic retries after a dropped connection.
@@ -378,6 +380,7 @@ impl Default for Settings {
             workspaces: Vec::new(),
             encodings: BTreeMap::new(),
             protocols: BTreeMap::new(),
+            servers: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
             tar_folders: false,
@@ -417,10 +420,14 @@ fn split_list(s: &str) -> Vec<String> {
 
 impl Settings {
     fn load() -> Settings {
+        KeyFile::load(path()).map_or_else(|_| Settings::default(), |kf| Settings::read(&kf))
+    }
+
+    fn read(kf: &KeyFile) -> Settings {
         let mut s = Settings::default();
-        let Ok(kf) = KeyFile::load(path()) else {
-            return s;
-        };
+        for o in crate::options::OPTIONS.iter() {
+            o.load(kf, &mut s);
+        }
         let get = |g: &str, k: &str| kf.string(g, k).ok().map(|v| v.to_string());
         if let (Ok(w), Ok(h)) = (kf.integer("window", "width"), kf.integer("window", "height")) {
             s.window_size = (w.clamp(400, 10000), h.clamp(300, 10000));
@@ -430,21 +437,6 @@ impl Settings {
         }
         if let Some(v) = get("window", "qt-geometry") {
             s.qt_geometry = v;
-        }
-        if let Some(v) = get("appearance", "highlight") {
-            s.highlight = v;
-        }
-        if let Some(v) = get("appearance", "theme") {
-            s.theme = v;
-        }
-        if let Some(v) = get("appearance", "density") {
-            s.density = Density::parse(&v);
-        }
-        if let Ok(v) = kf.boolean("appearance", "zebra") {
-            s.zebra = v;
-        }
-        if let Ok(v) = kf.integer("appearance", "list-text") {
-            s.list_text = v.clamp(70, 160) as u32;
         }
         for group in kf.groups().iter() {
             let group = group.as_str();
@@ -491,12 +483,6 @@ impl Settings {
                 s.columns.widths.insert(id.to_string(), px.clamp(30, 2000));
             }
         }
-        if let Ok(v) = kf.boolean("places", "parent-row") {
-            s.parent_row = v;
-        }
-        if let Ok(v) = kf.boolean("places", "show-hidden") {
-            s.show_hidden = v;
-        }
         // Version 2 made "show hidden files" the default (user, 2026-12-15):
         // files saved before then had it off by default, so turn it on once.
         if kf.integer("general", "settings-version").unwrap_or(1) < 2 {
@@ -509,63 +495,6 @@ impl Settings {
             }
         }
         s.active_pane = kf.integer("session", "active").unwrap_or(0).clamp(0, 1) as u32;
-        if let Ok(v) = kf.integer("transfers", "at-once") {
-            s.transfers_at_once = v.clamp(1, 16) as u32;
-        }
-        if let Ok(v) = kf.integer("transfers", "retries") {
-            s.transfer_retries = v.clamp(0, 10) as u32;
-        }
-        if let Ok(v) = kf.boolean("transfers", "tar-folders") {
-            s.tar_folders = v;
-        }
-        if let Ok(v) = kf.integer("transfers", "upload-limit") {
-            s.upload_limit = v.max(0) as u32;
-        }
-        if let Ok(v) = kf.integer("transfers", "download-limit") {
-            s.download_limit = v.max(0) as u32;
-        }
-        if let Some(v) = get("editing", "terminal") {
-            s.terminal = v;
-        }
-        if let Some(v) = get("editing", "terminal-command") {
-            s.terminal_custom = v;
-        }
-        if let Some(v) = get("editing", "editor") {
-            s.editor = v;
-        }
-        if let Some(v) = get("editing", "double-click").filter(|v| v == "edit" || v == "open") {
-            s.double_click = v;
-        }
-        if let Ok(v) = kf.boolean("editing", "upload-on-save") {
-            s.upload_on_save = v;
-        }
-        if let Ok(v) = kf.boolean("general", "restore-session") {
-            s.restore_session = v;
-        }
-        if let Ok(v) = kf.boolean("general", "confirm-quit") {
-            s.confirm_quit = v;
-        }
-        if let Some(v) = get("general", "front-end").filter(|v| ["auto", "gtk", "qt"].contains(&v.as_str())) {
-            s.front_end = v;
-        }
-        if let Some(v) = get("general", "ssh-engine").filter(|v| crate::engine::CHOICES.iter().any(|(id, _)| id == v)) {
-            s.ssh_engine = v;
-        }
-        if let Ok(v) = kf.boolean("general", "key-store") {
-            s.key_store = v;
-        }
-        if let Ok(v) = kf.boolean("files", "folders-first") {
-            s.folders_first = v;
-        }
-        if let Ok(v) = kf.boolean("files", "relative-dates") {
-            s.relative_dates = v;
-        }
-        if let Ok(v) = kf.boolean("files", "binary-sizes") {
-            s.binary_sizes = v;
-        }
-        if let Ok(v) = kf.boolean("transfers", "confirm-delete") {
-            s.confirm_delete = v;
-        }
         if let Ok(keys) = kf.keys("encodings") {
             for k in keys.iter() {
                 if let Some(v) = get("encodings", k.as_str()) {
@@ -578,6 +507,14 @@ impl Settings {
                 if let Some(v) = get("protocols", k.as_str()) {
                     s.protocols.insert(k.to_string(), v);
                 }
+            }
+        }
+        for group in kf.groups().iter() {
+            let Some(label) = group.strip_prefix("server:") else { continue };
+            let own: BTreeMap<String, String> = kf.keys(group).unwrap_or_default().into_iter()
+                .filter_map(|k| Some((k.clone(), get(group, &k)?))).filter(|(k, v)| crate::options::is_server_option(k, v)).collect();
+            if !own.is_empty() {
+                s.servers.insert(label.to_string(), own);
             }
         }
         if let Ok(list) = kf.string_list("places", "recent") {
@@ -604,9 +541,6 @@ impl Settings {
             if let Some(v) = get("toolbar", "end") {
                 t.end = split_list(&v);
             }
-            if let Some(v) = get("toolbar", "style") {
-                t.style = ToolbarStyle::parse(&v);
-            }
             if let Some(v) = get("toolbar", "labels") {
                 t.labels = split_list(&v).iter().filter_map(|e| e.split_once(':')).map(|(id, on)| (id.to_string(), on == "1")).collect();
             }
@@ -623,17 +557,15 @@ impl Settings {
         s
     }
 
-    fn save(&self) {
+    fn write(&self) -> KeyFile {
         let kf = KeyFile::new();
-        kf.set_string("appearance", "theme", &self.theme);
-        kf.set_string("appearance", "highlight", &self.highlight);
+        for o in crate::options::OPTIONS.iter() {
+            o.save(&kf, self);
+        }
         kf.set_integer("window", "width", self.window_size.0);
         kf.set_integer("window", "height", self.window_size.1);
         kf.set_boolean("window", "maximized", self.window_maximized);
         kf.set_string("window", "qt-geometry", &self.qt_geometry);
-        kf.set_string("appearance", "density", self.density.id());
-        kf.set_boolean("appearance", "zebra", self.zebra);
-        kf.set_integer("appearance", "list-text", self.list_text as i32);
         for (theme, map) in &self.colors {
             for (k, v) in map {
                 kf.set_string(&format!("colors:{theme}"), k, v);
@@ -643,7 +575,6 @@ impl Settings {
         kf.set_string("toolbar", "start", &t.start.join(";"));
         kf.set_string("toolbar", "center", &t.center.join(";"));
         kf.set_string("toolbar", "end", &t.end.join(";"));
-        kf.set_string("toolbar", "style", t.style.id());
         let labels: Vec<String> = t.labels.iter().map(|(id, on)| format!("{id}:{}", u8::from(*on))).collect();
         kf.set_string("toolbar", "labels", &labels.join(";"));
         kf.set_boolean("toolbar", "visible", t.visible);
@@ -652,8 +583,6 @@ impl Settings {
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
         kf.set_string_list("places", "favorite-names", &names);
-        kf.set_boolean("places", "show-hidden", self.show_hidden);
-        kf.set_boolean("places", "parent-row", self.parent_row);
         kf.set_string("places", "view", &self.view_mode);
         let c = &self.columns;
         kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
@@ -681,26 +610,17 @@ impl Settings {
             }
             kf.set_integer(&group, "active", ws.active as i32);
         }
-        kf.set_integer("transfers", "at-once", self.transfers_at_once as i32);
-        kf.set_integer("transfers", "retries", self.transfer_retries as i32);
-        kf.set_boolean("transfers", "tar-folders", self.tar_folders);
-        kf.set_boolean("transfers", "confirm-delete", self.confirm_delete);
-        kf.set_boolean("general", "restore-session", self.restore_session);
-        kf.set_boolean("general", "confirm-quit", self.confirm_quit);
-        kf.set_string("general", "front-end", &self.front_end);
-        kf.set_string("general", "ssh-engine", &self.ssh_engine);
-        kf.set_boolean("general", "key-store", self.key_store);
-        kf.set_boolean("files", "folders-first", self.folders_first);
-        kf.set_boolean("files", "relative-dates", self.relative_dates);
-        kf.set_boolean("files", "binary-sizes", self.binary_sizes);
         kf.set_integer("general", "settings-version", SETTINGS_VERSION);
-        kf.set_string("editing", "terminal", &self.terminal);
-        kf.set_string("editing", "terminal-command", &self.terminal_custom);
-        kf.set_string("editing", "editor", &self.editor);
-        kf.set_boolean("editing", "upload-on-save", self.upload_on_save);
-        kf.set_string("editing", "double-click", &self.double_click);
-        kf.set_integer("transfers", "upload-limit", self.upload_limit as i32);
-        kf.set_integer("transfers", "download-limit", self.download_limit as i32);
+        for (server, own) in &self.servers {
+            for (id, v) in own {
+                kf.set_string(&format!("server:{server}"), id, v);
+            }
+        }
+        kf
+    }
+
+    fn save(&self) {
+        let kf = self.write();
         let p = path();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -728,6 +648,70 @@ pub fn get() -> Settings {
     CURRENT.with(|c| c.borrow_mut().get_or_insert_with(Settings::load).clone())
 }
 
+/// Part of the current settings, without a copy of all.
+pub(crate) fn peek<T>(f: impl FnOnce(&Settings) -> T) -> T {
+    CURRENT.with(|c| {
+        if c.borrow().is_none() {
+            *c.borrow_mut() = Some(Settings::load());
+        }
+        f(c.borrow().as_ref().expect("just loaded"))
+    })
+}
+
+/// Read the file again (tests).
+#[cfg(test)]
+pub(crate) fn forget() {
+    CURRENT.with(|c| *c.borrow_mut() = None);
+}
+
+/// Groups about this computer's window and history.
+const OWN: [&str; 2] = ["window", "session"];
+
+/// Write all settings to a file for another computer: without the window's
+/// place, the open tabs and the recent folders.
+pub fn export(file: &std::path::Path) -> Result<(), String> {
+    let mut s = get();
+    s.recent.clear();
+    let kf = s.write();
+    let out = KeyFile::new();
+    for g in kf.groups().iter().filter(|g| !OWN.contains(&g.as_str())) {
+        for k in kf.keys(g).unwrap_or_default() {
+            if let Ok(v) = kf.value(g, &k) {
+                out.set_value(g, &k, &v);
+            }
+        }
+    }
+    out.save_to_file(file).map_err(|e| format!("Can't write {}: {e}", file.display()))
+}
+
+/// Replace all settings with those of an exported file, except what is about
+/// this computer: window, tabs, recent folders and the key store. The
+/// settings from before are kept next to the settings file.
+pub fn import(file: &std::path::Path) -> Result<(), String> {
+    let kf = KeyFile::load(file).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    if kf.integer("general", "settings-version").is_err() {
+        return Err(format!("{} is not a file with ShellShip's settings", file.display()));
+    }
+    let old = get();
+    let backup = path().with_extension("before-import.ini");
+    old.write().save_to_file(&backup).map_err(|e| format!("Can't write {}: {e}", backup.display()))?;
+    let new = Settings {
+        window_size: old.window_size,
+        window_maximized: old.window_maximized,
+        qt_geometry: old.qt_geometry,
+        session: old.session,
+        active_pane: old.active_pane,
+        recent: old.recent,
+        key_store: old.key_store,
+        ..Settings::read(&kf)
+    };
+    update(Change::Session, |s| *s = new);
+    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Browsing, Change::Columns] {
+        update(change, |_| {});
+    }
+    Ok(())
+}
+
 /// Change the settings, save them, and tell the listeners.
 pub fn update(change: Change, f: impl FnOnce(&mut Settings)) {
     CURRENT.with(|c| {
@@ -735,6 +719,9 @@ pub fn update(change: Change, f: impl FnOnce(&mut Settings)) {
         let s = c.get_or_insert_with(Settings::load);
         f(s);
         s.save();
+        if change == Change::Browsing {
+            crate::fmt::apply(s);
+        }
     });
     // Listeners may read settings or register new listeners: call them
     // with nothing borrowed.

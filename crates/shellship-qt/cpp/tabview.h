@@ -59,6 +59,8 @@ public:
     void setViewMode(ViewMode mode);
     // Columns from the settings (after a change anywhere).
     void applyColumns();
+    // Row height and alternating colours from the settings.
+    void applyLook();
     void focusList();
     void selectAll();
 

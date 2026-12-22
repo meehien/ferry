@@ -84,6 +84,20 @@ pub fn codec_for(server_label: &str) -> Option<NameCodec> {
     Some(NameCodec(Arc::new(IconvCodec(charset))))
 }
 
+/// Choose a server's charset ("" = UTF-8). Its connection is closed, and the
+/// next request connects with the new one.
+pub fn set(server: &crate::vfs::Server, charset: &str) {
+    let label = server.label();
+    settings::update(settings::Change::Session, |s| {
+        if charset.is_empty() {
+            s.encodings.remove(&label);
+        } else {
+            s.encodings.insert(label, charset.to_string());
+        }
+    });
+    crate::conn::disconnect(server);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

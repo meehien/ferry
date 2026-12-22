@@ -78,9 +78,6 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_view->setAllColumnsShowFocus(true);
     m_view->setSortingEnabled(true);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_view->setAlternatingRowColors(true);
-    // Compact rows, as a dual-pane manager wants (Breeze draws small icons monochrome).
-    m_view->setIconSize(QSize(22, 22));
     m_view->sortByColumn(FileModel::Name, Qt::AscendingOrder);
     m_view->setItemDelegateForColumn(FileModel::Name, new NameDelegate(m_view));
     setupItemView(m_view);
@@ -124,7 +121,6 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     auto *columns = new QSplitter(Qt::Horizontal, m_views);
     m_columns = columns;
     m_parentList = new QListWidget(columns);
-    m_parentList->setIconSize(QSize(22, 22));
     m_parentList->setFrameShape(QFrame::NoFrame);
     connect(m_parentList, &QListWidget::itemClicked, this, [this](QListWidgetItem *i) {
         const QString parent = take(shellship_location_parent(u8(m_location).constData())).section(QLatin1Char('\t'), 0, 0);
@@ -137,10 +133,8 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_currentList = new QListView(columns);
     m_currentList->setModel(m_proxy);
     m_currentList->setSelectionModel(m_view->selectionModel());
-    m_currentList->setIconSize(QSize(22, 22));
     setupItemView(m_currentList);
     m_childList = new QListWidget(columns);
-    m_childList->setIconSize(QSize(22, 22));
     m_childList->setFrameShape(QFrame::NoFrame);
     connect(m_childList, &QListWidget::itemClicked, this, [this](QListWidgetItem *i) {
         QString name;
@@ -155,6 +149,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     });
     columns->setSizes({1, 1, 1});
     m_views->addWidget(columns);
+    applyLook();
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         if (m_mode != Columns)
             return;
@@ -509,6 +504,17 @@ void TabView::fillColumns() {
     bool isDir = false;
     if (singleSelection(&name, &isDir) && isDir)
         listInto(m_childList, take(shellship_location_join(u8(m_location).constData(), u8(name).constData())), QString());
+}
+
+void TabView::applyLook() {
+    // The icon sets the height of a row (Breeze draws small ones monochrome).
+    const QString density = take(shellship_setting("density"));
+    const int icon = density == QLatin1String("compact") ? 16 : density == QLatin1String("large") ? 32 : 22;
+    const bool zebra = shellship_setting_bool("zebra");
+    for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_view), static_cast<QAbstractItemView *>(m_parentList), static_cast<QAbstractItemView *>(m_currentList),
+                                 static_cast<QAbstractItemView *>(m_childList)})
+        v->setIconSize(QSize(icon, icon));
+    m_view->setAlternatingRowColors(zebra);
 }
 
 void TabView::listInto(QListWidget *list, const QString &encoded, const QString &select) {

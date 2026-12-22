@@ -137,12 +137,6 @@ void Pane::openLocation(const QString &encoded) {
         openTab(encoded);
 }
 
-void Pane::setShowHidden(bool show) {
-    for (int i = 0; i < m_stack->count(); ++i)
-        if (auto *v = qobject_cast<TabView *>(m_stack->widget(i)))
-            v->setShowHidden(show);
-}
-
 QStringList Pane::tabLocations() const {
     QStringList out;
     for (int i = 0; i < m_tabs->count(); ++i)

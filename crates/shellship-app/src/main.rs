@@ -13,6 +13,7 @@ mod info;
 mod keyring;
 mod keysui;
 mod menus;
+mod optrows;
 mod pane;
 mod prefs;
 mod preview;

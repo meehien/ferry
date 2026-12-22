@@ -71,6 +71,9 @@ void event(uint64_t id, int32_t kind, const char *text) {
     case SHELLSHIP_EVENT_SYNC:
         emit Hub::instance()->syncDone(t);
         return;
+    case SHELLSHIP_EVENT_SETTINGS:
+        emit Hub::instance()->settingsChanged(t);
+        return;
     case SHELLSHIP_EVENT_DONE:
         // "req\tresult"
         Hub::instance()->finish(t.section(QLatin1Char('\t'), 0, 0).toULongLong(), t.section(QLatin1Char('\t'), 1));

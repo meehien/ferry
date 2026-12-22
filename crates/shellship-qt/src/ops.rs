@@ -10,11 +10,12 @@ use std::rc::Rc;
 use shellship_model::edit::{Changed, EditUi, With};
 use shellship_model::fileops::{self, Plan, Resolve};
 use shellship_model::jobs::{self, Item, Op, State};
+use shellship_model::options;
 use shellship_model::secrets::LocalFuture;
 use shellship_model::settings::{self, Change};
 use shellship_model::vfs::Location;
 
-use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, PROMPT_CHANGED, arg, ask, browser, host, out};
+use crate::ffi::{EVENT_JOBS, EVENT_REFRESH, EVENT_SETTINGS, PROMPT_CHANGED, arg, ask, browser, host, out};
 
 pub(crate) fn toast(text: &str) {
     let t = CString::new(text.replace('\0', "")).unwrap_or_default();
@@ -49,6 +50,10 @@ pub(crate) fn start() {
         (host().event)(0, EVENT_REFRESH, enc.as_ptr());
     });
     jobs::watch_settings();
+    settings::listen(|change| {
+        (host().event)(0, EVENT_SETTINGS, CString::new(format!("{change:?}")).unwrap_or_default().as_ptr());
+        true
+    });
 }
 
 // ---- copy, move, delete ------------------------------------------------------------------
@@ -357,7 +362,7 @@ pub unsafe extern "C" fn shellship_open_file(encoded: *const c_char, editor: boo
     UI.with(|ui| shellship_model::edit::open(ui, &loc, if editor { With::Editor } else { With::DefaultApp }));
 }
 
-/// Whether a double-click edits (Settings > Editing) rather than opens.
+/// Whether a double-click edits (Settings > Editor and Terminal) rather than opens.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_double_click_edits() -> bool {
     settings::get().double_click != "open"
@@ -385,104 +390,28 @@ pub unsafe extern "C" fn shellship_open_vscode(encoded: *const c_char) -> *mut c
 
 // ---- settings -------------------------------------------------------------------------------
 
-/// A setting as text, by its settings-file name; null if unknown.
+/// A setting as text: an option's by its id, or "view-mode"; null if unknown.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
-    let s = settings::get();
-    let b = |v: bool| if v { "true".to_string() } else { "false".to_string() };
-    let v = match unsafe { arg(name) }.as_str() {
-        "show-hidden" => b(s.show_hidden),
-        "parent-row" => b(s.parent_row),
-        "folders-first" => b(s.folders_first),
-        "relative-dates" => b(s.relative_dates),
-        "binary-sizes" => b(s.binary_sizes),
-        "confirm-delete" => b(s.confirm_delete),
-        "restore-session" => b(s.restore_session),
-        "confirm-quit" => b(s.confirm_quit),
-        "front-end" => s.front_end,
-        "ssh-engine" => s.ssh_engine,
-        "key-store" => b(s.key_store),
-        "at-once" => s.transfers_at_once.to_string(),
-        "retries" => s.transfer_retries.to_string(),
-        "upload-limit" => s.upload_limit.to_string(),
-        "download-limit" => s.download_limit.to_string(),
-        "tar-folders" => b(s.tar_folders),
-        "terminal" => s.terminal,
-        "terminal-custom" => s.terminal_custom,
-        "editor" => s.editor,
-        "upload-on-save" => b(s.upload_on_save),
-        "double-click" => s.double_click,
-        "view-mode" => s.view_mode,
-        "highlight" => s.highlight,
-        _ => return std::ptr::null_mut(),
-    };
-    out(v)
+    let name = unsafe { arg(name) };
+    if name == "view-mode" { out(settings::get().view_mode) } else { options::get(&name).map_or(std::ptr::null_mut(), out) }
 }
 
 /// Change a setting (as shellship_setting names it); false if unknown or invalid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *const c_char) -> bool {
     let (name, value) = unsafe { (arg(name), arg(value)) };
-    let on = value == "true";
-    if name == "key-store" {
-        if let Err(e) = shellship_model::keystore::turn(on) {
-            toast(&e);
-        }
+    if name == "view-mode" {
+        settings::update(Change::Session, |s| s.view_mode = if ["icons", "columns"].contains(&value.as_str()) { value } else { "list".into() });
         return true;
     }
-    let num = value.parse::<u32>().ok();
-    let change = match name.as_str() {
-        "show-hidden" | "parent-row" | "folders-first" | "relative-dates" | "binary-sizes" => Change::Browsing,
-        "at-once" | "retries" | "upload-limit" | "download-limit" | "tar-folders" | "confirm-delete" => Change::Transfers,
-        "terminal" | "terminal-custom" | "editor" | "upload-on-save" | "double-click" => Change::Editing,
-        "restore-session" | "confirm-quit" | "front-end" | "ssh-engine" | "view-mode" => Change::Session,
-        "highlight" => Change::Theme,
-        _ => return false,
-    };
-    if matches!(name.as_str(), "at-once" | "retries" | "upload-limit" | "download-limit") && num.is_none() {
-        return false;
+    match options::set(&name, &value) {
+        Ok(()) => true,
+        Err(e) => {
+            toast(&e);
+            false
+        }
     }
-    if name == "front-end" && !["auto", "gtk", "qt"].contains(&value.as_str()) {
-        return false;
-    }
-    if name == "ssh-engine" && !shellship_model::engine::CHOICES.iter().any(|(id, _)| *id == value) {
-        return false;
-    }
-    settings::update(change, |s| match name.as_str() {
-        "show-hidden" => s.show_hidden = on,
-        "parent-row" => s.parent_row = on,
-        "folders-first" => s.folders_first = on,
-        "relative-dates" => s.relative_dates = on,
-        "binary-sizes" => s.binary_sizes = on,
-        "confirm-delete" => s.confirm_delete = on,
-        "restore-session" => s.restore_session = on,
-        "confirm-quit" => s.confirm_quit = on,
-        "front-end" => s.front_end = value.clone(),
-        "ssh-engine" => s.ssh_engine = value.clone(),
-        "at-once" => s.transfers_at_once = num.unwrap_or(3).clamp(1, 8),
-        "retries" => s.transfer_retries = num.unwrap_or(0).min(10),
-        "upload-limit" => s.upload_limit = num.unwrap_or(0),
-        "download-limit" => s.download_limit = num.unwrap_or(0),
-        "tar-folders" => s.tar_folders = on,
-        "terminal" => s.terminal = value.clone(),
-        "terminal-custom" => s.terminal_custom = value.clone(),
-        "editor" => s.editor = value.clone(),
-        "upload-on-save" => s.upload_on_save = on,
-        "double-click" => s.double_click = if value == "open" { "open".into() } else { "edit".into() },
-        "highlight" => s.highlight = if value.len() == 7 && value.starts_with('#') { value.clone() } else { String::new() },
-        "view-mode" => s.view_mode = if ["icons", "columns"].contains(&value.as_str()) { value.clone() } else { "list".into() },
-        _ => {}
-    });
-    if change == Change::Browsing {
-        shellship_model::fmt::apply(&settings::get());
-    }
-    true
-}
-
-/// Terminals found on this system: "id\tlabel" per line.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_terminals() -> *mut c_char {
-    out(shellship_model::terminal::installed().iter().map(|(id, label)| format!("{id}\t{label}")).collect::<Vec<_>>().join("\n"))
 }
 
 // ---- session and favorites ---------------------------------------------------------------------

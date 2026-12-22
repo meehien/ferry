@@ -82,7 +82,8 @@ impl Resolved {
 
 /// Look an alias up, without connecting.
 pub async fn resolve(alias: String) -> Option<Resolved> {
-    resolve_with(alias, crate::engine::current().is_built_in()).await
+    let built_in = crate::engine::for_server(&alias).is_built_in();
+    resolve_with(alias, built_in).await
 }
 
 async fn resolve_with(alias: String, built_in: bool) -> Option<Resolved> {

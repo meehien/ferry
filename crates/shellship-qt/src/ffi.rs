@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use shellship_model::askpass::Prompts;
 use shellship_model::browser::{Browser, Event};
 use shellship_model::secrets::{LocalFuture, Owner, SecretStore};
-use shellship_model::settings::{self, Change};
+use shellship_model::settings;
 use shellship_model::vfs::{FileEntry, Location};
 use tokio::sync::oneshot;
 
@@ -253,6 +253,8 @@ pub const EVENT_SYNC: i32 = 13;
 pub const EVENT_DONE: i32 = 14;
 /// For id 0: a folder listing is ready (text: "req" or "req\t<error>").
 pub const EVENT_LISTED: i32 = 15;
+/// For id 0: settings changed (text: which kind, a `settings::Change`).
+pub const EVENT_SETTINGS: i32 = 16;
 
 thread_local! {
     static BROWSERS: RefCell<HashMap<u64, Rc<Browser>>> = RefCell::new(HashMap::new());
@@ -488,27 +490,15 @@ pub unsafe extern "C" fn shellship_natural_cmp(a: *const c_char, b: *const c_cha
     shellship_model::fmt::natural(&unsafe { arg(a) }, &unsafe { arg(b) }) as i32
 }
 
-/// A boolean setting by its settings-file name ("show-hidden", "folders-first").
+/// A switch among the settings, by its option id ("show-hidden", "folders-first").
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_setting_bool(name: *const c_char) -> bool {
-    let s = settings::get();
-    match unsafe { arg(name) }.as_str() {
-        "show-hidden" => s.show_hidden,
-        "parent-row" => s.parent_row,
-        "folders-first" => s.folders_first,
-        "relative-dates" => s.relative_dates,
-        _ => false,
-    }
+    shellship_model::options::get(&unsafe { arg(name) }).as_deref() == Some("true")
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_set_setting_bool(name: *const c_char, value: bool) {
-    let name = unsafe { arg(name) };
-    match name.as_str() {
-        "show-hidden" => settings::update(Change::Browsing, |s| s.show_hidden = value),
-        "folders-first" => settings::update(Change::Browsing, |s| s.folders_first = value),
-        _ => {}
-    }
+    let _ = shellship_model::options::set(&unsafe { arg(name) }, if value { "true" } else { "false" });
 }
 
 /// Apply the date and size formats from the settings (call once at start).
@@ -537,27 +527,10 @@ pub unsafe extern "C" fn shellship_server_location(server: *const c_char, port: 
     }
 }
 
-/// The SSH engines: "id\tlabel" per line, the first is automatic.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_engines() -> *mut c_char {
-    out(shellship_model::engine::CHOICES.iter().map(|(id, l)| format!("{id}\t{l}")).collect::<Vec<_>>().join("\n"))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_engine_hint() -> *mut c_char {
-    out(shellship_model::engine::HINT)
-}
-
 /// What to know before choosing the master password.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keystore_set_up_text() -> *mut c_char {
     out(shellship_model::keystore::SET_UP)
-}
-
-/// What the key store setting does.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_keystore_hint() -> *mut c_char {
-    out(shellship_model::keystore::HINT)
 }
 
 /// The protocol choices: "id\tlabel" per line, the first is automatic.

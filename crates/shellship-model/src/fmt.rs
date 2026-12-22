@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::cell::Cell;
 
 thread_local! {
-    // Settings > General > Files, copied here by `apply` so formatting stays cheap.
+    // Settings > Files, copied here by `apply` so formatting stays cheap.
     static RELATIVE_DATES: Cell<bool> = const { Cell::new(true) };
     static BINARY_SIZES: Cell<bool> = const { Cell::new(false) };
 }

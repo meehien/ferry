@@ -25,7 +25,7 @@ typedef struct {
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
 enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
-       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15 };
+       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16 };
 enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3 };
 
 typedef struct {
@@ -85,9 +85,6 @@ void shellship_set_setting_bool(const char *name, bool value);
 void shellship_apply_settings(void);
 char *shellship_servers(void);
 char *shellship_places(void);
-char *shellship_engines(void);
-char *shellship_engine_hint(void);
-char *shellship_keystore_hint(void);
 char *shellship_keystore_set_up_text(void);
 char *shellship_protocols(void);
 char *shellship_protocol_hint(void);
@@ -136,7 +133,20 @@ char *shellship_open_vscode(const char *encoded);
 // Settings, session, favorites, Quick Open.
 char *shellship_setting(const char *name);
 bool shellship_set_setting(const char *name, const char *value);
-char *shellship_terminals(void);
+// The Settings window (see options.rs). Setters return null, or why not.
+char *shellship_option_pages(void);
+char *shellship_options(const char *page);
+char *shellship_option(const char *id);
+char *shellship_option_search(const char *text);
+char *shellship_option_search_pages(const char *text);
+char *shellship_option_set(const char *id, const char *value);
+char *shellship_option_reset(const char *id);
+char *shellship_option_servers(void);
+char *shellship_server_options(const char *server);
+char *shellship_server_option_set(const char *server, const char *id, const char *value, bool *reload);
+bool shellship_browser_on_server(uint64_t id, const char *server);
+char *shellship_settings_export(const char *file);
+char *shellship_settings_import(const char *file);
 char *shellship_session_tabs(uint32_t pane, uint32_t *selected);
 uint32_t shellship_session_active(void);
 void shellship_save_session(const char *left, uint32_t left_selected, const char *right, uint32_t right_selected, uint32_t active);

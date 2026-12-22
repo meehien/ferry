@@ -66,7 +66,7 @@ fn template() -> Result<Vec<String>, String> {
         return crate::util::shell_split(&s.terminal_custom).map_err(|e| format!("Terminal command: {e}"));
     }
     let id = if s.terminal == "auto" { automatic() } else { Some(s.terminal.as_str()) };
-    let id = id.ok_or("No terminal found. Install one, or set a command in Settings > Editing.")?;
+    let id = id.ok_or("No terminal found. Install one, or set a command in Settings > Editor and Terminal.")?;
     let t = TERMINALS.iter().find(|t| t.0 == id).ok_or_else(|| format!("Unknown terminal “{id}”"))?;
     Ok(t.2.iter().map(|s| s.to_string()).collect())
 }
@@ -89,7 +89,7 @@ pub fn open(loc: &Location) -> Result<(), String> {
             let open = crate::conn::peek(server);
             let built_in = match &open {
                 Some(c) => c.master.native().is_some(),
-                None => crate::engine::current().is_built_in(),
+                None => crate::engine::for_server(&server.label()).is_built_in(),
             };
             if built_in {
                 let cmd = crate::terminal_relay::command(server, &remote);

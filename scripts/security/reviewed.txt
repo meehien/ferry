@@ -94,9 +94,10 @@ crates/shellship-qt/cpp/toolbar.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/toolbar.cpp	available->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/src/exec.rs	unsafe: 2
-crates/shellship-qt/src/ffi.rs	unsafe: 83
+crates/shellship-qt/src/ffi.rs	unsafe: 80
 crates/shellship-qt/src/keys_sync.rs	unsafe: 52
 crates/shellship-qt/src/more.rs	unsafe: 75
-crates/shellship-qt/src/ops.rs	unsafe: 89
+crates/shellship-qt/src/ops.rs	unsafe: 88
+crates/shellship-qt/src/options.rs	unsafe: 36
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
 crates/shellship-qt/src/watch.rs	unsafe: 7

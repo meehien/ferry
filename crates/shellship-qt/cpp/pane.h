@@ -27,7 +27,6 @@ public:
     // Open `encoded` here: in the current tab when it is on the same device,
     // otherwise in a new tab (so open connections stay).
     void openLocation(const QString &encoded);
-    void setShowHidden(bool show);
     QStringList tabLocations() const;
     int currentIndex() const;
     void setCurrentTab(int index);

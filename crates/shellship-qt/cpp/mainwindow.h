@@ -74,6 +74,9 @@ private:
     void fillFavoritesMenu();
     void quickOpen(const QString &initial = QString());
     void showSettings();
+    void settingsChanged(const QString &kind);
+    static QString browsingTexts();
+    QString m_browsingTexts;
     void openTerminal();
     void openVsCode();
     void toggleFavorite();

@@ -8,10 +8,7 @@ pub const CHOICES: &[(&str, &str)] = &[("auto", "Automatic"), ("openssh", "OpenS
 /// Shown with the choice.
 pub const HINT: &str = "Automatic uses OpenSSH, or the built-in SSH where OpenSSH is not installed. Both use your ~/.ssh files. New connections follow a change";
 
-pub fn current() -> Engine {
-    Engine::parse(&crate::settings::get().ssh_engine)
-}
-
-pub fn index_of(id: &str) -> usize {
-    CHOICES.iter().position(|(c, _)| *c == id).unwrap_or(0)
+/// For a server: its own choice, or the one for all.
+pub fn for_server(label: &str) -> Engine {
+    Engine::parse(&crate::options::for_server(label, "ssh-engine"))
 }

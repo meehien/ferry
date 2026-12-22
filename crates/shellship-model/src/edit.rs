@@ -66,7 +66,7 @@ pub fn editor_template() -> Option<Vec<String>> {
     if argv.iter().any(|a| a.contains("{file}")) { Some(argv) } else { Some(argv.into_iter().chain(["{file}".to_string()]).collect()) }
 }
 
-/// What opens a file: the editor from Settings > Editing, or the desktop's
+/// What opens a file: the editor from Settings > Editor and Terminal, or the desktop's
 /// default application for its type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum With {
@@ -194,7 +194,7 @@ fn watch(ui: &Rc<dyn EditUi>, s: &Rc<Session>) {
             crate::exec::after(Duration::from_millis(600), move || {
                 pending.set(false);
                 if let (Some(s), Some(ui)) = (weak.upgrade(), weak_ui.upgrade())
-                    && settings::get().upload_on_save {
+                    && crate::options::on_server(Some(&s.server), "upload-on-save") {
                         upload(&ui, &s);
                     }
             });
