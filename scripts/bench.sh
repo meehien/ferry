@@ -100,16 +100,16 @@ scenario() { # scenario <name> <delay> <rate> <bigMiB> <nfiles>
     shape "" ""
     make_data "$4" "$5"
     shape "$delay" "$rate"
-    local F="$SHELLSHIP bench" R=$B/remote L=$B/local O=$B/out
+    local F="$SHELLSHIP bench" S="$SHELLSHIP --protocol scp bench" R=$B/remote L=$B/local O=$B/out
     echo
     echo "### $name: ${delay:-0} ms one-way delay${rate:+, $rate}; ${4} MiB file; tree of $TREE_FILES files ($(( TREE_BYTES / 1048576 )) MiB)"
     echo
     echo "| Download, one large file | seconds | MiB/s |"
     echo "|---|---|---|"
-    run "shellship (4 channels)" $BIG_BYTES 1 big-get "$F get $R/big.bin $O/big.bin"
-    run "shellship (1 channel)" $BIG_BYTES 1 big-get "$F get --channels 1 $R/big.bin $O/big.bin"
-    run "shellship (4 TCP connections)" $BIG_BYTES 1 big-get "$F get --connections 4 $R/big.bin $O/big.bin"
-    run "shellship (8 TCP connections)" $BIG_BYTES 1 big-get "$F get --channels 8 --connections 8 $R/big.bin $O/big.bin"
+    run "shellship" $BIG_BYTES 1 big-get "$F get $R/big.bin $O/big.bin"
+    run "shellship (1 connection)" $BIG_BYTES 1 big-get "$F get --connections 1 $R/big.bin $O/big.bin"
+    run "shellship (scp)" $BIG_BYTES 1 big-get "$S get $R/big.bin $O/big.bin"
+    run "shellship (scp, 1 connection)" $BIG_BYTES 1 big-get "$S get --connections 1 $R/big.bin $O/big.bin"
     other "sftp" $BIG_BYTES 1 big-get "sftp -q bench:$R/big.bin $O/big.bin"
     other "scp" $BIG_BYTES 1 big-get "scp -q bench:$R/big.bin $O/big.bin"
     other "scp -O (legacy)" $BIG_BYTES 1 big-get "scp -O -q bench:$R/big.bin $O/big.bin"
@@ -117,10 +117,10 @@ scenario() { # scenario <name> <delay> <rate> <bigMiB> <nfiles>
     echo
     echo "| Upload, one large file | seconds | MiB/s |"
     echo "|---|---|---|"
-    run "shellship (4 channels)" $BIG_BYTES 1 big-put "$F put $L/big.bin $R/up/big.bin"
-    run "shellship (1 channel)" $BIG_BYTES 1 big-put "$F put --channels 1 $L/big.bin $R/up/big.bin"
-    run "shellship (4 TCP connections)" $BIG_BYTES 1 big-put "$F put --connections 4 $L/big.bin $R/up/big.bin"
-    run "shellship (8 TCP connections)" $BIG_BYTES 1 big-put "$F put --channels 8 --connections 8 $L/big.bin $R/up/big.bin"
+    run "shellship" $BIG_BYTES 1 big-put "$F put $L/big.bin $R/up/big.bin"
+    run "shellship (1 connection)" $BIG_BYTES 1 big-put "$F put --connections 1 $L/big.bin $R/up/big.bin"
+    run "shellship (scp)" $BIG_BYTES 1 big-put "$S put $L/big.bin $R/up/big.bin"
+    run "shellship (scp, 1 connection)" $BIG_BYTES 1 big-put "$S put --connections 1 $L/big.bin $R/up/big.bin"
     other "sftp" $BIG_BYTES 1 big-put "echo 'put $L/big.bin $R/up/big.bin' | sftp -q -b - bench"
     other "scp" $BIG_BYTES 1 big-put "scp -q $L/big.bin bench:$R/up/big.bin"
     other "scp -O (legacy)" $BIG_BYTES 1 big-put "scp -O -q $L/big.bin bench:$R/up/big.bin"
@@ -129,7 +129,7 @@ scenario() { # scenario <name> <delay> <rate> <bigMiB> <nfiles>
     echo "| Download, tree of small files | seconds | MiB/s |"
     echo "|---|---|---|"
     run "shellship (sftp, 32 files in flight)" $TREE_BYTES $TREE_FILES tree-get "$F get-dir $R/tree $O/tree"
-    run "shellship (sftp, 128 in flight, 4 connections)" $TREE_BYTES $TREE_FILES tree-get "$F get-dir --files 128 --connections 4 $R/tree $O/tree"
+    run "shellship (sftp, 128 files in flight)" $TREE_BYTES $TREE_FILES tree-get "$F get-dir --files 128 $R/tree $O/tree"
     run "shellship (tar stream)" $TREE_BYTES $TREE_FILES tree-get "$F get-dir --tar $R/tree $O/tree"
     other "sftp -r" $TREE_BYTES $TREE_FILES tree-get "sftp -q -r bench:$R/tree $O/tree"
     other "scp -r" $TREE_BYTES $TREE_FILES tree-get "scp -q -r bench:$R/tree $O/tree"
@@ -138,7 +138,7 @@ scenario() { # scenario <name> <delay> <rate> <bigMiB> <nfiles>
     echo "| Upload, tree of small files | seconds | MiB/s |"
     echo "|---|---|---|"
     run "shellship (sftp, 32 files in flight)" $TREE_BYTES $TREE_FILES tree-put "$F put-dir $L/tree $R/up/tree"
-    run "shellship (sftp, 128 in flight, 4 connections)" $TREE_BYTES $TREE_FILES tree-put "$F put-dir --files 128 --connections 4 $L/tree $R/up/tree"
+    run "shellship (sftp, 128 files in flight)" $TREE_BYTES $TREE_FILES tree-put "$F put-dir --files 128 $L/tree $R/up/tree"
     run "shellship (tar stream)" $TREE_BYTES $TREE_FILES tree-put "$F put-dir --tar $L/tree $R/up/tree"
     other "sftp -r" $TREE_BYTES $TREE_FILES tree-put "echo 'put -r $L/tree $R/up/tree' | sftp -q -b - bench"
     other "scp -r" $TREE_BYTES $TREE_FILES tree-put "scp -q -r $L/tree bench:$R/up/tree"
@@ -148,7 +148,7 @@ scenario() { # scenario <name> <delay> <rate> <bigMiB> <nfiles>
 
 command -v bc >/dev/null || pacman -S --noconfirm --needed bc >/dev/null 2>&1
 setup_sshd
-echo "## ShellShip M0 benchmark ($(date -u +%Y-%m-%d), $(ssh -V 2>&1), $(nproc) CPUs)"
+echo "## ShellShip benchmark ($(date -u +%Y-%m-%d), $(ssh -V 2>&1), $(nproc) CPUs)"
 for s in ${@:-local lan wan50 wan150}; do
     case $s in
         local)  scenario "local (no shaping)" "" "" 1024 4000 ;;

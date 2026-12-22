@@ -161,6 +161,8 @@ pub struct Caps {
     list: List,
     scp: bool,
     tar: bool,
+    /// `dd` can write into the middle of a file.
+    dd: bool,
     /// (is group, id) → name, for `ls -n`.
     names: Vec<(bool, u32, String)>,
 }
@@ -177,11 +179,12 @@ case "$(find / -prune -exec stat -c '%f:%s' {} + 2>/dev/null)" in
 esac
 command -v scp >/dev/null 2>&1 && echo scp=1
 command -v tar >/dev/null 2>&1 && echo tar=1
+dd if=/dev/null of=/dev/null ibs=1 obs=1 conv=notrunc 2>/dev/null && echo dd=1
 :"#;
 
 impl Caps {
     fn parse(text: &str) -> Caps {
-        let mut c = Caps { home: "/".into(), list: List::Ls { full_time: false }, scp: false, tar: false, names: Vec::new() };
+        let mut c = Caps { home: "/".into(), list: List::Ls { full_time: false }, scp: false, tar: false, dd: false, names: Vec::new() };
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match (k, v) {
@@ -191,6 +194,7 @@ impl Caps {
                 ("list", "full") => c.list = List::Ls { full_time: true },
                 ("scp", _) => c.scp = true,
                 ("tar", _) => c.tar = true,
+                ("dd", _) => c.dd = true,
                 ("user" | "group", v) => {
                     if let Some((id, name)) = v.split_once(' ')
                         && let Ok(id) = id.parse()
@@ -257,6 +261,12 @@ impl Shell {
     /// One tar stream is the quicker way to move a folder.
     pub(crate) fn has_tar(&self) -> bool {
         self.caps.tar
+    }
+
+    /// A large file can go over several connections. That needs exact file
+    /// times too, to tell that they all lead to the same file.
+    pub(crate) fn has_ranges(&self) -> bool {
+        self.caps.dd && self.caps.list != List::Ls { full_time: false }
     }
 
     fn start(&self) -> Script<'_> {
@@ -507,8 +517,18 @@ impl Shell {
         t.finish(r).await
     }
 
-    async fn transfer(&self, path: &str, body: &str) -> Result<Transfer> {
-        let mut channel = self.master.open_bulk(&command_line(&self.master.encode(path), body)).await?;
+    pub(crate) async fn transfer(&self, path: &str, body: &str) -> Result<Transfer> {
+        let channel = self.master.open_bulk(&command_line(&self.master.encode(path), body)).await?;
+        self.begin(channel).await
+    }
+
+    /// The same on this session's own connection.
+    pub(crate) async fn transfer_here(&self, path: &str, body: &str) -> Result<Transfer> {
+        let channel = self.master.open_exec(&command_line(&self.master.encode(path), body)).await?;
+        self.begin(channel).await
+    }
+
+    async fn begin(&self, mut channel: Channel) -> Result<Transfer> {
         let errors = channel.watch_stderr();
         let stdin = channel.stdin.take().context("stdin")?;
         let mut stdout = channel.stdout.take().context("stdout")?;
@@ -517,7 +537,7 @@ impl Shell {
             self.closed.store(true, Ordering::Relaxed);
             return Err(not_run(code, &errors.finish().await));
         }
-        Ok(Transfer { channel, errors, stdin, stdout })
+        Ok(Transfer { channel, errors, stdin, stdout, buf: Vec::new() })
     }
 }
 
@@ -553,15 +573,16 @@ fn chunks<T>(items: &[T], len: impl Fn(&T) -> usize) -> Vec<&[T]> {
 
 // ---- one scp or cat process ------------------------------------------------------------
 
-struct Transfer {
+pub(crate) struct Transfer {
     channel: Channel,
     errors: Stderr,
     stdin: Writer,
     stdout: Reader,
+    buf: Vec<u8>,
 }
 
 /// Bytes moved between two looks at pause, stop and the speed limit.
-const BLOCK: usize = 256 * 1024;
+pub(crate) const BLOCK: usize = 256 * 1024;
 
 impl Transfer {
     async fn send(&mut self, data: &[u8]) -> Result<()> {
@@ -606,43 +627,69 @@ impl Transfer {
         }
     }
 
+    /// The letter a command prints when it is about to read.
+    pub(crate) async fn ready(&mut self) -> Result<()> {
+        match self.stdout.read_u8().await? {
+            b'k' => Ok(()),
+            _ => bail!("unexpected answer from the server"),
+        }
+    }
+
+    /// `n` bytes into `file` at `at`; less at the end of the stream.
+    pub(crate) async fn receive_block(&mut self, file: &File, at: u64, n: usize, progress: &Progress) -> Result<usize> {
+        self.buf.resize(BLOCK, 0);
+        let mut got = 0;
+        while got < n {
+            let m = self.stdout.read(&mut self.buf[..n - got]).await?;
+            if m == 0 {
+                break;
+            }
+            // Not an io::Error of the stream: see finish.
+            file.write_all_at(&self.buf[..m], at + got as u64).map_err(|e| anyhow::anyhow!("writing the local file: {e}"))?;
+            got += m;
+            progress.add(m as u64);
+        }
+        Ok(got)
+    }
+
+    pub(crate) async fn send_block(&mut self, file: &File, at: u64, n: usize, progress: &Progress) -> Result<()> {
+        self.buf.resize(BLOCK, 0);
+        file.read_exact_at(&mut self.buf[..n], at).map_err(|e| anyhow::anyhow!("reading the local file: {e}"))?;
+        self.stdin.write_all(&self.buf[..n]).await?;
+        progress.add(n as u64);
+        Ok(())
+    }
+
     /// Up to `size` bytes of data; less at the end of the stream.
     async fn receive(&mut self, file: &File, size: u64, progress: &Progress) -> Result<u64> {
-        let mut buf = vec![0u8; BLOCK];
         let mut at = 0u64;
         while at < size {
             progress.gate().await?;
             let want = (size - at).min(BLOCK as u64) as usize;
-            let n = self.stdout.read(&mut buf[..want]).await?;
-            if n == 0 {
+            let n = self.receive_block(file, at, want, progress).await?;
+            at += n as u64;
+            if n < want {
                 break;
             }
-            // Not an io::Error of the stream: see finish.
-            file.write_all_at(&buf[..n], at).map_err(|e| anyhow::anyhow!("writing the local file: {e}"))?;
-            at += n as u64;
-            progress.add(n as u64);
         }
         Ok(at)
     }
 
     async fn send_file(&mut self, file: &File, size: u64, progress: &Progress) -> Result<()> {
-        let mut buf = vec![0u8; BLOCK];
         let mut at = 0u64;
         while at < size {
             progress.gate().await?;
             let n = (size - at).min(BLOCK as u64) as usize;
-            file.read_exact_at(&mut buf[..n], at).map_err(|e| anyhow::anyhow!("reading the local file: {e}"))?;
-            self.stdin.write_all(&buf[..n]).await?;
+            self.send_block(file, at, n, progress).await?;
             at += n as u64;
-            progress.add(n as u64);
         }
         self.stdin.flush().await?;
         Ok(())
     }
 
     /// Close the stream, wait for the command, and pick the error that says most.
-    async fn finish<T>(self, result: Result<T>) -> Result<T> {
-        let Transfer { mut channel, errors, mut stdin, stdout } = self;
+    pub(crate) async fn finish<T>(self, result: Result<T>) -> Result<T> {
+        let Transfer { mut channel, errors, mut stdin, stdout, .. } = self;
         match &result {
             Err(e) if crate::transfer::is_cancelled(e) || e.is::<crate::sftp::StatusError>() => return result,
             // Our side failed: ending the channel stops the command.

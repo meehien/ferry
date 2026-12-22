@@ -292,6 +292,51 @@ async fn listings_links_and_modes() {
     assert!(is_not_found(&s.lstat(&e.dir).await.unwrap_err()));
 }
 
+/// A large file goes over several connections; its attributes are as with one.
+#[tokio::test(flavor = "multi_thread")]
+async fn several_connections() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let e = need_env!("connections");
+    let pool = Pool::open(e.master.clone(), 2).await.unwrap();
+    let s = pool.session(0).clone();
+    fresh_dir(&s, &e.dir).await;
+    let data = pattern((150 << 20) + 12345, 77);
+    let (src, back) = (e.local.join("src"), e.local.join("back"));
+    std::fs::write(&src, &data).unwrap();
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    std::fs::File::options().write(true).open(&src).unwrap().set_modified(when).unwrap();
+    let remote = format!("{}/it's big", e.dir);
+    for (upload, connections) in [(true, 4), (false, 4), (true, 1), (false, 3)] {
+        // Held until every connection is there, so that all of them get a part.
+        let p = Arc::new(Progress::default());
+        p.pause();
+        let pool = Pool::open(e.master.clone(), 2).await.unwrap();
+        let job = tokio::spawn({
+            let (pool, src, back, remote, p) = (pool.clone(), src.clone(), back.clone(), remote.clone(), p.clone());
+            let o = Options { connections, ..Default::default() };
+            async move {
+                if upload { transfer::put_file(&pool, &src, &remote, &o, &p).await } else { transfer::get_file(&pool, &remote, &back, &o, &p).await }
+            }
+        });
+        while pool.helpers() < connections - 1 {
+            assert!(!job.is_finished(), "{:?}", job.await);
+            tokio::task::yield_now().await;
+        }
+        p.resume();
+        assert_eq!(job.await.unwrap().unwrap(), data.len() as u64);
+        assert_eq!(p.bytes.load(std::sync::atomic::Ordering::Relaxed), data.len() as u64);
+        if upload {
+            let a = s.stat(&remote).await.unwrap();
+            assert_eq!((a.size, a.mtime, a.permissions.map(|m| m & 0o777)), (Some(data.len() as u64), Some(1_600_000_000), Some(0o600)));
+        } else {
+            assert!(std::fs::read(&back).unwrap() == data, "{connections} connections: data differs");
+            assert_eq!(std::fs::metadata(&back).unwrap().mtime(), 1_600_000_000);
+        }
+    }
+    shellship_core::ops::remove_tree(&s, &e.dir, &Progress::default()).await.unwrap();
+}
+
 /// Pause, resume and stop act in the middle of a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn pause_and_stop() {

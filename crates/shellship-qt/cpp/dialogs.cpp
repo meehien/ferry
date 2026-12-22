@@ -428,6 +428,8 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     form->addRow(QObject::tr("&Port:"), port);
     form->addRow(QObject::tr("P&rotocol:"), protocol);
     form->addRow(QObject::tr("&Folder:"), folder);
+    QWidget::setTabOrder(port, protocol);
+    QWidget::setTabOrder(protocol, folder);
     layout->addLayout(form);
     auto sync = [&] {
         const bool remote = kind->currentIndex() == 1;

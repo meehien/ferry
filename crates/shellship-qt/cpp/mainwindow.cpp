@@ -708,7 +708,9 @@ void MainWindow::connectDialog(Pane *pane) {
     form->addRow(tr("&Port:"), port);
     QComboBox *protocol = protocolBox(&d, server->lineEdit(), port);
     form->addRow(tr("P&rotocol:"), protocol);
+    QWidget::setTabOrder(port, protocol);
     form->addRow(tr("&Folder:"), folder);
+    QWidget::setTabOrder(protocol, folder);
     layout->addLayout(form);
     auto *error = new QLabel(&d);
     error->setWordWrap(true);

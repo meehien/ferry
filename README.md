@@ -2,7 +2,7 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. Both share one model (`crates/shellship-model`) and one settings file.
 
-**Status: M0–M7 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
+**Status: M0–M8 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
 
 **Front ends.** `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes; the Qt version takes its look (Breeze style, colours, icons) from the desktop and also has a menu bar (Ctrl+M; ☰ in the toolbar while it is hidden) and a toolbar that can sit on any edge.
 
@@ -18,7 +18,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
   - password, passphrase and host-key prompts appear as ShellShip dialogs, and passwords can be kept in the keyring;
   - servers without the SFTP subsystem are reached through their `sftp-server` program.
 - **SCP for servers without SFTP** (small routers, BusyBox with Dropbear, stripped-down sshd): `scp` or `cat` moves the files and shell commands list, rename and delete them. ShellShip changes to it by itself. The Connect and Edit Favorite dialogs set Automatic, SFTP or SCP per server.
-- **Fast transfers:** pipelined requests, large files split over several SSH channels, many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
+- **Fast transfers:** pipelined requests, files of 64 MiB or more spread over up to 4 SSH connections (with SFTP and with SCP, and only where the further logins need no question), many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Compare and sync** two folders: mirror in either direction or both ways.
 - **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editing, to open it with the default application). **Open in VS Code** uses Remote-SSH.
@@ -51,7 +51,7 @@ Then:
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store. `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined and multi-channel file and tree transfers. `tarstream`: tar over ssh |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store. `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh |
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
@@ -77,7 +77,7 @@ The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
     docker run --rm -v "$PWD:/src" -w /src shellship-dev scripts/test-integration.sh
     docker run --rm --cap-add NET_ADMIN -v "$PWD:/src" -w /src shellship-dev scripts/bench.sh [local lan wan50 wan150]
 
-Benchmark results are in `docs/bench/`.
+Benchmark results are in `docs/bench/`. If the processors at both ends have AES instructions, `Ciphers aes128-gcm@openssh.com` for the host in `~/.ssh/config` makes transfers faster where the processor is the limit.
 
 ## Roadmap
 | | |
@@ -90,7 +90,7 @@ Benchmark results are in `docs/bench/`.
 | M5 | Done: compare and sync (both directions or mirror, delete orphans, conflicts), Sync Browsing, Get Info with permissions, right-click menu, Quick Open (Ctrl+P), Quick Select, Preview (Space), workspaces, icon and column views, colour tags (user.xdg.tags), per-server file-name encodings |
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
-| M8 | In progress: SCP for servers without SFTP and a protocol choice per server (done), a built-in SSH as an alternative to OpenSSH (done), an optional encrypted key store (done), faster transfers of large files |
+| M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

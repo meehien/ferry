@@ -1,21 +1,23 @@
 //! File and tree transfers over SFTP, or scp where the server has no SFTP.
 //!
 //! Throughput comes from keeping the pipe full: every transfer keeps up to
-//! `requests` READ/WRITE requests in flight. On high-latency links a single
-//! SSH channel is additionally capped by its flow-control window (OpenSSH:
-//! 2 MiB per channel), so large files can be split over several channels of
-//! the same ControlMaster connection, each with its own window.
+//! `requests` READ/WRITE requests in flight. An SSH channel is capped by its
+//! flow-control window (OpenSSH: 2 MiB), a TCP connection by the server's
+//! socket buffers (Linux: 4 MiB) and by one CPU core at each end. So the blocks
+//! of a large file go over several channels and several connections; each takes
+//! the next block when it has room.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
+use std::future::Future;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE};
@@ -31,6 +33,9 @@ pub struct Options {
     pub chunk: Option<u32>,
     /// SSH channels used for one large file.
     pub channels: usize,
+    /// TCP connections used for one large file, where the login needs no
+    /// question. The transfer starts on the first; the others join in.
+    pub connections: usize,
     /// Files transferred at once in a tree transfer.
     pub files: usize,
     /// Keep modification times (and permissions for new files).
@@ -39,7 +44,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { requests: 64, chunk: None, channels: 4, files: 32, preserve: true }
+        Self { requests: 64, chunk: None, channels: 4, connections: 4, files: 32, preserve: true }
     }
 }
 
@@ -151,36 +156,54 @@ pub fn is_cancelled(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<Cancelled>())
 }
 
-/// Several sessions to one host, sharing its ControlMaster connection.
+/// Several sessions to one host, sharing its ControlMaster connection, and
+/// further connections for large files.
 #[derive(Clone)]
 pub struct Pool {
     pub master: Master,
     sessions: Vec<Session>,
     next: Arc<AtomicUsize>,
+    helpers: Arc<Mutex<HashMap<usize, watch::Receiver<Helper>>>>,
+}
+
+/// A further connection: None while it logs in, Some(None) if it can't.
+type Helper = Option<Option<Session>>;
+
+/// What a further connection must find, or it does not lead to the same file:
+/// a host name can stand for several computers.
+#[derive(Clone, Copy)]
+pub(crate) enum SameFile {
+    /// The file being downloaded.
+    Unchanged { size: u64, mtime: Option<u32> },
+    /// The file being uploaded, emptied at this time.
+    WrittenSince(Option<u32>),
+}
+
+impl SameFile {
+    fn is(self, a: &Attrs) -> bool {
+        match self {
+            SameFile::Unchanged { size, mtime } => mtime.is_some() && a.mtime == mtime && a.size == Some(size),
+            SameFile::WrittenSince(t) => t.is_some() && a.mtime >= t,
+        }
+    }
 }
 
 impl Pool {
     /// Open `n` SFTP channels (the first one also logs in if needed).
     pub async fn open(master: Master, n: usize) -> Result<Self> {
-        Self::open_spread(master, n, 1).await
-    }
-
-    /// Open `n` SFTP channels spread over `connections` TCP connections.
-    pub async fn open_spread(master: Master, n: usize, connections: usize) -> Result<Self> {
-        let connections = connections.clamp(1, n.max(1));
         let first = Session::open(&master).await?;
         // A shell session starts a channel for each file by itself.
         let n = if first.shell().is_some() { 1 } else { n };
         let mut sessions = vec![first];
         let mut more = JoinSet::new();
-        for i in 1..n.max(1) {
-            let m = master.with_slot(i % connections);
+        for _ in 1..n.max(1) {
+            let m = master.clone();
             more.spawn(async move { Session::open(&m).await });
         }
         while let Some(s) = more.join_next().await {
             sessions.push(s??);
         }
-        Ok(Self { master, sessions, next: Arc::new(AtomicUsize::new(0)) })
+        Ok(Self { master, sessions, next: Default::default(), helpers: Default::default() })
     }
 
     pub fn len(&self) -> usize {
@@ -204,6 +227,40 @@ impl Pool {
     pub fn any(&self) -> &Session {
         self.session(self.next.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// The session on connection `slot` (1, 2…), logging in at the first call.
+    /// The login goes on when the caller stops waiting: the next file has it.
+    fn connection(&self, slot: usize) -> watch::Receiver<Helper> {
+        let mut helpers = self.helpers.lock().unwrap();
+        if let Some(h) = helpers.get(&slot) {
+            return h.clone();
+        }
+        let (tx, rx) = watch::channel(None);
+        helpers.insert(slot, rx.clone());
+        drop(helpers);
+        // One tries first: a server that wants a password again sees one failed login, not three.
+        let before = (slot > 1).then(|| self.connection(1));
+        let master = self.master.clone();
+        tokio::spawn(async move {
+            let go = match before {
+                Some(mut b) => b.wait_for(|h| h.is_some()).await.is_ok_and(|h| matches!(*h, Some(Some(_)))),
+                None => true,
+            };
+            tx.send_replace(Some(if go { master.open_helper(slot).await } else { None }));
+        });
+        rx
+    }
+
+    /// Further connections that are logged in.
+    pub fn helpers(&self) -> usize {
+        self.helpers.lock().unwrap().values().filter(|h| matches!(*h.borrow(), Some(Some(_)))).count()
+    }
+
+    /// Connection `slot`, if it can log in without a question and leads to the same file.
+    pub(crate) async fn helper(&self, slot: usize, remote: &str, same: SameFile) -> Option<Session> {
+        let s = self.connection(slot).wait_for(|h| h.is_some()).await.ok()?.clone()??;
+        s.stat(remote).await.is_ok_and(|a| same.is(&a)).then_some(s)
+    }
 }
 
 fn chunk_for_read(s: &Session, o: &Options) -> u32 {
@@ -214,22 +271,91 @@ fn chunk_for_write(s: &Session, o: &Options) -> u32 {
     o.chunk.unwrap_or(u32::MAX).min(s.max_write()).max(4096)
 }
 
+/// Requests in flight per channel: more than a connection's window holds, and
+/// little enough that a slow connection does not keep the last blocks long.
+const MAX_IN_FLIGHT: u64 = 8 << 20;
+
+fn window_for(chunk: u64, o: &Options) -> usize {
+    o.requests.min((MAX_IN_FLIGHT / chunk) as usize).max(1)
+}
+
+/// Further connections log in for files from this size on.
+const MIN_FOR_CONNECTIONS: u64 = 64 << 20;
+
+fn connections_for(size: u64, o: &Options) -> usize {
+    if size >= MIN_FOR_CONNECTIONS { o.connections.max(1) } else { 1 }
+}
+
 /// Below this size per extra channel, splitting a file isn't worth it.
 const MIN_BYTES_PER_CHANNEL: u64 = 16 << 20;
 
-fn split(size: u64, parts: usize, align: u64) -> Vec<(u64, u64)> {
-    let per = size.div_ceil(parts as u64).div_ceil(align) * align;
-    let mut out = Vec::new();
-    let mut start = 0;
-    while start < size {
-        let end = (start + per).min(size);
-        out.push((start, end));
-        start = end;
+/// The blocks of a file, taken by whichever channel has room for the next.
+struct Blocks {
+    next: AtomicU64,
+    /// Lowered when the file turns out to be shorter.
+    end: AtomicU64,
+    chunk: u64,
+    /// Nothing is left for a channel that starts now.
+    taken: watch::Sender<bool>,
+}
+
+impl Blocks {
+    fn new(size: u64, chunk: u64) -> Arc<Blocks> {
+        Arc::new(Blocks { next: AtomicU64::new(0), end: AtomicU64::new(size), chunk, taken: watch::Sender::new(false) })
     }
-    if out.is_empty() {
-        out.push((0, 0));
+
+    fn take(&self) -> Option<(u64, u64)> {
+        let at = self.next.fetch_add(self.chunk, Ordering::Relaxed);
+        let end = self.end.load(Ordering::Relaxed);
+        if at >= end {
+            self.taken.send_if_modified(|t| !std::mem::replace(t, true));
+            return None;
+        }
+        Some((at, self.chunk.min(end - at)))
     }
-    out
+
+    fn end_at(&self, at: u64) {
+        self.end.fetch_min(at, Ordering::Relaxed);
+    }
+
+    fn end(&self) -> u64 {
+        self.end.load(Ordering::Relaxed)
+    }
+}
+
+/// Run `work` on the pool's channels and on further connections, until every
+/// block is moved. `own`: these channels only.
+async fn on_all<F>(pool: &Pool, own: Vec<Session>, remote: &str, same: SameFile, blocks: &Arc<Blocks>, o: &Options, work: impl Fn(Session, bool) -> F) -> Result<()>
+where
+    F: Future<Output = Result<()>> + Send + 'static,
+{
+    let mut tasks = JoinSet::new();
+    for s in own {
+        tasks.spawn(work(s, false));
+    }
+    // Resolves to the session or to nothing; its work starts below.
+    let mut helpers = JoinSet::new();
+    for slot in 1..connections_for(blocks.end(), o) {
+        let (pool, remote, blocks) = (pool.clone(), remote.to_owned(), blocks.clone());
+        helpers.spawn(async move {
+            let mut taken = blocks.taken.subscribe();
+            tokio::select! {
+                s = pool.helper(slot, &remote, same) => s,
+                _ = taken.wait_for(|t| *t) => None,
+            }
+        });
+    }
+    loop {
+        tokio::select! {
+            Some(h) = helpers.join_next() => {
+                if let Some(s) = h? {
+                    tasks.spawn(work(s, true));
+                }
+            }
+            Some(r) = tasks.join_next() => r??,
+            else => return Ok(()),
+        }
+    }
 }
 
 fn channels_for(size: u64, wanted: usize, available: usize) -> usize {
@@ -249,7 +375,15 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
     let size = attrs.size.unwrap_or(0);
     let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
     if let Some(shell) = s0.shell() {
-        let got = shell.get(remote, &file, progress).await?;
+        let connections = connections_for(size, o);
+        let got = if connections > 1 && shell.has_ranges() {
+            let file = Arc::new(file);
+            let got = crate::ranges::get(pool, shell, remote, file.clone(), &attrs, connections, progress).await?;
+            file.set_len(got)?;
+            got
+        } else {
+            shell.get(remote, &file, progress).await?
+        };
         if o.preserve {
             set_local_times(local, &attrs);
         }
@@ -260,69 +394,67 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
     let file = Arc::new(file);
 
     let n = channels_for(size, o.channels, pool.len());
-    let align = chunk_for_read(&s0, o) as u64;
-    let mut tasks = JoinSet::new();
-    for (i, (start, end)) in split(size, n, align).into_iter().enumerate() {
-        let s = pool.session(i).clone();
-        let (path, file, o, progress) = (remote.to_owned(), file.clone(), o.clone(), progress.clone());
-        tasks.spawn(async move {
-            let h = s.open_file(&path, SSH_FXF_READ, &Attrs::default()).await?;
-            let r = read_range(&s, &h, &file, start, end, &o, &progress).await;
-            let _ = s.close(&h).await;
-            r
-        });
-    }
-    let mut got_end = 0u64;
-    while let Some(r) = tasks.join_next().await {
-        got_end = got_end.max(r??);
-    }
-    if got_end < size {
+    let got = read_file(pool, (0..n).map(|i| pool.session(i).clone()).collect(), remote, &attrs, &file, o, progress).await?;
+    if got < size {
         // The file shrank while we read it.
-        file.set_len(got_end)?;
+        file.set_len(got)?;
     }
     if o.preserve {
         set_local_times(local, &attrs);
     }
     progress.files.fetch_add(1, Ordering::Relaxed);
-    Ok(got_end.min(size))
+    Ok(got)
 }
 
-/// Read `[start, end)` into `file`, keeping `requests` reads in flight.
-/// Returns the offset actually reached (less than `end` at EOF).
-async fn read_range(s: &Session, h: &Handle, file: &File, start: u64, mut end: u64, o: &Options, progress: &Progress) -> Result<u64> {
-    let chunk = chunk_for_read(s, o) as u64;
-    let window = o.requests.max(1);
+/// Read a file of a known size; returns where it really ended.
+async fn read_file(pool: &Pool, own: Vec<Session>, remote: &str, attrs: &Attrs, file: &Arc<File>, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
+    let size = attrs.size.unwrap_or(0);
+    let blocks = Blocks::new(size, chunk_for_read(&own[0], o) as u64);
+    let same = SameFile::Unchanged { size, mtime: attrs.mtime };
+    on_all(pool, own, remote, same, &blocks, o, |s, helper| {
+        let (path, file, blocks, o, progress) = (remote.to_owned(), file.clone(), blocks.clone(), o.clone(), progress.clone());
+        async move {
+            let h = match s.open_file(&path, SSH_FXF_READ, &Attrs::default()).await {
+                Ok(h) => h,
+                Err(_) if helper => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            let r = read_blocks(&s, &h, &file, &blocks, &o, &progress).await;
+            let _ = s.close(&h).await;
+            r
+        }
+    })
+    .await?;
+    Ok(blocks.end())
+}
+
+/// Read blocks into `file` until none is left, keeping several in flight.
+async fn read_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
+    let window = window_for(blocks.chunk, o);
     let mut inflight: VecDeque<(u64, u64, Pending)> = VecDeque::with_capacity(window);
-    let mut next = start;
-    let mut reached = start;
     loop {
         progress.gate().await?;
-        while inflight.len() < window && next < end {
-            let len = chunk.min(end - next);
-            inflight.push_back((next, len, s.send_read(h, next, len as u32)?));
-            next += len;
+        while inflight.len() < window
+            && let Some((at, len)) = blocks.take()
+        {
+            inflight.push_back((at, len, s.send_read(h, at, len as u32)?));
         }
-        let Some((off, len, p)) = inflight.pop_front() else { break };
+        let Some((off, len, p)) = inflight.pop_front() else { return Ok(()) };
         match expect_data(p.wait().await?)? {
             Some(data) => {
                 file.write_all_at(&data, off)?;
                 let got = data.len() as u64;
                 progress.add(got);
-                reached = reached.max(off + got);
                 if got < len {
                     // Short read: ask for the rest (rare once chunk <= server max).
                     let rest = s.send_read(h, off + got, (len - got) as u32)?;
                     inflight.push_front((off + got, len - got, rest));
                 }
             }
-            None => {
-                // EOF before `end`: stop asking past this point.
-                end = end.min(off);
-                next = next.min(end);
-            }
+            // The end of the file: stop asking past this point.
+            None => blocks.end_at(off),
         }
     }
-    Ok(reached)
 }
 
 // ---- upload ------------------------------------------------------------------
@@ -337,34 +469,21 @@ pub async fn put_file(pool: &Pool, local: &Path, remote: &str, o: &Options, prog
     let size = meta.len();
     let s0 = pool.session(0).clone();
     if let Some(shell) = s0.shell() {
-        shell.put(&file, size, meta.permissions().mode(), mtime_of(&meta, o), remote, progress).await?;
+        let (mode, mtime, connections) = (meta.permissions().mode(), mtime_of(&meta, o), connections_for(size, o));
+        let attrs = Attrs { size: Some(size), permissions: Some(mode), mtime, ..Default::default() };
+        if connections > 1 && shell.has_ranges() {
+            crate::ranges::put(pool, shell, file, &attrs, remote, connections, progress).await?;
+        } else {
+            shell.put(&file, size, mode, mtime, remote, progress).await?;
+        }
         progress.files.fetch_add(1, Ordering::Relaxed);
         return Ok(size);
     }
     let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
-    // Create/truncate once, then every channel writes its own range.
-    let h0 = s0.open_file(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode).await?;
-
+    // Create/truncate once, then every channel writes blocks of it.
+    let h = s0.open_file(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode).await?;
     let n = channels_for(size, o.channels, pool.len());
-    let align = chunk_for_write(&s0, o) as u64;
-    let mut tasks = JoinSet::new();
-    for (i, (start, end)) in split(size, n, align).into_iter().enumerate() {
-        let s = pool.session(i).clone();
-        let (path, file, o, progress) = (remote.to_owned(), file.clone(), o.clone(), progress.clone());
-        let h0 = (i == 0).then(|| h0.clone());
-        tasks.spawn(async move {
-            let h = match h0 {
-                Some(h) => h,
-                None => s.open_file(&path, SSH_FXF_WRITE, &Attrs::default()).await?,
-            };
-            let r = write_range(&s, &h, &file, start, end, &o, &progress).await;
-            let c = s.close(&h).await;
-            r.and(c)
-        });
-    }
-    while let Some(r) = tasks.join_next().await {
-        r??;
-    }
+    write_file(pool, ((0..n).map(|i| pool.session(i).clone()).collect(), h), remote, &file, size, o, progress).await?;
     if o.preserve {
         let _ = s0.send_setstat(remote, &times_of(&meta))?.wait().await;
     }
@@ -372,25 +491,52 @@ pub async fn put_file(pool: &Pool, local: &Path, remote: &str, o: &Options, prog
     Ok(size)
 }
 
-async fn write_range(s: &Session, h: &Handle, file: &File, start: u64, end: u64, o: &Options, progress: &Progress) -> Result<()> {
-    let chunk = chunk_for_write(s, o) as u64;
-    let window = o.requests.max(1);
+/// Write a file that the first of these channels has just created.
+async fn write_file(pool: &Pool, (own, first): (Vec<Session>, Handle), remote: &str, file: &Arc<File>, size: u64, o: &Options, progress: &Arc<Progress>) -> Result<()> {
+    let blocks = Blocks::new(size, chunk_for_write(&own[0], o) as u64);
+    let same = SameFile::WrittenSince(match connections_for(size, o) {
+        1 => None,
+        _ => own[0].stat(remote).await?.mtime,
+    });
+    let first = Mutex::new(Some(first));
+    on_all(pool, own, remote, same, &blocks, o, |s, helper| {
+        let (path, file, blocks, o, progress) = (remote.to_owned(), file.clone(), blocks.clone(), o.clone(), progress.clone());
+        // The handle belongs to the first channel, which comes first.
+        let first = first.lock().unwrap().take();
+        async move {
+            let h = match first {
+                Some(h) => h,
+                None => match s.open_file(&path, SSH_FXF_WRITE, &Attrs::default()).await {
+                    Ok(h) => h,
+                    Err(_) if helper => return Ok(()),
+                    Err(e) => return Err(e),
+                },
+            };
+            let r = write_blocks(&s, &h, &file, &blocks, &o, &progress).await;
+            let c = s.close(&h).await;
+            r.and(c)
+        }
+    })
+    .await
+}
+
+async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
+    let window = window_for(blocks.chunk, o);
     let mut inflight: VecDeque<(u64, Pending)> = VecDeque::with_capacity(window);
-    let mut next = start;
-    let mut buf = vec![0u8; chunk as usize];
+    let mut buf = vec![0u8; blocks.chunk as usize];
     loop {
         progress.gate().await?;
-        while inflight.len() < window && next < end {
-            let len = chunk.min(end - next) as usize;
-            file.read_exact_at(&mut buf[..len], next)?;
-            inflight.push_back((len as u64, s.send_write(h, next, &buf[..len])?));
-            next += len as u64;
+        while inflight.len() < window
+            && let Some((at, len)) = blocks.take()
+        {
+            let data = &mut buf[..len as usize];
+            file.read_exact_at(data, at)?;
+            inflight.push_back((len, s.send_write(h, at, data)?));
         }
-        let Some((len, p)) = inflight.pop_front() else { break };
+        let Some((len, p)) = inflight.pop_front() else { return Ok(()) };
         expect_ok(p.wait().await?)?;
         progress.add(len);
     }
-    Ok(())
 }
 
 // ---- trees -------------------------------------------------------------------
@@ -461,10 +607,10 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         let permit = slots.clone().acquire_owned().await?;
         let remote = join_remote(remote_dir, &f.rel);
         let local = local_dir.join(&f.rel);
-        let (o, progress) = (o.clone(), progress.clone());
+        let (pool, o, progress) = (pool.clone(), o.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            let r = get_one(&s, &remote, &local, &f.attrs, &o, &progress).await;
+            let r = get_one(&pool, &s, &remote, &local, &f.attrs, &o, &progress).await;
             r.map_err(|e| format!("{remote}: {e:#}"))
         });
         // Reap finished tasks as we go to keep memory flat.
@@ -492,7 +638,7 @@ fn tally(stats: &mut TreeStats, r: Result<u64, String>) {
 }
 
 /// One file of a tree: OPEN, then all READs and the CLOSE sent together.
-async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Progress) -> Result<u64> {
+async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
     if let Some(shell) = s.shell() {
         let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
@@ -503,10 +649,10 @@ async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Opt
         return Ok(got);
     }
     let size = attrs.size.unwrap_or(0);
-    let h = expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?;
-    let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
     let chunk = chunk_for_read(s, o) as u64;
-    let reached = if size <= chunk * o.requests as u64 {
+    let reached = if size <= chunk * window_for(chunk, o) as u64 {
+        let h = expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?;
+        let file = File::create(local).with_context(|| format!("creating {}", local.display()))?;
         // Small file: every read plus the close in one round trip.
         let mut reads = Vec::new();
         let mut off = 0;
@@ -525,16 +671,16 @@ async fn get_one(s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Opt
             }
         }
         expect_ok(close.wait().await?)?;
+        file.set_len(reached)?;
         // A tree copy works from the listing's snapshot (like rsync): a file
         // that grew meanwhile is copied up to its listed size.
         reached
     } else {
-        let r = read_range(s, &h, &file, 0, u64::MAX, o, progress).await;
-        let _ = s.close(&h).await;
-        r?
+        let file = Arc::new(File::create(local).with_context(|| format!("creating {}", local.display()))?);
+        let reached = read_file(pool, vec![s.clone()], remote, attrs, &file, o, progress).await?;
+        file.set_len(reached)?;
+        reached
     };
-    file.set_len(reached)?;
-    drop(file);
     keep_attributes(local, attrs, o);
     progress.files.fetch_add(1, Ordering::Relaxed);
     Ok(reached)
@@ -613,10 +759,10 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
         let permit = slots.clone().acquire_owned().await?;
         let local = local_dir.join(&rel);
         let remote = join_remote(remote_dir, &rel);
-        let (o, progress) = (o.clone(), progress.clone());
+        let (pool, o, progress) = (pool.clone(), o.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            put_one(&s, &local, &remote, &o, &progress).await.map_err(|e| format!("{}: {e:#}", local.display()))
+            put_one(&pool, &s, &local, &remote, &o, &progress).await.map_err(|e| format!("{}: {e:#}", local.display()))
         });
         while let Some(r) = tasks.try_join_next() {
             tally(&mut stats, r?);
@@ -632,7 +778,7 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
 }
 
 /// One file of a tree: OPEN, then all WRITEs, CLOSE and SETSTAT sent together.
-async fn put_one(s: &Session, local: &Path, remote: &str, o: &Options, progress: &Progress) -> Result<u64> {
+async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
     let file = File::open(local)?;
     let meta = file.metadata()?;
@@ -645,10 +791,8 @@ async fn put_one(s: &Session, local: &Path, remote: &str, o: &Options, progress:
     let mode = Attrs { permissions: Some(meta.permissions().mode() & 0o7777), ..Default::default() };
     let h = expect_handle(s.send_open(remote, SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, &mode)?.wait().await?)?;
     let chunk = chunk_for_write(s, o) as u64;
-    if size > chunk * o.requests as u64 {
-        let r = write_range(s, &h, &file, 0, size, o, progress).await;
-        let c = s.close(&h).await;
-        r.and(c)?;
+    if size > chunk * window_for(chunk, o) as u64 {
+        write_file(pool, (vec![s.clone()], h), remote, &Arc::new(file), size, o, progress).await?;
     } else {
         let mut writes = Vec::new();
         let mut buf = vec![0u8; chunk as usize];
@@ -718,10 +862,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn split_aligned() {
-        assert_eq!(split(100, 3, 10), vec![(0, 40), (40, 80), (80, 100)]);
-        assert_eq!(split(0, 4, 10), vec![(0, 0)]);
-        assert_eq!(split(5, 4, 4096), vec![(0, 5)]);
+    fn blocks_of_a_file() {
+        let b = Blocks::new(25, 10);
+        assert_eq!([b.take(), b.take(), b.take()], [Some((0, 10)), Some((10, 10)), Some((20, 5))]);
+        assert!(!*b.taken.borrow());
+        assert!(b.take().is_none() && *b.taken.borrow());
+        // It was shorter.
+        let b = Blocks::new(100, 10);
+        b.take();
+        b.end_at(10);
+        b.end_at(20);
+        assert!(b.take().is_none());
+        assert_eq!(b.end(), 10);
+        assert!(Blocks::new(0, 10).take().is_none());
+    }
+
+    #[test]
+    fn the_same_file() {
+        let a = |size, mtime| Attrs { size: Some(size), mtime, ..Default::default() };
+        let get = SameFile::Unchanged { size: 5, mtime: Some(7) };
+        assert!(get.is(&a(5, Some(7))) && !get.is(&a(5, Some(8))) && !get.is(&a(4, Some(7))));
+        assert!(!SameFile::Unchanged { size: 5, mtime: None }.is(&a(5, None)), "it can't tell");
+        let put = SameFile::WrittenSince(Some(7));
+        assert!(put.is(&a(1, Some(7))) && put.is(&a(0, Some(9))) && !put.is(&a(5, Some(6))) && !put.is(&a(5, None)));
+        assert!(!SameFile::WrittenSince(None).is(&a(5, Some(6))));
     }
 
     #[test]

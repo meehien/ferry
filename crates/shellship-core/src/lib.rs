@@ -17,6 +17,7 @@ pub mod codec;
 pub mod keystore;
 pub mod native;
 pub mod ops;
+mod ranges;
 pub mod ssh;
 pub mod tarstream;
 pub mod transfer;

@@ -36,6 +36,10 @@ use prompt::Prompter;
 
 /// Jump hosts that lead to jump hosts.
 const MAX_JUMPS: usize = 8;
+/// A channel's window. The server collects up to this much before it sends, so
+/// a larger one makes it work in bursts: with 16 MiB a 2.5 Gbit/s network was
+/// less than half used.
+const WINDOW: u32 = 4 << 20;
 /// Spare connections kept for the next stream of file data.
 const MAX_IDLE: usize = 4;
 
@@ -229,10 +233,7 @@ impl Native {
         } else {
             // The first connection collects what the login needs.
             Box::pin(self.main(0)).await?;
-            match self.connect(true).await {
-                Ok(c) => c,
-                Err(_) => self.connect(false).await?,
-            }
+            self.connect(true).await?
         });
         *main = Some(c.clone());
         Ok(c)
@@ -292,6 +293,10 @@ impl Native {
     /// A command that streams file data, on a connection of its own.
     pub async fn open_bulk(self: &Arc<Self>, slot: usize, command: &[u8]) -> Result<Channel> {
         self.main(slot).await?;
+        if slot != 0 {
+            // It has nothing else to do, and a second login takes time.
+            return self.open(slot, Request::Exec(command)).await;
+        }
         loop {
             let idle = self.idle.lock().unwrap().pop();
             let c = match idle {
@@ -537,7 +542,7 @@ fn settings(c: &HostConfig) -> Result<client::Config> {
     }
     Ok(client::Config {
         client_id: russh::SshId::Standard(concat!("SSH-2.0-ShellShip_", env!("CARGO_PKG_VERSION")).into()),
-        window_size: 16 << 20,
+        window_size: WINDOW,
         maximum_packet_size: 65535,
         nodelay: true,
         keepalive_interval: Some(c.alive_interval.max(Duration::from_secs(1))),

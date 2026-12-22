@@ -48,8 +48,8 @@ struct Tune {
     /// Files in flight for directory transfers.
     #[arg(long, default_value_t = 32)]
     files: usize,
-    /// Separate TCP connections to spread the channels over.
-    #[arg(long, default_value_t = 1)]
+    /// TCP connections for one large file.
+    #[arg(long, default_value_t = 4)]
     connections: usize,
 }
 
@@ -86,7 +86,7 @@ enum Cmd {
 
 impl Tune {
     fn options(&self) -> Options {
-        Options { requests: self.requests, chunk: self.chunk, channels: self.channels, files: self.files, ..Default::default() }
+        Options { requests: self.requests, chunk: self.chunk, channels: self.channels, connections: self.connections, files: self.files, ..Default::default() }
     }
     fn sessions(&self) -> usize {
         self.channels.max(1)
@@ -103,6 +103,12 @@ async fn main() -> Result<()> {
     target.options = cli.ssh_options.clone();
     let master = Master::new(target)?;
     let progress = Arc::new(Progress::default());
+    let start = Instant::now();
+    if cli.stats {
+        // Log in first, so that the speed is the transfer's.
+        Session::open(&master).await?;
+        eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
+    }
     let start = Instant::now();
 
     let ticker = (cli.stats && std::io::IsTerminal::is_terminal(&std::io::stderr())).then(|| {
@@ -134,18 +140,18 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Get { remote, local, tune } => {
-            let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+            let pool = Pool::open(master.clone(), tune.sessions()).await?;
             transfer::get_file(&pool, remote, local, &tune.options(), &progress).await?;
         }
         Cmd::Put { local, remote, tune } => {
-            let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+            let pool = Pool::open(master.clone(), tune.sessions()).await?;
             transfer::put_file(&pool, local, remote, &tune.options(), &progress).await?;
         }
         Cmd::GetDir { remote, local, tar, tune } => {
             if *tar {
                 tarstream::get_tree(&master, remote, local, progress.clone()).await?;
             } else {
-                let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+                let pool = Pool::open(master.clone(), tune.sessions()).await?;
                 let st = transfer::get_tree(&pool, remote, local, &tune.options(), &progress).await?;
                 report_tree(&st);
             }
@@ -154,7 +160,7 @@ async fn main() -> Result<()> {
             if *tar {
                 tarstream::put_tree(&master, local, remote, progress.clone()).await?;
             } else {
-                let pool = Pool::open_spread(master.clone(), tune.sessions(), tune.connections).await?;
+                let pool = Pool::open(master.clone(), tune.sessions()).await?;
                 let st = transfer::put_tree(&pool, local, remote, &tune.options(), &progress).await?;
                 report_tree(&st);
             }

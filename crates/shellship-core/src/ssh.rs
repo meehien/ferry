@@ -10,6 +10,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
@@ -118,6 +119,8 @@ pub struct Master {
     negotiated: Arc<Mutex<Option<Negotiated>>>,
     /// The built-in engine, when it is in use.
     native: Option<Arc<Native>>,
+    /// Further connections were tried and could not log in.
+    no_helpers: Arc<AtomicBool>,
 }
 
 impl Master {
@@ -133,14 +136,38 @@ impl Master {
             std::fs::set_permissions(&control_dir, std::fs::Permissions::from_mode(0o700))?;
         }
         let native = target.engine.is_built_in().then(|| Arc::new(Native::new(target.clone())));
-        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native })
+        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default() })
     }
 
     /// The same destination over a separate TCP connection (its own
     /// ControlMaster). On high-latency links one TCP connection's window caps
-    /// throughput, whatever the number of SSH channels on it.
+    /// throughput, whatever the number of SSH channels on it. It logs in with
+    /// what needs no question, or not at all.
     pub fn with_slot(&self, slot: usize) -> Self {
         Self { slot, ..self.clone() }
+    }
+
+    /// A session on connection `slot`; None if it can't log in without a
+    /// question. After one failure nobody tries again.
+    pub(crate) async fn open_helper(&self, slot: usize) -> Option<crate::sftp::Session> {
+        if self.no_helpers.load(Ordering::Relaxed) {
+            return None;
+        }
+        let m = self.with_slot(slot);
+        let r = async {
+            let s = crate::sftp::Session::open(&m).await?;
+            // A shell session has not used its connection yet.
+            s.realpath(".").await?;
+            if s.shell().is_some() {
+                m.exec(":").await?;
+            }
+            anyhow::Ok(s)
+        };
+        let r = r.await.ok();
+        if r.is_none() {
+            self.no_helpers.store(true, Ordering::Relaxed);
+        }
+        r
     }
 
     pub fn target(&self) -> &Target {
@@ -164,6 +191,9 @@ impl Master {
         for opt in &self.target.options {
             args.push("-o".into());
             args.push(opt.clone());
+        }
+        if self.slot != 0 {
+            args.extend(["-o".into(), "BatchMode=yes".into()]);
         }
         args.extend::<[String; 18]>([
             "-o".into(), "ControlMaster=auto".into(),

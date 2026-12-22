@@ -152,8 +152,14 @@ async fn password() {
         let (a, b) = tokio::join!(m.exec("echo a; sleep 0.2"), m.exec("echo b; sleep 0.2"));
         assert_eq!((a.unwrap(), b.unwrap()), (b"a\n".to_vec(), b"b\n".to_vec()));
         Session::open(&m.with_slot(1)).await.unwrap();
-        assert_eq!(l.asked().lines().count(), 2);
+    } else {
+        // It would have to ask again. (These tests fix the socket: another one here.)
+        let mut t = l.target.clone();
+        t.options.retain(|o| !o.starts_with("ControlPath="));
+        t.options.push(format!("ControlPath={}/cm2-%C", l.tmp.display()));
+        assert!(Session::open(&Master::new(t).unwrap().with_slot(1)).await.is_err());
     }
+    assert_eq!(l.asked().lines().count(), 2);
     l.end(m).await;
 }
 
@@ -357,7 +363,7 @@ async fn commands_end_as_they_should() {
     drop(c);
     if l.built_in() {
         // The server's side of the connection dies.
-        let e = m.exec("kill -9 $PPID; sleep 1").await.err().expect("the connection is gone");
+        let e = m.exec("kill -9 $PPID; sleep 1").await.expect_err("the connection is gone");
         assert!(format!("{e:#}").starts_with("ssh: "), "{e:#}");
         assert!(!m.is_connected().await);
         assert_eq!(m.exec("echo back").await.unwrap(), b"back\n", "the next request logs in again");
