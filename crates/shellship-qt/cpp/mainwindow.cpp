@@ -556,11 +556,9 @@ void MainWindow::rebuildToolbar() {
         }
         connect(a, &QAction::changed, b, [a, b] { b->setEnabled(a->isEnabled()); });
         connect(b, &QToolButton::clicked, a, [a, b] {
-            // A checkable button has toggled itself: make the action match.
-            if (a->isCheckable())
-                a->setChecked(b->isChecked());
-            else
-                a->trigger();
+            a->trigger();
+            // The button has toggled itself, and an action of a group can stay as it was.
+            b->setChecked(a->isChecked());
         });
         return b;
     };
