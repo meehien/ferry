@@ -23,20 +23,12 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
     let dialog = adw::Dialog::builder().title("Settings").content_width(920).content_height(720).width_request(360).height_request(300).build();
 
     let rows = {
-        let (toasts, ctx) = (toasts.downgrade(), Rc::downgrade(ctx));
-        Rows::new(
-            &dialog,
-            move |text| {
-                if let Some(t) = toasts.upgrade() {
-                    t.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(0).build());
-                }
-            },
-            move |label| {
-                if let (Some(ctx), Some(server)) = (ctx.upgrade(), shellship_model::vfs::Server::parse(label)) {
-                    ctx.reconnect(&server);
-                }
-            },
-        )
+        let toasts = toasts.downgrade();
+        Rows::settings(&dialog, move |text| {
+            if let Some(t) = toasts.upgrade() {
+                t.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(0).build());
+            }
+        })
     };
 
     // The pages.
@@ -50,7 +42,6 @@ pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
         let page = match p.id {
             "appearance" => appearance_page(&groups),
             "columns" => columns_page(),
-            "servers" => servers_page(&rows),
             _ => {
                 let page = adw::PreferencesPage::new();
                 for g in &groups {
@@ -165,42 +156,6 @@ fn found_page(rows: &Rows, text: &str, list: &gtk::ListBox) -> adw::PreferencesP
     page
 }
 
-/// The options of one server; the rest follow the other pages.
-fn servers_page(rows: &Rows) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::new();
-    let servers = options::servers();
-    if servers.is_empty() {
-        page.add(&adw::PreferencesGroup::builder().title("No Servers Yet").description("Hosts from ~/.ssh/config and servers among the favorites appear here.").build());
-        return page;
-    }
-    let choose = adw::PreferencesGroup::new();
-    let which = adw::ComboRow::builder()
-        .title("Server")
-        .model(&gtk::StringList::new(&servers.iter().map(String::as_str).collect::<Vec<_>>()))
-        .enable_search(true)
-        .expression(gtk::PropertyExpression::new(gtk::StringObject::static_type(), gtk::Expression::NONE, "string"))
-        .build();
-    choose.add(&which);
-    page.add(&choose);
-    let shown: Rc<RefCell<Option<adw::PreferencesGroup>>> = Rc::default();
-    let (weak, rows) = (page.downgrade(), rows.clone());
-    let fill = move |i: u32| {
-        let (Some(page), Some(server)) = (weak.upgrade(), servers.get(i as usize)) else { return };
-        if let Some(old) = shown.borrow_mut().take() {
-            page.remove(&old);
-        }
-        let g = adw::PreferencesGroup::builder().title("Options").build();
-        for r in options::server_rows(server) {
-            g.add(&rows.row(&r, Some(server)));
-        }
-        page.add(&g);
-        *shown.borrow_mut() = Some(g);
-    };
-    fill(0);
-    which.connect_selected_notify(move |r| fill(r.selected()));
-    page
-}
-
 fn customize_group() -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title("Items").build();
     let row = adw::ActionRow::builder().title("Customize Toolbar…").subtitle("Add, remove and arrange toolbar items").activatable(true).build();
@@ -241,7 +196,7 @@ fn ini_files() -> gio::ListStore {
 }
 
 fn all_settings_group(dialog: &adw::Dialog, toasts: &adw::ToastOverlay, ctx: &Rc<Ctx>) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title("All Settings").description("The file has favorites and server options too. Passwords and keys are not in it.").build();
+    let g = adw::PreferencesGroup::builder().title("All Settings").description("The file has favorites and connections too. Passwords and keys are not in it.").build();
     let export = adw::ActionRow::builder().title("Export…").activatable(true).build();
     let weak = toasts.downgrade();
     export.connect_activated(move |row| {

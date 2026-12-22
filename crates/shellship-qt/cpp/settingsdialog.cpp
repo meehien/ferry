@@ -1,9 +1,6 @@
 #include "settingsdialog.h"
 
 #include <QApplication>
-#include <QCheckBox>
-#include <QColorDialog>
-#include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -21,7 +18,6 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
-#include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -133,10 +129,6 @@ void SettingsDialog::fillPages() {
         auto *item = new QListWidgetItem(QIcon::fromTheme(p.value(2)), p.value(1), m_list);
         item->setData(Qt::UserRole, id);
         item->setSizeHint(QSize(0, 32));
-        if (id == QLatin1String("servers")) {
-            m_stack->addWidget(serversPage());
-            continue;
-        }
         if (id == QLatin1String("columns")) {
             m_stack->addWidget(columnsPage());
             continue;
@@ -165,7 +157,7 @@ void SettingsDialog::fillPages() {
             }
             row->addStretch(1);
             l->addLayout(row);
-            l->addWidget(note(tr("The file has favorites and server options too. Passwords and keys are not in it."), content));
+            l->addWidget(note(tr("The file has favorites and connections too. Passwords and keys are not in it."), content));
             connect(out, &QPushButton::clicked, this, &SettingsDialog::exportSettings);
             connect(in, &QPushButton::clicked, this, &SettingsDialog::importSettings);
         }
@@ -177,13 +169,6 @@ void SettingsDialog::fillPages() {
     m_stack->addWidget(m_found);
 }
 
-OptionRow *SettingsDialog::addRow(QVBoxLayout *layout, const QStringList &row, const QString &server) {
-    auto *w = new OptionRow(row, server, layout->parentWidget());
-    connect(w, &OptionRow::serverChanged, this, &SettingsDialog::serverChanged);
-    layout->addWidget(w);
-    return w;
-}
-
 // Rows with a heading wherever the section changes; for search results it names the page too.
 void SettingsDialog::addRows(QVBoxLayout *layout, const QString &rows, bool found) {
     QString last;
@@ -193,7 +178,7 @@ void SettingsDialog::addRows(QVBoxLayout *layout, const QString &rows, bool foun
         if (section != last)
             layout->addWidget(heading(section, layout->parentWidget()));
         last = section;
-        addRow(layout, r);
+        layout->addWidget(new OptionRow(r, OptionRow::Settings, layout->parentWidget()));
     }
 }
 
@@ -235,42 +220,6 @@ void SettingsDialog::search() {
 void SettingsDialog::refresh() {
     for (OptionRow *r : findChildren<OptionRow *>())
         r->reload();
-}
-
-// The options of one server; the rest follow the other pages.
-QWidget *SettingsDialog::serversPage() {
-    auto *content = new QWidget(m_stack);
-    auto *l = new QVBoxLayout(content);
-    const QStringList servers = take(shellship_option_servers()).split(RowEnd, Qt::SkipEmptyParts);
-    if (servers.isEmpty()) {
-        l->addWidget(note(tr("No servers yet. Hosts from ~/.ssh/config and servers among the favorites appear here."), content));
-        l->addStretch(1);
-        return scrolled(content, m_stack);
-    }
-    auto *chooser = new QComboBox(content);
-    chooser->setObjectName(QStringLiteral("server"));
-    chooser->addItems(servers);
-    chooser->setMaxVisibleItems(20);
-    auto *line = new QHBoxLayout();
-    auto *label = new QLabel(tr("&Server:"), content);
-    label->setBuddy(chooser);
-    line->addWidget(label);
-    line->addWidget(chooser, 1);
-    l->addLayout(line);
-    auto *rows = new QWidget(content);
-    auto *rl = new QVBoxLayout(rows);
-    rl->setContentsMargins(0, 8, 0, 0);
-    l->addWidget(rows);
-    l->addStretch(1);
-    auto fill = [this, chooser, rows, rl] {
-        qDeleteAll(rows->findChildren<OptionRow *>(QString(), Qt::FindDirectChildrenOnly));
-        const QString server = chooser->currentText();
-        for (const QString &r : take(shellship_server_options(u8(server).constData())).split(RowEnd, Qt::SkipEmptyParts))
-            addRow(rl, r.split(FieldEnd), server);
-    };
-    fill();
-    connect(chooser, &QComboBox::currentIndexChanged, content, fill);
-    return scrolled(content, m_stack);
 }
 
 // Which columns, and in what order, for local folders and for servers.

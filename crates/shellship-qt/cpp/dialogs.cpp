@@ -1,7 +1,9 @@
 #include "dialogs.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -170,6 +172,62 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
         shellship_chmod(req, u8(targets.join(QLatin1Char('\n'))).constData(), *mode & 07777, recursive->isChecked());
     });
     resize(460, sizeHint().height());
+}
+
+// ---- Server Information --------------------------------------------------------------------------
+
+ServerInfoDialog::ServerInfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
+    setWindowTitle(tr("Information about %1").arg(view->device()));
+    auto *layout = new QVBoxLayout(this);
+    auto *scroll = new QScrollArea(this);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto *busy = new QLabel(tr("Asking the server…"), scroll);
+    busy->setAlignment(Qt::AlignCenter);
+    scroll->setWidget(busy);
+    scroll->viewport()->setAutoFillBackground(false);
+    layout->addWidget(scroll, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    QPushButton *copy = buttons->addButton(tr("Copy All"), QDialogButtonBox::ActionRole);
+    copy->setIcon(QIcon::fromTheme(QStringLiteral("edit-copy")));
+    copy->setEnabled(false);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+    const quint64 req = Hub::instance()->request(this, [scroll, busy, copy](const QString &result) {
+        if (result.startsWith(QLatin1Char('!'))) {
+            busy->setTextFormat(Qt::PlainText);
+            busy->setWordWrap(true);
+            busy->setText(result.mid(1));
+            return;
+        }
+        auto *content = new QWidget(scroll);
+        auto *form = new QFormLayout(content);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        QString last, text;
+        for (const QString &line : result.split(QChar(0x1e))) {
+            const QString section = line.section(QChar(0x1f), 0, 0), title = line.section(QChar(0x1f), 1, 1), value = line.section(QChar(0x1f), 2);
+            if (section != last) {
+                auto *h = new QLabel(section, content);
+                QFont f = h->font();
+                f.setBold(true);
+                h->setFont(f);
+                h->setContentsMargins(0, last.isEmpty() ? 0 : 12, 0, 2);
+                form->addRow(h);
+                text += (last.isEmpty() ? QString() : QStringLiteral("\n")) + section + QLatin1Char('\n');
+                last = section;
+            }
+            QLabel *v = selectable(value, content);
+            v->setTextFormat(Qt::PlainText);
+            form->addRow(title + QLatin1Char(':'), v);
+            text += QStringLiteral("  %1: %2\n").arg(title, value);
+        }
+        scroll->setWidget(content);
+        content->setAutoFillBackground(false);
+        copy->setEnabled(true);
+        connect(copy, &QPushButton::clicked, copy, [text] { QApplication::clipboard()->setText(text); });
+    });
+    shellship_server_info(req, u8(view->encoded()).constData());
+    resize(600, 620);
 }
 
 // ---- Preview ---------------------------------------------------------------------------------------
@@ -345,7 +403,7 @@ ShortcutsDialog::ShortcutsDialog(const QList<QAction *> &actions, QWidget *paren
     resize(520, 600);
 }
 
-// ---- Quick Select, File Name Encoding --------------------------------------------------------------------
+// ---- Quick Select, Edit Favorite --------------------------------------------------------------------
 
 void quickSelect(TabView *view, QWidget *parent) {
     QDialog d(parent);
@@ -386,25 +444,6 @@ void quickSelect(TabView *view, QWidget *parent) {
     view->selectNames(matching(), mode->currentIndex());
 }
 
-QComboBox *protocolBox(QWidget *parent, QLineEdit *server, QLineEdit *port) {
-    auto *box = new QComboBox(parent);
-    for (const QString &line : take(shellship_protocols()).split(QLatin1Char('\n')))
-        box->addItem(line.section(QLatin1Char('\t'), 1), line.section(QLatin1Char('\t'), 0, 0));
-    box->setToolTip(take(shellship_protocol_hint()));
-    auto follow = [box, server, port] {
-        if (box->property("picked").toBool())
-            return;
-        const int i = box->findData(take(shellship_protocol(u8(server->text()).constData(), u8(port->text()).constData())));
-        box->setCurrentIndex(qMax(i, 0));
-    };
-    // activated: only the user's own choice.
-    QObject::connect(box, &QComboBox::activated, box, [box] { box->setProperty("picked", true); });
-    QObject::connect(server, &QLineEdit::textChanged, box, follow);
-    QObject::connect(port, &QLineEdit::textChanged, box, follow);
-    follow();
-    return box;
-}
-
 bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     const QStringList f = take(shellship_favorite(u8(encoded).constData())).split(QLatin1Char('\t'));
     if (f.size() < 4)
@@ -423,19 +462,15 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     auto *port = new QLineEdit(f[2], &d);
     port->setPlaceholderText(QObject::tr("optional"));
     auto *folder = new QLineEdit(f[3], &d);
-    QComboBox *protocol = protocolBox(&d, server, port);
     form->addRow(QObject::tr("&Name:"), name);
     form->addRow(QObject::tr("&Where:"), kind);
     form->addRow(QObject::tr("&Server:"), server);
     form->addRow(QObject::tr("&Port:"), port);
-    form->addRow(QObject::tr("P&rotocol:"), protocol);
     form->addRow(QObject::tr("&Folder:"), folder);
-    QWidget::setTabOrder(port, protocol);
-    QWidget::setTabOrder(protocol, folder);
     layout->addLayout(form);
     auto sync = [&] {
         const bool remote = kind->currentIndex() == 1;
-        for (QWidget *w : {static_cast<QWidget *>(server), static_cast<QWidget *>(port), static_cast<QWidget *>(protocol)})
+        for (QWidget *w : {server, port})
             form->setRowVisible(w, remote);
         folder->setPlaceholderText(remote ? QObject::tr("empty: login folder") : QString());
     };
@@ -450,8 +485,7 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
         const QString wrong = take(shellship_edit_favorite(u8(encoded).constData(), u8(name->text()).constData(), kind->currentIndex() == 1,
-                                                       u8(server->text()).constData(), u8(port->text()).constData(), u8(folder->text()).constData(),
-                                                       u8(protocol->currentData().toString()).constData()));
+                                                       u8(server->text()).constData(), u8(port->text()).constData(), u8(folder->text()).constData()));
         if (wrong.isEmpty())
             return d.accept();
         error->setText(wrong);
@@ -459,35 +493,4 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     });
     d.resize(460, d.sizeHint().height());
     return d.exec() == QDialog::Accepted;
-}
-
-bool encodingDialog(TabView *view, QWidget *parent) {
-    char *current = shellship_encoding(view->id());
-    if (!current) {
-        QMessageBox::information(parent, QObject::tr("File Name Encoding"), QObject::tr("File name encodings are set per server: open a server tab first."));
-        return false;
-    }
-    const QString now = take(current);
-    QStringList labels, charsets;
-    int index = 0;
-    for (const QString &line : take(shellship_charsets()).split(QLatin1Char('\n'))) {
-        const QStringList f = line.split(QLatin1Char('\t'));
-        if (f.size() < 2)
-            continue;
-        if (f[0] == now)
-            index = charsets.size();
-        charsets << f[0];
-        labels << f[1];
-    }
-    bool ok = false;
-    const QString chosen = QInputDialog::getItem(parent, QObject::tr("File Name Encoding for %1").arg(view->device()),
-                                                 QObject::tr("For old servers that store file names in a legacy character set. Names look garbled (�) when this is wrong. ShellShip reconnects to apply it."),
-                                                 labels, index, false, &ok);
-    if (!ok)
-        return false;
-    const QString charset = charsets.value(labels.indexOf(chosen));
-    if (charset == now)
-        return false;
-    shellship_set_encoding(view->id(), u8(charset).constData());
-    return true;
 }

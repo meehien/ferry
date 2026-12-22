@@ -1,0 +1,48 @@
+// The connection window (Ctrl+K): the connections at the left, and at the
+// right everything that belongs to the one selected, or to a new one. What the
+// form has is described in shellship-model (sites.rs), as for the GTK version.
+#pragma once
+
+#include <QDialog>
+
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QScrollArea;
+class QTreeWidget;
+
+class ConnectionWindow : public QDialog {
+    Q_OBJECT
+public:
+    // `label`: the connection to show; empty: a new one.
+    explicit ConnectionWindow(const QString &label, QWidget *parent = nullptr);
+    void reject() override;
+
+signals:
+    // Encoded: the server, and the folder for the other pane (or empty).
+    void connectTo(const QString &server, const QString &local);
+    // Its connection was closed for new values: tabs on it read their folder again.
+    void closed(const QString &server);
+
+private:
+    QWidget *listSide();
+    QWidget *formSide();
+    void fillList();
+    void fillForm();
+    void showState();
+    void showSite(const QString &label);
+    void focusRow(const QString &id);
+    bool store(bool list, QStringList *done);
+    void save();
+    void connectNow();
+    void remove();
+    void importFrom(bool folder);
+
+    QLineEdit *m_search;
+    QTreeWidget *m_list;
+    QLabel *m_title;
+    QScrollArea *m_form;
+    QLabel *m_message;
+    QPushButton *m_save;
+    QPushButton *m_delete;
+};

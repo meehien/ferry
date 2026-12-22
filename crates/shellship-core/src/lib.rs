@@ -7,6 +7,7 @@
 //! * [`shell`]: scp and shell commands, for servers without SFTP
 //! * [`transfer`]: pipelined, optionally multi-channel file and tree transfers
 //! * [`tarstream`]: tar-over-ssh for trees of many small files
+//! * [`serverinfo`]: ciphers, and the server's key
 //! * [`private`]: folders only for the user
 //! * [`ops`]: recursive delete and size scans
 
@@ -20,6 +21,7 @@ pub mod native;
 pub mod ops;
 pub mod private;
 mod ranges;
+pub mod serverinfo;
 pub mod ssh;
 pub mod tarstream;
 pub mod transfer;

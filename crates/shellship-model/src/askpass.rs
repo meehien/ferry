@@ -65,10 +65,10 @@ fn put(w: &mut impl Write, s: &str) -> std::io::Result<()> {
 }
 
 /// If this process was started by ssh as its askpass program, or to show a
-/// server's terminal, do that and return the exit code; otherwise None (a
+/// server's terminal, or as its way through a proxy, do that and return the exit code; otherwise None (a
 /// normal start).
 pub fn client_main() -> Option<i32> {
-    if let Some(code) = crate::terminal_relay::client_main() {
+    if let Some(code) = crate::terminal_relay::client_main().or_else(crate::proxy::client_main) {
         return Some(code);
     }
     let socket = std::env::var(SOCKET_VAR).ok()?;

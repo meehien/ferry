@@ -154,7 +154,7 @@ impl Browser {
                 && path.is_empty() {
                     match crate::conn::get(server).await {
                         Ok(c) => {
-                            *path = c.home.clone();
+                            *path = crate::sites::start_folder(server, &c.home);
                             if let Some(b) = weak.upgrade()
                                 && b.generation.get() == generation {
                                     *b.loc.borrow_mut() = loc.clone();
@@ -193,7 +193,7 @@ impl Browser {
 /// gives it), or the server's.
 pub fn device_name(loc: &Location) -> String {
     match loc.server() {
-        Some(s) => s.label(),
+        Some(s) => crate::sites::title(s),
         None => {
             let mut buf = [0u8; 256];
             // SAFETY: the buffer's length is passed; gethostname writes at most that much.

@@ -267,7 +267,8 @@ fn main_menu() -> gtk::MenuButton {
     let b = gio::Menu::new();
     b.append(Some("SSH Keys"), Some("win.ssh-keys"));
     b.append(Some("Install SSH Key on This Server…"), Some("win.install-key"));
-    b.append(Some("File Name Encoding…"), Some("win.server-encoding"));
+    b.append(Some("Connection Settings…"), Some("win.connection-settings"));
+    b.append(Some("Server Information"), Some("win.server-information"));
     b.append(Some("Settings"), Some("win.preferences"));
     b.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
     menu.append_section(None, &b);

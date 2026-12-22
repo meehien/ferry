@@ -1,5 +1,5 @@
-// The sidebar (F9): places and favorites, servers from ~/.ssh/config, and
-// mounted devices, like Dolphin's Places panel.
+// The sidebar (F9): places and favorites, connections, and mounted
+// devices, like Dolphin's Places panel.
 #pragma once
 
 #include <QTreeWidget>
@@ -11,6 +11,7 @@ public:
     void reload();
 
 signals:
+    void editConnectionRequested(const QString &server);
     void openRequested(const QString &encoded);
     // Favorites changed here (removed): menus and other lists refresh.
     void favoritesChanged();

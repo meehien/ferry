@@ -507,57 +507,16 @@ pub extern "C" fn shellship_apply_settings() {
     shellship_model::fmt::apply(&settings::get());
 }
 
-/// Servers from ~/.ssh/config, one per line.
+/// The labels of all connections, one per line.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_servers() -> *mut c_char {
     out(shellship_model::places::servers().iter().map(|s| s.label()).collect::<Vec<_>>().join("\n"))
-}
-
-/// The location for the Connect dialog's fields (port and folder may be
-/// empty), encoded; or null with `*error` set (both freed by the caller).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_server_location(server: *const c_char, port: *const c_char, folder: *const c_char, error: *mut *mut c_char) -> *mut c_char {
-    let (s, p, f) = unsafe { (arg(server), arg(port), arg(folder)) };
-    match shellship_model::places::location_from_form(true, &s, &p, &f) {
-        Ok(loc) => out(loc.encode()),
-        Err(e) => {
-            unsafe { *error = out(e) };
-            std::ptr::null_mut()
-        }
-    }
 }
 
 /// What to know before choosing the master password.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keystore_set_up_text() -> *mut c_char {
     out(shellship_model::keystore::SET_UP)
-}
-
-/// The protocol choices: "id\tlabel" per line, the first is automatic.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_protocols() -> *mut c_char {
-    out(shellship_model::protocol::CHOICES.iter().map(|(id, l)| format!("{id}\t{l}")).collect::<Vec<_>>().join("\n"))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_protocol_hint() -> *mut c_char {
-    out(shellship_model::protocol::HINT)
-}
-
-/// The id stored for the server typed in a form ("" = automatic).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_protocol(server: *const c_char, port: *const c_char) -> *mut c_char {
-    let (s, p) = unsafe { (arg(server), arg(port)) };
-    out(shellship_model::protocol::chosen_in_form(&s, &p).unwrap_or_default())
-}
-
-/// Choose the protocol for the server of an encoded location.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_set_protocol(encoded: *const c_char, id: *const c_char) {
-    let (loc, id) = unsafe { (arg(encoded), arg(id)) };
-    if let Some(s) = Location::decode(&loc).as_ref().and_then(|l| l.server()) {
-        shellship_model::protocol::set(s, &id);
-    }
 }
 
 /// A location from a command-line argument (path, file://, sftp://…), encoded; null if not one.
@@ -569,7 +528,7 @@ pub unsafe extern "C" fn shellship_location_from_uri(uri: *const c_char) -> *mut
     }
 }
 
-/// Favorite places, then servers from ~/.ssh/config: one per line,
+/// Favorite places, then connections: one per line,
 /// "name\tdetail\ticon name\tencoded location\tkind" (kind: place or server).
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_places() -> *mut c_char {
@@ -580,7 +539,7 @@ pub extern "C" fn shellship_places() -> *mut c_char {
         .collect();
     for s in shellship_model::places::servers() {
         let loc = Location::Remote { server: s.clone(), path: String::new() };
-        lines.push(format!("{}\t{}\tnetwork-server-symbolic\t{}\tserver", clean(&s.label()), "Server", clean(&loc.encode())));
+        lines.push(format!("{}\t{}\tnetwork-server-symbolic\t{}\tserver", clean(&shellship_model::sites::title(&s)), clean(&s.label()), clean(&loc.encode())));
     }
     out(lines.join("\n"))
 }

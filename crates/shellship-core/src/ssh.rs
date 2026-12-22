@@ -100,12 +100,14 @@ pub struct Target {
     /// How the server encodes file names (None: UTF-8).
     pub codec: Option<crate::codec::NameCodec>,
     pub protocol: Protocol,
+    /// The command that speaks SFTP, in place of the server's subsystem.
+    pub sftp_server: Option<String>,
     pub engine: Engine,
 }
 
 impl Target {
     pub fn new(host: impl Into<String>) -> Self {
-        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new(), codec: None, protocol: Protocol::Auto, engine: Engine::Auto }
+        Self { host: host.into(), port: None, user: None, options: Vec::new(), env: Vec::new(), codec: None, protocol: Protocol::Auto, sftp_server: None, engine: Engine::Auto }
     }
 }
 

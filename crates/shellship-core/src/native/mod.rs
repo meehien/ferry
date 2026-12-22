@@ -28,6 +28,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use crate::channel::Channel;
+use crate::serverinfo::Security;
 use crate::ssh::Target;
 use auth::Secrets;
 use config::{HostConfig, Proxy, Strict};
@@ -51,6 +52,7 @@ struct State {
     /// A key that does not match was let through (`StrictHostKeyChecking no`).
     distrusted: bool,
     ended: Option<String>,
+    security: Security,
 }
 
 /// russh's callbacks.
@@ -64,18 +66,35 @@ impl client::Handler for Client {
     type Error = anyhow::Error;
 
     async fn check_server_key(&mut self, shown: &PublicKeyOrCertificate) -> Result<bool> {
-        self.state.lock().unwrap().key_seen = true;
         let key = match shown {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
-            PublicKeyOrCertificate::Certificate(cert) => {
-                if known_hosts::check_certificate(&self.c, cert) {
-                    return Ok(true);
-                }
-                PublicKey::from(cert.public_key().clone())
-            }
+            PublicKeyOrCertificate::Certificate(cert) => PublicKey::from(cert.public_key().clone()),
         };
+        {
+            let mut s = self.state.lock().unwrap();
+            s.key_seen = true;
+            s.security.fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        }
+        if let PublicKeyOrCertificate::Certificate(cert) = shown {
+            if known_hosts::check_certificate(&self.c, cert) {
+                return Ok(true);
+            }
+        }
         self.trust(&key).await?;
         Ok(true)
+    }
+
+    async fn kex_done(&mut self, _secret: Option<&[u8]>, names: &russh::Names, session: &mut client::Session) -> Result<()> {
+        let software = String::from_utf8_lossy(session.remote_sshid()).into_owned();
+        let cipher = names.server_cipher.as_ref().to_string();
+        let s = &mut self.state.lock().unwrap().security;
+        s.software = auth::printable(software.trim().trim_start_matches("SSH-2.0-"));
+        s.kex = names.kex.as_ref().into();
+        s.key = names.key.as_str().into();
+        s.mac = if cipher.contains("gcm") || cipher.contains("poly1305") { String::new() } else { names.server_mac.as_ref().into() };
+        s.cipher = cipher;
+        s.compression = if matches!(names.server_compression, russh::compression::Compression::None) { "none" } else { "zlib" }.into();
+        Ok(())
     }
 
     async fn disconnected(&mut self, reason: DisconnectReason<Self::Error>) -> Result<()> {
@@ -219,6 +238,13 @@ impl Native {
         for c in all {
             let _ = c.handle().disconnect(Disconnect::ByApplication, "", "").await;
         }
+    }
+
+    /// See [`crate::ssh::Master::security`].
+    pub(crate) async fn security(&self) -> Result<Security> {
+        let main = self.main(0).await?;
+        let s = main.state.lock().unwrap().security.clone();
+        Ok(s)
     }
 
     /// The slot's first connection, logging in if needed.

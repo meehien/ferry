@@ -51,9 +51,17 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
     connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *i = itemAt(pos);
         const QString enc = i ? i->data(0, EncodedRole).toString() : QString();
-        if (enc.isEmpty() || !shellship_is_favorite(enc.toUtf8().constData()))
+        if (enc.isEmpty())
             return;
         QMenu menu(this);
+        if (i->parent() && i->parent()->text(0) == tr("Servers")) {
+            const QAction *a = menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), tr("Edit Connection…"));
+            if (menu.exec(viewport()->mapToGlobal(pos)) == a)
+                emit editConnectionRequested(take(shellship_location_server(enc.toUtf8().constData())));
+            return;
+        }
+        if (!shellship_is_favorite(enc.toUtf8().constData()))
+            return;
         QAction *edit = menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), tr("Edit Favorite…"));
         QAction *remove = menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")), tr("Remove from Favorites"));
         QAction *chosen = menu.exec(viewport()->mapToGlobal(pos));

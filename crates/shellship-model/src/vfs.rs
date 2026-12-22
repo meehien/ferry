@@ -14,21 +14,34 @@ impl Server {
         Server { host: host.to_string(), port: None }
     }
 
-    /// "alias", "user@host" or "user@host:2222".
+    /// "alias", "user@host", "user@host:2222", "::1" or "user@[::1]:2222".
     pub fn parse(s: &str) -> Option<Server> {
         let s = s.trim().trim_start_matches("sftp://").trim_start_matches("ssh://").trim_end_matches('/');
         if s.is_empty() || s.contains(char::is_whitespace) {
             return None;
         }
+        if let Some((before, rest)) = s.split_once('[') {
+            let (address, port) = rest.split_once(']')?;
+            address.parse::<std::net::Ipv6Addr>().ok()?;
+            let port = if port.is_empty() { None } else { Some(port.strip_prefix(':')?.parse().ok()?) };
+            return Some(Server { host: format!("{before}{address}"), port });
+        }
         match s.rsplit_once(':') {
             Some((h, p)) if !h.is_empty() && !h.contains(':') => Some(Server { host: h.into(), port: Some(p.parse().ok()?) }),
-            Some(_) => None,
+            Some(_) => {
+                let address = s.rsplit_once('@').map_or(s, |(_, h)| h);
+                address.parse::<std::net::Ipv6Addr>().ok().map(|_| Server::new(s))
+            }
             None => Some(Server { host: s.into(), port: None }),
         }
     }
 
     pub fn label(&self) -> String {
         match self.port {
+            Some(p) if self.host.contains(':') => match self.host.rsplit_once('@') {
+                Some((user, address)) => format!("{user}@[{address}]:{p}"),
+                None => format!("[{}]:{p}", self.host),
+            },
             Some(p) => format!("{}:{p}", self.host),
             None => self.host.clone(),
         }
@@ -79,7 +92,7 @@ impl Location {
     pub fn name(&self) -> String {
         if let Location::Remote { server, path } = self
             && path.is_empty() {
-                return server.label();
+                return crate::sites::title(server);
             }
         let p = self.path_string();
         let trimmed = p.trim_end_matches('/');

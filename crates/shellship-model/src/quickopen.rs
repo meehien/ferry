@@ -75,7 +75,7 @@ pub fn candidates(panes: &[(Location, Vec<FileEntry>)], file_icon: impl Fn(&File
         push(Cand { title: p.name, detail: p.detail, icon: "starred-symbolic".into(), target: Target::Folder(p.loc) }, &mut out);
     }
     for s in places::servers() {
-        push(Cand { title: s.label(), detail: "Server".into(), icon: "network-server-symbolic".into(), target: Target::Folder(Location::Remote { server: s, path: String::new() }) }, &mut out);
+        push(Cand { title: crate::sites::title(&s), detail: "Server".into(), icon: "network-server-symbolic".into(), target: Target::Folder(Location::Remote { server: s, path: String::new() }) }, &mut out);
     }
     for r in settings::get().recent {
         if let Some(l) = Location::decode(&r) {

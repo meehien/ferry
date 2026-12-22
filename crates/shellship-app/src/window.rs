@@ -296,7 +296,25 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // Servers.
     let w = window.clone();
-    add(window, ctx, "connect", move |c| crate::connect::dialog(c).present(Some(&w)));
+    add(window, ctx, "connect", move |c| crate::connect::dialog(c, None).present(Some(&w)));
+    let w = window.clone();
+    add(window, ctx, "connection-settings", move |c| match c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
+        Some(s) => crate::connect::dialog(c, Some(&s.label())).present(Some(&w)),
+        None => c.toast("This tab is not on a server"),
+    });
+    let w = window.clone();
+    add(window, ctx, "server-information", move |c| match c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
+        Some(s) => crate::serverinfo::dialog(s).present(Some(&w)),
+        None => c.toast("This tab is not on a server"),
+    });
+    let edit = gio::SimpleAction::new("edit-connection", Some(glib::VariantTy::STRING));
+    let (w, c) = (window.clone(), ctx.clone());
+    edit.connect_activate(move |_, v| {
+        if let Some(label) = v.and_then(|v| v.str()) {
+            crate::connect::dialog(&c, Some(label)).present(Some(&w));
+        }
+    });
+    window.add_action(&edit);
     add(window, ctx, "disconnect", |c| {
         let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
         match server {
@@ -452,7 +470,6 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     window.add_action(&qo);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
     add(window, ctx, "workspaces", crate::workspaces::dialog);
-    add(window, ctx, "server-encoding", crate::encoding::dialog);
     let (w, a) = (window.clone(), app.clone());
     add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog(&a).present(Some(&w)));
 

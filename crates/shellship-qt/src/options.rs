@@ -1,11 +1,15 @@
-//! The C interface, continued: the options of the Settings window. A row is
-//! its fields separated by FIELD, rows by ROW (texts may hold any other character).
+//! The C interface, continued: the options of the Settings window, and the
+//! connections. A row is its fields separated by FIELD, rows by ROW (texts may
+//! hold any other character).
 
+use std::cell::RefCell;
 use std::ffi::c_char;
 use std::path::Path;
 
 use shellship_model::options::{self, FrontEnd, Row, Shape};
 use shellship_model::settings;
+use shellship_model::sites::{self, Editor};
+use shellship_model::vfs::Location;
 
 use crate::ffi::{arg, browser, out};
 
@@ -21,6 +25,7 @@ fn line(r: &Row) -> String {
         Shape::Choice(all) => ("choice", all.iter().map(|(v, l)| format!("{v}{PAIR}{l}")).collect::<Vec<_>>().join(PART)),
         Shape::Number { min, max, step, unit, zero } => ("number", [&min.to_string(), &max.to_string(), &step.to_string(), unit, zero].map(String::as_str).join(PART)),
         Shape::Text { hint, empty } => ("text", [hint.as_str(), empty].join(PART)),
+        Shape::File { hint, folder } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }].join(PART)),
         Shape::Colour => ("colour", String::new()),
     };
     let flag = |b: bool| if b { "1" } else { "0" };
@@ -78,25 +83,126 @@ pub unsafe extern "C" fn shellship_option_set(id: *const c_char, value: *const c
     outcome(options::set(&unsafe { arg(id) }, &unsafe { arg(value) }))
 }
 
-/// Servers that can have options of their own.
+// ---- connections (sites.rs) ------------------------------------------------------------------
+
+thread_local! {
+    /// Of the connection window; there is one at a time.
+    static EDITOR: RefCell<Editor> = RefCell::default();
+}
+
+fn edit<T>(f: impl FnOnce(&mut Editor) -> T) -> T {
+    EDITOR.with(|e| f(&mut e.borrow_mut()))
+}
+
+/// The list: label, title, group, id of the colour tag, note, and connected.
+/// `words`: only those that have them all.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_option_servers() -> *mut c_char {
-    out(options::servers().join(ROW))
+pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
+    let words: Vec<String> = unsafe { arg(words) }.split_whitespace().map(str::to_lowercase).collect();
+    let flag = |b: bool| if b { "1" } else { "0" };
+    let line = |s: sites::Site| {
+        let connected = shellship_model::conn::peek(&s.server).is_some();
+        [&s.label, &s.title, &s.group, &s.colour, &s.note, flag(connected)].join(FIELD)
+    };
+    out(sites::all().into_iter().filter(|s| s.matches(&words)).map(line).collect::<Vec<_>>().join(ROW))
+}
+
+/// The window opens: nothing is typed yet. `label`: the connection to show (null: a new one).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_begin(label: *const c_char) {
+    edit(|e| *e = Editor::default());
+    unsafe { shellship_site_show(label) };
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_server_options(server: *const c_char) -> *mut c_char {
-    lines(&options::server_rows(&unsafe { arg(server) }))
+pub unsafe extern "C" fn shellship_site_show(label: *const c_char) {
+    let label = Some(unsafe { arg(label) }).filter(|l| !l.is_empty());
+    edit(|e| e.show(label.as_deref()));
 }
 
-/// Null, or why not. `reload`: tabs on the server have to read their folder again.
+/// The connection shown: label (empty: a new one), title, whether it changed,
+/// whether there are changes that closing the window would lose, and whether it is a saved one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_server_option_set(server: *const c_char, id: *const c_char, value: *const c_char, reload: *mut bool) -> *mut c_char {
-    let r = unsafe { options::set_for_server(&arg(server), &arg(id), &arg(value)) };
-    if !reload.is_null() {
-        unsafe { *reload = r == Ok(true) };
+pub extern "C" fn shellship_site_state() -> *mut c_char {
+    let flag = |b: bool| if b { "1" } else { "0" };
+    edit(|e| {
+        let unsaved = e.unsaved() > 0;
+        let d = e.draft();
+        out([d.label().unwrap_or_default(), &d.title(), flag(d.changed()), flag(unsaved), flag(d.saved())].join(FIELD))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_site_rows() -> *mut c_char {
+    lines(&edit(|e| e.draft().rows()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_row(id: *const c_char) -> *mut c_char {
+    let id = unsafe { arg(id) };
+    lines(edit(|e| e.draft().row_of(&id)).as_slice())
+}
+
+/// As typed: it is checked when the connection is saved or used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_set(id: *const c_char, value: *const c_char) {
+    let (id, value) = unsafe { (arg(id), arg(value)) };
+    edit(|e| e.draft().set(&id, &value));
+}
+
+/// Keep the values. `list`: among the saved connections. Gives the server's
+/// encoded location, the encoded folder for the other pane (or empty), and
+/// whether its connection was closed, so that its tabs have to be read again.
+/// When something is wrong: null, and `*problem` is the row's id and why.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_save(list: bool, problem: *mut *mut c_char) -> *mut c_char {
+    match edit(|e| e.save(list)) {
+        Ok(done) => {
+            let local = done.local_folder.map(|f| Location::Local(f).encode()).unwrap_or_default();
+            let server = Location::Remote { server: done.server, path: String::new() }.encode();
+            out([server.as_str(), &local, if done.closed { "1" } else { "0" }].join(FIELD))
+        }
+        Err(p) => {
+            unsafe { *problem = out([p.id, &p.text].join(FIELD)) };
+            std::ptr::null_mut()
+        }
     }
-    outcome(r.map(|_| ()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_site_duplicate() {
+    edit(Editor::duplicate);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_site_remove() {
+    edit(Editor::remove);
+}
+
+/// From WinSCP, PuTTY or FileZilla: a file, or PuTTY's folder. What happened, or why not.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_sites_import(path: *const c_char) -> *mut c_char {
+    out(shellship_model::siteimport::import(Path::new(&unsafe { arg(path) })).unwrap_or_else(|e| e))
+}
+
+/// The label of an encoded location's server; empty for this computer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_location_server(encoded: *const c_char) -> *mut c_char {
+    out(Location::decode(&unsafe { arg(encoded) }).and_then(|l| l.server().map(|s| s.label())).unwrap_or_default())
+}
+
+/// What the server of an encoded location can do: EVENT_DONE "req\t<rows>" (section,
+/// title, value) or "req\t!<error>".
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_server_info(req: u64, encoded: *const c_char) {
+    let Some(server) = Location::decode(&unsafe { arg(encoded) }).and_then(|l| l.server().cloned()) else { return };
+    shellship_model::exec::spawn_local(async move {
+        let text = match shellship_model::serverinfo::gather(&server).await {
+            Ok(rows) => rows.iter().map(|r| [r.section, r.title, &r.value].join(FIELD)).collect::<Vec<_>>().join(ROW),
+            Err(e) => format!("!{e}"),
+        };
+        crate::more::done(req, &text);
+    });
 }
 
 /// Whether tab `id` shows a folder of this server.

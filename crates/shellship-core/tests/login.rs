@@ -334,6 +334,43 @@ async fn on_the_way() {
     l.end(m).await;
 }
 
+/// What the Server Information window shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn ciphers_and_server_key() {
+    let l = login!("security", KEYS, "").trusting().key("ed25519").option("Ciphers=aes256-ctr").option("MACs=hmac-sha2-256-etm@openssh.com");
+    let m = l.connect().await.unwrap();
+    let s = m.security().await.unwrap();
+    let o = std::process::Command::new("ssh-keygen").args(["-lf", "/etc/ssh/ssh_host_ed25519_key.pub"]).output().unwrap();
+    let print = String::from_utf8(o.stdout).unwrap();
+    assert_eq!((s.key.as_str(), s.fingerprint.as_str()), ("ssh-ed25519", print.split(' ').nth(1).unwrap()));
+    assert_eq!((s.cipher.as_str(), s.mac.as_str(), s.compression.as_str()), ("aes256-ctr", "hmac-sha2-256-etm@openssh.com", "none"));
+    assert!(s.software.starts_with("OpenSSH_") && !s.kex.is_empty(), "{s:?}");
+    // Through another server: not that one's.
+    let j = login!("security-jump", KEYS, "").trusting().key("ed25519").option("ProxyJump=itest-jump").option("Ciphers=aes128-gcm@openssh.com");
+    let mj = j.connect().await.unwrap();
+    let s = mj.security().await.unwrap();
+    assert_eq!((s.cipher.as_str(), s.mac.as_str()), ("aes128-gcm@openssh.com", ""));
+    assert_eq!(l.asked() + &j.asked(), "");
+    l.end(m).await;
+    j.end(mj).await;
+}
+
+/// A command in place of the server's SFTP subsystem.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_sftp_command() {
+    let mut l = login!("sftpcmd", KEYS, "").trusting().key("ed25519");
+    let mark = l.tmp.join("used");
+    l.target.sftp_server = Some(format!("touch '{}'; exec /usr/lib/ssh/sftp-server", mark.display()));
+    let m = l.connect().await.unwrap();
+    assert_eq!(Session::open(&m).await.unwrap().protocol(), "SFTP");
+    assert!(mark.exists());
+    m.close().await.unwrap();
+    // No other way in when it does not work: the user would be somebody else.
+    l.target.sftp_server = Some("no-such-program".into());
+    let e = l.connect().await.err().expect("must not connect");
+    assert!(e.contains("no-such-program"), "{e}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn unreachable() {
     let l = login!("refused2", 9, "").trusting();

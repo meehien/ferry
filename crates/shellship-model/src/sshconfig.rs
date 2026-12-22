@@ -80,15 +80,9 @@ impl Resolved {
     }
 }
 
-/// Look an alias up, without connecting.
-pub async fn resolve(alias: String) -> Option<Resolved> {
-    let built_in = crate::engine::for_server(&alias).is_built_in();
-    resolve_with(alias, built_in).await
-}
-
-async fn resolve_with(alias: String, built_in: bool) -> Option<Resolved> {
-    if built_in {
-        let target = shellship_core::ssh::Target::new(alias);
+/// Where a target (see `conn::target_for`) leads, without connecting.
+pub async fn resolve(target: shellship_core::ssh::Target) -> Option<Resolved> {
+    if target.engine.is_built_in() {
         let c = tokio::task::spawn_blocking(move || config::resolve(&target)).await.ok()?.ok()?;
         return Some(Resolved {
             hostname: c.hostname,
@@ -101,7 +95,10 @@ async fn resolve_with(alias: String, built_in: bool) -> Option<Resolved> {
             known_hosts: c.known_hosts,
         });
     }
-    let out = tokio::process::Command::new("ssh").arg("-G").arg("--").arg(&alias).output().await.ok()?;
+    let out = tokio::process::Command::new("ssh").arg("-G")
+        .args(target.options.iter().flat_map(|o| ["-o", o.as_str()]))
+        .args(target.port.iter().flat_map(|p| ["-p".to_string(), p.to_string()]))
+        .arg("--").arg(&target.host).output().await.ok()?;
     if !out.status.success() {
         return None;
     }

@@ -1,5 +1,5 @@
-// The smaller windows: Get Info, Preview, Workspaces, Quick Select, File Name
-// Encoding, Keyboard Shortcuts.
+// The smaller windows: Get Info, Server Information, Preview, Workspaces, Quick Select, Edit
+// Favorite, Keyboard Shortcuts.
 #pragma once
 
 #include <QDialog>
@@ -61,13 +61,12 @@ public:
 // Quick Select (Ctrl+Shift+S): select, add or remove items by pattern.
 void quickSelect(TabView *view, QWidget *parent);
 
-// The protocol choice of a connection form. It follows what is stored for the
-// server being typed, until the user picks something. The item data is the id.
-QComboBox *protocolBox(QWidget *parent, QLineEdit *server, QLineEdit *port);
+// Server Information: what the tab's server can do, its ciphers and its key.
+class ServerInfoDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ServerInfoDialog(TabView *view, QWidget *parent = nullptr);
+};
 
 // Edit Favorite: name, computer or server, folder. Returns true when changed.
 bool editFavoriteDialog(const QString &encoded, QWidget *parent);
-
-// File Name Encoding: the server's charset for legacy names; reconnects.
-// Returns true when changed.
-bool encodingDialog(TabView *view, QWidget *parent);

@@ -121,6 +121,12 @@ impl Session {
             None => {}
         }
         let protocol = master.target().protocol;
+        // The user wants this one: no other in its place, which could have other rights.
+        if master.target().sftp_server.is_some() && protocol != Protocol::Scp {
+            let s = Self::server_program(master).await.context("the SFTP server command of this connection does not work")?;
+            master.set_negotiated(Negotiated::ServerProgram);
+            return Ok(s);
+        }
         if protocol != Protocol::Scp {
             match Self::subsystem(master).await {
                 Ok(s) => {
@@ -158,7 +164,10 @@ impl Session {
     }
 
     async fn server_program(master: &Master) -> Result<Self> {
-        Self::open_on(master, master.open_exec(SFTP_SERVER.as_bytes()).await?, true).await
+        let own = master.target().sftp_server.as_ref().map(|c| {
+            format!("exec sh -c {}", crate::ssh::shell_quote(&format!("printf \"SHELLSHIP-BEGIN\\n\"; {c}")))
+        });
+        Self::open_on(master, master.open_exec(own.as_deref().unwrap_or(SFTP_SERVER).as_bytes()).await?, true).await
     }
 
     async fn shell_session(master: &Master, known: Option<Arc<shell::Caps>>) -> Result<Self> {

@@ -1,129 +1,385 @@
-//! "Connect to Server" (Ctrl+K): type an alias, host or user@host[:port], or
-//! pick a server from ~/.ssh/config. The connection opens in a new tab.
+//! "Connect to Server" (Ctrl+K): the connections at the left, and at the right
+//! everything that belongs to the one that is selected, or to a new one.
+//! What the form has is described in shellship_model::sites.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use shellship_model::protocol;
+use shellship_model::sites::{self, Editor, Saved, Site};
+use gtk::{gio, glib};
 
 use crate::favorites;
+use crate::optrows::Rows;
 use crate::pane::Ctx;
-use crate::vfs::{Location, Server};
+use crate::vfs::Location;
 
-fn open(ctx: &Rc<Ctx>, server: Server, folder: &str) {
-    let path = folder.trim().to_string();
-    ctx.active_pane().open_tab(Location::Remote { server, path });
+struct Window {
+    ctx: Rc<Ctx>,
+    dialog: adw::Dialog,
+    toasts: adw::ToastOverlay,
+    split: adw::NavigationSplitView,
+    list: gtk::ListBox,
+    search: gtk::SearchEntry,
+    editor: Rc<RefCell<Editor>>,
+    rows: RefCell<Option<Rows>>,
+    /// What the list shows, a site per row.
+    sites: RefCell<Vec<Site>>,
+    content: adw::NavigationPage,
+    form: adw::Bin,
+    error: gtk::Label,
+    save: gtk::Button,
+    delete: gtk::Button,
+    /// The list is being filled: its selection is not the user's.
+    filling: std::cell::Cell<bool>,
 }
 
-/// The protocol choice. It follows what is stored for the server being typed,
-/// until the user picks something.
-pub fn protocol_row(server: &adw::EntryRow, port: &adw::EntryRow) -> adw::ComboRow {
-    let labels: Vec<&str> = protocol::CHOICES.iter().map(|(_, l)| *l).collect();
-    let row = adw::ComboRow::builder().title("Protocol").subtitle(protocol::HINT).model(&gtk::StringList::new(&labels)).build();
-    let picked = Rc::new(Cell::new(false));
-    let filling = Rc::new(Cell::new(false));
-    let (p, f) = (picked.clone(), filling.clone());
-    row.connect_selected_notify(move |_| {
-        if !f.get() {
-            p.set(true);
-        }
+/// `label`: the connection to show, instead of a new one.
+pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
+    let button = |text: &str| gtk::Button::builder().label(text).build();
+    let (save, delete, connect, copy) = (button("Save"), button("Delete"), button("Connect"), button("Duplicate"));
+    connect.add_css_class("suggested-action");
+    let form = adw::Bin::new();
+    let w = Rc::new(Window {
+        ctx: ctx.clone(),
+        dialog: adw::Dialog::builder().title("Connect to Server").content_width(940).content_height(720).width_request(360).height_request(300).build(),
+        toasts: adw::ToastOverlay::new(),
+        split: adw::NavigationSplitView::builder().min_sidebar_width(230.0).max_sidebar_width(300.0).build(),
+        list: gtk::ListBox::builder().css_classes(["navigation-sidebar"]).activate_on_single_click(false).build(),
+        search: gtk::SearchEntry::builder().placeholder_text("Search connections").margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build(),
+        editor: Rc::default(),
+        rows: RefCell::default(),
+        sites: RefCell::default(),
+        content: adw::NavigationPage::builder().title("New Connection").child(&form).build(),
+        form: adw::Bin::new(),
+        error: gtk::Label::builder().css_classes(["error"]).xalign(0.0).wrap(true).hexpand(true).build(),
+        save,
+        delete,
+        filling: Default::default(),
     });
-    let (s, p, r) = (server.clone(), port.clone(), row.clone());
-    let follow = Rc::new(move || {
-        if !picked.get() {
-            filling.set(true);
-            r.set_selected(protocol::index_of(&protocol::chosen_in_form(&s.text(), &p.text()).unwrap_or_default()) as u32);
-            filling.set(false);
-        }
-    });
-    follow();
-    for e in [server, port] {
-        let follow = follow.clone();
-        e.connect_changed(move |_| follow());
+
+    // The list.
+    let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New Connection").build();
+    let import = gtk::Button::builder().icon_name("document-open-symbolic").tooltip_text("Import from WinSCP, PuTTY or FileZilla…").build();
+    let header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
+    header.pack_start(&new);
+    header.pack_end(&import);
+    let side = adw::ToolbarView::new();
+    side.add_top_bar(&header);
+    side.add_top_bar(&w.search);
+    side.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&w.list).build()));
+
+    // The form, and what to do with it.
+    let actions = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();
+    for b in [w.error.upcast_ref::<gtk::Widget>(), w.delete.upcast_ref(), copy.upcast_ref(), w.save.upcast_ref(), connect.upcast_ref()] {
+        actions.append(b);
     }
-    row
-}
+    let view = adw::ToolbarView::builder().content(&w.form).bottom_bar_style(adw::ToolbarStyle::RaisedBorder).build();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.add_bottom_bar(&actions);
+    form.set_child(Some(&view));
 
-pub fn dialog(ctx: &Rc<Ctx>) -> adw::Dialog {
-    let dialog = adw::Dialog::builder().title("Connect to Server").content_width(520).content_height(560).build();
-    let page = adw::PreferencesPage::new();
+    w.split.set_sidebar(Some(&adw::NavigationPage::builder().title("Connections").child(&side).build()));
+    w.split.set_content(Some(&w.content));
+    w.toasts.set_child(Some(&w.split));
+    w.dialog.set_child(Some(&w.toasts));
+    w.dialog.set_default_widget(Some(&connect));
+    if let Ok(narrow) = adw::BreakpointCondition::parse("max-width: 640sp") {
+        let b = adw::Breakpoint::new(narrow);
+        b.add_setter(&w.split, "collapsed", Some(&true.to_value()));
+        w.dialog.add_breakpoint(b);
+    }
 
-    let group = adw::PreferencesGroup::builder()
-        .description("Your SSH setup applies: ~/.ssh/config, keys, agent, jump hosts and known_hosts.")
-        .build();
-    let server = adw::EntryRow::builder().title("Server (alias, host or user@host)").build();
-    let port = adw::EntryRow::builder().title("Port (optional)").input_purpose(gtk::InputPurpose::Digits).build();
-    let folder = adw::EntryRow::builder().title("Folder (optional, default: login folder)").build();
-    group.add(&server);
-    group.add(&port);
-    let choice = protocol_row(&server, &port);
-    group.add(&folder);
-    group.add(&choice);
-    let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).visible(false).margin_top(6).build();
-    group.add(&error);
-    page.add(&group);
-
-    let connect = gtk::Button::builder().label("Connect").css_classes(["suggested-action"]).build();
-    let submit = {
-        let (ctx, dialog, server, port, folder, error, choice) = (ctx.clone(), dialog.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), choice.clone());
+    // The window's handlers hold it weakly; it lives as long as the dialog.
+    let on = |f: fn(&Rc<Window>)| {
+        let weak = Rc::downgrade(&w);
         move || {
-            let host = server.text();
-            let Some(mut s) = Server::parse(&host) else {
-                error.set_label("Enter a server: an alias from ~/.ssh/config, a host name, or user@host.");
-                error.set_visible(true);
-                return;
-            };
-            let p = port.text();
-            if !p.trim().is_empty() {
-                match p.trim().parse::<u16>() {
-                    Ok(n) => s.port = Some(n),
-                    Err(_) => {
-                        error.set_label("The port must be a number from 1 to 65535.");
-                        error.set_visible(true);
-                        return;
-                    }
-                }
+            if let Some(w) = weak.upgrade() {
+                f(&w);
             }
-            dialog.close();
-            protocol::set(&s, protocol::CHOICES[choice.selected() as usize].0);
-            open(&ctx, s, &folder.text());
         }
     };
-    let submit = Rc::new(submit);
-    let s = submit.clone();
-    connect.connect_clicked(move |_| s());
-    for row in [&server, &port, &folder] {
-        let s = submit.clone();
-        row.connect_entry_activated(move |_| s());
-    }
-
-    let hosts = favorites::servers();
-    if !hosts.is_empty() {
-        let known = adw::PreferencesGroup::builder().title("From ~/.ssh/config").build();
-        for s in hosts {
-            let row = adw::ActionRow::builder().title(s.label()).activatable(true).build();
-            row.add_prefix(&gtk::Image::from_icon_name("network-server-symbolic"));
-            let detail = gtk::Label::builder().css_classes(["dim-label", "caption"]).build();
-            favorites::fill_summary(&s.host, &detail);
-            row.add_suffix(&detail);
-            row.add_suffix(&favorites::status_dot(&s));
-            let (ctx, dialog) = (ctx.clone(), dialog.clone());
-            row.connect_activated(move |_| {
-                dialog.close();
-                open(&ctx, s.clone(), "");
-            });
-            known.add(&row);
+    let f = on(Window::connect);
+    connect.connect_clicked(move |_| f());
+    let f = on(Window::connect);
+    w.list.connect_row_activated(move |_, _| f());
+    let f = on(Window::store);
+    w.save.connect_clicked(move |_| f());
+    let f = on(Window::store);
+    let keys = gtk::ShortcutController::new();
+    keys.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string("<Control>s"), Some(gtk::CallbackAction::new(move |_, _| {
+        f();
+        glib::Propagation::Stop
+    }))));
+    w.split.add_controller(keys);
+    let f = on(|w| {
+        w.editor.borrow_mut().duplicate();
+        w.fill();
+        w.form();
+        w.focus("host");
+    });
+    copy.connect_clicked(move |_| f());
+    let f = on(|w| w.show(None));
+    new.connect_clicked(move |_| f());
+    let f = on(Window::ask_delete);
+    w.delete.connect_clicked(move |_| f());
+    let f = on(Window::fill);
+    w.search.connect_search_changed(move |_| f());
+    let weak = Rc::downgrade(&w);
+    import.connect_clicked(move |b| {
+        if let Some(w) = weak.upgrade() {
+            w.import_menu(b);
         }
-        page.add(&known);
+    });
+    let weak = Rc::downgrade(&w);
+    w.list.connect_row_selected(move |_, row| {
+        let (Some(w), Some(row)) = (weak.upgrade(), row) else { return };
+        if w.filling.get() {
+            return;
+        }
+        let label = w.sites.borrow().get(row.index() as usize).map(|s| s.label.clone());
+        w.editor.borrow_mut().show(label.as_deref());
+        w.form();
+        w.split.set_show_content(true);
+    });
+    let weak = Rc::downgrade(&w);
+    w.list.set_header_func(move |row, before| {
+        let Some(w) = weak.upgrade() else { return };
+        let sites = w.sites.borrow();
+        let group = |r: &gtk::ListBoxRow| sites.get(r.index() as usize).map(|s| s.group.clone()).unwrap_or_default();
+        let mine = group(row);
+        let header = (!mine.is_empty() && before.map(group).as_ref() != Some(&mine))
+            .then(|| gtk::Label::builder().label(&mine).xalign(0.0).css_classes(["heading", "dim-label"]).margin_start(12).margin_top(12).margin_bottom(4).build());
+        row.set_header(header.as_ref());
+    });
+
+    w.dialog.set_can_close(false);
+    let weak = Rc::downgrade(&w);
+    w.dialog.connect_close_attempt(move |d| {
+        let Some(w) = weak.upgrade() else { return d.force_close() };
+        if w.editor.borrow().unsaved() == 0 {
+            return d.force_close();
+        }
+        glib::spawn_future_local(async move {
+            let ask = adw::AlertDialog::builder().heading("Discard Changes?").body("Changes to a connection are not saved.").build();
+            ask.add_responses(&[("cancel", "Keep Editing"), ("discard", "Discard")]);
+            ask.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            ask.set_close_response("cancel");
+            if ask.choose_future(Some(&w.dialog)).await == "discard" {
+                w.dialog.force_close();
+            }
+        });
+    });
+    // The dialog owns its window's state.
+    let keep = RefCell::new(Some(w.clone()));
+    w.dialog.connect_closed(move |_| {
+        keep.borrow_mut().take();
+    });
+
+    w.editor.borrow_mut().show(label);
+    w.fill();
+    w.form();
+    w.split.set_show_content(true);
+    let weak = Rc::downgrade(&w);
+    w.dialog.connect_map(move |_| {
+        if let Some(w) = weak.upgrade() {
+            w.focus("host");
+        }
+    });
+    w.dialog.clone()
+}
+
+impl Window {
+    fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(text)).build());
     }
 
-    let header = adw::HeaderBar::new();
-    header.pack_end(&connect);
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&page));
-    dialog.set_child(Some(&view));
-    dialog.set_focus(Some(&server));
-    dialog
+    fn focus(&self, id: &str) {
+        if let Some(r) = &*self.rows.borrow() {
+            r.focus(id);
+        }
+    }
+
+    fn show(self: &Rc<Self>, label: Option<&str>) {
+        self.editor.borrow_mut().show(label);
+        self.fill();
+        self.form();
+        self.split.set_show_content(true);
+        self.focus("host");
+    }
+
+    /// The list, with the connection of the form selected.
+    fn fill(self: &Rc<Self>) {
+        self.filling.set(true);
+        self.list.remove_all();
+        let words: Vec<String> = self.search.text().split_whitespace().map(str::to_lowercase).collect();
+        let found: Vec<Site> = sites::all().into_iter().filter(|s| s.matches(&words)).collect();
+        let shown = self.editor.borrow_mut().draft().label().map(String::from);
+        *self.sites.borrow_mut() = found.clone();
+        for s in &found {
+            let line = gtk::Box::builder().spacing(10).margin_top(4).margin_bottom(4).build();
+            let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+            let text = |t: &str| gtk::Label::builder().label(t).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            texts.append(&text(&s.title));
+            if s.title != s.label {
+                let address = text(&s.label);
+                address.add_css_class("dim-label");
+                address.add_css_class("caption");
+                texts.append(&address);
+            }
+            line.append(&gtk::Image::from_icon_name("network-server-symbolic"));
+            line.append(&texts);
+            if !s.colour.is_empty() {
+                line.append(&gtk::Box::builder().css_classes(["tag-dot", &s.colour]).valign(gtk::Align::Center).build());
+            }
+            line.append(&favorites::status_dot(&s.server));
+            let row = gtk::ListBoxRow::builder().child(&line).build();
+            if !s.note.is_empty() {
+                row.set_tooltip_text(Some(&s.note));
+            }
+            self.list.append(&row);
+            if shown.as_ref() == Some(&s.label) {
+                self.list.select_row(Some(&row));
+            }
+        }
+        if found.is_empty() {
+            let text = if words.is_empty() { "Saved connections and the hosts of ~/.ssh/config appear here" } else { "Nothing found" };
+            self.list.set_placeholder(Some(&gtk::Label::builder().label(text).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_start(16).margin_end(16).margin_top(24).build()));
+        }
+        self.filling.set(false);
+    }
+
+    /// The form for the connection that is edited.
+    fn form(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let rows = Rows::site(self.editor.clone(), move || {
+            if let Some(w) = weak.upgrade() {
+                w.error.set_label("");
+                w.state();
+            }
+        });
+        let page = adw::PreferencesPage::new();
+        let all = self.editor.borrow_mut().draft().rows();
+        for g in rows.groups(&all, |r| r.section.clone()) {
+            page.add(&g);
+        }
+        self.form.set_child(Some(&page));
+        *self.rows.borrow_mut() = Some(rows);
+        self.error.set_label("");
+        self.state();
+    }
+
+    /// Title and buttons.
+    fn state(&self) {
+        let mut e = self.editor.borrow_mut();
+        let d = e.draft();
+        self.content.set_title(&d.title());
+        self.save.set_sensitive(d.changed());
+        self.delete.set_sensitive(d.saved());
+    }
+
+    /// Keep the values of the form; None: something in it is wrong, and shown.
+    fn keep(self: &Rc<Self>, list: bool) -> Option<Saved> {
+        let done = self.editor.borrow_mut().save(list);
+        match done {
+            Ok(done) => {
+                if done.closed {
+                    self.ctx.reconnect(&done.server);
+                }
+                Some(done)
+            }
+            Err(p) => {
+                self.error.set_label(&p.text);
+                self.split.set_show_content(true);
+                self.focus(p.id);
+                None
+            }
+        }
+    }
+
+    fn store(self: &Rc<Self>) {
+        if let Some(done) = self.keep(true) {
+            self.fill();
+            self.form();
+            self.focus("host");
+            self.toast(&format!("Saved {}", sites::title(&done.server)));
+        }
+    }
+
+    fn connect(self: &Rc<Self>) {
+        let Some(done) = self.keep(false) else { return };
+        self.dialog.force_close();
+        // The other pane first: the server's tab is the one to work in.
+        if let Some(folder) = done.local_folder {
+            let (pane, to) = (self.ctx.other(), Location::Local(folder));
+            match pane.current().filter(|t| t.loc.borrow().server().is_none()) {
+                Some(t) => t.navigate(to),
+                None => drop(pane.open_tab(to)),
+            }
+        }
+        self.ctx.active_pane().open_tab(Location::Remote { server: done.server, path: String::new() });
+    }
+
+    fn ask_delete(self: &Rc<Self>) {
+        let w = self.clone();
+        glib::spawn_future_local(async move {
+            let name = w.content.title();
+            let ask = adw::AlertDialog::builder().heading(format!("Delete “{name}”?")).body("Its settings are deleted. Files on the server stay as they are.").build();
+            ask.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+            ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            ask.set_close_response("cancel");
+            if ask.choose_future(Some(&w.dialog)).await == "delete" {
+                w.editor.borrow_mut().remove();
+                w.fill();
+                w.form();
+            }
+        });
+    }
+
+    /// PuTTY has a folder of files on Linux; the others have one file.
+    fn import_menu(self: &Rc<Self>, at: &gtk::Button) {
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let popover = gtk::Popover::builder().child(&list).has_arrow(false).css_classes(["menu"]).build();
+        popover.set_parent(at);
+        popover.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        for (text, folder) in [("From a File of WinSCP, PuTTY or FileZilla…", None), ("From PuTTY’s Sessions Folder…", Some(".putty/sessions"))] {
+            let b = gtk::Button::builder().css_classes(["flat"]).child(&gtk::Label::builder().label(text).xalign(0.0).build()).build();
+            let (w, p) = (Rc::downgrade(self), popover.downgrade());
+            b.connect_clicked(move |b| {
+                let window = b.root().and_downcast::<gtk::Window>();
+                if let Some(p) = p.upgrade() {
+                    p.popdown();
+                }
+                let w = w.clone();
+                let done = move |r: Result<gio::File, glib::Error>| {
+                    if let (Some(w), Some(path)) = (w.upgrade(), r.ok().and_then(|f| f.path())) {
+                        w.import(path);
+                    }
+                };
+                let dialog = gtk::FileDialog::builder().title("Import Connections").build();
+                match folder {
+                    Some(f) => {
+                        let start = favorites::home().join(f);
+                        if start.is_dir() {
+                            dialog.set_initial_folder(Some(&gio::File::for_path(start)));
+                        }
+                        dialog.select_folder(window.as_ref(), gio::Cancellable::NONE, done);
+                    }
+                    None => dialog.open(window.as_ref(), gio::Cancellable::NONE, done),
+                }
+            });
+            list.append(&b);
+        }
+        popover.popup();
+    }
+
+    fn import(self: &Rc<Self>, file: PathBuf) {
+        let text = shellship_model::siteimport::import(&file).unwrap_or_else(|e| e);
+        self.fill();
+        self.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(0).build());
+    }
 }

@@ -310,11 +310,7 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Saved sets of tabs.
     pub workspaces: Vec<Workspace>,
-    /// File-name encodings of servers that do not use UTF-8: server label → charset.
-    pub encodings: BTreeMap<String, String>,
-    /// File protocols chosen for servers: server label → "sftp" or "scp" (others: automatic).
-    pub protocols: BTreeMap<String, String>,
-    /// Options that a server has its own value for: server label → option id → value (see options.rs).
+    /// What belongs to one connection: server label → id → value (see sites.rs).
     pub servers: BTreeMap<String, BTreeMap<String, String>>,
     /// Jobs running at once; more wait in the queue.
     pub transfers_at_once: u32,
@@ -378,8 +374,6 @@ impl Default for Settings {
             columns: ColumnLayout::default(),
             recent: Vec::new(),
             workspaces: Vec::new(),
-            encodings: BTreeMap::new(),
-            protocols: BTreeMap::new(),
             servers: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
@@ -405,7 +399,7 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 2;
+const SETTINGS_VERSION: i32 = 3;
 
 fn path() -> PathBuf {
     if let Ok(p) = std::env::var("SHELLSHIP_SETTINGS") {
@@ -495,26 +489,20 @@ impl Settings {
             }
         }
         s.active_pane = kf.integer("session", "active").unwrap_or(0).clamp(0, 1) as u32;
-        if let Ok(keys) = kf.keys("encodings") {
-            for k in keys.iter() {
-                if let Some(v) = get("encodings", k.as_str()) {
-                    s.encodings.insert(k.to_string(), v);
-                }
-            }
-        }
-        if let Ok(keys) = kf.keys("protocols") {
-            for k in keys.iter() {
-                if let Some(v) = get("protocols", k.as_str()) {
-                    s.protocols.insert(k.to_string(), v);
+        // Until version 3 these two had groups of their own: server = value.
+        for (group, id) in [("encodings", "encoding"), ("protocols", "protocol")] {
+            for label in kf.keys(group).unwrap_or_default() {
+                if let Some(v) = get(group, &label).filter(|v| crate::sites::is_value(id, v)) {
+                    s.servers.entry(label).or_default().insert(id.into(), v);
                 }
             }
         }
         for group in kf.groups().iter() {
             let Some(label) = group.strip_prefix("server:") else { continue };
             let own: BTreeMap<String, String> = kf.keys(group).unwrap_or_default().into_iter()
-                .filter_map(|k| Some((k.clone(), get(group, &k)?))).filter(|(k, v)| crate::options::is_server_option(k, v)).collect();
+                .filter_map(|k| Some((k.clone(), get(group, &k)?))).filter(|(k, v)| crate::sites::is_value(k, v)).collect();
             if !own.is_empty() {
-                s.servers.insert(label.to_string(), own);
+                s.servers.entry(label.to_string()).or_default().extend(own);
             }
         }
         if let Ok(list) = kf.string_list("places", "recent") {
@@ -596,12 +584,6 @@ impl Settings {
         }
         kf.set_integer("session", "active", self.active_pane as i32);
         kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
-        for (server, charset) in &self.encodings {
-            kf.set_string("encodings", server, charset);
-        }
-        for (server, protocol) in &self.protocols {
-            kf.set_string("protocols", server, protocol);
-        }
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);
             for (pane, (tabs, selected)) in ws.panes.iter().enumerate() {
@@ -835,6 +817,13 @@ mod tests {
         let s = Settings::load();
         assert!(s.show_hidden, "turned on once by the upgrade");
         assert!(s.folders_first && s.relative_dates && !s.binary_sizes);
+        // Version 2 kept two options of servers in groups of their own.
+        std::fs::write(&file, "[general]\nsettings-version=2\n[encodings]\nbox=ISO-8859-1\nodd=NOPE\n[protocols]\nbox=scp\n[server:box]\ntar-folders=true\n").unwrap();
+        let old = Settings::load();
+        assert_eq!(old.servers["box"].iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(), ["encoding=ISO-8859-1", "protocol=scp", "tar-folders=true"]);
+        assert!(!old.servers.contains_key("odd"));
+        old.save();
+        assert_eq!(Settings::load().servers, old.servers);
         // Turned off again by the user after the upgrade: stays off.
         let mut s = s;
         s.show_hidden = false;

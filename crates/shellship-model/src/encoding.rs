@@ -6,8 +6,6 @@ use std::sync::Arc;
 
 use shellship_core::codec::{Codec, NameCodec};
 
-use crate::settings;
-
 pub const CHARSETS: &[(&str, &str)] = &[
     ("", "Unicode (UTF-8, the default)"),
     ("ISO-8859-1", "Western (ISO-8859-1)"),
@@ -80,22 +78,8 @@ impl Codec for IconvCodec {
 
 /// The codec configured for a server, if it does not use UTF-8.
 pub fn codec_for(server_label: &str) -> Option<NameCodec> {
-    let charset = settings::get().encodings.get(server_label).cloned().filter(|c| !c.is_empty())?;
+    let charset = Some(crate::sites::value(server_label, "encoding")).filter(|c| !c.is_empty())?;
     Some(NameCodec(Arc::new(IconvCodec(charset))))
-}
-
-/// Choose a server's charset ("" = UTF-8). Its connection is closed, and the
-/// next request connects with the new one.
-pub fn set(server: &crate::vfs::Server, charset: &str) {
-    let label = server.label();
-    settings::update(settings::Change::Session, |s| {
-        if charset.is_empty() {
-            s.encodings.remove(&label);
-        } else {
-            s.encodings.insert(label, charset.to_string());
-        }
-    });
-    crate::conn::disconnect(server);
 }
 
 #[cfg(test)]

@@ -838,7 +838,7 @@ impl Tab {
                 && path.is_empty() {
                     match crate::conn::get(server).await {
                         Ok(c) => {
-                            *path = c.home.clone();
+                            *path = shellship_model::sites::start_folder(server, &c.home);
                             if let Some(t) = weak.upgrade()
                                 && t.generation.get() == generation {
                                     *t.loc.borrow_mut() = loc.clone();
@@ -955,8 +955,7 @@ impl Tab {
                     if d.choose_future(parent.as_ref()).await != "forget" {
                         return;
                     }
-                    let alias = server.host.clone();
-                    let Some(r) = crate::rt::run(crate::sshconfig::resolve(alias)).await else { return };
+                    let Some(r) = crate::rt::run(crate::sshconfig::resolve(crate::conn::target_for(&server))).await else { return };
                     let port = server.port.unwrap_or(r.port);
                     let files = if r.known_hosts.is_empty() { vec![crate::keys::known_hosts_file()] } else { r.known_hosts.clone() };
                     let host = r.hostname.clone();
@@ -1762,7 +1761,7 @@ fn columns_menu(id: &str) -> gio::Menu {
 /// A tab's title: this computer's name, or the server's.
 fn device_name(loc: &Location) -> String {
     match loc.server() {
-        Some(s) => s.label(),
+        Some(s) => shellship_model::sites::title(s),
         None => glib::host_name().to_string(),
     }
 }

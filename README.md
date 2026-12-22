@@ -11,14 +11,20 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
 - **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour and a colour editor (GTK).
 - **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). Both front ends share the layout.
-- **Settings (Ctrl+,):** pages at the left with a search over all of them. Each option that differs from its default has a reset button, and changes are active at once. A server can have its own protocol, file-name encoding, SSH engine, tar and upload options in Settings > Servers. All settings can be exported to a file and imported on another computer.
+- **Settings (Ctrl+,):** pages at the left with a search over all of them. Each option that differs from its default has a reset button, and changes are active at once. They are the general options and the defaults for all connections. All settings can be exported to a file and imported on another computer.
+- **Connections (Ctrl+K):** one window lists the saved connections, in groups and with colours, and the hosts from `~/.ssh/config`. Everything about a server is set there:
+  - name, address, user, key file, note, and the folders that open on the server and in the other pane;
+  - protocol, SSH engine, file-name encoding, compression, keepalive, jump host, proxy (SOCKS 5 or HTTP), IPv4 or IPv6, and the command that answers SFTP (for example with `sudo -n`). An option that is not set follows Settings or `~/.ssh/config`;
+  - ShellShip keeps these values in its own settings and leaves the hosts in `~/.ssh/config` as they are;
+  - Import reads connections from WinSCP, PuTTY and FileZilla. Passwords are left out;
+  - Server Information in the menu shows what the server can do, the ciphers in use and the fingerprint of its key.
 - **SSH through the system's OpenSSH or built in:** Settings > Connections has Automatic, OpenSSH and Built-in. Automatic uses OpenSSH, or the built-in SSH (the Rust library [russh](https://github.com/Eugeny/russh)) where OpenSSH is not installed.
   - with OpenSSH everything in `~/.ssh/config` works (aliases, ProxyJump, agents, FIDO keys, certificates);
   - the built-in SSH reads the same `~/.ssh` files: `config` (with Include, Match, ProxyJump and ProxyCommand), keys, certificates, the agent and `known_hosts`. FIDO keys work through an agent, and GSSAPI logins need OpenSSH;
   - one login per server is shared by all tabs, transfers and the terminal;
   - password, passphrase and host-key prompts appear as ShellShip dialogs, and passwords can be kept in the keyring;
   - servers without the SFTP subsystem are reached through their `sftp-server` program.
-- **SCP for servers without SFTP** (small routers, BusyBox with Dropbear, stripped-down sshd): `scp` or `cat` moves the files and shell commands list, rename and delete them. ShellShip changes to it by itself. The Connect and Edit Favorite dialogs set Automatic, SFTP or SCP per server.
+- **SCP for servers without SFTP** (small routers, BusyBox with Dropbear, stripped-down sshd): `scp` or `cat` moves the files and shell commands list, rename and delete them. ShellShip changes to it by itself. Each connection can also be set to SFTP or SCP.
 - **Fast transfers:** pipelined requests, files of 64 MiB or more spread over up to 4 SSH connections (with SFTP and with SCP, and only where the further logins need no question), many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Get Info with permissions, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Compare and sync** two folders: mirror in either direction or both ways.
@@ -46,14 +52,14 @@ Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) dev
 
 Then:
 - `shellship [PATH | sftp://user@host:port/path | shellship://alias/path]` opens tabs; a running ShellShip (either version) takes them over D-Bus.
-- `shellship --connect` opens the Connect dialog.
+- `shellship --connect` opens the connection window.
 - Dolphin and Files (with python-nautilus) offer "Open in ShellShip".
 
 ## Layout
 | Path | What |
 |---|---|
-| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store (a folder of OpenSSH keys). `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh |
-| `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
+| `crates/shellship-core` | The engine, with no UI. `ssh`: connections, over an OpenSSH ControlMaster or `native`. `native`: the built-in SSH (configuration, known_hosts, logins, keys, channels). `keystore`: the encrypted key store (a folder of OpenSSH keys). `agent`: the ssh-agent that offers its keys. `sftp`: SFTP v3 client. `shell`: scp and shell commands for servers without SFTP. `transfer`: pipelined file and tree transfers over several channels and connections. `ranges`: the same for large files over scp and shell commands. `tarstream`: tar over ssh. `serverinfo`: ciphers and server key of a connection |
+| `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), saved connections and their import, shared connections, the transfer queue, compare and sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |

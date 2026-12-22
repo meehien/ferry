@@ -1,12 +1,14 @@
 //! Rows for the options that shellship-model describes (options.rs): the control,
 //! the present value, and a reset button when it differs from the default.
+//! The Settings window and the form of a connection (sites.rs) are made of them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use shellship_model::options::{self, Row, Shape};
-use gtk::glib;
+use shellship_model::sites::Editor;
+use gtk::{gio, glib};
 
 use crate::settings;
 
@@ -14,52 +16,83 @@ type Display = Rc<dyn Fn(&Row)>;
 
 struct Shown {
     id: String,
-    /// The option of this server, instead of the general one.
-    server: Option<String>,
     row: glib::WeakRef<gtk::Widget>,
     display: Display,
 }
 
-/// The option rows of one Settings window. They follow every change, from
-/// here, the menus or an import.
+/// The option rows of one window. Those of the settings follow every change,
+/// from here, the menus or an import.
 #[derive(Clone)]
 pub struct Rows {
     shown: Rc<RefCell<Vec<Shown>>>,
     /// Shows why a change did not work.
     toast: Rc<dyn Fn(&str)>,
-    /// The folders of a server have to be read again.
-    reload: Rc<dyn Fn(&str)>,
-}
-
-fn read(id: &str, server: Option<&str>) -> Option<Row> {
-    match server {
-        Some(s) => options::server_rows(s).into_iter().find(|r| r.id == id),
-        None => options::row_of(id),
-    }
+    /// The rows are those of the connection in this editor, instead of the settings.
+    site: Option<Rc<RefCell<Editor>>>,
 }
 
 impl Rows {
-    pub fn new(window: &adw::Dialog, toast: impl Fn(&str) + 'static, reload: impl Fn(&str) + 'static) -> Rows {
-        let rows = Rows { shown: Rc::default(), toast: Rc::new(toast), reload: Rc::new(reload) };
+    pub fn settings(window: &adw::Dialog, toast: impl Fn(&str) + 'static) -> Rows {
+        let rows = Rows { shown: Rc::default(), toast: Rc::new(toast), site: None };
         let (weak, all) = (window.downgrade(), rows.clone());
         settings::listen(move |_| {
             if weak.upgrade().is_none() {
                 return false;
             }
-            all.refresh();
+            all.refresh(None);
             true
         });
         rows
     }
 
-    fn refresh(&self) {
+    /// Rows for `editor`; `changed` is called after each change by the user.
+    pub fn site(editor: Rc<RefCell<Editor>>, changed: impl Fn() + 'static) -> Rows {
+        Rows { shown: Rc::default(), toast: Rc::new(move |_| changed()), site: Some(editor) }
+    }
+
+    fn read(&self, id: &str) -> Option<Row> {
+        match &self.site {
+            Some(e) => e.borrow_mut().draft().row_of(id),
+            None => options::row_of(id),
+        }
+    }
+
+    /// Show the present values, of all rows or of one.
+    fn refresh(&self, only: Option<&str>) {
         self.shown.borrow_mut().retain(|s| s.row.upgrade().is_some());
         // Nothing borrowed while widgets change.
-        let now: Vec<(String, Option<String>, Display)> = self.shown.borrow().iter().map(|s| (s.id.clone(), s.server.clone(), s.display.clone())).collect();
-        for (id, server, display) in now {
-            if let Some(r) = read(&id, server.as_deref()) {
+        let now: Vec<(String, Display)> = self.shown.borrow().iter().filter(|s| only.is_none_or(|id| id == s.id)).map(|s| (s.id.clone(), s.display.clone())).collect();
+        for (id, display) in now {
+            if let Some(r) = self.read(&id) {
                 display(&r);
             }
+        }
+    }
+
+    /// Store a value; None is the default.
+    fn store(&self, id: &str, value: Option<&str>) {
+        match &self.site {
+            Some(e) => {
+                e.borrow_mut().draft().set(id, value.unwrap_or_default());
+                self.refresh(Some(id));
+                (self.toast)("");
+            }
+            None => {
+                if let Err(e) = value.map_or_else(|| options::reset(id), |v| options::set(id, v)) {
+                    (self.toast)(&e);
+                }
+            }
+        }
+    }
+
+    /// Put the cursor in a row.
+    pub fn focus(&self, id: &str) {
+        let row = self.shown.borrow().iter().find(|s| s.id == id).and_then(|s| s.row.upgrade());
+        if let Some(row) = row {
+            match row.downcast_ref::<adw::ActionRow>().and_then(|r| r.activatable_widget()) {
+                Some(w) => w.grab_focus(),
+                None => row.grab_focus(),
+            };
         }
     }
 
@@ -73,46 +106,26 @@ impl Rows {
                 groups.push(adw::PreferencesGroup::builder().title(glib::markup_escape_text(&title)).build());
                 last = title;
             }
-            groups[groups.len() - 1].add(&self.row(r, None));
+            groups[groups.len() - 1].add(&self.row(r));
         }
         groups
     }
 
-    pub fn row(&self, r: &Row, server: Option<&str>) -> gtk::Widget {
+    pub fn row(&self, r: &Row) -> gtk::Widget {
         // True while the widget is set from the settings, so that it does not write them back.
         let syncing = Rc::new(Cell::new(false));
         let set: Rc<dyn Fn(&str)> = {
-            let (syncing, toast, reload) = (syncing.clone(), self.toast.clone(), self.reload.clone());
-            let (id, server) = (r.id.clone(), server.map(String::from));
+            let (syncing, rows, id) = (syncing.clone(), self.clone(), r.id.clone());
             Rc::new(move |value| {
-                if syncing.get() {
-                    return;
-                }
-                let done = match &server {
-                    Some(s) => options::set_for_server(s, &id, value),
-                    None => options::set(&id, value).map(|()| false),
-                };
-                match (done, &server) {
-                    (Ok(true), Some(s)) => reload(s),
-                    (Err(e), _) => toast(&e),
-                    _ => {}
+                if !syncing.get() {
+                    rows.store(&id, Some(value));
                 }
             })
         };
         let (row, show) = control(r, set);
         let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Reset to the default").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
-        let (id, own, toast, reload) = (r.id.clone(), server.map(String::from), self.toast.clone(), self.reload.clone());
-        reset.connect_clicked(move |_| {
-            let done = match &own {
-                Some(s) => options::set_for_server(s, &id, ""),
-                None => options::reset(&id).map(|()| false),
-            };
-            match (done, &own) {
-                (Ok(true), Some(s)) => reload(s),
-                (Err(e), _) => toast(&e),
-                _ => {}
-            }
-        });
+        let (rows, id) = (self.clone(), r.id.clone());
+        reset.connect_clicked(move |_| rows.store(&id, None));
         row.add_suffix(&reset);
         let weak = row.downgrade();
         let display: Display = Rc::new(move |r: &Row| {
@@ -127,7 +140,7 @@ impl Rows {
         });
         display(r);
         let widget: gtk::Widget = row.upcast();
-        self.shown.borrow_mut().push(Shown { id: r.id.clone(), server: server.map(String::from), row: widget.downgrade(), display });
+        self.shown.borrow_mut().push(Shown { id: r.id.clone(), row: widget.downgrade(), display });
         widget
     }
 }
@@ -198,21 +211,53 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::ActionRow, Box<dyn Fn(&Row)>
                 }
             }))
         }
-        Shape::Text { hint, .. } => {
+        Shape::Text { hint, .. } | Shape::File { hint, .. } => {
             let row = adw::ActionRow::builder().title(title).subtitle(help).build();
-            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(24).hexpand(true).build();
+            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(12).max_width_chars(28).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
             row.add_suffix(&entry);
+            if let Shape::File { folder, .. } = r.kind {
+                choose_button(&entry, &r.title, folder);
+            }
             row.set_activatable_widget(Some(&entry));
             let weak = entry.downgrade();
             (row, Box::new(move |r| {
-                let (Some(e), Shape::Text { empty, .. }) = (weak.upgrade(), &r.kind) else { return };
-                let text = if r.value == *empty { "" } else { r.value.as_str() };
+                let Some(e) = weak.upgrade() else { return };
+                let text = if matches!(&r.kind, Shape::Text { empty, .. } if *empty == r.value) { "" } else { r.value.as_str() };
                 // Not under the user's cursor, where it would remove the space just typed.
-                if e.text().trim() != text {
+                if e.text().trim() != text.trim() {
                     e.set_text(text);
                 }
             }))
         }
     }
+}
+
+/// A button in the entry that chooses a file, or a folder.
+fn choose_button(entry: &gtk::Entry, title: &str, folder: bool) {
+    let what = if folder { "Choose Folder…" } else { "Choose File…" };
+    let at = gtk::EntryIconPosition::Secondary;
+    entry.set_icon_from_icon_name(at, Some("folder-open-symbolic"));
+    entry.set_icon_tooltip_text(at, Some(what));
+    let title = title.to_string();
+    entry.connect_icon_press(move |entry, _| {
+        let dialog = gtk::FileDialog::builder().title(&title).modal(true).build();
+        let now = shellship_model::places::expand_home(&entry.text());
+        let start = if folder { now } else { now.parent().filter(|p| p.is_dir()).map_or_else(|| shellship_model::places::home().join(".ssh"), |p| p.to_path_buf()) };
+        if start.is_dir() {
+            dialog.set_initial_folder(Some(&gio::File::for_path(start)));
+        }
+        let window = entry.root().and_downcast::<gtk::Window>();
+        let weak = entry.downgrade();
+        let done = move |r: Result<gio::File, glib::Error>| {
+            if let (Some(entry), Some(p)) = (weak.upgrade(), r.ok().and_then(|f| f.path())) {
+                entry.set_text(&shellship_model::places::tilde(&p));
+            }
+        };
+        if folder {
+            dialog.select_folder(window.as_ref(), gio::Cancellable::NONE, done);
+        } else {
+            dialog.open(window.as_ref(), gio::Cancellable::NONE, done);
+        }
+    });
 }

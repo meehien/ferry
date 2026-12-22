@@ -7,7 +7,6 @@
 
 #include <QDialog>
 
-class OptionRow;
 class QListWidget;
 class QLineEdit;
 class QStackedWidget;
@@ -21,17 +20,13 @@ public:
 signals:
     // Columns were shown, hidden or moved: tabs re-apply them.
     void columnsChanged();
-    // The options of a server changed so that its folders have to be read again.
-    void serverChanged(const QString &server);
     void customizeToolbar();
 
 private:
     void fillPages();
     void search();
     void addRows(QVBoxLayout *layout, const QString &rows, bool found);
-    OptionRow *addRow(QVBoxLayout *layout, const QStringList &row, const QString &server = QString());
     void refresh();
-    QWidget *serversPage();
     QWidget *columnsPage();
     void exportSettings();
     void importSettings();

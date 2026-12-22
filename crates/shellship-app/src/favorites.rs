@@ -31,11 +31,11 @@ pub fn devices() -> Vec<Place> {
     out
 }
 
-/// "user@address via jump" for an alias, from `ssh -G` (cached), set on `label` when known.
-pub fn fill_summary(alias: &str, label: &gtk::Label) {
-    let (alias, weak) = (alias.to_string(), label.downgrade());
+/// "user@address via jump" for a server, from `ssh -G` (cached), set on `label` when known.
+pub fn fill_summary(server: &Server, label: &gtk::Label) {
+    let (server, weak) = (server.clone(), label.downgrade());
     glib::spawn_future_local(async move {
-        let Some(s) = summary(&alias).await else { return };
+        let Some(s) = summary(&server).await else { return };
         if let Some(l) = weak.upgrade() {
             l.set_label(&s);
         }
@@ -128,8 +128,8 @@ fn fill_popover(list: &gtk::ListBox) {
         heading("SERVERS");
         for s in servers {
             let detail = gtk::Label::new(Some(""));
-            fill_summary(&s.host, &detail);
-            row("network-server-symbolic", &s.label(), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() });
+            fill_summary(&s, &detail);
+            row("network-server-symbolic", &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() });
         }
     }
 }
@@ -212,10 +212,9 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
             folder.set_text(path);
         }
     }
-    let protocol = crate::connect::protocol_row(&server, &port);
     let choose = gtk::Button::builder().icon_name("folder-open-symbolic").tooltip_text("Choose Folder…").valign(gtk::Align::Center).css_classes(["flat"]).build();
     folder.add_suffix(&choose);
-    for r in [kind.upcast_ref::<gtk::Widget>(), server.upcast_ref(), port.upcast_ref(), folder.upcast_ref(), protocol.upcast_ref()] {
+    for r in [kind.upcast_ref::<gtk::Widget>(), server.upcast_ref(), port.upcast_ref(), folder.upcast_ref()] {
         g2.add(r);
     }
     let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).wrap(true).visible(false).margin_top(6).build();
@@ -223,12 +222,11 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
     page.add(&g2);
 
     let sync_kind = {
-        let (kind, server, port, folder, choose, protocol) = (kind.clone(), server.clone(), port.clone(), folder.clone(), choose.clone(), protocol.clone());
+        let (kind, server, port, folder, choose) = (kind.clone(), server.clone(), port.clone(), folder.clone(), choose.clone());
         move || {
             let remote = kind.selected() == 1;
             server.set_visible(remote);
             port.set_visible(remote);
-            protocol.set_visible(remote);
             choose.set_visible(!remote);
             folder.set_title(if remote { "Folder (empty: login folder)" } else { "Folder" });
         }
@@ -264,13 +262,10 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
 
     let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).build();
     let submit = {
-        let (dialog, name, kind, server, port, folder, error, loc, protocol) = (dialog.clone(), name.clone(), kind.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), loc.clone(), protocol.clone());
+        let (dialog, name, kind, server, port, folder, error, loc) = (dialog.clone(), name.clone(), kind.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), loc.clone());
         move || match location_from_form(kind.selected() == 1, &server.text(), &port.text(), &folder.text()) {
             Ok(new) => {
                 replace_favorite(&loc, &new, &name.text());
-                if let Some(s) = new.server() {
-                    shellship_model::protocol::set(s, shellship_model::protocol::CHOICES[protocol.selected() as usize].0);
-                }
                 dialog.close();
             }
             Err(e) => {

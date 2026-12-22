@@ -28,6 +28,7 @@
 #include <algorithm>
 
 #include "bridge.h"
+#include "connectionwindow.h"
 #include "hub.h"
 #include "dialogs.h"
 #include "keyswindow.h"
@@ -66,6 +67,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
     m_sidebar = new Sidebar(horizontal);
     m_sidebar->hide();
     connect(m_sidebar, &Sidebar::openRequested, this, &MainWindow::openHere);
+    connect(m_sidebar, &Sidebar::editConnectionRequested, this, [this](const QString &label) { connectDialog(m_active, label); });
     connect(m_sidebar, &Sidebar::tagRequested, this, &MainWindow::filterTag);
     auto *panes = new QSplitter(Qt::Horizontal, horizontal);
     panes->setChildrenCollapsible(false);
@@ -73,7 +75,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         m_panes[i] = new Pane(panes);
         panes->addWidget(m_panes[i]);
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
-        connect(m_panes[i], &Pane::connectRequested, this, &MainWindow::connectDialog);
+        connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { connectDialog(p); });
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
     }
@@ -168,7 +170,8 @@ void MainWindow::buildActions() {
     act("dialog-password", tr("SSH Keys…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)}, [this] { sshKeys(); })->setObjectName(QStringLiteral("ssh-keys"));
     act("project-development", tr("Workspaces…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W)}, [this] { workspaces(); })->setObjectName(QStringLiteral("workspaces"));
     act("edit-select", tr("Quick Select…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { if (auto *t = activeTab()) quickSelect(t, this); })->setObjectName(QStringLiteral("quick-select"));
-    act("character-set", tr("File Name Encoding…"), {}, [this] { encoding(); })->setObjectName(QStringLiteral("encoding"));
+    act("network-server", tr("Connection Settings…"), {}, [this] { connectionSettings(); })->setObjectName(QStringLiteral("connection-settings"));
+    act("help-about", tr("Server Information"), {}, [this] { serverInformation(); })->setObjectName(QStringLiteral("server-information"));
     act("help-keyboard-shortcuts", tr("Keyboard Shortcuts"), {QKeySequence(Qt::CTRL | Qt::Key_Question), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question)}, [this] {
         auto *d = new ShortcutsDialog(actions(), this);
         d->setAttribute(Qt::WA_DeleteOnClose);
@@ -308,7 +311,8 @@ void MainWindow::buildToolbar() {
     m_appMenu->addAction(named("workspaces"));
     m_appMenu->addAction(m_syncBrowsing);
     m_appMenu->addAction(named("quick-select"));
-    m_appMenu->addAction(named("encoding"));
+    m_appMenu->addAction(named("connection-settings"));
+    m_appMenu->addAction(named("server-information"));
     m_appMenu->addSeparator();
     m_appMenu->addAction(m_menuBarAction);
     m_appMenu->addAction(m_toolbarAction);
@@ -381,7 +385,8 @@ void MainWindow::buildMenuBar() {
     tools->addAction(m_syncBrowsing);
     tools->addSeparator();
     tools->addAction(named("ssh-keys"));
-    tools->addAction(named("encoding"));
+    tools->addAction(named("connection-settings"));
+    tools->addAction(named("server-information"));
     QMenu *settings = bar->addMenu(tr("&Settings"));
     settings->addAction(m_menuBarAction);
     settings->addAction(m_toolbarAction);
@@ -683,67 +688,49 @@ void MainWindow::openHere(const QString &encoded) {
 
 // ---- dialogs ------------------------------------------------------------------------------
 
-// Connect to Server (Ctrl+K): an alias from ~/.ssh/config, a host or
-// user@host, optional port and folder; opens in a new tab of `pane`.
-void MainWindow::connectDialog(Pane *pane) {
+// The connections (Ctrl+K), with `label` in the form or a new one. The server
+// opens in a new tab of `pane`.
+void MainWindow::connectDialog(Pane *pane, const QString &label) {
     if (!pane)
         pane = m_panes[0];
-    QDialog d(this);
-    d.setWindowTitle(tr("Connect to Server"));
-    auto *layout = new QVBoxLayout(&d);
-    auto *intro = new QLabel(tr("Your SSH setup applies: ~/.ssh/config, keys, agent, jump hosts and known_hosts."), &d);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-    auto *form = new QFormLayout();
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    auto *server = new QComboBox(&d);
-    server->setEditable(true);
-    server->addItems(take(shellship_servers()).split(QLatin1Char('\n'), Qt::SkipEmptyParts));
-    server->setCurrentText(QString());
-    server->lineEdit()->setPlaceholderText(tr("alias, host or user@host"));
-    auto *port = new QLineEdit(&d);
-    port->setPlaceholderText(tr("optional"));
-    auto *folder = new QLineEdit(&d);
-    folder->setPlaceholderText(tr("optional, default: login folder"));
-    form->addRow(tr("&Server:"), server);
-    form->addRow(tr("&Port:"), port);
-    QComboBox *protocol = protocolBox(&d, server->lineEdit(), port);
-    form->addRow(tr("P&rotocol:"), protocol);
-    QWidget::setTabOrder(port, protocol);
-    form->addRow(tr("&Folder:"), folder);
-    QWidget::setTabOrder(protocol, folder);
-    layout->addLayout(form);
-    auto *error = new QLabel(&d);
-    error->setWordWrap(true);
-    QPalette ep = error->palette();
-    ep.setColor(QPalette::WindowText, QColor(0xda, 0x44, 0x53));
-    error->setPalette(ep);
-    error->hide();
-    layout->addWidget(error);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *go = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
-    go->setIcon(QIcon::fromTheme(QStringLiteral("network-connect")));
-    go->setDefault(true);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    QString target;
-    connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
-        char *err = nullptr;
-        const QString enc = take(shellship_server_location(utf8(server->currentText()).constData(), utf8(port->text()).constData(), utf8(folder->text()).constData(), &err));
-        if (enc.isEmpty()) {
-            error->setText(take(err));
-            error->show();
-            return;
-        }
-        shellship_set_protocol(utf8(enc).constData(), utf8(protocol->currentData().toString()).constData());
-        target = enc;
-        d.accept();
-    });
-    d.resize(520, d.sizeHint().height());
-    if (d.exec() == QDialog::Accepted && !target.isEmpty()) {
+    auto *d = new ConnectionWindow(label, this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &ConnectionWindow::connectTo, this, [this, pane](const QString &server, const QString &local) {
+        // The other pane first: the server's tab is the one to work in.
+        if (!local.isEmpty())
+            m_panes[pane == m_panes[0] ? 1 : 0]->openLocation(local);
         activate(pane);
-        pane->openTab(target);
+        pane->openTab(server);
+    });
+    connect(d, &ConnectionWindow::closed, this, [](const QString &server) {
+        for (TabView *t : TabView::all())
+            if (shellship_browser_on_server(t->id(), utf8(server).constData()))
+                t->reload();
+    });
+    if (m_sidebar->isVisible())
+        connect(d, &QObject::destroyed, m_sidebar, &Sidebar::reload);
+    d->open();
+}
+
+// The connection of the active tab.
+void MainWindow::connectionSettings() {
+    TabView *t = activeTab();
+    const QString server = t ? take(shellship_location_server(utf8(t->encoded()).constData())) : QString();
+    if (server.isEmpty())
+        toast(tr("This tab is not on a server"));
+    else
+        connectDialog(m_active, server);
+}
+
+void MainWindow::serverInformation() {
+    TabView *t = activeTab();
+    if (!t || !t->remote()) {
+        toast(tr("This tab is not on a server"));
+        return;
     }
+    auto *d = new ServerInfoDialog(t, this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->open();
 }
 
 QString MainWindow::askName(TabView *view, const QString &title, const QString &button, const QString &initial, bool rename, bool selectStem) {
@@ -841,11 +828,6 @@ void MainWindow::showSettings() {
     d->setAttribute(Qt::WA_DeleteOnClose);
     connect(d, &SettingsDialog::columnsChanged, this, &MainWindow::columnsChanged);
     connect(d, &SettingsDialog::customizeToolbar, this, &MainWindow::customizeToolbar);
-    connect(d, &SettingsDialog::serverChanged, this, [](const QString &server) {
-        for (TabView *t : TabView::all())
-            if (shellship_browser_on_server(t->id(), utf8(server).constData()))
-                t->reload();
-    });
     d->open();
 }
 
@@ -1173,7 +1155,7 @@ void MainWindow::compareAndSync() {
 
 void MainWindow::sshKeys() {
     TabView *t = activeTab();
-    auto *d = new KeysWindow(t && t->remote() ? t->device() : QString(), this);
+    auto *d = new KeysWindow(t ? take(shellship_location_server(utf8(t->encoded()).constData())) : QString(), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->open();
 }
@@ -1201,16 +1183,6 @@ void MainWindow::openWorkspace(const QString &name) {
     }
     activate(m_panes[active == 1 ? 1 : 0]);
     toast(tr("Opened workspace “%1”").arg(name));
-}
-
-void MainWindow::encoding() {
-    TabView *t = activeTab();
-    if (!t || !encodingDialog(t, this))
-        return;
-    // Reconnected: reload every tab on that server.
-    for (TabView *o : TabView::all())
-        if (shellship_same_server(t->id(), o->id()) || o == t)
-            o->reload();
 }
 
 // Sync Browsing: a step into a subfolder, or up, in the active pane is

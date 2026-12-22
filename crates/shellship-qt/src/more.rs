@@ -1,5 +1,5 @@
-//! The C interface, the rest: list columns, tags, file-name encodings,
-//! workspaces, Quick Select, Sync Browsing, Get Info, Preview, and listing any
+//! The C interface, the rest: list columns, tags, workspaces,
+//! Quick Select, Sync Browsing, Get Info, Preview, and listing any
 //! folder (the column view).
 
 use std::cell::RefCell;
@@ -16,7 +16,7 @@ fn clean(s: &str) -> String {
 }
 
 /// EVENT_DONE for request `req`: "req\tresult" (the result's meaning depends on the call).
-fn done(req: u64, result: &str) {
+pub(crate) fn done(req: u64, result: &str) {
     let t = CString::new(format!("{req}\t{}", result.replace('\0', ""))).unwrap_or_default();
     (host().event)(0, EVENT_DONE, t.as_ptr());
 }
@@ -103,48 +103,6 @@ pub unsafe extern "C" fn shellship_toggle_tag(id: u64, idx: *const u32, n: u32, 
             std::ptr::null_mut()
         }
         Err(e) => out(e),
-    }
-}
-
-// ---- file-name encodings -------------------------------------------------------------------------
-
-/// "charset\tlabel" per line (the first, empty charset is UTF-8).
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_charsets() -> *mut c_char {
-    out(shellship_model::encoding::CHARSETS.iter().map(|(c, l)| format!("{c}\t{l}")).collect::<Vec<_>>().join("\n"))
-}
-
-/// The charset set for the server of browser `id` ("" = UTF-8); null for local tabs.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_encoding(id: u64) -> *mut c_char {
-    match browser(id).and_then(|b| b.location().server().cloned()) {
-        Some(s) => out(settings::get().encodings.get(&s.label()).cloned().unwrap_or_default()),
-        None => std::ptr::null_mut(),
-    }
-}
-
-/// Set the server's charset and reconnect; the host reloads its tabs (EVENT_RECONNECT).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_set_encoding(id: u64, charset: *const c_char) {
-    let Some(server) = browser(id).and_then(|b| b.location().server().cloned()) else { return };
-    let charset = unsafe { arg(charset) };
-    let label = server.label();
-    settings::update(Change::Session, |s| {
-        if charset.is_empty() {
-            s.encodings.remove(&label);
-        } else {
-            s.encodings.insert(label.clone(), charset);
-        }
-    });
-    shellship_model::conn::disconnect(&server);
-}
-
-/// Whether browsers `a` and `b` are on the same server.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_same_server(a: u64, b: u64) -> bool {
-    match (browser(a), browser(b)) {
-        (Some(a), Some(b)) => a.location().server().is_some() && a.location().server() == b.location().server(),
-        _ => false,
     }
 }
 

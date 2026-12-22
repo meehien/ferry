@@ -477,16 +477,12 @@ pub unsafe extern "C" fn shellship_edit_favorite(
     server: *const c_char,
     port: *const c_char,
     folder: *const c_char,
-    protocol: *const c_char,
 ) -> *mut c_char {
-    let (enc, name, server, port, folder, protocol) = unsafe { (arg(encoded), arg(name), arg(server), arg(port), arg(folder), arg(protocol)) };
+    let (enc, name, server, port, folder) = unsafe { (arg(encoded), arg(name), arg(server), arg(port), arg(folder)) };
     let Some(old) = Location::decode(&enc) else { return std::ptr::null_mut() };
     match shellship_model::places::location_from_form(on_server, &server, &port, &folder) {
         Ok(new) => {
             shellship_model::places::replace_favorite(&old, &new, &name);
-            if let Some(s) = new.server() {
-                shellship_model::protocol::set(s, &protocol);
-            }
             std::ptr::null_mut()
         }
         Err(e) => out(e),

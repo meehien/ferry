@@ -6,7 +6,7 @@ crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {err}; u
 crates/shellship-app/src/menus.rs	let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/menus.rs	unsafe: 9
 crates/shellship-app/src/pane.rs	unsafe: 6
-crates/shellship-app/src/sidebar.rs	unsafe: 8
+crates/shellship-app/src/sidebar.rs	unsafe: 9
 crates/shellship-app/src/window.rs	unsafe: 3
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
 crates/shellship-cli/src/main.rs	println!("max read {}  max write {}  max packet {}  max handles {}", l.max_read, l.max_write, l.max_packet, l.max_handles);
@@ -38,6 +38,7 @@ crates/shellship-core/src/private.rs	if m.mode() & 0o077 != 0 {
 crates/shellship-core/src/private.rs	std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
 crates/shellship-core/src/private.rs	match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+crates/shellship-core/src/serverinfo.rs	let mut cmd = tokio::process::Command::new("ssh");
 crates/shellship-core/src/ssh.rs	std::env::split_paths(&p).any(|d| std::fs::metadata(d.join("ssh")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 crates/shellship-core/src/ssh.rs	let mut cmd = Command::new("ssh");
 crates/shellship-core/src/transfer.rs	let (mode, mtime, connections) = (meta.permissions().mode(), mtime_of(&meta, o), connections_for(size, o));
@@ -70,8 +71,9 @@ crates/shellship-model/src/keystore.rs	let mut f = std::fs::OpenOptions::new().w
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/keystore.rs	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
+crates/shellship-model/src/proxy.rs	eprintln!("ssh: {}", e.replace(char::is_control, " "));
 crates/shellship-model/src/settings.rs	eprintln!("shellship: cannot save {}: {e}", p.display());
-crates/shellship-model/src/sshconfig.rs	let out = tokio::process::Command::new("ssh").arg("-G").arg("--").arg(&alias).output().await.ok()?;
+crates/shellship-model/src/sshconfig.rs	let out = tokio::process::Command::new("ssh").arg("-G")
 crates/shellship-model/src/tags.rs	unsafe: 2
 crates/shellship-model/src/terminal.rs	crate::util::app_command(program)
 crates/shellship-model/src/terminal_relay.rs	eprintln!("{message}\r\nPress Enter to close.");
@@ -94,10 +96,10 @@ crates/shellship-qt/cpp/toolbar.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/toolbar.cpp	available->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/src/exec.rs	unsafe: 2
-crates/shellship-qt/src/ffi.rs	unsafe: 80
+crates/shellship-qt/src/ffi.rs	unsafe: 68
 crates/shellship-qt/src/keys_sync.rs	unsafe: 52
-crates/shellship-qt/src/more.rs	unsafe: 75
+crates/shellship-qt/src/more.rs	unsafe: 69
 crates/shellship-qt/src/ops.rs	unsafe: 88
-crates/shellship-qt/src/options.rs	unsafe: 36
+crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
 crates/shellship-qt/src/watch.rs	unsafe: 7

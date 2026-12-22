@@ -103,30 +103,35 @@ pub fn places() -> Vec<Place> {
 /// A favorite's name when it has not been given one.
 pub fn default_name(loc: &Location) -> String {
     match loc {
-        Location::Remote { server, .. } => format!("{} · {}", server.label(), loc.name()),
+        Location::Remote { server, .. } => format!("{} · {}", crate::sites::title(server), loc.name()),
         l => l.name(),
     }
 }
 
-/// Servers from ~/.ssh/config.
+/// Saved connections and the hosts of ~/.ssh/config.
 pub fn servers() -> Vec<Server> {
-    crate::sshconfig::hosts().iter().map(|h| Server::new(h)).collect()
+    crate::sites::all().into_iter().map(|s| s.server).collect()
 }
 
 thread_local! {
     static SUMMARIES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 
-/// "user@address via jump" for an ssh alias, from `ssh -G` (cached).
-pub async fn summary(alias: &str) -> Option<String> {
-    if let Some(s) = SUMMARIES.with(|m| m.borrow().get(alias).cloned()) {
+/// "user@address via jump" for a server, from `ssh -G` (cached).
+pub async fn summary(server: &Server) -> Option<String> {
+    let label = server.label();
+    if let Some(s) = SUMMARIES.with(|m| m.borrow().get(&label).cloned()) {
         return Some(s);
     }
-    let a = alias.to_string();
-    let r = crate::rt::run(crate::sshconfig::resolve(a)).await?;
+    let r = crate::rt::run(crate::sshconfig::resolve(crate::conn::target_for(server))).await?;
     let s = r.summary();
-    SUMMARIES.with(|m| m.borrow_mut().insert(alias.to_string(), s.clone()));
+    SUMMARIES.with(|m| m.borrow_mut().insert(label, s.clone()));
     Some(s)
+}
+
+/// After the options of a connection changed.
+pub(crate) fn forget_summaries() {
+    SUMMARIES.with(|m| m.borrow_mut().clear());
 }
 
 /// Add or remove a ShellShip favorite.

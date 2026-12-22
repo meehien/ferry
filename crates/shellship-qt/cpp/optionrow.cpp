@@ -1,10 +1,13 @@
 #include "optionrow.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDir>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -51,7 +54,7 @@ public:
 
 } // namespace
 
-OptionRow::OptionRow(const QStringList &row, const QString &server, QWidget *parent) : QWidget(parent), m_row(row), m_server(server) {
+OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : QWidget(parent), m_row(row), m_source(source) {
     setObjectName(row.value(Id));
     auto *l = new QHBoxLayout(this);
     l->setContentsMargins(0, 4, 0, 4);
@@ -62,6 +65,7 @@ OptionRow::OptionRow(const QStringList &row, const QString &server, QWidget *par
     auto *title = new QLabel(row.value(Title), this);
     texts->addWidget(title);
     m_help = new QLabel(this);
+    m_help->setTextFormat(Qt::PlainText);
     m_help->setWordWrap(true);
     m_help->setForegroundRole(QPalette::PlaceholderText);
     texts->addWidget(m_help);
@@ -69,7 +73,10 @@ OptionRow::OptionRow(const QStringList &row, const QString &server, QWidget *par
     m_control->setAccessibleName(row.value(Title));
     m_control->setAccessibleDescription(row.value(Help));
     title->setBuddy(m_control);
-    l->addWidget(m_control, row.value(Kind) == QLatin1String("text") ? 1 : 0, Qt::AlignVCenter);
+    // The fields of a form have one width.
+    if (source == Connection)
+        m_control->setFixedWidth(fontMetrics().averageCharWidth() * 40);
+    l->addWidget(m_control, source == Settings && isText() ? 1 : 0, Qt::AlignVCenter);
     m_reset = new QToolButton(this);
     m_reset->setIcon(QIcon::fromTheme(QStringLiteral("edit-undo")));
     m_reset->setAutoRaise(true);
@@ -81,10 +88,12 @@ OptionRow::OptionRow(const QStringList &row, const QString &server, QWidget *par
     keep.setRetainSizeWhenHidden(true);
     m_reset->setSizePolicy(keep);
     connect(m_reset, &QToolButton::clicked, this, [this] {
-        if (m_server.isEmpty())
-            report(take(shellship_option_reset(m_row.value(Id).toUtf8().constData())));
-        else
-            set(QString());
+        // What was typed goes too, although the cursor may still be there.
+        if (isText())
+            static_cast<QLineEdit *>(m_control)->setModified(false);
+        if (m_source == Connection)
+            return set(QString());
+        report(take(shellship_option_reset(m_row.value(Id).toUtf8().constData())));
         reload();
     });
     l->addWidget(m_reset, 0, Qt::AlignVCenter);
@@ -111,15 +120,24 @@ void OptionRow::build() {
         s->setKeyboardTracking(false);
         connect(s, &QSpinBox::valueChanged, this, [this](int v) { set(QString::number(v)); });
         m_control = s;
-    } else if (kind == QLatin1String("text")) {
+    } else if (isText()) {
         auto *e = new QLineEdit(this);
         e->setPlaceholderText(detail.value(0));
-        connect(e, &QLineEdit::editingFinished, this, [this, e] {
+        m_control = e;
+        if (kind == QLatin1String("file")) {
+            const bool folder = detail.value(1) == QLatin1String("folder");
+            QAction *a = e->addAction(QIcon::fromTheme(QStringLiteral("document-open-folder"), QIcon::fromTheme(QStringLiteral("folder-open"))), QLineEdit::TrailingPosition);
+            a->setToolTip(folder ? tr("Choose Folder…") : tr("Choose File…"));
+            connect(a, &QAction::triggered, this, [this, folder] { choose(folder); });
+        }
+        if (m_source == Connection)
+            connect(e, &QLineEdit::textEdited, this, &OptionRow::set);
+        else
+            connect(e, &QLineEdit::editingFinished, this, [this, e] {
             const QString now = m_row.value(Value) == m_row.value(Detail).split(PartEnd).value(1) ? QString() : m_row.value(Value);
             if (e->text().trimmed() != now)
                 set(e->text());
         });
-        m_control = e;
     } else {
         auto *c = new QComboBox(this);
         if (kind == QLatin1String("colour"))
@@ -142,6 +160,37 @@ void OptionRow::build() {
     }
     m_control->setFocusPolicy(Qt::StrongFocus);
     m_control->installEventFilter(new WheelGuard(m_control));
+}
+
+bool OptionRow::isText() const {
+    const QString kind = m_row.value(Kind);
+    return kind == QLatin1String("text") || kind == QLatin1String("file");
+}
+
+void OptionRow::choose(bool folder) {
+    auto *e = static_cast<QLineEdit *>(m_control);
+    QString now = e->text().trimmed();
+    if (now == QLatin1String("~") || now.startsWith(QLatin1String("~/")))
+        now.replace(0, 1, QDir::homePath());
+    const QString title = m_row.value(Title);
+    QString picked;
+    if (folder) {
+        picked = QFileDialog::getExistingDirectory(this, title, now.isEmpty() ? QDir::homePath() : now);
+    } else {
+        // Keys are in a hidden folder.
+        QFileDialog d(this, title, now.isEmpty() ? QDir::home().filePath(QStringLiteral(".ssh")) : now);
+        d.setFileMode(QFileDialog::ExistingFile);
+        d.setFilter(d.filter() | QDir::Hidden);
+        if (d.exec() == QDialog::Accepted)
+            picked = d.selectedFiles().value(0);
+    }
+    if (picked.isEmpty())
+        return;
+    const QString home = QDir::homePath() + QLatin1Char('/');
+    if (picked.startsWith(home))
+        picked = QStringLiteral("~/") + picked.mid(home.size());
+    e->setText(picked);
+    set(picked);
 }
 
 void OptionRow::fillColours() {
@@ -173,11 +222,11 @@ void OptionRow::display(const QStringList &row) {
         static_cast<QCheckBox *>(m_control)->setChecked(value == QLatin1String("true"));
     } else if (kind == QLatin1String("number")) {
         static_cast<QSpinBox *>(m_control)->setValue(value.toInt());
-    } else if (kind == QLatin1String("text")) {
+    } else if (isText()) {
         auto *e = static_cast<QLineEdit *>(m_control);
         // Not under the user's cursor.
         if (!e->isModified() || !e->hasFocus())
-            e->setText(value == detail.value(1) ? QString() : value);
+            e->setText(kind == QLatin1String("text") && value == detail.value(1) ? QString() : value);
     } else if (kind == QLatin1String("colour")) {
         fillColours();
     } else {
@@ -192,7 +241,7 @@ void OptionRow::display(const QStringList &row) {
 
 void OptionRow::reload() {
     const QByteArray id = m_row.value(Id).toUtf8();
-    const QString rows = take(m_server.isEmpty() ? shellship_option(id.constData()) : shellship_server_options(m_server.toUtf8().constData()));
+    const QString rows = take(m_source == Settings ? shellship_option(id.constData()) : shellship_site_row(id.constData()));
     for (const QString &line : rows.split(RowEnd, Qt::SkipEmptyParts)) {
         const QStringList r = line.split(FieldEnd);
         if (r.value(Id) == m_row.value(Id) && r != m_row)
@@ -203,11 +252,13 @@ void OptionRow::reload() {
 void OptionRow::set(const QString &value) {
     const QByteArray id = m_row.value(Id).toUtf8();
     const QByteArray v = value.toUtf8();
-    bool again = false;
-    const QString error = take(m_server.isEmpty() ? shellship_option_set(id.constData(), v.constData())
-                                                  : shellship_server_option_set(m_server.toUtf8().constData(), id.constData(), v.constData(), &again));
-    if (again)
-        emit serverChanged(m_server);
+    if (m_source == Connection) {
+        shellship_site_set(id.constData(), v.constData());
+        reload();
+        emit edited();
+        return;
+    }
+    const QString error = take(shellship_option_set(id.constData(), v.constData()));
     if (error.isEmpty()) {
         reload();
     } else {

@@ -1,5 +1,6 @@
-// One option in the Settings window: its name and help at the left, the
-// control and a reset button at the right.
+// One option in the Settings window, or of the connection in the connection
+// window: its name and help at the left, the control and a reset button at the
+// right.
 #pragma once
 
 #include <QStringList>
@@ -15,13 +16,16 @@ public:
     // The fields of a row from Rust (options.rs).
     enum Field { Id, Page, PageTitle, Section, Title, Help, Kind, Value, Changed, Enabled, Detail };
 
-    // `server`: the option of that server instead of the general one.
-    OptionRow(const QStringList &row, const QString &server, QWidget *parent);
+    enum Source { Settings, Connection };
+
+    OptionRow(const QStringList &row, Source source, QWidget *parent);
     // Show the present value.
     void reload();
+    QWidget *control() const { return m_control; }
 
 signals:
-    void serverChanged(const QString &server);
+    // By the user.
+    void edited();
 
 private:
     void build();
@@ -29,9 +33,11 @@ private:
     void set(const QString &value);
     void report(const QString &error);
     void fillColours();
+    void choose(bool folder);
+    bool isText() const;
 
     QStringList m_row;
-    QString m_server;
+    Source m_source;
     QLabel *m_help;
     QWidget *m_control = nullptr;
     QToolButton *m_reset;

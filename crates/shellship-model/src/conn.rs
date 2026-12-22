@@ -77,6 +77,8 @@ pub fn target_for(server: &Server) -> Target {
     t.port = server.port;
     t.env = crate::askpass::env(&server.label());
     t.codec = crate::encoding::codec_for(&server.label());
+    t.options = crate::sites::ssh_options(&server.label());
+    t.sftp_server = Some(crate::sites::value(&server.label(), "sftp-server")).filter(|c| !c.is_empty());
     t.protocol = crate::protocol::for_server(server);
     t.engine = crate::engine::for_server(&server.label());
     t

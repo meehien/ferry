@@ -59,7 +59,9 @@ private:
     void activate(Pane *pane);
     void openHere(const QString &encoded);
 
-    void connectDialog(Pane *pane);
+    void connectDialog(Pane *pane, const QString &label = QString());
+    void connectionSettings();
+    void serverInformation();
     void openFile(const QString &encoded, bool editor);
     void openSelection(bool editor);
     void copyToOther(bool move);
@@ -86,7 +88,6 @@ private:
     void compareAndSync();
     void sshKeys();
     void workspaces();
-    void encoding();
     void openWorkspace(const QString &name);
     void mirror(TabView *view, const QString &from, const QString &to);
     void filterTag(const QString &tag);

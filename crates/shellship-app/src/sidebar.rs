@@ -42,8 +42,12 @@ fn fill(list: &gtk::ListBox) {
     if !servers.is_empty() {
         section("SERVERS");
         for s in servers {
-            let dot = favorites::status_dot(&s).upcast();
-            item("network-server-symbolic", &s.label(), &s.label(), Some(dot), Location::Remote { server: s, path: String::new() });
+            let (dot, label) = (favorites::status_dot(&s).upcast(), s.label());
+            item("network-server-symbolic", &shellship_model::sites::title(&s), &label, Some(dot), Location::Remote { server: s, path: String::new() });
+            if let Some(row) = list.last_child() {
+                // SAFETY: read back with the same type in the right-click handler.
+                unsafe { row.set_data("shellship-server", label) };
+            }
         }
     }
     section("DEVICES");
@@ -76,17 +80,24 @@ pub fn build() -> gtk::Box {
             favorites::open_action(list, &loc);
         }
     });
-    // Right-click on one of ShellShip's favorites: Edit, Remove.
+    // Right-click: Edit and Remove for ShellShip's favorites, the settings of a server's connection.
     let click = gtk::GestureClick::builder().button(3).build();
     let l = list.clone();
     click.connect_pressed(move |g, _, x, y| {
         let Some(row) = l.row_at_y(y as i32) else { return };
         // SAFETY: set in fill with this type.
-        let Some(enc) = (unsafe { row.data::<String>("shellship-favorite") }).map(|e| unsafe { e.as_ref() }.clone()) else { return };
-        g.set_state(gtk::EventSequenceState::Claimed);
+        let data = |key: &str| unsafe { row.data::<String>(key) }.map(|e| unsafe { e.as_ref() }.clone());
         let menu = gio::Menu::new();
-        menu.append(Some("Edit Favorite…"), Some(&gio::Action::print_detailed_name("win.edit-favorite", Some(&enc.to_variant()))));
-        menu.append(Some("Remove from Favorites"), Some(&gio::Action::print_detailed_name("win.remove-favorite", Some(&enc.to_variant()))));
+        let add = |label: &str, action: &str, of: &str| menu.append(Some(label), Some(&gio::Action::print_detailed_name(action, Some(&of.to_variant()))));
+        if let Some(enc) = data("shellship-favorite") {
+            add("Edit Favorite…", "win.edit-favorite", &enc);
+            add("Remove from Favorites", "win.remove-favorite", &enc);
+        } else if let Some(label) = data("shellship-server") {
+            add("Edit Connection…", "win.edit-connection", &label);
+        } else {
+            return;
+        }
+        g.set_state(gtk::EventSequenceState::Claimed);
         crate::menus::popup_at(&l, &menu, x, y);
     });
     list.add_controller(click);

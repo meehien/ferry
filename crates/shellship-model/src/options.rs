@@ -66,7 +66,6 @@ pub const PAGES: &[Page] = &[
     page("columns", "Columns", "view-list-symbolic", "view-file-columns", "list view columns order name size modified owner permissions"),
     page("toolbar", "Toolbar", "shellship-toolbar-symbolic", "configure-toolbars", "customize toolbar buttons items"),
     page("connections", "Connections", "network-wired-symbolic", "network-connect", ""),
-    page("servers", "Servers", "network-workgroup-symbolic", "network-server", "each server protocol sftp scp encoding ssh engine tar upload"),
     page("transfers", "Transfers", "shellship-activities-symbolic", "folder-sync", ""),
     page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", ""),
 ];
@@ -241,6 +240,8 @@ pub enum Shape {
     Choice(Pairs),
     Number { min: u32, max: u32, step: u32, unit: String, zero: String },
     Text { hint: String, empty: String },
+    /// A path, with a button to choose one.
+    File { hint: String, folder: bool },
     Colour,
 }
 
@@ -311,14 +312,11 @@ pub fn page_title(id: &str) -> &'static str {
     PAGES.iter().find(|p| p.id == id).map_or("", |p| p.title)
 }
 
-// ---- options for one server ----------------------------------------------------------------------
+// ---- options that a connection can have its own value for ---------------------------------------
 
-/// Options that a server can have its own value for, stored in [server:NAME].
-const PER_SERVER: [&str; 3] = ["ssh-engine", "tar-folders", "upload-on-save"];
-
-/// The value for a server: its own, or the one from the settings.
+/// The value for a server: its own (see sites.rs), or the one from the settings.
 pub fn for_server(label: &str, id: &str) -> String {
-    settings::peek(|s| s.servers.get(label).and_then(|m| m.get(id)).cloned()).or_else(|| get(id)).unwrap_or_default()
+    Some(crate::sites::value(label, id)).filter(|v| !v.is_empty()).or_else(|| get(id)).unwrap_or_default()
 }
 
 pub(crate) fn on_server(server: Option<&Server>, id: &str) -> bool {
@@ -328,84 +326,23 @@ pub(crate) fn on_server(server: Option<&Server>, id: &str) -> bool {
     }
 }
 
-/// Servers to choose from: those in ~/.ssh/config, and others with options of their own.
-pub fn servers() -> Vec<String> {
-    let mut all: Vec<String> = crate::places::servers().iter().map(Server::label).collect();
-    let more = settings::peek(|s| {
-        let favorites = s.favorites.iter().filter_map(|f| crate::vfs::Location::decode(f)?.server().map(Server::label));
-        s.servers.keys().chain(s.protocols.keys()).chain(s.encodings.keys()).cloned().chain(favorites).collect::<std::collections::BTreeSet<_>>()
-    });
-    all.extend(more.into_iter().filter(|l| !all.contains(l)).collect::<Vec<_>>());
-    all
-}
-
-/// The options of one server. The first choice of each is the default.
-pub fn server_rows(label: &str) -> Vec<Row> {
-    let make = |id: &str, title: &str, help: &str, all: Pairs, value: String| Row {
-        id: id.into(),
-        page: "servers".into(),
-        section: "Options".into(),
-        title: title.into(),
-        help: help.into(),
-        kind: Shape::Choice(all),
-        changed: !value.is_empty(),
-        enabled: true,
-        value,
+/// Title, help and choices of an option in a connection's form. The first
+/// choice is the value from the settings.
+pub(crate) fn for_one_server(id: &str) -> Option<(String, String, Pairs)> {
+    let o = find(id)?;
+    let all = match &o.kind {
+        Kind::Choice(all) => all(),
+        _ => pairs(&[("true", "On"), ("false", "Off")]),
     };
-    let (protocol, encoding) = settings::peek(|s| (s.protocols.get(label).cloned().unwrap_or_default(), s.encodings.get(label).cloned().unwrap_or_default()));
-    let mut rows = vec![
-        make("protocol", "Protocol", crate::protocol::HINT, pairs(crate::protocol::CHOICES), protocol),
-        make("encoding", "File name encoding", "For old servers that store file names in another character set. Names look garbled when this is wrong", pairs(crate::encoding::CHARSETS), encoding),
-    ];
-    for id in PER_SERVER {
-        let Some(o) = find(id) else { continue };
-        let all = match &o.kind {
-            Kind::Choice(all) => all(),
-            _ => pairs(&[("true", "On"), ("false", "Off")]),
-        };
-        let now = settings::peek(o.get);
-        let now = all.iter().find(|(v, _)| *v == now).map_or(now.as_str(), |(_, l)| l.as_str());
-        let mut choices = vec![(String::new(), format!("Default ({now})"))];
-        choices.extend(all.iter().cloned());
-        let value = settings::peek(|s| s.servers.get(label).and_then(|m| m.get(id)).cloned()).unwrap_or_default();
-        rows.push(make(id, o.title, o.help, choices, value));
-    }
-    rows
+    let now = settings::peek(o.get);
+    let now = all.iter().find(|(v, _)| *v == now).map_or(now.as_str(), |(_, l)| l.as_str());
+    let mut choices = vec![(String::new(), format!("Default ({now})"))];
+    choices.extend(all.iter().cloned());
+    Some((o.title.into(), o.help.into(), choices))
 }
 
-/// Change an option of one server ("" = the default). True: its connection
-/// was closed for this, so lists of its files have to be read again.
-pub fn set_for_server(label: &str, id: &str, value: &str) -> Result<bool, String> {
-    let server = Server::parse(label).ok_or_else(|| format!("“{label}” is not a server"))?;
-    let known = |all: Pairs| all.iter().any(|(v, _)| v == value);
-    let open = crate::conn::peek(&server).is_some();
-    match id {
-        "protocol" if known(pairs(crate::protocol::CHOICES)) => {
-            crate::protocol::set(&server, value);
-            Ok(open && crate::conn::peek(&server).is_none())
-        }
-        "encoding" if known(pairs(crate::encoding::CHARSETS)) => {
-            crate::encoding::set(&server, value);
-            Ok(open)
-        }
-        _ if PER_SERVER.contains(&id) && (value.is_empty() || find(id).is_some_and(|o| o.accept(value).is_some())) => {
-            settings::update(Change::Session, |s| {
-                let m = s.servers.entry(label.to_string()).or_default();
-                if value.is_empty() {
-                    m.remove(id);
-                } else {
-                    m.insert(id.to_string(), value.to_string());
-                }
-                s.servers.retain(|_, m| !m.is_empty());
-            });
-            Ok(false)
-        }
-        _ => Err(format!("“{value}” is not possible for {id}")),
-    }
-}
-
-pub(crate) fn is_server_option(id: &str, value: &str) -> bool {
-    PER_SERVER.contains(&id) && find(id).is_some_and(|o| o.accept(value).is_some())
+pub(crate) fn possible(id: &str, value: &str) -> bool {
+    find(id).is_some_and(|o| o.accept(value).is_some())
 }
 
 #[cfg(test)]
@@ -476,29 +413,31 @@ mod tests {
             assert!(ids("tar small").contains(&"tar-folders".to_string()));
             assert!(ids("list-text").is_empty() && ids("").is_empty() && ids("theme").iter().all(|i| i != "theme"));
             assert!(search("theme", FrontEnd::Gtk).iter().any(|r| r.id == "theme"));
-            assert!(search_pages("encoding").iter().any(|p| p.id == "servers"));
+            assert!(search_pages("export").iter().any(|p| p.id == "general"));
         });
     }
 
+    /// Give a server its own value.
+    fn own(label: &str, id: &str, value: &str) {
+        let mut d = crate::sites::Draft::load(Some(label));
+        d.set(id, value);
+        d.save(false).unwrap();
+    }
+
     #[test]
-    fn options_of_a_server() {
+    fn a_server_with_its_own_value() {
         in_a_file(|_| {
             assert_eq!(for_server("box", "ssh-engine"), "auto");
-            set_for_server("box", "ssh-engine", "builtin").unwrap();
-            set_for_server("box", "encoding", "ISO-8859-1").unwrap();
+            own("box", "ssh-engine", "builtin");
             settings::forget();
-            assert_eq!(for_server("box", "ssh-engine"), "builtin");
-            assert_eq!(for_server("other", "ssh-engine"), "auto");
-            assert_eq!(server_rows("box").iter().filter(|r| r.changed).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["encoding", "ssh-engine"]);
-            assert!(servers().contains(&"box".to_string()));
-            // Follows the settings again.
-            set_for_server("box", "tar-folders", "false").unwrap();
+            assert_eq!((for_server("box", "ssh-engine"), for_server("other", "ssh-engine")), ("builtin".into(), "auto".into()));
+            own("box", "tar-folders", "false");
             set("tar-folders", "true").unwrap();
             assert_eq!(for_server("box", "tar-folders"), "false");
-            set_for_server("box", "tar-folders", "").unwrap();
+            assert_eq!(for_one_server("tar-folders").unwrap().2[0].1, "Default (On)");
+            // Follows the settings again.
+            own("box", "tar-folders", "");
             assert_eq!(for_server("box", "tar-folders"), "true");
-            assert!(set_for_server("box", "ssh-engine", "fast").is_err());
-            assert!(set_for_server("box", "editor", "vi").is_err());
         });
     }
 
@@ -508,7 +447,7 @@ mod tests {
             let file = dir.join("exported.ini");
             set("zebra", "false").unwrap();
             set("editor", "kate {file}").unwrap();
-            set_for_server("box", "ssh-engine", "openssh").unwrap();
+            own("box", "ssh-engine", "openssh");
             settings::update(Change::Session, |s| {
                 s.recent = vec!["local|/private".into()];
                 s.window_size = (900, 700);
@@ -520,7 +459,7 @@ mod tests {
             for id in ["zebra", "editor"] {
                 reset(id).unwrap();
             }
-            set_for_server("box", "ssh-engine", "").unwrap();
+            own("box", "ssh-engine", "");
             settings::import(&file).unwrap();
             settings::forget();
             assert_eq!((get("zebra").unwrap(), get("editor").unwrap(), for_server("box", "ssh-engine")), ("false".into(), "kate {file}".into(), "openssh".into()));
