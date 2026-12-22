@@ -6,7 +6,7 @@ crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {err}; u
 crates/shellship-app/src/menus.rs	let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/menus.rs	unsafe: 9
 crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
-crates/shellship-app/src/pane.rs	unsafe: 6
+crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
 crates/shellship-app/src/window.rs	unsafe: 3
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
@@ -68,7 +68,7 @@ crates/shellship-model/src/commands.rs	let mut c = crate::util::app_command("sh"
 crates/shellship-model/src/edit.rs	crate::util::app_command(program).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
 crates/shellship-model/src/edit.rs	crate::util::app_command(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
 crates/shellship-model/src/encoding.rs	unsafe: 5
-crates/shellship-model/src/fmt.rs	unsafe: 5
+crates/shellship-model/src/fmt.rs	unsafe: 7
 crates/shellship-model/src/jobs.rs	std::fs::set_permissions(dst, meta.permissions())?;
 crates/shellship-model/src/jobs.rs	let to = LocalFile::create(dst, temporary, meta.mode())?;
 crates/shellship-model/src/jobs.rs	to.file.set_permissions(meta.permissions())?;
@@ -115,4 +115,5 @@ crates/shellship-qt/src/more.rs	unsafe: 80
 crates/shellship-qt/src/ops.rs	unsafe: 94
 crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
+crates/shellship-qt/src/views.rs	unsafe: 25
 crates/shellship-qt/src/watch.rs	unsafe: 7

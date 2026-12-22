@@ -32,7 +32,7 @@ add_custom_target(shellship_rust
     BYPRODUCTS "${SHELLSHIP_RUST_LIB}"
     USES_TERMINAL)
 
-add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp syncdialog.cpp mainwindow.cpp messagebox.cpp commands.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp style.cpp)
+add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp syncdialog.cpp mainwindow.cpp messagebox.cpp commands.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp)
 add_dependencies(shellship-qt shellship_rust)
 target_link_libraries(shellship-qt PRIVATE Qt6::Widgets Qt6::DBus "${SHELLSHIP_RUST_LIB}" pthread dl m)
 

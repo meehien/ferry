@@ -20,7 +20,6 @@ public:
 
 signals:
     // Columns were shown, hidden or moved: tabs re-apply them.
-    void columnsChanged();
     void customizeToolbar();
 
 private:

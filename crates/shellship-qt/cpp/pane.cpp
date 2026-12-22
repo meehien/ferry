@@ -60,6 +60,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
             v->setActive(m_active);
         }
         updateStatus();
+        emit tabShown();
     });
     connect(m_tabs, &QTabBar::tabCloseRequested, this, &Pane::closeTab);
     connect(m_tabs, &QTabBar::tabMoved, this, [] {});

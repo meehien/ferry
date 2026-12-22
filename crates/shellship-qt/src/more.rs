@@ -10,6 +10,7 @@ use std::rc::Rc;
 use shellship_model::properties::{self, Cell, Form, Sheet};
 use shellship_model::settings::{self, Change, Workspace};
 use shellship_model::vfs::Location;
+use shellship_model::views;
 
 use crate::ffi::{EVENT_DONE, EVENT_LISTED, arg, browser, host, out};
 
@@ -29,55 +30,51 @@ unsafe fn lines(p: *const c_char) -> Vec<String> {
 
 // ---- list columns -----------------------------------------------------------------------------
 
+/// The set that tab `id` uses; 0 is the general one, as in the Settings window.
+fn change(id: u64, f: impl FnOnce(&mut settings::ColumnLayout)) {
+    views::update(browser(id).map(|b| b.location()).as_ref(), |v| f(&mut v.columns));
+}
+
 /// Every column in the saved order: "id\ttitle\tshown (1/0)\twidth (0: default)".
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_columns(remote: bool) -> *mut c_char {
-    let c = settings::get().columns;
+pub extern "C" fn shellship_columns(id: u64, remote: bool) -> *mut c_char {
+    let c = browser(id).map_or_else(|| settings::get().view, |b| views::Tab::default().view(&b.location())).columns;
     let title = |id: &str| settings::ColumnLayout::ALL.iter().find(|(k, _)| *k == id).map_or_else(|| id.to_string(), |(_, t)| t.to_string());
     let lines: Vec<String> = c.full_order().iter().map(|id| format!("{id}\t{}\t{}\t{}", title(id), u8::from(c.shows(id, remote)), c.widths.get(id).copied().unwrap_or(0))).collect();
     out(lines.join("\n"))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_column_show(id: *const c_char, remote: bool, on: bool) {
-    let id = unsafe { arg(id) };
-    settings::update(Change::Columns, |s| s.columns.set_shown(&id, remote, on));
+pub unsafe extern "C" fn shellship_column_show(id: u64, column: *const c_char, remote: bool, on: bool) {
+    let column = unsafe { arg(column) };
+    change(id, |c| c.set_shown(&column, remote, on));
 }
 
 /// Move a column one place left (-1) or right (+1) among the shown ones.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_column_move(id: *const c_char, remote: bool, step: i32) {
-    let id = unsafe { arg(id) };
-    settings::update(Change::Columns, |s| s.columns.move_shown(&id, remote, step as isize));
+pub unsafe extern "C" fn shellship_column_move(id: u64, column: *const c_char, remote: bool, step: i32) {
+    let column = unsafe { arg(column) };
+    change(id, |c| c.move_shown(&column, remote, step as isize));
 }
 
-/// The new order of the shown columns after a header drag (ids, one per line);
-/// hidden columns keep their places.
+/// The new order of the shown columns after a header drag (ids, one per line).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_column_order(shown: *const c_char, remote: bool) {
-    let wanted = unsafe { lines(shown) };
-    settings::update(Change::Columns, |s| {
-        let order = s.columns.full_order();
-        let slots: Vec<usize> = (0..order.len()).filter(|&i| s.columns.shows(&order[i], remote) && wanted.contains(&order[i])).collect();
-        let mut new = order.clone();
-        for (slot, id) in slots.iter().zip(wanted.iter().filter(|w| order.contains(w))) {
-            new[*slot] = id.clone();
-        }
-        s.columns.order = new;
+pub unsafe extern "C" fn shellship_column_order(id: u64, shown: *const c_char, remote: bool) {
+    let shown = unsafe { lines(shown) };
+    change(id, |c| c.arrange(&shown, remote));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_column_width(id: u64, column: *const c_char, width: i32) {
+    let column = unsafe { arg(column) };
+    change(id, |c| {
+        c.widths.insert(column, width);
     });
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_column_width(id: *const c_char, width: i32) {
-    let id = unsafe { arg(id) };
-    settings::update(Change::Columns, |s| {
-        s.columns.widths.insert(id, width);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_columns_reset() {
-    settings::update(Change::Columns, |s| s.columns = Default::default());
+pub extern "C" fn shellship_columns_reset(id: u64) {
+    change(id, |c| *c = Default::default());
 }
 
 // ---- tags --------------------------------------------------------------------------------------

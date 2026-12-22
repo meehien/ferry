@@ -301,6 +301,7 @@ pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_browser_free(id: u64) {
     BROWSERS.with(|m| m.borrow_mut().remove(&id));
+    crate::views::forget(id);
 }
 
 #[unsafe(no_mangle)]

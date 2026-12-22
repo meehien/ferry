@@ -12,22 +12,22 @@ use gtk::{gdk, gio, glib};
 use crate::fmt;
 use crate::settings::{self, Change};
 use crate::vfs::{self, FileEntry, Location, Server};
+use shellship_model::views::{self, Group, Groups, Header, View};
 
 /// Window-wide state the panes share.
 pub struct Ctx {
     pub toasts: adw::ToastOverlay,
-    pub show_hidden: Cell<bool>,
     /// Sync Browsing: entering or leaving a folder in one pane does the same in the other.
     pub sync_browsing: Cell<bool>,
-    /// "list", "icons" or "columns", for every tab.
-    pub view_mode: RefCell<String>,
+    /// Shows the options of the active tab's folder in the menus and buttons.
+    follow: RefCell<Option<Box<dyn Fn(&View)>>>,
     active: Cell<usize>,
     panes: RefCell<Vec<Rc<Pane>>>,
 }
 
 impl Ctx {
     pub fn new(toasts: &adw::ToastOverlay) -> Rc<Ctx> {
-        let ctx = Rc::new(Ctx { toasts: toasts.clone(), show_hidden: Cell::new(false), sync_browsing: Cell::new(false), view_mode: RefCell::new("list".into()), active: Cell::new(0), panes: RefCell::new(Vec::new()) });
+        let ctx = Rc::new(Ctx { toasts: toasts.clone(), sync_browsing: Cell::new(false), follow: RefCell::default(), active: Cell::new(0), panes: RefCell::new(Vec::new()) });
         let weak = Rc::downgrade(&ctx);
         crate::conn::watch(move |server, status| {
             let Some(ctx) = weak.upgrade() else { return false };
@@ -66,6 +66,27 @@ impl Ctx {
                 p.root.remove_css_class("active");
             }
         }
+        self.show_state();
+    }
+
+    /// Call `f` with the options of the active tab's folder, now and after each change.
+    pub fn follow(&self, f: impl Fn(&View) + 'static) {
+        *self.follow.borrow_mut() = Some(Box::new(f));
+        self.show_state();
+    }
+
+    fn show_state(&self) {
+        if let (Some(f), Some(t)) = (&*self.follow.borrow(), self.active_tab()) {
+            f(&t.view());
+        }
+    }
+
+    /// Change how the active tab's folder is shown, and those with the same options.
+    pub fn change_view(&self, f: impl FnOnce(&mut View)) {
+        if let Some(t) = self.active_tab() {
+            let loc = t.loc.borrow().clone();
+            views::update(Some(&loc), f);
+        }
     }
 
     pub fn other(&self) -> Rc<Pane> {
@@ -76,27 +97,11 @@ impl Ctx {
         self.panes.borrow().iter().flat_map(|p| p.tabs.borrow().clone()).collect()
     }
 
-    pub fn set_view_mode(&self, mode: &str) {
-        *self.view_mode.borrow_mut() = mode.to_string();
-        for t in self.all_tabs() {
-            t.set_view(mode);
-        }
-    }
-
     /// Show only items tagged `tag` in the active tab (None shows everything).
     pub fn set_tag_filter(&self, tag: Option<String>) {
         if let Some(t) = self.active_tab() {
             *t.tag_filter.borrow_mut() = tag;
-            t.filter.changed(gtk::FilterChange::Different);
-            t.update_empty();
-            t.update_status();
-        }
-    }
-
-    pub fn set_show_hidden(&self, v: bool) {
-        self.show_hidden.set(v);
-        for t in self.all_tabs() {
-            t.filter.changed(gtk::FilterChange::Different);
+            t.regroup();
             t.update_empty();
             t.update_status();
         }
@@ -226,6 +231,9 @@ impl Pane {
             if let Some(p) = weak.upgrade()
                 && let Some(t) = p.current() {
                     t.update_status();
+                    if let Some(c) = p.ctx.upgrade() {
+                        c.show_state();
+                    }
                 }
         });
         let weak = Rc::downgrade(&pane);
@@ -267,10 +275,7 @@ impl Pane {
         *tab.page.borrow_mut() = Some(page.clone());
         self.tabs.borrow_mut().push(tab.clone());
         self.view.set_selected_page(&page);
-        if let Some(c) = self.ctx.upgrade() {
-            let mode = c.view_mode.borrow().clone();
-            tab.set_view(&mode);
-        }
+        tab.apply_view(true);
         tab.load(None);
         tab
     }
@@ -306,20 +311,12 @@ impl Pane {
 
 // ---- tab -----------------------------------------------------------------------
 
-thread_local! {
-    // Settings > Files: folders before files (copied here, the sorters run often).
-    static FOLDERS_FIRST: Cell<bool> = const { Cell::new(true) };
-}
-
-/// Folders before files when the setting is on; otherwise equal (the name decides).
-fn folder_order(a_dir: bool, b_dir: bool) -> std::cmp::Ordering {
-    shellship_model::history::folder_order(a_dir, b_dir, FOLDERS_FIRST.with(Cell::get))
-}
-
-/// Take the browsing settings (folders first, date and size formats).
-pub fn apply_browsing(s: &settings::Settings) {
-    FOLDERS_FIRST.with(|c| c.set(s.folders_first));
-    fmt::apply(s);
+/// How the folder is shown: read by the filter and the sorter.
+struct Look {
+    view: RefCell<View>,
+    groups: RefCell<Groups>,
+    /// Places of the closed groups.
+    closed: RefCell<HashSet<u32>>,
 }
 
 pub struct Tab {
@@ -332,8 +329,11 @@ pub struct Tab {
     cv: gtk::ColumnView,
     /// List-view columns by id, see settings::ColumnLayout.
     cols: Vec<(&'static str, gtk::ColumnViewColumn)>,
-    /// Folders-first sorter, re-run when the setting changes.
-    folders_sorter: gtk::CustomSorter,
+    look: Rc<Look>,
+    /// What this tab adds to the options of its folder.
+    own: RefCell<views::Tab>,
+    /// "..", groups and folders first; before the order of the columns.
+    group_sorter: gtk::CustomSorter,
     /// Header menu actions ("cols.<id>" toggles, "cols.reset").
     col_actions: gio::SimpleActionGroup,
     /// apply_columns() is moving columns: not a user reorder.
@@ -370,14 +370,15 @@ fn entry(obj: &glib::Object) -> std::cell::Ref<'_, FileEntry> {
 impl Tab {
     fn new(pane: &Rc<Pane>, loc: Location) -> Rc<Tab> {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let ctx = pane.ctx.clone();
+        let view = View::default();
+        let look = Rc::new(Look { groups: RefCell::new(Groups::new(&view)), view: RefCell::new(view), closed: RefCell::default() });
         // Show only items with this tag (sidebar Tags), per tab.
         let tag_filter: Rc<RefCell<Option<String>>> = Rc::default();
-        let tf = tag_filter.clone();
+        let (tf, lk) = (tag_filter.clone(), look.clone());
         let filter = gtk::CustomFilter::new(move |o| {
             let e = entry(o);
-            let Some(c) = ctx.upgrade() else { return !e.is_hidden() };
-            shellship_model::history::visible(&e, c.show_hidden.get(), tf.borrow().as_deref())
+            shellship_model::history::visible(&e, lk.view.borrow().show_hidden, tf.borrow().as_deref())
+                && (!e.is_item() || lk.closed.borrow().is_empty() || !lk.closed.borrow().contains(&lk.groups.borrow().place(&e)))
         });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
 
@@ -405,14 +406,11 @@ impl Tab {
             c.set_header_menu(Some(&columns_menu(id)));
         }
 
-        // Folders first, then the clicked column's order.
-        // "..", then folders first: whichever way the clicked column sorts.
-        let folders_first = gtk::CustomSorter::new(|a, b| {
-            let (a, b) = (entry(a), entry(b));
-            b.is_parent_row().cmp(&a.is_parent_row()).then_with(|| folder_order(a.is_dir, b.is_dir)).into()
-        });
+        // Whichever way the clicked column sorts.
+        let lk = look.clone();
+        let group_sorter = gtk::CustomSorter::new(move |a, b| lk.groups.borrow().order(&entry(a), &entry(b)).into());
         let sorter = gtk::MultiSorter::new();
-        sorter.append(folders_first.clone());
+        sorter.append(group_sorter.clone());
         if let Some(s) = cv.sorter() {
             sorter.append(s);
         }
@@ -453,7 +451,9 @@ impl Tab {
             selection,
             cv,
             cols,
-            folders_sorter: folders_first,
+            look,
+            own: RefCell::default(),
+            group_sorter,
             col_actions: gio::SimpleActionGroup::new(),
             applying_columns: Cell::new(false),
             columns_save_pending: Cell::new(false),
@@ -509,10 +509,15 @@ impl Tab {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, mods| {
+        keys.connect_key_pressed(move |keys, key, _, mods| {
             let Some(t) = weak.upgrade() else { return glib::Propagation::Proceed };
             match key {
                 gdk::Key::space if mods.is_empty() => {
+                    let row = keys.widget().and_then(|v| position_of(&v, v.root()?.focus()));
+                    if let Some(h) = row.and_then(|p| t.header_at(p)) {
+                        t.toggle_group(&h);
+                        return glib::Propagation::Stop;
+                    }
                     let _ = t.cv.activate_action("win.preview", None);
                     glib::Propagation::Stop
                 }
@@ -546,17 +551,7 @@ impl Tab {
         let weak = Rc::downgrade(self);
         source.connect_prepare(move |src, x, y| {
             let t = weak.upgrade()?;
-            let mut w = src.widget().and_then(|v| v.pick(x, y, gtk::PickFlags::DEFAULT));
-            let mut pos = None;
-            while let Some(widget) = w {
-                // SAFETY: set in the column factories with this type.
-                if let Some(p) = unsafe { widget.data::<u32>("shellship-pos") } {
-                    pos = Some(unsafe { *p.as_ref() });
-                    break;
-                }
-                w = widget.parent();
-            }
-            let pos = pos?;
+            let pos = src.widget().and_then(|v| row_at(&v, x, y)).filter(|p| t.header_at(*p).is_none())?;
             if !t.selection.is_selected(pos) {
                 t.selection.select_item(pos, true);
             }
@@ -576,6 +571,19 @@ impl Tab {
         });
         view.add_controller(source);
 
+        // A click on the title of a group closes or opens it.
+        let title = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak = Rc::downgrade(self);
+        title.connect_pressed(move |gesture, n, x, y| {
+            let Some(t) = weak.upgrade() else { return };
+            let Some(h) = gesture.widget().and_then(|v| row_at(&v, x, y)).and_then(|p| t.header_at(p)) else { return };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if n == 1 {
+                t.toggle_group(&h);
+            }
+        });
+        view.add_controller(title);
+
         // Right-click: the row under the pointer joins (or becomes) the selection, then a menu.
         let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         let weak = Rc::downgrade(self);
@@ -585,22 +593,16 @@ impl Tab {
             if let (Some(c), Some(p)) = (t.ctx(), t.pane.upgrade()) {
                 c.activate(p.index);
             }
-            let mut w = gesture.widget().and_then(|v| v.pick(x, y, gtk::PickFlags::DEFAULT));
-            let mut on_item = false;
-            while let Some(widget) = w {
-                // SAFETY: set in the column factories with this type.
-                if let Some(p) = unsafe { widget.data::<u32>("shellship-pos") } {
-                    let pos = unsafe { *p.as_ref() };
-                    if !t.selection.is_selected(pos) {
-                        t.selection.select_item(pos, true);
-                    }
-                    on_item = true;
-                    break;
+            let pos = gesture.widget().and_then(|v| row_at(&v, x, y)).filter(|p| t.header_at(*p).is_none());
+            let on_item = pos.is_some();
+            match pos {
+                Some(p) if t.selection.is_selected(p) => {}
+                Some(p) => {
+                    t.selection.select_item(p, true);
                 }
-                w = widget.parent();
-            }
-            if !on_item {
-                t.selection.unselect_all();
+                None => {
+                    t.selection.unselect_all();
+                }
             }
             if let Some(v) = gesture.widget() {
                 crate::menus::popup_at(&v, &context_menu(on_item, t.loc.borrow().server().is_some()), x, y);
@@ -646,15 +648,13 @@ impl Tab {
                 t.cv.set_model(Some(&t.selection));
             }
             if change == Change::Browsing {
-                // New order and new date/size texts in every view. Listeners run in
-                // registration order and tabs come first, so apply the settings here.
-                apply_browsing(&settings::get());
+                // New date and size texts in every view.
                 // The ".." row turned on or off: list again.
                 let want = settings::get().parent_row && t.loc.borrow().parent().is_some();
                 if want != (t.parent_rows() == 1) {
                     t.reload();
                 }
-                t.folders_sorter.changed(gtk::SorterChange::Different);
+                t.regroup();
                 t.cv.set_model(None::<&gtk::SelectionModel>);
                 t.cv.set_model(Some(&t.selection));
                 if t.views.visible_child_name().as_deref() == Some("columns") {
@@ -758,7 +758,7 @@ impl Tab {
         let mut n = 0;
         for i in 0..self.selection.n_items() {
             let Some(o) = self.selection.item(i) else { continue };
-            if !entry(&o).is_parent_row() && matches(&entry(&o)) {
+            if entry(&o).is_item() && matches(&entry(&o)) {
                 n += 1;
                 if mode == 2 {
                     self.selection.unselect_item(i);
@@ -772,7 +772,7 @@ impl Tab {
 
     /// Every visible entry.
     pub fn entries(&self) -> Vec<FileEntry> {
-        (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).filter(|e| !e.is_parent_row()).collect()
+        (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).filter(FileEntry::is_item).collect()
     }
 
     /// Open the first selected item (as a double-click would).
@@ -785,6 +785,10 @@ impl Tab {
 
     fn activate_item(self: &Rc<Self>, pos: u32) {
         let Some(obj) = self.selection.item(pos) else { return };
+        if let Some(h) = self.header_at(pos) {
+            self.toggle_group(&h);
+            return;
+        }
         let (name, is_dir) = {
             let e = entry(&obj);
             (e.name.clone(), e.is_dir)
@@ -871,7 +875,9 @@ impl Tab {
     fn show(self: &Rc<Self>, entries: Vec<FileEntry>, keep: &HashSet<String>) {
         // ".." first, for the enclosing folder (Settings > Files).
         let parent = (settings::get().parent_row && self.loc.borrow().parent().is_some()).then(FileEntry::parent_row);
-        let objects: Vec<glib::BoxedAnyObject> = parent.into_iter().chain(entries).map(glib::BoxedAnyObject::new).collect();
+        self.apply_view(false);
+        let headers = self.headers(entries.iter());
+        let objects: Vec<glib::BoxedAnyObject> = parent.into_iter().chain(headers).chain(entries).map(glib::BoxedAnyObject::new).collect();
         self.store.splice(0, self.store.n_items(), &objects);
         self.selection.unselect_all();
         let mut first = None;
@@ -987,7 +993,7 @@ impl Tab {
             return;
         }
         let shown = self.selection.n_items();
-        let hidden = self.store.n_items() - shown;
+        let hidden = self.store.n_items().saturating_sub(shown);
         if shown > 0 {
             self.stack.set_visible_child_name("list");
             return;
@@ -1041,7 +1047,8 @@ impl Tab {
                 let Some(t) = weak.upgrade() else { return };
                 let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
                 let remote = t.loc.borrow().server().is_some();
-                settings::update(Change::Columns, |s| s.columns.set_shown(&id, remote, on));
+                let loc = t.loc.borrow().clone();
+                views::update(Some(&loc), |v| v.columns.set_shown(&id, remote, on));
             });
             self.col_actions.add_action(&action);
         }
@@ -1052,12 +1059,17 @@ impl Tab {
             action.connect_activate(move |_, v| {
                 let (Some(t), Some(id)) = (weak.upgrade(), v.and_then(|v| v.str().map(String::from))) else { return };
                 let remote = t.loc.borrow().server().is_some();
-                settings::update(Change::Columns, |s| s.columns.move_shown(&id, remote, step));
+                let loc = t.loc.borrow().clone();
+                views::update(Some(&loc), |v| v.columns.move_shown(&id, remote, step));
             });
             self.col_actions.add_action(&action);
         }
         let reset = gio::SimpleAction::new("reset", None);
-        reset.connect_activate(|_, _| settings::update(Change::Columns, |s| s.columns = settings::ColumnLayout::default()));
+        let weak = Rc::downgrade(self);
+        reset.connect_activate(move |_, _| {
+            let Some(loc) = weak.upgrade().map(|t| t.loc.borrow().clone()) else { return };
+            views::update(Some(&loc), |v| v.columns = settings::ColumnLayout::default());
+        });
         self.col_actions.add_action(&reset);
         self.cv.insert_action_group("cols", Some(&self.col_actions));
 
@@ -1081,11 +1093,24 @@ impl Tab {
                 }
             });
         }
+        // A click on a header.
+        if let Some(sorter) = self.cv.sorter() {
+            let weak = Rc::downgrade(self);
+            sorter.connect_changed(move |s, _| {
+                let (Some(t), Some(s)) = (weak.upgrade(), s.downcast_ref::<gtk::ColumnViewSorter>()) else { return };
+                if t.applying_columns.get() {
+                    return;
+                }
+                if let Some((id, _)) = s.primary_sort_column().and_then(|c| t.cols.iter().find(|(_, x)| *x == c)) {
+                    t.sort_by(id, s.primary_sort_order() == gtk::SortType::Descending);
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         settings::listen(move |change| {
             let Some(t) = weak.upgrade() else { return false };
-            if change == Change::Columns {
-                t.apply_columns();
+            if change == Change::Views {
+                t.apply_view(true);
             }
             true
         });
@@ -1098,7 +1123,7 @@ impl Tab {
     /// Put the columns in the saved order, show the ones chosen for local
     /// folders or servers, and restore dragged widths.
     fn apply_columns(&self) {
-        let layout = settings::get().columns;
+        let layout = self.look.view.borrow().columns.clone();
         let remote = self.loc.borrow().server().is_some();
         self.applying_columns.set(true);
         let columns = self.cv.columns();
@@ -1144,15 +1169,130 @@ impl Tab {
                 .filter(|(id, c)| *id != "name" && c.fixed_width() > 0 && Some(c.fixed_width()) != default_width(id))
                 .map(|(id, c)| (id.to_string(), c.fixed_width()))
                 .collect();
-            let current = settings::get().columns;
+            let current = t.view().columns;
             if current.full_order() == order && current.widths == widths {
                 return;
             }
-            settings::update(Change::Columns, |s| {
-                s.columns.order = order;
-                s.columns.widths = widths;
+            let loc = t.loc.borrow().clone();
+            views::update(Some(&loc), |v| {
+                v.columns.order = order;
+                v.columns.widths = widths;
             });
         });
+    }
+
+    // ---- options of the folder ----------------------------------------------------
+
+    pub fn view(&self) -> View {
+        self.look.view.borrow().clone()
+    }
+
+    pub fn own_view(&self) -> views::Tab {
+        self.own.borrow().clone()
+    }
+
+    pub fn sort_by(self: &Rc<Self>, column: &str, descending: bool) {
+        // Nothing borrowed: a folder with its own options stores them, and every tab follows.
+        let mut own = self.own.borrow().clone();
+        let loc = self.loc.borrow().clone();
+        own.sort_by(&loc, column, descending);
+        self.own.replace(own);
+        self.apply_view(true);
+    }
+
+    /// Show the folder as its options say; `regroup`: also the entries that are there.
+    fn apply_view(self: &Rc<Self>, regroup: bool) {
+        let new = self.own.borrow().view(&self.loc.borrow());
+        let old = self.look.view.replace(new.clone());
+        for d in settings::Density::ALL {
+            if d == new.density { self.root.add_css_class(d.css_class()) } else { self.root.remove_css_class(d.css_class()) }
+        }
+        self.apply_columns();
+        let order = if new.descending { gtk::SortType::Descending } else { gtk::SortType::Ascending };
+        let sorter = self.cv.sorter().and_downcast::<gtk::ColumnViewSorter>();
+        if let Some(col) = self.col(&new.sort)
+            && sorter.is_none_or(|s| s.primary_sort_column().as_ref() != Some(col) || s.primary_sort_order() != order)
+        {
+            self.applying_columns.set(true);
+            self.cv.sort_by_column(None, gtk::SortType::Ascending);
+            self.cv.sort_by_column(Some(col), order);
+            self.applying_columns.set(false);
+        }
+        let grouping = |v: &View| (v.group, v.sort.clone(), v.descending, v.folders_first, v.show_hidden);
+        let changed = regroup && grouping(&old) != grouping(&new);
+        if changed {
+            self.regroup();
+        }
+        let shown = self.views.visible_child_name();
+        if shown.as_deref() != Some(new.mode.as_str()) {
+            self.set_view(&new.mode);
+        } else if changed && new.mode == "columns" {
+            self.render_columns();
+        }
+        if let Some(c) = self.ctx() {
+            c.show_state();
+        }
+    }
+
+    /// Prepare the groups for these entries; gives the rows on top of them.
+    fn headers<'a>(&self, entries: impl Iterator<Item = &'a FileEntry>) -> Vec<FileEntry> {
+        let view = self.look.view.borrow();
+        let groups = Groups::new(&view);
+        let tag = self.tag_filter.borrow();
+        let shown = entries.filter(|e| shellship_model::history::visible(e, view.show_hidden, tag.as_deref()));
+        let headers = groups.headers(&self.loc.borrow(), shown);
+        *self.look.closed.borrow_mut() = headers.iter().filter(|h| !h.open).map(|h| h.place).collect();
+        *self.look.groups.borrow_mut() = groups;
+        headers.iter().map(Header::entry).collect()
+    }
+
+    /// The same entries in groups again, and what is shown of them.
+    fn regroup(&self) {
+        if self.store.n_items() == 0 {
+            return;
+        }
+        let first = self.parent_rows();
+        let old = self.extra_rows() - first;
+        let objects: Vec<glib::Object> = (first + old..self.store.n_items()).filter_map(|i| self.store.item(i)).collect();
+        let entries: Vec<_> = objects.iter().map(entry).collect();
+        let headers: Vec<glib::BoxedAnyObject> = self.headers(entries.iter().map(|e| &**e)).into_iter().map(glib::BoxedAnyObject::new).collect();
+        drop(entries);
+        if old > 0 || !headers.is_empty() {
+            self.store.splice(first, old, &headers);
+        }
+        self.group_sorter.changed(gtk::SorterChange::Different);
+        self.filter.changed(gtk::FilterChange::Different);
+        self.update_empty();
+        self.update_status();
+    }
+
+    fn header_at(&self, pos: u32) -> Option<Header> {
+        self.selection.item(pos).and_then(|o| Header::of(&entry(&o)))
+    }
+
+    fn toggle_group(&self, h: &Header) {
+        self.look.groups.borrow().toggle(&self.loc.borrow(), h.place);
+        self.regroup();
+        // The keyboard goes on from the title.
+        let at = (0..self.selection.n_items()).find(|&i| self.header_at(i).is_some_and(|x| x.place == h.place));
+        if let Some(i) = at {
+            // scroll_to() moves the focus only inside a list that has it.
+            let mode = self.look.view.borrow().mode.clone();
+            match mode.as_str() {
+                "icons" => {
+                    self.grid.grab_focus();
+                    self.grid.scroll_to(i, gtk::ListScrollFlags::FOCUS, None);
+                }
+                "columns" => {
+                    self.current_column.grab_focus();
+                    self.current_column.scroll_to(i, gtk::ListScrollFlags::FOCUS, None);
+                }
+                _ => {
+                    self.cv.grab_focus();
+                    self.cv.scroll_to(i, None, gtk::ListScrollFlags::FOCUS, None);
+                }
+            }
+        }
     }
 
     // ---- chrome -----------------------------------------------------------------
@@ -1160,7 +1300,6 @@ impl Tab {
     fn update_chrome(self: &Rc<Self>) {
         let loc = self.loc.borrow().clone();
         let remote = loc.server().is_some();
-        self.apply_columns();
         // The tab names the device (this computer or the server); the path bar
         // below shows where on it.
         if let Some(page) = self.page.borrow().as_ref() {
@@ -1207,19 +1346,19 @@ impl Tab {
 
     fn selected_names(&self) -> Vec<String> {
         let bits = self.selection.selection();
-        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).name.clone()).filter(|n| n != "..").collect()
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).filter(|o| entry(o).is_item()).map(|o| entry(&o).name.clone()).collect()
     }
 
 
     /// The selected entries, in list order.
     pub fn selected_entries(&self) -> Vec<FileEntry> {
         let bits = self.selection.selection();
-        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).clone()).filter(|e| !e.is_parent_row()).collect()
+        (0..bits.size()).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| entry(&o).clone()).filter(FileEntry::is_item).collect()
     }
 
     /// Every name in the folder, hidden ones included.
     pub fn all_names(&self) -> HashSet<String> {
-        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).map(|o| entry(&o).name.clone()).filter(|n| n != "..").collect()
+        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).filter(|o| entry(o).is_item()).map(|o| entry(&o).name.clone()).collect()
     }
 
     /// Reload and select `name` (after creating or renaming it).
@@ -1231,25 +1370,30 @@ impl Tab {
         u32::from(self.store.item(0).is_some_and(|o| entry(&o).is_parent_row()))
     }
 
+    /// The rows that are not files: "..", titles of groups. They are first in the store.
+    fn extra_rows(&self) -> u32 {
+        (0..self.store.n_items()).take_while(|&i| self.store.item(i).is_some_and(|o| !entry(&o).is_item())).count() as u32
+    }
+
     /// The pane's status line: counts, selection size, free space.
     pub fn update_status(&self) {
         let Some(pane) = self.pane.upgrade() else { return };
         if pane.current().map(|t| std::ptr::eq(&*t, self)) != Some(true) {
             return;
         }
-        let shown = self.selection.n_items() - self.parent_rows();
-        let hidden = self.store.n_items() - self.parent_rows() - shown;
-        let bits = self.selection.selection();
-        let selected = bits.size();
+        let extra = self.extra_rows();
+        // The files of a closed group count.
+        let grouped = (self.look.groups.borrow().by() != Group::None).then(|| (0..extra).filter_map(|i| self.store.item(i)).filter_map(|o| Header::of(&entry(&o))).map(|h| h.count).sum());
+        let shown = grouped.unwrap_or_else(|| self.selection.n_items().saturating_sub(extra));
+        let hidden = (self.store.n_items() - extra).saturating_sub(shown);
+        let chosen = self.selected_entries();
+        let selected = chosen.len();
         let mut text = format!("{shown} item{}", if shown == 1 { "" } else { "s" });
         if hidden > 0 {
             text.push_str(&format!(" ({hidden} hidden)"));
         }
         if selected > 0 {
-            let bytes: u64 = (0..selected).filter_map(|i| self.selection.item(bits.nth(i as u32))).map(|o| {
-                let e = entry(&o);
-                if e.is_dir { 0 } else { e.size }
-            }).sum();
+            let bytes: u64 = chosen.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
             if bytes > 0 {
                 text.push_str(&format!(", {selected} selected ({})", fmt::human_size(bytes)));
             } else {
@@ -1275,6 +1419,7 @@ fn name_column() -> gtk::ColumnViewColumn {
         b.append(&gtk::Image::builder().pixel_size(22).build());
         b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
         b.append(&gtk::Box::builder().spacing(3).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build());
+        b.connect_map(mark_row);
         item.set_child(Some(&b));
     });
     factory.connect_bind(|_, item| {
@@ -1286,9 +1431,7 @@ fn name_column() -> gtk::ColumnViewColumn {
         unsafe { b.set_data("shellship-pos", item.position()) };
         let image = b.first_child().and_downcast::<gtk::Image>().unwrap();
         let label = image.next_sibling().and_downcast::<gtk::Label>().unwrap();
-        let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(&e.name, false, e.executable()).to_string() };
-        image.set_icon_name(Some(&icon));
-        label.set_label(&e.name);
+        show_entry(&e, &b, &image, &label);
         label.set_tooltip_text(if e.is_link { Some("Symbolic link") } else { None });
         // Colour tags as dots after the name.
         if let Some(dots) = label.next_sibling().and_downcast::<gtk::Box>() {
@@ -1332,7 +1475,8 @@ fn text_column(
         let l = item.child().and_downcast::<gtk::Label>().unwrap();
         // SAFETY: read back as u32 by the drag source.
         unsafe { l.set_data("shellship-pos", item.position()) };
-        l.set_label(&text(&entry(&obj)));
+        let e = entry(&obj);
+        l.set_label(&if e.is_header() { String::new() } else { text(&e) });
     });
     let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width).resizable(true).build();
     if let Some(order) = order {
@@ -1410,6 +1554,9 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
         }
         menu.append_section(None, &s);
     };
+    if !on_item {
+        crate::viewoptions::add_to(&menu);
+    }
     if on_item {
         section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")]);
         section(&[("Copy to Other Pane", "win.copy-to-other"), ("Move to Other Pane", "win.move-to-other")]);
@@ -1442,14 +1589,58 @@ fn bind_entry(item: &gtk::ListItem, b: &gtk::Box, image: &gtk::Image, label: &gt
     let e = entry(&obj);
     // SAFETY: read back as u32 by the drag source and the context menu.
     unsafe { b.set_data("shellship-pos", item.position()) };
-    let icon = if e.is_dir { crate::theme::folder_icon() } else { crate::filetype::icon_for(&e.name, false, e.executable()).to_string() };
-    image.set_icon_name(Some(&icon));
-    label.set_label(&e.name);
+    show_entry(&e, b, image, label);
     if e.is_hidden() {
         b.add_css_class("hidden-file");
     } else {
         b.remove_css_class("hidden-file");
     }
+}
+
+/// Icon and name, or the title of a group.
+fn show_entry(e: &FileEntry, b: &gtk::Box, image: &gtk::Image, label: &gtk::Label) {
+    let header = Header::of(e);
+    let icon = match &header {
+        Some(h) => if h.open { "pan-down-symbolic" } else { "pan-end-symbolic" }.to_string(),
+        None if e.is_dir => crate::theme::folder_icon(),
+        None => crate::filetype::icon_for(&e.name, false, e.executable()).to_string(),
+    };
+    image.set_icon_name(Some(&icon));
+    label.set_label(&header.as_ref().map_or(e.name.clone(), Header::text));
+    if header.is_some() { b.add_css_class("group-title") } else { b.remove_css_class("group-title") }
+    if b.is_mapped() {
+        mark_row(b);
+    }
+}
+
+/// The row of a group's title has a background too; rows are used again for other entries.
+/// Only for a box on the screen: GTK fills a new row before it has a parent, and a
+/// reference taken and dropped then frees the row.
+fn mark_row(b: &gtk::Box) {
+    let row = std::iter::successors(b.parent(), |w| w.parent()).take(3).find(|w| matches!(w.css_name().as_str(), "row" | "child"));
+    if let Some(row) = row {
+        if b.has_css_class("group-title") { row.add_css_class("group-title") } else { row.remove_css_class("group-title") }
+    }
+}
+
+/// Position of the row under the pointer.
+fn row_at(view: &gtk::Widget, x: f64, y: f64) -> Option<u32> {
+    position_of(view, view.pick(x, y, gtk::PickFlags::DEFAULT))
+}
+
+/// Position of the row of a view that holds this widget.
+fn position_of(view: &gtk::Widget, widget: Option<gtk::Widget>) -> Option<u32> {
+    // SAFETY: set in the factories with this type.
+    let position = |w: &gtk::Widget| unsafe { w.data::<u32>("shellship-pos").map(|p| *p.as_ref()) };
+    std::iter::successors(widget, |w| w.parent()).take_while(|w| w != view).find_map(|w| {
+        // Beside the text the pointer is on the row, or on a cell.
+        let inner = match w.css_name().as_str() {
+            "row" | "child" => w.first_child().map(|c| if c.css_name() == "cell" { c.first_child().unwrap_or(c) } else { c }),
+            "cell" => w.first_child(),
+            _ => None,
+        };
+        position(&w).or_else(|| inner.as_ref().and_then(position))
+    })
 }
 
 /// Big icon above the name (icon view).
@@ -1460,6 +1651,7 @@ fn icon_factory() -> gtk::SignalListItemFactory {
         let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(104).css_classes(["shellship-icon-item"]).build();
         b.append(&gtk::Image::builder().pixel_size(56).build());
         b.append(&gtk::Label::builder().wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(2).ellipsize(gtk::pango::EllipsizeMode::Middle).justify(gtk::Justification::Center).max_width_chars(14).build());
+        b.connect_map(mark_row);
         item.set_child(Some(&b));
     });
     f.connect_bind(|_, item| {
@@ -1481,6 +1673,7 @@ fn name_factory() -> gtk::SignalListItemFactory {
         b.append(&gtk::Image::builder().pixel_size(18).build());
         b.append(&gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
         b.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["dim-label"]).build());
+        b.connect_map(mark_row);
         item.set_child(Some(&b));
     });
     f.connect_bind(|_, item| {
@@ -1495,15 +1688,15 @@ fn name_factory() -> gtk::SignalListItemFactory {
     f
 }
 
-fn sorted(mut v: Vec<FileEntry>, hidden: bool) -> Vec<FileEntry> {
-    v.retain(|e| hidden || !e.is_hidden());
-    v.sort_by(|a, b| folder_order(a.is_dir, b.is_dir).then_with(|| fmt::natural(&a.name, &b.name)));
+fn sorted(mut v: Vec<FileEntry>, view: &View) -> Vec<FileEntry> {
+    v.retain(|e| view.show_hidden || !e.is_hidden());
+    v.sort_by(|a, b| shellship_model::history::folder_order(a.is_dir, b.is_dir, view.folders_first).then_with(|| fmt::natural(&a.name, &b.name)));
     v
 }
 
 impl Tab {
     /// "list", "icons" or "columns".
-    pub fn set_view(self: &Rc<Self>, mode: &str) {
+    fn set_view(self: &Rc<Self>, mode: &str) {
         self.views.set_visible_child_name(mode);
         if mode == "columns" {
             self.render_columns();
@@ -1570,7 +1763,7 @@ impl Tab {
         let loc = self.loc.borrow().clone();
         let crumbs = loc.crumbs();
         let start = crumbs.len().saturating_sub(4);
-        let hidden = self.ctx().is_some_and(|c| c.show_hidden.get());
+        let view = self.view();
         for w in crumbs[start..].windows(2) {
             let (parent, child) = (&w[0].1, &w[1].1);
             let store = gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -1578,7 +1771,7 @@ impl Tab {
             let cached = self.column_cache.borrow().get(&key).cloned();
             match cached {
                 Some(entries) => {
-                    for e in sorted(entries, hidden) {
+                    for e in sorted(entries, &view) {
                         store.append(&glib::BoxedAnyObject::new(e));
                     }
                 }
@@ -1669,9 +1862,9 @@ impl Tab {
             if t.selected_entries().first().map(|e| e.name.as_str()) != Some(name.as_str()) {
                 return;
             }
-            let hidden = t.ctx().is_some_and(|c| c.show_hidden.get());
+            let view = t.view();
             t.preview_store.remove_all();
-            for e in sorted(entries, hidden) {
+            for e in sorted(entries, &view) {
                 t.preview_store.append(&glib::BoxedAnyObject::new(e));
             }
         });

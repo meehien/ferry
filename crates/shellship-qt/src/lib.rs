@@ -17,6 +17,7 @@ mod more;
 mod ops;
 mod options;
 mod toolbar;
+mod views;
 mod watch;
 mod ffi;
 
@@ -26,3 +27,4 @@ pub use keys_sync::*;
 pub use more::*;
 pub use ops::*;
 pub use toolbar::*;
+pub use views::*;

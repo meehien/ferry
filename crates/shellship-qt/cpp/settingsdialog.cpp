@@ -255,7 +255,7 @@ QWidget *SettingsDialog::columnsPage() {
         auto fill = [list, remote](const QString &select) {
             const QSignalBlocker block(list);
             list->clear();
-            for (const QString &line : take(shellship_columns(remote)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            for (const QString &line : take(shellship_columns(0, remote)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
                 const QStringList f = line.split(QLatin1Char('\t'));
                 if (f.size() < 3 || f[0] == QLatin1String("name"))
                     continue;
@@ -268,19 +268,17 @@ QWidget *SettingsDialog::columnsPage() {
             }
         };
         fill(QString());
-        connect(list, &QListWidget::itemChanged, this, [this, remote](QListWidgetItem *i) {
-            shellship_column_show(u8(i->data(Qt::UserRole).toString()).constData(), remote, i->checkState() == Qt::Checked);
-            emit columnsChanged();
+        connect(list, &QListWidget::itemChanged, this, [remote](QListWidgetItem *i) {
+            shellship_column_show(0, u8(i->data(Qt::UserRole).toString()).constData(), remote, i->checkState() == Qt::Checked);
         });
-        auto move = [this, list, remote, fill](int step) {
+        auto move = [list, remote, fill](int step) {
             const QListWidgetItem *i = list->currentItem();
             // Moves are among the shown columns.
             if (!i || i->checkState() != Qt::Checked)
                 return;
             const QString id = i->data(Qt::UserRole).toString();
-            shellship_column_move(u8(id).constData(), remote, step);
+            shellship_column_move(0, u8(id).constData(), remote, step);
             fill(id);
-            emit columnsChanged();
         };
         connect(upButton, &QPushButton::clicked, this, [move] { move(-1); });
         connect(downButton, &QPushButton::clicked, this, [move] { move(1); });
@@ -314,7 +312,6 @@ void SettingsDialog::importSettings() {
         MessageBox::warning(this, tr("Import Settings"), error);
         return;
     }
-    emit columnsChanged();
     fillPages();
     m_list->setCurrentRow(0);
 }

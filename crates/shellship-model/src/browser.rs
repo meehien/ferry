@@ -6,7 +6,7 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
-use crate::history::{self, History};
+use crate::history::History;
 use crate::vfs::{self, FileEntry, Location};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,9 +202,4 @@ pub fn device_name(loc: &Location) -> String {
             if ok && n > 0 { String::from_utf8_lossy(&buf[..n]).into_owned() } else { "localhost".into() }
         }
     }
-}
-
-/// Whether the listing shows `e`, from the settings (hidden files).
-pub fn shown(e: &FileEntry) -> bool {
-    history::visible(e, crate::settings::get().show_hidden, None)
 }

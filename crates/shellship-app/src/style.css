@@ -181,6 +181,12 @@ listview.shellship-column > row:nth-child(even) { background-color: var(--shells
 columnview > listview > row:hover { background-color: var(--shellship-hover); }
 columnview > listview > row:selected { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 columnview > listview > row > cell { padding: 0 8px; }
+/* The title of a group of files. */
+columnview > listview > row.group-title,
+.shellship-pane listview.shellship-column > row.group-title,
+.shellship-pane .shellship-grid > child.group-title:selected { background-color: var(--shellship-hover); color: inherit; }
+box.group-title label { font-weight: 600; }
+box.group-title image { color: var(--shellship-secondary); }
 columnview .meta { color: var(--shellship-secondary); font-feature-settings: "tnum"; }
 columnview row:selected .meta { color: var(--shellship-selected-meta); }
 columnview .hidden-file { opacity: 0.55; }

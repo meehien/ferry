@@ -25,6 +25,7 @@ mod sidebar;
 mod theme;
 mod toolbar;
 mod transfers;
+mod viewoptions;
 mod window;
 mod workspaces;
 

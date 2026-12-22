@@ -59,6 +59,9 @@ pub fn mirror_step(from: &Location, to: &Location) -> Option<Mirror> {
 /// Whether a listing shows `e`: hidden files when chosen, and only items with
 /// `tag` while filtering by one (sidebar Tags).
 pub fn visible(e: &FileEntry, show_hidden: bool, tag: Option<&str>) -> bool {
+    if e.is_header() {
+        return true;
+    }
     if e.is_parent_row() {
         return tag.is_none();
     }

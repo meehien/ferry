@@ -1,10 +1,13 @@
 #include "filemodel.h"
 
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
+#include <QMap>
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QUrl>
 
@@ -132,6 +135,55 @@ void FileModel::load(quint64 id, bool remote, const QString &dir, bool withParen
     endResetModel();
 }
 
+void FileModel::clear() {
+    beginResetModel();
+    m_items.clear();
+    m_closed.clear();
+    endResetModel();
+}
+
+void FileModel::group(const std::function<bool(const FileItem &)> &shown) {
+    const int first = !m_items.isEmpty() && m_items.first().parent ? 1 : 0;
+    int files = first;
+    while (files < m_items.size() && m_items[files].header)
+        ++files;
+    if (files > first) {
+        beginRemoveRows({}, first, files - 1);
+        m_items.remove(first, files - first);
+        endRemoveRows();
+    }
+    QVector<quint32> places(m_items.size() - first, 0);
+    const bool grouped = shellship_view_groups(m_browser, places.data(), places.size());
+    QMap<quint32, quint32> counts;
+    for (int i = first; i < m_items.size(); ++i) {
+        FileItem &it = m_items[i];
+        it.place = places.value(int(it.index));
+        if (grouped && shown(it))
+            ++counts[it.place];
+    }
+    m_closed.clear();
+    QVector<FileItem> headers;
+    for (auto c = counts.cbegin(); c != counts.cend(); ++c) {
+        const QString text = take(shellship_view_group(m_browser, c.key(), c.value()));
+        FileItem h;
+        h.header = true;
+        h.name = text.section(QChar(0x1f), 0, 0);
+        h.open = text.section(QChar(0x1f), 1) == QLatin1String("1");
+        h.place = c.key();
+        h.index = UINT32_MAX;
+        h.icon = h.open ? QIcon::fromTheme(QStringLiteral("arrow-down"), QIcon::fromTheme(QStringLiteral("go-down")))
+                        : QIcon::fromTheme(QStringLiteral("arrow-right"), QIcon::fromTheme(QStringLiteral("go-next")));
+        if (!h.open)
+            m_closed.insert(h.place);
+        headers << h;
+    }
+    if (!headers.isEmpty()) {
+        beginInsertRows({}, first, first + headers.size() - 1);
+        m_items = m_items.mid(0, first) + headers + m_items.mid(first);
+        endInsertRows();
+    }
+}
+
 int FileModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : m_items.size(); }
 
 int FileModel::columnCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : ColumnCount; }
@@ -176,7 +228,16 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
         break;
     case Qt::UserRole + 10: // tags, for NameDelegate
         return it.tags;
+    case Qt::BackgroundRole:
+        if (it.header)
+            return QGuiApplication::palette().color(QPalette::Window);
+        break;
     case Qt::FontRole:
+        if (it.header) {
+            QFont f = QGuiApplication::font();
+            f.setBold(true);
+            return f;
+        }
         if (index.column() == Permissions || index.column() == Octal) {
             QFont f(QStringLiteral("monospace"));
             f.setStyleHint(QFont::Monospace);
@@ -195,6 +256,8 @@ QVariant FileModel::headerData(int section, Qt::Orientation orientation, int rol
 }
 
 Qt::ItemFlags FileModel::flags(const QModelIndex &index) const {
+    if (index.isValid() && m_items[index.row()].header)
+        return Qt::ItemIsEnabled;
     Qt::ItemFlags f = QAbstractTableModel::flags(index);
     if (index.isValid() && !m_items[index.row()].parent)
         f |= Qt::ItemIsDragEnabled;
@@ -210,7 +273,7 @@ QMimeData *FileModel::mimeData(const QModelIndexList &indexes) const {
         if (i.column() != 0)
             continue;
         const FileItem &it = m_items[i.row()];
-        if (it.parent)
+        if (!it.isFile())
             continue;
         idx << it.index;
         if (!m_remote)
@@ -252,9 +315,16 @@ void FileSortProxy::setFoldersFirst(bool first) {
 }
 
 bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex &) const {
-    const FileItem &it = static_cast<FileModel *>(sourceModel())->item(row);
+    const auto *m = static_cast<FileModel *>(sourceModel());
+    const FileItem &it = m->item(row);
+    if (it.header)
+        return true;
     if (it.parent)
         return m_showParent && m_tag.isEmpty();
+    return shows(it) && !m->closed(it);
+}
+
+bool FileSortProxy::shows(const FileItem &it) const {
     return (m_showHidden || !it.hidden) && (m_tag.isEmpty() || it.tags.contains(m_tag));
 }
 
@@ -262,14 +332,16 @@ bool FileSortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const {
     auto *m = static_cast<FileModel *>(sourceModel());
     const FileItem &x = m->item(a.row());
     const FileItem &y = m->item(b.row());
-    // ".." stays on top in both directions.
+    // Above in both directions: "..", groups with their titles, folders.
+    auto above = [this](bool xFirst) { return (sortOrder() == Qt::AscendingOrder) == xFirst; };
     if (x.parent != y.parent)
-        return (sortOrder() == Qt::AscendingOrder) == x.parent;
-    if (m_foldersFirst && x.isDir != y.isDir) {
-        // Folders stay on top in both directions.
-        const bool ascending = sortOrder() == Qt::AscendingOrder;
-        return ascending ? x.isDir : y.isDir;
-    }
+        return above(x.parent);
+    if (x.place != y.place)
+        return above(x.place < y.place);
+    if (x.header != y.header)
+        return above(x.header);
+    if (m_foldersFirst && x.isDir != y.isDir)
+        return above(x.isDir);
     auto num = [](auto p, auto q) { return p < q; };
     switch (a.column()) {
     case FileModel::Size:

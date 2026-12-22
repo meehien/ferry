@@ -63,9 +63,6 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_model->setBrowser(m_id);
     m_proxy = new FileSortProxy(this);
     m_proxy->setSourceModel(m_model);
-    m_proxy->setShowHidden(shellship_setting_bool("show-hidden"));
-    m_proxy->setFoldersFirst(shellship_setting_bool("folders-first"));
-    m_proxy->sort(FileModel::Name, Qt::AscendingOrder);
 
     m_views = new QStackedWidget(m_pages);
 
@@ -97,9 +94,13 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
         m_pendingWidths.insert(QString::fromLatin1(FileModel::columnId(logical)), size);
         QTimer::singleShot(600, this, [this] {
             for (auto it = m_pendingWidths.cbegin(); it != m_pendingWidths.cend(); ++it)
-                shellship_column_width(u8(it.key()).constData(), it.value());
+                shellship_column_width(m_id, u8(it.key()).constData(), it.value());
             m_pendingWidths.clear();
         });
+    });
+    connect(h, &QHeaderView::sortIndicatorChanged, this, [this](int column, Qt::SortOrder order) {
+        if (!m_applying)
+            sortBy(QString::fromLatin1(FileModel::columnId(column)), order == Qt::DescendingOrder);
     });
     m_views->addWidget(m_view);
 
@@ -113,7 +114,6 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_icons->setIconSize(QSize(48, 48));
     m_icons->setGridSize(QSize(110, 90));
     m_icons->setWordWrap(true);
-    m_icons->setUniformItemSizes(true);
     setupItemView(m_icons);
     m_views->addWidget(m_icons);
 
@@ -149,7 +149,6 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     });
     columns->setSizes({1, 1, 1});
     m_views->addWidget(columns);
-    applyLook();
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         if (m_mode != Columns)
             return;
@@ -189,6 +188,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
 
     setActive(false);
     m_location = encoded;
+    applyView();
     shellship_browser_reload(m_id);
 }
 
@@ -213,7 +213,7 @@ void TabView::setupItemView(QAbstractItemView *v) {
         emit activated();
         QModelIndex i = v->indexAt(pos);
         // "..": as empty space (the folder's menu).
-        if (i.isValid() && m_model->item(m_proxy->mapToSource(i).row()).parent)
+        if (i.isValid() && !m_model->item(m_proxy->mapToSource(i).row()).isFile())
             i = QModelIndex();
         if (i.isValid() && !v->selectionModel()->isRowSelected(i.row(), QModelIndex()))
             v->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
@@ -224,6 +224,10 @@ void TabView::setupItemView(QAbstractItemView *v) {
     v->installEventFilter(this);
     v->viewport()->installEventFilter(this);
     connect(v, &QAbstractItemView::activated, this, &TabView::openIndex);
+    connect(v, &QAbstractItemView::clicked, this, [this](const QModelIndex &i) {
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.header)
+            toggleGroup(it.place);
+    });
 }
 
 void TabView::dispatch(quint64 id, int kind, const char *text) {
@@ -236,7 +240,7 @@ QList<TabView *> TabView::all() { return s_tabs.values(); }
 QVector<quint32> TabView::selectedIndices() const {
     QVector<quint32> out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.isFile())
             out << it.index;
     return out;
 }
@@ -244,7 +248,7 @@ QVector<quint32> TabView::selectedIndices() const {
 QStringList TabView::selectedNames() const {
     QStringList out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.isFile())
             out << it.name;
     return out;
 }
@@ -252,7 +256,7 @@ QStringList TabView::selectedNames() const {
 QVector<FileItem> TabView::selectedItems() const {
     QVector<FileItem> out;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); !it.parent)
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.isFile())
             out << it;
     return out;
 }
@@ -262,7 +266,7 @@ bool TabView::singleSelection(QString *name, bool *isDir) const {
     if (rows.size() != 1)
         return false;
     const FileItem &it = m_model->item(m_proxy->mapToSource(rows.first()).row());
-    if (it.parent)
+    if (!it.isFile())
         return false;
     *name = it.name;
     *isDir = it.isDir;
@@ -272,7 +276,7 @@ bool TabView::singleSelection(QString *name, bool *isDir) const {
 QStringList TabView::allNames() const {
     QStringList out;
     for (int r = 0; r < m_model->rowCount(); ++r)
-        if (!m_model->item(r).parent)
+        if (m_model->item(r).isFile())
             out << m_model->item(r).name;
     return out;
 }
@@ -280,7 +284,7 @@ QStringList TabView::allNames() const {
 QVector<FileItem> TabView::shownItems() const {
     QVector<FileItem> out;
     for (int r = 0; r < m_proxy->rowCount(); ++r)
-        if (const FileItem &it = m_model->item(m_proxy->mapToSource(m_proxy->index(r, 0)).row()); !it.parent)
+        if (const FileItem &it = m_model->item(m_proxy->mapToSource(m_proxy->index(r, 0)).row()); it.isFile())
             out << it;
     return out;
 }
@@ -305,9 +309,9 @@ void TabView::refresh() {
     reload();
 }
 
-void TabView::setFoldersFirst(bool first) { m_proxy->setFoldersFirst(first); }
 void TabView::setTag(const QString &tag) {
     m_proxy->setTag(tag);
+    regroup();
     emit changed();
 }
 
@@ -319,8 +323,10 @@ QString TabView::display() const { return take(shellship_browser_display(m_id));
 bool TabView::remote() const { return shellship_browser_remote(m_id); }
 
 QString TabView::status() const {
-    const int shown = m_proxy->rowCount();
-    const int selected = m_view->selectionModel()->selectedRows().size();
+    int shown = 0;
+    for (int r = 0; r < m_model->rowCount(); ++r)
+        shown += m_model->item(r).isFile() && m_proxy->shows(m_model->item(r));
+    const int selected = selectedIndices().size();
     QString s = shown == 1 ? tr("1 item") : tr("%1 items").arg(shown);
     if (selected > 0)
         s += tr(", %1 selected").arg(selected);
@@ -341,8 +347,52 @@ void TabView::focusList() {
     }
 }
 
-void TabView::setShowHidden(bool show) {
-    m_proxy->setShowHidden(show);
+void TabView::sortBy(const QString &column, bool descending) {
+    shellship_view_sort(m_id, u8(column).constData(), descending);
+    applyView();
+}
+
+// Show the folder as its options say.
+void TabView::applyView() {
+    const QStringList now = take(shellship_view(m_id)).split(QChar(0x1f));
+    const QStringList before = std::exchange(m_shown, now);
+    applyLook();
+    applyColumns();
+    const int column = FileModel::columnFor(now.value(Sort));
+    if (column >= 0) {
+        m_applying = true;
+        m_view->sortByColumn(column, now.value(Descending) == QLatin1String("1") ? Qt::DescendingOrder : Qt::AscendingOrder);
+        m_applying = false;
+    }
+    const auto different = [&](std::initializer_list<ViewField> fields) {
+        return std::any_of(fields.begin(), fields.end(), [&](ViewField f) { return before.value(f) != now.value(f); });
+    };
+    if (different({Mode}))
+        setViewMode(now.value(Mode) == QLatin1String("icons") ? Icons : now.value(Mode) == QLatin1String("columns") ? Columns : List);
+    if (different({Sort, Descending, FoldersFirst, GroupBy, ShowHidden})) {
+        m_proxy->setShowHidden(now.value(ShowHidden) == QLatin1String("1"));
+        m_proxy->setFoldersFirst(now.value(FoldersFirst) == QLatin1String("1"));
+        regroup();
+        emit changed();
+    }
+    emit viewChanged();
+}
+
+void TabView::regroup() {
+    m_model->group([this](const FileItem &it) { return m_proxy->shows(it); });
+    m_proxy->invalidate();
+}
+
+void TabView::toggleGroup(quint32 place) {
+    shellship_view_group_toggle(m_id, place);
+    regroup();
+    // The keyboard goes on from the title.
+    for (int r = 0; r < m_proxy->rowCount(); ++r) {
+        const QModelIndex i = m_proxy->index(r, 0);
+        const FileItem &it = m_model->item(m_proxy->mapToSource(i).row());
+        if (it.header && it.place == place)
+            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+    }
     emit changed();
 }
 
@@ -426,7 +476,7 @@ void TabView::applyColumns() {
     QHeaderView *h = m_view->header();
     const int cw = fontMetrics().averageCharWidth();
     int visual = 0;
-    for (const QString &line : take(shellship_columns(m_model->remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+    for (const QString &line : take(shellship_columns(m_id, remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QLatin1Char('\t'));
         const int c = FileModel::columnFor(f.value(0));
         if (c < 0)
@@ -453,8 +503,7 @@ void TabView::saveOrder() {
         if (!m_view->isColumnHidden(c))
             shown << QString::fromLatin1(FileModel::columnId(c));
     }
-    shellship_column_order(u8(shown.join(QLatin1Char('\n'))).constData(), m_model->remote());
-    emit columnsChanged();
+    shellship_column_order(m_id, u8(shown.join(QLatin1Char('\n'))).constData(), remote());
 }
 
 // The header's menu, as GTK's: columns to show, move the one clicked, reset.
@@ -469,26 +518,22 @@ void TabView::headerMenu(const QPoint &pos) {
         a->setCheckable(true);
         a->setChecked(!m_view->isColumnHidden(c));
         connect(a, &QAction::toggled, this, [this, c, remote](bool on) {
-            shellship_column_show(FileModel::columnId(c), remote, on);
-            emit columnsChanged();
+            shellship_column_show(m_id, FileModel::columnId(c), remote, on);
         });
     }
     if (clicked > 0) {
         menu.addSeparator();
         const QByteArray id = FileModel::columnId(clicked);
         connect(menu.addAction(QIcon::fromTheme(QStringLiteral("go-previous")), tr("Move Left")), &QAction::triggered, this, [this, id, remote] {
-            shellship_column_move(id.constData(), remote, -1);
-            emit columnsChanged();
+            shellship_column_move(m_id, id.constData(), remote, -1);
         });
         connect(menu.addAction(QIcon::fromTheme(QStringLiteral("go-next")), tr("Move Right")), &QAction::triggered, this, [this, id, remote] {
-            shellship_column_move(id.constData(), remote, 1);
-            emit columnsChanged();
+            shellship_column_move(m_id, id.constData(), remote, 1);
         });
     }
     menu.addSeparator();
     connect(menu.addAction(tr("Reset Columns")), &QAction::triggered, this, [this] {
-        shellship_columns_reset();
-        emit columnsChanged();
+        shellship_columns_reset(m_id);
     });
     menu.exec(h->mapToGlobal(pos));
 }
@@ -508,7 +553,7 @@ void TabView::fillColumns() {
 
 void TabView::applyLook() {
     // The icon sets the height of a row (Breeze draws small ones monochrome).
-    const QString density = take(shellship_setting("density"));
+    const QString density = viewOption(RowHeight);
     const int icon = density == QLatin1String("compact") ? 16 : density == QLatin1String("large") ? 32 : 22;
     const bool zebra = shellship_setting_bool("zebra");
     for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_view), static_cast<QAbstractItemView *>(m_parentList), static_cast<QAbstractItemView *>(m_currentList),
@@ -518,7 +563,7 @@ void TabView::applyLook() {
 }
 
 void TabView::listInto(QListWidget *list, const QString &encoded, const QString &select) {
-    const bool hidden = shellship_setting_bool("show-hidden");
+    const bool hidden = viewOption(ShowHidden) == QLatin1String("1");
     auto id = std::make_shared<quint64>(0);
     const quint64 req = Hub::instance()->request(list, [id, list, select, hidden](const QString &error) {
         Q_UNUSED(error);
@@ -556,11 +601,10 @@ void TabView::onEvent(int kind, const QString &text) {
         m_pages->setCurrentIndex(LoadingPage);
         break;
     case SHELLSHIP_EVENT_LOADED: {
+        m_model->clear();
+        applyView();
         m_model->load(m_id, remote(), remote() ? QString() : display(), shellship_setting_bool("parent-row") && !take(shellship_location_parent(u8(encoded()).constData())).isEmpty());
-        if (m_columnsFor != int(m_model->remote())) {
-            m_columnsFor = int(m_model->remote());
-            applyColumns();
-        }
+        regroup();
         m_pages->setCurrentIndex(ListPage);
         QModelIndex current;
         // After a refresh: the same items selected again, where still there.
@@ -615,6 +659,9 @@ void TabView::openIndex(const QModelIndex &index) {
     if (!index.isValid())
         return;
     const FileItem &it = m_model->item(m_proxy->mapToSource(index).row());
+    // The click has closed or opened the group.
+    if (it.header)
+        return;
     if (it.parent) {
         up();
         return;
@@ -639,11 +686,26 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
     auto *view = qobject_cast<QAbstractItemView *>(watched);
+    // Space is also the key of the preview: on the title of a group it is ours.
+    if (view && event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space) {
+        const QModelIndex i = view->currentIndex();
+        if (i.isValid() && m_model->item(m_proxy->mapToSource(i).row()).header) {
+            event->accept();
+            return true;
+        }
+    }
     if (view && event->type() == QEvent::KeyPress) {
         auto *k = static_cast<QKeyEvent *>(event);
         if (k->key() == Qt::Key_Backspace) {
             up();
             return true;
+        }
+        const QModelIndex i = view->currentIndex();
+        if (i.isValid() && (k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter || k->key() == Qt::Key_Space)) {
+            if (const FileItem &it = m_model->item(m_proxy->mapToSource(i).row()); it.header) {
+                toggleGroup(it.place);
+                return true;
+            }
         }
     }
     QWidget *viewport = nullptr;

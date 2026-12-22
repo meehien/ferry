@@ -25,6 +25,24 @@ struct Shown {
 pub trait Form {
     fn row_of(&mut self, id: &str) -> Option<Row>;
     fn set(&mut self, id: &str, value: &str);
+    /// A change can change other rows.
+    fn related(&self) -> bool {
+        false
+    }
+}
+
+impl Form for shellship_model::views::Form {
+    fn row_of(&mut self, id: &str) -> Option<Row> {
+        shellship_model::views::Form::row_of(self, id)
+    }
+
+    fn set(&mut self, id: &str, value: &str) {
+        shellship_model::views::Form::set(self, id, value);
+    }
+
+    fn related(&self) -> bool {
+        true
+    }
 }
 
 impl Form for Editor {
@@ -101,8 +119,12 @@ impl Rows {
         match &self.form {
             Some(f) => {
                 f.borrow_mut().set(id, value.unwrap_or_default());
-                self.refresh(Some(id));
-                self.refresh(Some("example"));
+                if f.borrow().related() {
+                    self.refresh(None);
+                } else {
+                    self.refresh(Some(id));
+                    self.refresh(Some("example"));
+                }
                 (self.toast)("");
             }
             None => {
@@ -111,6 +133,11 @@ impl Rows {
                 }
             }
         }
+    }
+
+    /// Show all rows again, after a change that was not made in them.
+    pub fn reload(&self) {
+        self.refresh(None);
     }
 
     /// Put the cursor in a row.

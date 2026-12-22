@@ -55,7 +55,7 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     let opts = gtk::Box::builder().spacing(14).build();
     let mode = gtk::DropDown::from_strings(&["Left → Right (mirror)", "Left ← Right (mirror)", "Both ways (newer wins)"]);
     let subfolders = gtk::CheckButton::builder().label("Subfolders").active(true).build();
-    let hidden = gtk::CheckButton::builder().label("Hidden files").active(ctx.show_hidden.get()).build();
+    let hidden = gtk::CheckButton::builder().label("Hidden files").active(ctx.active_tab().is_none_or(|t| t.view().show_hidden)).build();
     let orphans = gtk::CheckButton::builder().label("Delete items missing from the source").build();
     let size_only = gtk::CheckButton::builder().label("Compare size only").tooltip_text("Ignore modification times").build();
     let compare_btn = gtk::Button::builder().label("Compare").css_classes(["suggested-action"]).build();

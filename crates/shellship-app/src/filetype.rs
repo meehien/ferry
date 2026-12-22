@@ -12,12 +12,7 @@ pub fn icon_for(name: &str, is_dir: bool, executable: bool) -> &'static str {
     if is_dir {
         return "shellship-folder";
     }
-    let lower = name.to_ascii_lowercase();
-    if let Some(icon) = by_name(&lower) {
-        return icon;
-    }
-    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    if let Some(icon) = by_extension(ext) {
+    if let Some(icon) = shellship_model::filekind::icon(name) {
         return icon;
     }
     let (ct, _) = gio::content_type_guess(Some(name), None);
@@ -32,37 +27,6 @@ pub fn icon_for(name: &str, is_dir: bool, executable: bool) -> &'static str {
         _ if executable => "shellship-executable",
         _ => "shellship-file",
     }
-}
-
-fn by_name(lower: &str) -> Option<&'static str> {
-    Some(match lower {
-        "license" | "licence" | "copying" | "readme" | "authors" | "changelog" | "notice" => "shellship-text",
-        "makefile" | "dockerfile" | "containerfile" | "justfile" | "pkgbuild" | "cmakelists.txt" => "shellship-code",
-        ".env" | ".gitignore" | ".gitattributes" | ".htaccess" | ".editorconfig" | ".dockerignore" | ".npmrc" | ".bashrc" | ".zshrc" | ".profile" => "shellship-config",
-        _ if lower.starts_with(".env.") => "shellship-config",
-        _ => return None,
-    })
-}
-
-fn by_extension(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "rs" | "c" | "h" | "cc" | "cpp" | "hpp" | "py" | "js" | "mjs" | "ts" | "jsx" | "tsx" | "php" | "rb" | "go" | "java" | "kt" | "swift" | "cs" | "html" | "htm" | "css" | "scss" | "json" | "xml" | "lua" | "pl" | "vue" | "svelte" | "zig" | "dart" | "qml" => "shellship-code",
-        "toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "env" | "lock" | "properties" | "service" | "desktop" => "shellship-config",
-        "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" => "shellship-script",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff" | "avif" | "heic" | "psd" | "xcf" => "shellship-image",
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "lz4" | "deb" | "rpm" | "apk" | "jar" => "shellship-archive",
-        "pdf" => "shellship-pdf",
-        "mp3" | "flac" | "wav" | "ogg" | "oga" | "m4a" | "opus" | "aac" => "shellship-audio",
-        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => "shellship-video",
-        "csv" | "tsv" | "xls" | "xlsx" | "ods" => "shellship-spreadsheet",
-        "sql" | "sqlite" | "sqlite3" | "db" | "mdb" => "shellship-database",
-        "iso" | "img" | "dmg" | "qcow2" | "vmdk" | "vdi" => "shellship-diskimage",
-        "ttf" | "otf" | "woff" | "woff2" => "shellship-font",
-        "log" => "shellship-log",
-        "txt" | "md" | "markdown" | "rst" | "adoc" | "org" => "shellship-text",
-        "exe" | "bin" | "appimage" | "so" => "shellship-executable",
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

@@ -7,8 +7,11 @@
 #include <QCollator>
 #include <QIcon>
 #include <QSortFilterProxyModel>
+#include <QSet>
 #include <QStringList>
 #include <QVector>
+
+#include <functional>
 
 class QMimeData;
 
@@ -37,6 +40,12 @@ struct FileItem {
     bool hidden = false;
     // The ".." row: the enclosing folder (not a file; never selected for operations).
     bool parent = false;
+    // The title of a group (closed or open), above its files.
+    bool header = false;
+    bool open = true;
+    // The group's place in the list.
+    quint32 place = 0;
+    bool isFile() const { return !parent && !header; }
     // Index in the model's listing (shellship_browser_open takes it).
     quint32 index = 0;
 };
@@ -56,6 +65,11 @@ public:
     // servers), so local files can be typed by content.
     // `withParent`: a ".." row first.
     void load(quint64 id, bool remote, const QString &dir, bool withParent);
+    void clear();
+    // The groups, for the files that `shown` takes.
+    void group(const std::function<bool(const FileItem &)> &shown);
+    // Its group is closed.
+    bool closed(const FileItem &it) const { return it.isFile() && m_closed.contains(it.place); }
     const FileItem &item(int row) const { return m_items[row]; }
     bool remote() const { return m_remote; }
     void setBrowser(quint64 id) { m_browser = id; }
@@ -77,6 +91,7 @@ public:
 
 private:
     QVector<FileItem> m_items;
+    QSet<quint32> m_closed;
     bool m_remote = false;
     quint64 m_browser = 0;
     QString m_dir;
@@ -92,6 +107,8 @@ public:
     void setFoldersFirst(bool first);
     void setTag(const QString &tag);
     void setShowParent(bool show);
+    // Not hidden, and with the tag; its group can still be closed.
+    bool shows(const FileItem &it) const;
 
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;

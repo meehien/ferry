@@ -22,9 +22,10 @@ pub fn human_size(bytes: u64) -> String {
     size_in(bytes, BINARY_SIZES.with(Cell::get))
 }
 
+const UNITS: [[&str; 5]; 2] = [["B", "KB", "MB", "GB", "TB"], ["B", "KiB", "MiB", "GiB", "TiB"]];
+
 fn size_in(bytes: u64, binary: bool) -> String {
-    let (base, units): (f64, [&str; 5]) =
-        if binary { (1024.0, ["B", "KiB", "MiB", "GiB", "TiB"]) } else { (1000.0, ["B", "KB", "MB", "GB", "TB"]) };
+    let (base, units) = (if binary { 1024.0 } else { 1000.0 }, UNITS[usize::from(binary)]);
     if (bytes as f64) < base {
         return format!("{bytes} B");
     }
@@ -62,7 +63,40 @@ pub fn time(secs: Option<i64>) -> String {
     strftime("%d %b %Y %H:%M", &t)
 }
 
-fn now_secs() -> i64 {
+pub(crate) fn binary_sizes() -> bool {
+    BINARY_SIZES.with(Cell::get)
+}
+
+/// `n` times the unit of this power: "100 MB".
+pub(crate) fn round_size(n: u64, power: u32, binary: bool) -> String {
+    format!("{n} {}", UNITS[usize::from(binary)][power as usize])
+}
+
+/// The periods for groups by date, newest first: from when, and the name.
+pub(crate) fn periods(now: i64) -> Vec<(i64, String)> {
+    let Some(today) = local(now) else { return vec![(i64::MIN, "Any Date".into())] };
+    let start = |year: i32, month: i32, day: i32| {
+        // SAFETY: all zero is a valid tm; mktime reads and corrects it.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_isdst) = (year, month, day, -1);
+        unsafe { libc::mktime(&mut tm) as i64 }
+    };
+    let day = |back: i32| start(today.tm_year, today.tm_mon, today.tm_mday - back);
+    let mut all = vec![(day(-1), "After Today".to_string()), (day(0), "Today".into()), (day(1), "Yesterday".into()), (day(7), "Previous 7 Days".into()), (day(30), "Previous 30 Days".into())];
+    let months = (0..=today.tm_mon).rev().map(|m| {
+        let from = start(today.tm_year, m, 1);
+        (from, local(from).map(|t| strftime("%B", &t)).unwrap_or_default())
+    });
+    let years = (70..=today.tm_year).rev().map(|y| (start(y, 0, 1), (y + 1900).to_string()));
+    for p in months.chain(years).chain([(i64::MIN, "Before 1970".into())]) {
+        if all.last().is_some_and(|l| p.0 < l.0) {
+            all.push(p);
+        }
+    }
+    all
+}
+
+pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -139,6 +173,20 @@ mod tests {
         assert_eq!(size_in(1023, true), "1023 B");
         assert_eq!(size_in(1024, true), "1.0 KiB");
         assert_eq!(size_in(48_800_000, true), "47 MiB");
+    }
+
+    #[test]
+    fn periods_of_time() {
+        // 22 December 2026, about noon: 30 days before it is in November.
+        let names = |now: i64| periods(now).into_iter().map(|p| p.1).collect::<Vec<_>>();
+        let december = names(1_797_940_800);
+        assert_eq!(december[..5], ["After Today", "Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"]);
+        assert_eq!((december.len(), december[december.len() - 1].as_str()), (5 + 11 + 56 + 1, "Before 1970"));
+        assert_eq!(december[16], "2025");
+        // 10 January 2027: the 30 days begin in December.
+        let january = names(1_799_582_400);
+        assert_eq!(january[5], "2026");
+        assert!(periods(1_797_940_800).windows(2).all(|w| w[1].0 < w[0].0));
     }
 
     #[test]

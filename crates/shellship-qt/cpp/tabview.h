@@ -53,13 +53,15 @@ public:
     // Reload keeping the selection (after a transfer changed the folder).
     void refresh();
     void setActive(bool active);
-    void setShowHidden(bool show);
-    void setFoldersFirst(bool first);
     void setTag(const QString &tag);
-    void setViewMode(ViewMode mode);
-    // Columns from the settings (after a change anywhere).
-    void applyColumns();
-    // Row height and alternating colours from the settings.
+    // The options of the folder (views.rs), after a change anywhere.
+    void applyView();
+    // As a click on a header does.
+    void sortBy(const QString &column, bool descending);
+    // Fields of shellship_view().
+    enum ViewField { Mode, Sort, Descending, FoldersFirst, GroupBy, ShowHidden, RowHeight };
+    QString viewOption(ViewField field) const { return m_shown.value(field); }
+    // Row height, and alternating colours from the settings.
     void applyLook();
     void focusList();
     void selectAll();
@@ -80,8 +82,8 @@ signals:
     void contextMenuRequested(const QPoint &globalPos, bool onItem);
     // Something was dropped here: ShellShip's payload or local paths (one per line).
     void dropped(const QString &payload, bool move);
-    // The header's column menu changed the columns: every tab re-applies them.
-    void columnsChanged();
+    // The folder is shown in another way (menus, buttons).
+    void viewChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -91,6 +93,11 @@ protected:
 private:
     void onEvent(int kind, const QString &text);
     void rebuildPathBar();
+    void setViewMode(ViewMode mode);
+    void applyColumns();
+    // Sort and filter again, with the titles of groups.
+    void regroup();
+    void toggleGroup(quint32 place);
     void openIndex(const QModelIndex &index);
     void setupItemView(QAbstractItemView *v);
     void headerMenu(const QPoint &pos);
@@ -119,8 +126,8 @@ private:
     ViewMode m_mode = List;
     bool m_active = false;
     bool m_applying = false;
-    // Columns applied for: -1 none yet, 0 local, 1 server.
-    int m_columnsFor = -1;
+    // As shellship_view() gave them.
+    QStringList m_shown;
 
     static QHash<quint64, TabView *> s_tabs;
 };

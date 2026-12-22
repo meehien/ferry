@@ -9,6 +9,7 @@ use gtk::{gio, glib};
 use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
+use shellship_model::views::Group;
 
 pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let window = adw::ApplicationWindow::builder()
@@ -28,9 +29,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let toasts = adw::ToastOverlay::new();
     let ctx = Ctx::new(&toasts);
     let s = settings::get();
-    ctx.show_hidden.set(s.show_hidden);
-    crate::pane::apply_browsing(&s);
-    *ctx.view_mode.borrow_mut() = s.view_mode.clone();
+    crate::fmt::apply(&s);
     let left = Pane::new(&ctx, 0);
     let right = Pane::new(&ctx, 1);
     restore_session(&ctx, &s);
@@ -205,38 +204,40 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let t = transfers.clone();
     window.add_action(&toggle_action("show-transfers", false, move |v| t.set_reveal_child(v)));
     let c = ctx.clone();
-    let hidden = toggle_action("show-hidden", ctx.show_hidden.get(), move |v| {
-        c.set_show_hidden(v);
-        if settings::get().show_hidden != v {
-            settings::update(Change::Browsing, |s| s.show_hidden = v);
-        }
-    });
+    let hidden = toggle_action("show-hidden", true, move |on| c.change_view(|v| v.show_hidden = on));
     window.add_action(&hidden);
-    // Settings > Files: hidden files (kept in step with Ctrl+H and the
-    // menu), folders first, date and size formats.
-    let weak = hidden.downgrade();
-    settings::listen(move |change| {
-        let Some(hidden) = weak.upgrade() else { return false };
-        if change == Change::Browsing {
-            let s = settings::get();
-            crate::pane::apply_browsing(&s);
-            if hidden.state().and_then(|v| v.get::<bool>()) != Some(s.show_hidden) {
-                hidden.change_state(&s.show_hidden.to_variant());
+    // How the active tab's folder is shown (shellship_model::views).
+    let choice = |name: &str, change: fn(&Rc<Ctx>, &str)| {
+        let a = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &"".to_variant());
+        let c = ctx.clone();
+        a.connect_change_state(move |_, v| {
+            if let Some(v) = v.and_then(|v| v.str()) {
+                change(&c, v);
             }
-        }
-        true
-    });
-
-    let view_mode = gio::SimpleAction::new_stateful("view-mode", Some(glib::VariantTy::STRING), &ctx.view_mode.borrow().to_variant());
-    let c = ctx.clone();
-    view_mode.connect_change_state(move |a, v| {
-        if let Some(mode) = v.and_then(|v| v.str().map(String::from)) {
-            a.set_state(&mode.to_variant());
-            c.set_view_mode(&mode);
-            settings::update(Change::Session, |s| s.view_mode = mode);
+        });
+        window.add_action(&a);
+        a
+    };
+    let mode = choice("view-mode", |c, id| c.change_view(|v| v.mode = id.into()));
+    let group = choice("group-by", |c, id| c.change_view(|v| v.group = Group::parse(id)));
+    let sort = choice("sort-by", |c, id| {
+        if let Some(t) = c.active_tab() {
+            t.sort_by(id, t.view().descending);
         }
     });
-    window.add_action(&view_mode);
+    let order = choice("sort-order", |c, id| {
+        if let Some(t) = c.active_tab() {
+            t.sort_by(&t.view().sort, id == "descending");
+        }
+    });
+    ctx.follow(move |v| {
+        hidden.set_state(&v.show_hidden.to_variant());
+        for (a, now) in [(&mode, v.mode.as_str()), (&group, v.group.id()), (&sort, &v.sort), (&order, if v.descending { "descending" } else { "ascending" })] {
+            a.set_state(&now.to_variant());
+        }
+    });
+    let w = window.clone();
+    add(window, ctx, "view-options", with_tab(move |t| crate::viewoptions::dialog(t).present(Some(&w))));
 
     // Toolbar label style, shared by the right-click menu and the settings.
     let style = gio::SimpleAction::new_stateful("toolbar-style", Some(glib::VariantTy::STRING), &settings::get().toolbar.style.id().to_variant());
@@ -487,6 +488,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.show-transfers", &["<Control><Shift>t"]),
         ("win.preferences", &["<Control>comma"]),
         ("win.show-hidden", &["<Control>h"]),
+        ("win.view-options", &["<Control>j"]),
         ("win.reload", &["<Control>r"]),
         ("win.new-tab", &["<Control>t"]),
         ("win.close-tab", &["<Control>w"]),

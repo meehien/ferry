@@ -236,6 +236,14 @@ impl FileEntry {
     pub fn is_parent_row(&self) -> bool {
         self.name == ".."
     }
+    /// The row on top of a group (views.rs).
+    pub fn is_header(&self) -> bool {
+        self.name.starts_with('/')
+    }
+    /// A file or folder, not a row that the list adds.
+    pub fn is_item(&self) -> bool {
+        !self.is_parent_row() && !self.is_header()
+    }
     pub fn is_hidden(&self) -> bool {
         self.name.starts_with('.')
     }

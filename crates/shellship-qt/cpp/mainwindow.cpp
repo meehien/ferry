@@ -25,6 +25,7 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <utility>
 
 #include "bridge.h"
 #include "connectionwindow.h"
@@ -38,6 +39,7 @@
 #include "settingsdialog.h"
 #include "sidebar.h"
 #include "tabview.h"
+#include "viewoptions.h"
 #include "toolbar.h"
 #include "transfers.h"
 
@@ -78,6 +80,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { connectDialog(p); });
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
+        connect(m_panes[i], &Pane::tabShown, this, &MainWindow::showView);
     }
     panes->setSizes({1, 1});
     // The divider snaps to the middle when dragged near it.
@@ -181,14 +184,13 @@ void MainWindow::buildActions() {
     m_syncBrowsing->setCheckable(true);
     m_syncBrowsing->setObjectName(QStringLiteral("sync-browsing"));
     connect(m_syncBrowsing, &QAction::toggled, this, [this](bool on) { toast(on ? tr("Sync Browsing on: steps repeat in the other pane") : tr("Sync Browsing off")); });
-    // Views: list, icons, columns (Ctrl+1/2/3), for every tab.
+    // Views: list, icons, columns (Ctrl+1/2/3).
     auto *views = new QActionGroup(this);
-    const struct { const char *icon; QString text; int key; TabView::ViewMode mode; const char *id; } modes[] = {
-        {"view-list-details", tr("List"), Qt::Key_1, TabView::List, "list"},
-        {"view-list-icons", tr("Icons"), Qt::Key_2, TabView::Icons, "icons"},
-        {"view-file-columns", tr("Columns"), Qt::Key_3, TabView::Columns, "columns"},
+    const struct { const char *icon; QString text; int key; const char *id; } modes[] = {
+        {"view-list-details", tr("List"), Qt::Key_1, "list"},
+        {"view-list-icons", tr("Icons"), Qt::Key_2, "icons"},
+        {"view-file-columns", tr("Columns"), Qt::Key_3, "columns"},
     };
-    const QString saved = take(shellship_setting("view-mode"));
     for (const auto &m : modes) {
         QAction *a = act(m.icon, m.text, {QKeySequence(Qt::CTRL | m.key)}, [] {});
         a->setCheckable(true);
@@ -197,25 +199,29 @@ void MainWindow::buildActions() {
         a->setPriority(QAction::LowPriority);
         views->addAction(a);
         m_viewActions << a;
-        const TabView::ViewMode mode = m.mode;
-        const QString id = QString::fromLatin1(m.id);
-        connect(a, &QAction::triggered, this, [this, mode, id] {
-            m_viewMode = mode;
-            shellship_set_setting("view-mode", id.toUtf8().constData());
-            for (TabView *t : TabView::all())
-                t->setViewMode(mode);
+        const char *id = m.id;
+        a->setData(QString::fromLatin1(id));
+        connect(a, &QAction::triggered, this, [this, id] {
+            if (TabView *t = activeTab())
+                shellship_view_set(t->id(), "view-mode", id);
         });
-        if (id == saved || (saved.isEmpty() && m.mode == TabView::List)) {
-            a->setChecked(true);
-            m_viewMode = m.mode;
-        }
     }
 
     m_hidden = act("view-hidden", tr("Show Hidden Files"), {QKeySequence(Qt::CTRL | Qt::Key_H)}, [] {});
     m_hidden->setObjectName(QStringLiteral("show-hidden"));
     m_hidden->setCheckable(true);
-    m_hidden->setChecked(shellship_setting_bool("show-hidden"));
-    connect(m_hidden, &QAction::toggled, this, [](bool on) { shellship_set_setting_bool("show-hidden", on); });
+    connect(m_hidden, &QAction::triggered, this, [this](bool on) {
+        if (TabView *t = activeTab())
+            shellship_view_set(t->id(), "show-hidden", on ? "true" : "false");
+    });
+    act("view-list-details", tr("View Options…"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [this] {
+        if (TabView *t = activeTab()) {
+            auto *d = new ViewOptions(t->id(), this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->open();
+        }
+    })->setObjectName(QStringLiteral("view-options"));
+    buildViewMenus();
     m_browsingTexts = browsingTexts();
     connect(Hub::instance(), &Hub::settingsChanged, this, &MainWindow::settingsChanged);
     m_sidebarAction = act("sidebar-show", tr("Show Sidebar"), {Qt::Key_F9}, [] {});
@@ -346,7 +352,10 @@ void MainWindow::buildToolbar() {
     m_appMenu->addAction(named("connect"));
     m_appMenu->addAction(named("new-folder"));
     m_appMenu->addSeparator();
+    m_appMenu->addMenu(m_sortBy);
+    m_appMenu->addMenu(m_groupBy);
     m_appMenu->addAction(m_hidden);
+    m_appMenu->addAction(named("view-options"));
     m_appMenu->addAction(m_sidebarAction);
     m_appMenu->addAction(m_transfersAction);
     m_appMenu->addSeparator();
@@ -409,7 +418,11 @@ void MainWindow::buildMenuBar() {
     for (QAction *a : m_viewActions)
         view->addAction(a);
     view->addSeparator();
+    view->addMenu(m_sortBy);
+    view->addMenu(m_groupBy);
     view->addAction(m_hidden);
+    view->addAction(named("view-options"));
+    view->addSeparator();
     view->addAction(m_sidebarAction);
     view->addAction(m_transfersAction);
     view->addSeparator();
@@ -716,8 +729,10 @@ void MainWindow::watchTab(TabView *view) {
     connect(view, &TabView::contextMenuRequested, this, [this, view](const QPoint &pos, bool onItem) { contextMenu(view, pos, onItem); });
     connect(view, &TabView::dropped, this, [this, view](const QString &payload, bool move) { dropOn(view, payload, move); });
     connect(view, &TabView::moved, this, [this, view](const QString &from, const QString &to) { mirror(view, from, to); });
-    connect(view, &TabView::columnsChanged, this, &MainWindow::columnsChanged);
-    view->setViewMode(m_viewMode);
+    connect(view, &TabView::viewChanged, this, [this, view] {
+        if (view == activeTab())
+            showView();
+    });
 }
 
 void MainWindow::activate(Pane *pane) {
@@ -726,6 +741,7 @@ void MainWindow::activate(Pane *pane) {
     m_active = pane;
     for (Pane *p : m_panes)
         p->setActive(p == pane);
+    showView();
 }
 
 void MainWindow::openHere(const QString &encoded) {
@@ -873,7 +889,6 @@ void MainWindow::quickOpen(const QString &initial) {
 void MainWindow::showSettings(const QString &page) {
     auto *d = new SettingsDialog(this, page);
     d->setAttribute(Qt::WA_DeleteOnClose);
-    connect(d, &SettingsDialog::columnsChanged, this, &MainWindow::columnsChanged);
     connect(d, &SettingsDialog::customizeToolbar, this, &MainWindow::customizeToolbar);
     d->open();
 }
@@ -895,19 +910,15 @@ void MainWindow::settingsChanged(const QString &kind) {
             commandsChanged();
             toolbarChanged();
         });
+    } else if (kind == QLatin1String("Views")) {
+        for (TabView *t : TabView::all())
+            t->applyView();
     } else if (kind == QLatin1String("Browsing")) {
-        m_hidden->setChecked(shellship_setting_bool("show-hidden"));
-        const bool hidden = shellship_setting_bool("show-hidden");
-        const bool first = shellship_setting_bool("folders-first");
+        // These are part of the rows: read the folders again.
         const QString texts = browsingTexts();
-        for (TabView *t : TabView::all()) {
-            t->setShowHidden(hidden);
-            t->setFoldersFirst(first);
-            // These are part of the rows: read the folder again.
-            if (texts != m_browsingTexts)
+        if (texts != std::exchange(m_browsingTexts, texts))
+            for (TabView *t : TabView::all())
                 t->refresh();
-        }
-        m_browsingTexts = texts;
     }
 }
 
@@ -1114,7 +1125,10 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         QAction *f = menu.addAction(QIcon::fromTheme(fav ? QStringLiteral("bookmark-remove") : QStringLiteral("bookmark-new")),
                                     fav ? tr("Remove from Favorites") : tr("Add to Favorites"));
         connect(f, &QAction::triggered, this, &MainWindow::toggleFavorite);
+        menu.addMenu(m_sortBy);
+        menu.addMenu(m_groupBy);
         menu.addAction(m_hidden);
+        menu.addAction(named("view-options"));
         menu.addSeparator();
         menu.addAction(named("reload"));
         // A way back while the bars are hidden.
@@ -1211,7 +1225,7 @@ void MainWindow::compareAndSync() {
     TabView *r = m_panes[1]->current();
     if (!l || !r)
         return;
-    auto *d = new SyncDialog(l->id(), r->id(), l->display(), r->display(), shellship_setting_bool("show-hidden"), this);
+    auto *d = new SyncDialog(l->id(), r->id(), l->display(), r->display(), activeTab()->viewOption(TabView::ShowHidden) == QLatin1String("1"), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     connect(d, &SyncDialog::synced, this, [this] { m_transfersAction->setChecked(true); });
     d->open();
@@ -1281,7 +1295,46 @@ void MainWindow::filterTag(const QString &tag) {
     toast(m_tag.isEmpty() ? tr("Showing all items") : tr("Showing items tagged %1").arg(m_tag));
 }
 
-void MainWindow::columnsChanged() {
-    for (TabView *t : TabView::all())
-        t->applyColumns();
+void MainWindow::buildViewMenus() {
+    // One of each is checked, see showView().
+    auto choice = [this](QMenu *menu, QActionGroup *group, const QString &id, const QString &text, auto &&chosen) {
+        QAction *a = menu->addAction(text);
+        a->setCheckable(true);
+        a->setData(id);
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, chosen] {
+            if (TabView *t = activeTab())
+                chosen(t);
+        });
+    };
+    m_sortBy = new QMenu(tr("Sort By"), this);
+    m_sortBy->setIcon(QIcon::fromTheme(QStringLiteral("view-sort")));
+    auto *columns = new QActionGroup(m_sortBy);
+    FileModel titles;
+    for (int c : {FileModel::Name, FileModel::Size, FileModel::Modified, FileModel::Kind, FileModel::Extension, FileModel::Owner}) {
+        const QString id = QString::fromLatin1(FileModel::columnId(c));
+        choice(m_sortBy, columns, id, titles.headerData(c, Qt::Horizontal, Qt::DisplayRole).toString(),
+               [id](TabView *t) { t->sortBy(id, t->viewOption(TabView::Descending) == QLatin1String("1")); });
+    }
+    m_sortBy->addSeparator();
+    auto *orders = new QActionGroup(m_sortBy);
+    choice(m_sortBy, orders, QStringLiteral("0"), tr("Ascending"), [](TabView *t) { t->sortBy(t->viewOption(TabView::Sort), false); });
+    choice(m_sortBy, orders, QStringLiteral("1"), tr("Descending"), [](TabView *t) { t->sortBy(t->viewOption(TabView::Sort), true); });
+    m_groupBy = new QMenu(tr("Group By"), this);
+    m_groupBy->setIcon(QIcon::fromTheme(QStringLiteral("view-group")));
+    auto *kinds = new QActionGroup(m_groupBy);
+    for (const QString &line : take(shellship_view_group_kinds()).split(QChar(0x1e))) {
+        const QString id = line.section(QChar(0x1f), 0, 0);
+        choice(m_groupBy, kinds, id, line.section(QChar(0x1f), 1), [id](TabView *t) { shellship_view_set(t->id(), "group", utf8(id).constData()); });
+    }
+}
+
+void MainWindow::showView() {
+    TabView *t = activeTab();
+    if (!t || !m_sortBy)
+        return;
+    m_hidden->setChecked(t->viewOption(TabView::ShowHidden) == QLatin1String("1"));
+    const QStringList now{t->viewOption(TabView::Mode), t->viewOption(TabView::Sort), t->viewOption(TabView::Descending), t->viewOption(TabView::GroupBy)};
+    for (QAction *a : m_viewActions + m_sortBy->actions() + m_groupBy->actions())
+        a->setChecked(a->isCheckable() && now.contains(a->data().toString()));
 }

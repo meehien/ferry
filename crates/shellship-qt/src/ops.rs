@@ -422,21 +422,17 @@ pub unsafe extern "C" fn shellship_open_vscode(encoded: *const c_char) -> *mut c
 
 // ---- settings -------------------------------------------------------------------------------
 
-/// A setting as text: an option's by its id, or "view-mode"; null if unknown.
+/// An option as text; null if unknown.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_setting(name: *const c_char) -> *mut c_char {
     let name = unsafe { arg(name) };
-    if name == "view-mode" { out(settings::get().view_mode) } else { options::get(&name).map_or(std::ptr::null_mut(), out) }
+    options::get(&name).map_or(std::ptr::null_mut(), out)
 }
 
 /// Change a setting (as shellship_setting names it); false if unknown or invalid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_set_setting(name: *const c_char, value: *const c_char) -> bool {
     let (name, value) = unsafe { (arg(name), arg(value)) };
-    if name == "view-mode" {
-        settings::update(Change::Session, |s| s.view_mode = if ["icons", "columns"].contains(&value.as_str()) { value } else { "list".into() });
-        return true;
-    }
     match options::set(&name, &value) {
         Ok(()) => true,
         Err(e) => {

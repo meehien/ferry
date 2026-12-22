@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use crate::settings::{self, Change, Density, Settings, ToolbarStyle};
 use crate::vfs::Server;
+use crate::views::{self, Group, View};
 
 type Pairs = Vec<(String, String)>;
 
@@ -86,8 +87,8 @@ macro_rules! opt {
     }};
 }
 macro_rules! switch {
-    ($id:literal, $group:literal, $page:literal / $section:literal, $title:literal, $help:expr, $change:ident, $field:ident) => {
-        opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$field.to_string(), |s, v| s.$field = v == "true")
+    ($id:literal, $group:literal, $page:literal / $section:literal, $title:literal, $help:expr, $change:ident, $($field:ident).+) => {
+        opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$($field).+.to_string(), |s, v| s.$($field).+ = v == "true")
     };
 }
 macro_rules! number {
@@ -97,8 +98,8 @@ macro_rules! number {
     };
 }
 macro_rules! text {
-    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $field:ident $(, $extra:ident = $value:expr)*) => {
-        opt!($id, $file, $page / $section, $title, $help, $kind, $change, |s| s.$field.clone(), |s, v| s.$field = v.to_string() $(, $extra = $value)*)
+    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $($field:ident).+ $(, $extra:ident = $value:expr)*) => {
+        opt!($id, $file, $page / $section, $title, $help, $kind, $change, |s| s.$($field).+.clone(), |s, v| s.$($field).+ = v.to_string() $(, $extra = $value)*)
     };
 }
 
@@ -113,12 +114,18 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
               Theme, theme, only = FrontEnd::Gtk),
         text!("highlight", ("appearance", "highlight"), "appearance" / "Colours", "Highlight colour", "Selection, focus and the active pane's path bar", Kind::Colour, Theme, highlight, only = FrontEnd::Qt),
         opt!("density", ("appearance", "density"), "appearance" / "File Lists", "Row height", "", Kind::Choice(|| Density::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
-             Theme, |s| s.density.id().to_string(), |s, v| s.density = Density::parse(v)),
+             Views, |s| s.view.density.id().to_string(), |s, v| s.view.density = Density::parse(v)),
         opt!("list-text", ("appearance", "list-text"), "appearance" / "File Lists", "Text size", "Compared to the text in the rest of the window",
              Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }, only = FrontEnd::Gtk),
         switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colours", "Every other row slightly darker", Theme, zebra),
-        switch!("show-hidden", "places", "files" / "File Lists", "Show hidden files", "Names starting with a dot. Also Ctrl+H", Browsing, show_hidden),
-        switch!("folders-first", "files", "files" / "File Lists", "Folders first", "Otherwise folders and files are sorted together", Browsing, folders_first),
+        text!("view-mode", ("places", "view"), "files" / "File Lists", "View", "", Kind::Choice(|| pairs(&[("list", "List"), ("icons", "Icons"), ("columns", "Columns")])), Views, view.mode),
+        text!("sort", ("files", "sort"), "files" / "File Lists", "Sort by", "", Kind::Choice(|| pairs(settings::ColumnLayout::ALL)), Views, view.sort),
+        opt!("sort-order", ("files", "sort-order"), "files" / "File Lists", "Order", "", Kind::Choice(|| pairs(&[("ascending", "Ascending"), ("descending", "Descending")])),
+             Views, |s| if s.view.descending { "descending" } else { "ascending" }.to_string(), |s, v| s.view.descending = v == "descending"),
+        switch!("folders-first", "files", "files" / "File Lists", "Folders first", "Otherwise folders and files are sorted together", Views, view.folders_first),
+        opt!("group", ("files", "group"), "files" / "File Lists", "Group by", "A click on the title of a group closes or opens it", Kind::Choice(|| Group::ALL.iter().map(|(_, id, l)| (id.to_string(), l.to_string())).collect()),
+             Views, |s| s.view.group.id().to_string(), |s, v| s.view.group = Group::parse(v)),
+        switch!("show-hidden", "places", "files" / "File Lists", "Show hidden files", "Names starting with a dot. Also Ctrl+H", Views, view.show_hidden),
         switch!("parent-row", "places", "files" / "File Lists", "Show “..”", "A row at the top of each list for the enclosing folder", Browsing, parent_row),
         switch!("relative-dates", "files", "files" / "Dates and Sizes", "Relative dates", "“Today 09:14” and “Yesterday” instead of the full date", Browsing, relative_dates),
         opt!("binary-sizes", ("files", "binary-sizes"), "files" / "Dates and Sizes", "Size units", "", Kind::Choice(|| pairs(&[("false", "KB, MB (1000)"), ("true", "KiB, MiB (1024)")])),
@@ -217,7 +224,9 @@ pub fn get(id: &str) -> Option<String> {
 pub fn set(id: &str, value: &str) -> Result<(), String> {
     let o = find(id).ok_or_else(|| format!("Unknown option “{id}”"))?;
     let v = o.accept(value).ok_or_else(|| format!("“{value}” is not possible for {}", o.title))?;
-    if settings::peek(o.get) == v {
+    if matches!(id, "sort" | "sort-order") {
+        views::order_chosen();
+    } else if settings::peek(o.get) == v {
         return Ok(());
     }
     if id == "key-store" {
@@ -371,6 +380,32 @@ pub(crate) fn for_one_server(id: &str) -> Option<(String, String, Pairs)> {
 
 pub(crate) fn possible(id: &str, value: &str) -> bool {
     find(id).is_some_and(|o| o.accept(value).is_some())
+}
+
+// ---- options that a folder can have its own value for (views.rs) ---------------------------------
+
+pub(crate) const VIEW: [&str; 7] = ["view-mode", "sort", "sort-order", "folders-first", "group", "show-hidden", "density"];
+
+fn general(v: &View) -> Settings {
+    Settings { view: v.clone(), ..Settings::default() }
+}
+
+pub(crate) fn of_view(id: &str, v: &View) -> String {
+    find(id).map(|o| (o.get)(&general(v))).unwrap_or_default()
+}
+
+/// False when it can't have this value.
+pub(crate) fn set_view(id: &str, v: &mut View, value: &str) -> bool {
+    let Some((o, value)) = find(id).and_then(|o| Some((o, o.accept(value)?))) else { return false };
+    let mut s = general(v);
+    (o.set)(&mut s, &value);
+    *v = s.view;
+    true
+}
+
+pub(crate) fn view_row(id: &str, now: &View, normal: &View) -> Option<Row> {
+    let value = of_view(id, now);
+    Some(Row { changed: value != of_view(id, normal), value, section: "File List".into(), ..row(find(id).filter(|o| VIEW.contains(&o.id))?) })
 }
 
 #[cfg(test)]

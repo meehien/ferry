@@ -213,12 +213,29 @@ char *shellship_sync_item(uint32_t index);
 void shellship_sync_run(const uint32_t *idx, uint32_t n);
 
 // Columns, tags, workspaces.
-char *shellship_columns(bool remote);
-void shellship_column_show(const char *id, bool remote, bool on);
-void shellship_column_move(const char *id, bool remote, int32_t step);
-void shellship_column_order(const char *shown, bool remote);
-void shellship_column_width(const char *id, int32_t width);
-void shellship_columns_reset(void);
+// `id`: of a tab, for the options its folder uses; 0 for the general ones.
+char *shellship_columns(uint64_t id, bool remote);
+void shellship_column_show(uint64_t id, const char *column, bool remote, bool on);
+void shellship_column_move(uint64_t id, const char *column, bool remote, int32_t step);
+void shellship_column_order(uint64_t id, const char *shown, bool remote);
+void shellship_column_width(uint64_t id, const char *column, int32_t width);
+void shellship_columns_reset(uint64_t id);
+// How a tab's folder is shown, its groups, and the window with its options (views.rs).
+char *shellship_view(uint64_t id);
+void shellship_view_sort(uint64_t id, const char *column, bool descending);
+void shellship_view_set(uint64_t id, const char *option, const char *value);
+bool shellship_view_groups(uint64_t id, uint32_t *places, uint32_t n);
+char *shellship_view_group(uint64_t id, uint32_t place, uint32_t count);
+void shellship_view_group_toggle(uint64_t id, uint32_t place);
+char *shellship_view_group_kinds(void);
+void shellship_view_begin(uint64_t id);
+char *shellship_view_rows(void);
+char *shellship_view_row(const char *id);
+void shellship_view_row_set(const char *id, const char *value);
+char *shellship_view_back(void);
+void shellship_view_go_back(void);
+char *shellship_view_question(void);
+void shellship_view_apply_to_all(void);
 char *shellship_tag_colours(void);
 char *shellship_toggle_tag(uint64_t id, const uint32_t *idx, uint32_t n, const char *tag);
 char *shellship_workspaces(void);

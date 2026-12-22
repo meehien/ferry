@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use shellship_model::views;
 use shellship_model::commands::List;
 use shellship_model::options::{self, FrontEnd};
 use gtk::{cairo, gio, glib};
@@ -540,7 +541,7 @@ fn columns_page() -> adw::PreferencesPage {
         .description("Top to bottom is left to right. Local folders and servers each have their own set. In the list you can also drag a header to move it, drag its edge to resize it, or right-click it.")
         .build();
     let reset = gtk::Button::builder().label("Reset").valign(gtk::Align::Center).css_classes(["flat"]).build();
-    reset.connect_clicked(|_| settings::update(Change::Columns, |s| s.columns = settings::ColumnLayout::default()));
+    reset.connect_clicked(|_| views::update(None, |v| v.columns = settings::ColumnLayout::default()));
     group.set_header_suffix(Some(&reset));
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     group.add(&list);
@@ -550,7 +551,7 @@ fn columns_page() -> adw::PreferencesPage {
         while let Some(c) = list.first_child() {
             list.remove(&c);
         }
-        let layout = settings::get().columns;
+        let layout = settings::get().view.columns;
         let order = layout.full_order();
         let n = order.len();
         for (i, id) in order.iter().enumerate() {
@@ -566,7 +567,7 @@ fn columns_page() -> adw::PreferencesPage {
                 let id = id.clone();
                 check.connect_toggled(move |c| {
                     let on = c.is_active();
-                    settings::update(Change::Columns, |s| s.columns.set_shown(&id, remote, on));
+                    views::update(None, |v| v.columns.set_shown(&id, remote, on));
                 });
                 row.add_suffix(&check);
             }
@@ -576,12 +577,12 @@ fn columns_page() -> adw::PreferencesPage {
                 b.set_sensitive(target.is_some());
                 let id = id.clone();
                 b.connect_clicked(move |_| {
-                    settings::update(Change::Columns, |s| {
-                        let mut order = s.columns.full_order();
+                    views::update(None, |v| {
+                        let mut order = v.columns.full_order();
                         if let (Some(from), Some(to)) = (order.iter().position(|c| *c == id), target) {
                             let item = order.remove(from);
                             order.insert(to, item);
-                            s.columns.order = order;
+                            v.columns.order = order;
                         }
                     });
                 });
@@ -595,7 +596,7 @@ fn columns_page() -> adw::PreferencesPage {
     let weak = list.downgrade();
     settings::listen(move |change| {
         let Some(list) = weak.upgrade() else { return false };
-        if change == Change::Columns {
+        if change == Change::Views {
             // Rebuild after the click that caused it has finished.
             let list = list.clone();
             gtk::glib::idle_add_local_once(move || fill(&list));

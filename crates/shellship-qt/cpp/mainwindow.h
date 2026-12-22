@@ -92,7 +92,9 @@ private:
     void openWorkspace(const QString &name);
     void mirror(TabView *view, const QString &from, const QString &to);
     void filterTag(const QString &tag);
-    void columnsChanged();
+    // The active tab's options in the menus and buttons.
+    void showView();
+    void buildViewMenus();
 
     Pane *m_panes[2];
     Pane *m_active = nullptr;
@@ -104,6 +106,8 @@ private:
     QMenu *m_commands;
     QList<QAction *> m_ownCommands;
     QAction *m_hidden;
+    QMenu *m_sortBy = nullptr;
+    QMenu *m_groupBy = nullptr;
     QAction *m_sidebarAction;
     QAction *m_transfersAction;
     QAction *m_menuBarAction = nullptr;
@@ -114,6 +118,5 @@ private:
     QList<QAction *> m_viewActions;
     bool m_quitConfirmed = false;
     QAction *m_syncBrowsing;
-    TabView::ViewMode m_viewMode = TabView::List;
     QString m_tag;
 };

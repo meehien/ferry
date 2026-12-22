@@ -22,6 +22,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("win.view-mode::list", "List view"),
         ("win.view-mode::icons", "Icon view"),
         ("win.view-mode::columns", "Column view"),
+        ("win.view-options", "View options of the folder"),
     ]),
     ("Files", &[
         ("win.copy-to-other", "Copy to the other pane"),

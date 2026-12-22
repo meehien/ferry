@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use crate::commands::List;
 use crate::keyfile::KeyFile;
+use crate::views::{Folders, View};
 
 /// What changed, so listeners only redo their part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,10 +18,10 @@ pub enum Change {
     Favorites,
     Transfers,
     Editing,
-    /// Hidden files, folders first, date and size formats.
+    /// The ".." row, date and size formats.
     Browsing,
-    /// The list view's column order, visibility and widths.
-    Columns,
+    /// How folders are shown, all or some (views.rs).
+    Views,
     /// The user's own commands, and editors for file types.
     Commands,
     /// Open tabs and other window state, saved at close; nothing listens.
@@ -56,6 +57,14 @@ impl Density {
             Density::Compact => 22,
             Density::Regular => 27,
             Density::Large => 33,
+        }
+    }
+    /// Of the lists with such rows, in the GTK version.
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Density::Compact => "rows-compact",
+            Density::Regular => "rows-regular",
+            Density::Large => "rows-large",
         }
     }
     pub(crate) fn parse(s: &str) -> Self {
@@ -216,15 +225,45 @@ impl ColumnLayout {
 
     /// Shown in local folders, or on servers.
     pub fn shows(&self, id: &str, remote: bool) -> bool {
-        id == "name" || if remote { &self.remote } else { &self.local }.iter().any(|c| c == id)
+        id == "name" || self.list(remote).iter().any(|c| c == id)
     }
 
     pub fn set_shown(&mut self, id: &str, remote: bool, on: bool) {
-        let list = if remote { &mut self.remote } else { &mut self.local };
+        let list = self.list_mut(remote);
         list.retain(|c| c != id);
         if on {
             list.push(id.to_string());
         }
+    }
+
+    /// The columns shown, besides Name.
+    pub fn list(&self, remote: bool) -> &Vec<String> {
+        if remote { &self.remote } else { &self.local }
+    }
+
+    pub fn list_mut(&mut self, remote: bool) -> &mut Vec<String> {
+        if remote { &mut self.remote } else { &mut self.local }
+    }
+
+    /// In the settings file: "size:120".
+    pub(crate) fn width_list(&self) -> Vec<String> {
+        self.widths.iter().map(|(id, px)| format!("{id}:{px}")).collect()
+    }
+
+    pub(crate) fn parse_widths(list: Vec<String>) -> BTreeMap<String, i32> {
+        list.iter().filter_map(|w| w.split_once(':')).filter_map(|(id, px)| Some((id.to_string(), px.parse::<i32>().ok()?.clamp(30, 2000)))).collect()
+    }
+
+    /// The order after a header was dragged: `shown` are the ids of the shown
+    /// columns; the hidden ones keep their places.
+    pub fn arrange(&mut self, shown: &[String], remote: bool) {
+        let mut order = self.full_order();
+        let slots: Vec<usize> = (0..order.len()).filter(|&i| self.shows(&order[i], remote) && shown.contains(&order[i])).collect();
+        let known = order.clone();
+        for (slot, id) in slots.into_iter().zip(shown.iter().filter(|w| known.contains(w))) {
+            order[slot] = id.clone();
+        }
+        self.order = order;
     }
 
     /// Move a column one place left (-1) or right (+1) past the next column
@@ -291,7 +330,6 @@ pub struct Settings {
     pub qt_geometry: String,
     /// Per-theme colour overrides from the colour editor: theme id → key → #rrggbb.
     pub colors: BTreeMap<String, BTreeMap<String, String>>,
-    pub density: Density,
     pub zebra: bool,
     /// File-list text size, percent of the UI font.
     pub list_text: u32,
@@ -303,12 +341,12 @@ pub struct Settings {
     /// Tabs per pane (encoded locations) and the selected tab, from the last run.
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
-    pub show_hidden: bool,
+    /// How folders are shown that have no options of their own.
+    pub view: View,
+    /// Folders that have.
+    pub folders: Folders,
     /// A ".." row at the top of file lists, for the enclosing folder.
     pub parent_row: bool,
-    /// "list", "icons" or "columns".
-    pub view_mode: String,
-    pub columns: ColumnLayout,
     /// Recently visited folders (encoded), newest first, for Quick Open.
     pub recent: Vec<String>,
     /// Saved sets of tabs.
@@ -336,8 +374,6 @@ pub struct Settings {
     pub ssh_engine: String,
     /// ShellShip's encrypted key store is in use.
     pub key_store: bool,
-    /// Files: folders before files in every view.
-    pub folders_first: bool,
     /// Files: "Today 09:14" and "Yesterday" instead of full dates.
     pub relative_dates: bool,
     /// Files: sizes in KiB/MiB (1024) instead of KB/MB (1000).
@@ -368,7 +404,6 @@ impl Default for Settings {
             window_maximized: false,
             qt_geometry: String::new(),
             colors: BTreeMap::new(),
-            density: Density::Regular,
             zebra: true,
             list_text: 95,
             toolbar: ToolbarLayout::default(),
@@ -376,10 +411,9 @@ impl Default for Settings {
             favorite_names: BTreeMap::new(),
             session: Vec::new(),
             active_pane: 0,
-            show_hidden: true,
+            view: View::default(),
+            folders: Folders::new(),
             parent_row: true,
-            view_mode: "list".into(),
-            columns: ColumnLayout::default(),
             recent: Vec::new(),
             workspaces: Vec::new(),
             servers: BTreeMap::new(),
@@ -393,7 +427,6 @@ impl Default for Settings {
             front_end: "auto".into(),
             ssh_engine: "auto".into(),
             key_store: false,
-            folders_first: true,
             relative_dates: true,
             binary_sizes: false,
             upload_limit: 0,
@@ -471,30 +504,22 @@ impl Settings {
                 }
             }
         }
-        if let Some(v) = get("places", "view").filter(|v| ["list", "icons", "columns"].contains(&v.as_str())) {
-            s.view_mode = v;
-        }
         let strings = |key: &str| kf.string_list("columns", key).ok().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>());
         if let Some(order) = strings("order") {
-            s.columns.order = order;
+            s.view.columns.order = order;
         }
         if let Some(local) = strings("local") {
-            s.columns.local = local;
+            s.view.columns.local = local;
         }
         if let Some(remote) = strings("remote") {
-            s.columns.remote = remote;
+            s.view.columns.remote = remote;
         }
-        for w in strings("widths").unwrap_or_default() {
-            if let Some((id, px)) = w.split_once(':')
-                && let Ok(px) = px.parse::<i32>()
-            {
-                s.columns.widths.insert(id.to_string(), px.clamp(30, 2000));
-            }
-        }
+        s.view.columns.widths = ColumnLayout::parse_widths(strings("widths").unwrap_or_default());
+        s.folders = kf.groups().iter().filter(|g| g.starts_with("folder:")).filter_map(|g| crate::views::read(kf, g)).collect();
         // Version 2 made "show hidden files" the default (user, 2026-12-15):
         // files saved before then had it off by default, so turn it on once.
         if kf.integer("general", "settings-version").unwrap_or(1) < 2 {
-            s.show_hidden = true;
+            s.view.show_hidden = true;
         }
         for pane in 0..2 {
             if let Ok(list) = kf.string_list("session", &format!("pane{pane}")) {
@@ -606,13 +631,14 @@ impl Settings {
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
         kf.set_string_list("places", "favorite-names", &names);
-        kf.set_string("places", "view", &self.view_mode);
-        let c = &self.columns;
+        let c = &self.view.columns;
         kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("columns", "remote", &c.remote.iter().map(String::as_str).collect::<Vec<_>>());
-        let widths: Vec<String> = c.widths.iter().map(|(id, px)| format!("{id}:{px}")).collect();
-        kf.set_string_list("columns", "widths", &widths.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("columns", "widths", &c.width_list().iter().map(String::as_str).collect::<Vec<_>>());
+        for (i, (place, own)) in self.folders.iter().enumerate() {
+            crate::views::write(&kf, &format!("folder:{}", i + 1), place, own);
+        }
         for (pane, (tabs, selected)) in self.session.iter().enumerate() {
             kf.set_string_list("session", &format!("pane{pane}"), &tabs.iter().map(String::as_str).collect::<Vec<_>>());
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
@@ -733,7 +759,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);
-    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Columns] {
+    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Views] {
         update(change, |_| {});
     }
     Ok(())
@@ -782,7 +808,7 @@ mod tests {
         unsafe { std::env::set_var("SHELLSHIP_SETTINGS", &file) };
         let mut s = Settings::default();
         s.theme = "midnight".into();
-        s.density = Density::Compact;
+        s.view.density = Density::Compact;
         s.zebra = false;
         s.colors.entry("midnight".into()).or_default().insert("folder".into(), "#e0761b".into());
         s.toolbar.end = vec!["terminal".into(), "space".into(), "terminal".into()];
@@ -794,10 +820,10 @@ mod tests {
         s.toolbar.position = "left".into();
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
-        s.columns.order = vec!["size".into(), "name".into(), "owner".into()];
-        s.columns.local = vec![];
-        s.columns.set_shown("owner", true, false);
-        s.columns.widths.insert("size".into(), 120);
+        s.view.columns.order = vec!["size".into(), "name".into(), "owner".into()];
+        s.view.columns.local = vec![];
+        s.view.columns.set_shown("owner", true, false);
+        s.view.columns.widths.insert("size".into(), 120);
         s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
         s.active_pane = 1;
         s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];
@@ -805,7 +831,7 @@ mod tests {
         s.save();
         let t = Settings::load();
         assert_eq!(t.theme, "midnight");
-        assert_eq!(t.density, Density::Compact);
+        assert_eq!(t.view.density, Density::Compact);
         assert!(!t.zebra);
         assert_eq!(t.colors["midnight"]["folder"], "#e0761b");
         assert_eq!(t.toolbar.end, s.toolbar.end);
@@ -816,10 +842,11 @@ mod tests {
         assert!(!t.toolbar.shows_label("connect", true) && t.toolbar.shows_label("sync", false));
         assert_eq!(t.favorites, s.favorites);
         assert_eq!(t.favorite_names, s.favorite_names);
-        assert_eq!(t.columns, s.columns);
-        assert!(!t.columns.shows("owner", true) && t.columns.shows("permissions", true) && t.columns.shows("name", false));
+        assert_eq!(t.view, s.view);
+        let columns = &t.view.columns;
+        assert!(!columns.shows("owner", true) && columns.shows("permissions", true) && columns.shows("name", false));
         // Columns missing from a saved order (added in a later version) are appended.
-        let full = t.columns.full_order();
+        let full = columns.full_order();
         assert_eq!(&full[..4], ["size", "name", "owner", "modified"]);
         assert_eq!(full.len(), ColumnLayout::ALL.len());
 
@@ -860,8 +887,8 @@ mod tests {
         // Saved by an older version: hidden files off, no settings-version.
         std::fs::write(&file, "[places]\nshow-hidden=false\n").unwrap();
         let s = Settings::load();
-        assert!(s.show_hidden, "turned on once by the upgrade");
-        assert!(s.folders_first && s.relative_dates && !s.binary_sizes);
+        assert!(s.view.show_hidden, "turned on once by the upgrade");
+        assert!(s.view.folders_first && s.relative_dates && !s.binary_sizes);
         // Version 2 kept two options of servers in groups of their own.
         std::fs::write(&file, "[general]\nsettings-version=2\n[encodings]\nbox=ISO-8859-1\nodd=NOPE\n[protocols]\nbox=scp\n[server:box]\ntar-folders=true\n").unwrap();
         let old = Settings::load();
@@ -871,11 +898,11 @@ mod tests {
         assert_eq!(Settings::load().servers, old.servers);
         // Turned off again by the user after the upgrade: stays off.
         let mut s = s;
-        s.show_hidden = false;
+        s.view.show_hidden = false;
         s.binary_sizes = true;
         s.save();
         let t = Settings::load();
-        assert!(!t.show_hidden);
+        assert!(!t.view.show_hidden);
         assert!(t.binary_sizes);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -39,6 +39,8 @@ signals:
     void fileOpened(const QString &encoded);
     // Ask the window for the Connect dialog (opens in this pane).
     void connectRequested(Pane *pane);
+    // Another tab is in front.
+    void tabShown();
     // A new tab: the window connects to its signals.
     void tabCreated(TabView *view);
 
