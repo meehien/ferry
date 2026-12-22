@@ -15,7 +15,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -24,6 +23,7 @@
 #include "bridge.h"
 #include "hub.h"
 #include "keyring.h"
+#include "messagebox.h"
 
 namespace {
 constexpr int PathRole = Qt::UserRole + 1;
@@ -227,12 +227,12 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         if (!i)
             return;
         const QString host = i->text(0);
-        if (QMessageBox::question(this, tr("Forget Host Key"), tr("Forget the key of %1?\n\nThe next connection will show its key again and ask whether to trust it.").arg(host),
+        if (MessageBox::question(this, tr("Forget Host Key"), tr("Forget the key of %1?\n\nThe next connection will show its key again and ask whether to trust it.").arg(host),
                                   QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes)
             return;
         const QString err = take(shellship_forget_known_host(i->data(0, LineRole).toUInt()));
         if (!err.isEmpty())
-            QMessageBox::warning(this, tr("Forget Host Key"), err);
+            MessageBox::warning(this, tr("Forget Host Key"), err);
         refreshHosts();
     });
     // Keys and the agent change in the background.
@@ -534,17 +534,17 @@ void KeysWindow::trash() {
     if (path.isEmpty())
         return;
     if (storeKey()) {
-        if (QMessageBox::warning(this, tr("Delete Key"), tr("Delete %1?\n\nThe key can't be restored unless you exported it. Servers that only accept this key will refuse you.").arg(m_keys->currentItem()->text(0).section(QLatin1Char('\n'), 0, 0)),
+        if (MessageBox::question(this, tr("Delete Key"), tr("Delete %1?\n\nThe key can't be restored unless you exported it. Servers that only accept this key will refuse you.").arg(m_keys->currentItem()->text(0).section(QLatin1Char('\n'), 0, 0)),
                                  QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) == QMessageBox::Yes)
             shellship_keystore_remove(u8(path).constData());
         return;
     }
     const QString name = QFileInfo(path).fileName();
-    if (QMessageBox::warning(this, tr("Move to Trash"), tr("Move %1 to the Trash?\n\nServers that only accept this key will refuse you. You can restore it from the Trash.").arg(name),
+    if (MessageBox::question(this, tr("Move to Trash"), tr("Move %1 to the Trash?\n\nServers that only accept this key will refuse you. You can restore it from the Trash.").arg(name),
                              QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes)
         return;
     const QString err = take(shellship_key_trash(u8(path).constData()));
     if (!err.isEmpty())
-        QMessageBox::warning(this, tr("Move to Trash"), err);
+        MessageBox::warning(this, tr("Move to Trash"), err);
     refresh();
 }

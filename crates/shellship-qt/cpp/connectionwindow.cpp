@@ -7,7 +7,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -19,6 +18,7 @@
 
 #include "bridge.h"
 #include "filemodel.h"
+#include "messagebox.h"
 #include "optionrow.h"
 
 namespace {
@@ -193,7 +193,7 @@ void ConnectionWindow::fillList() {
         i->setIcon(0, QIcon::fromTheme(QStringLiteral("network-server")));
         i->setData(0, LabelRole, label);
         if (!s.value(4).isEmpty())
-            i->setToolTip(0, QStringLiteral("<p>%1</p>").arg(s.value(4).toHtmlEscaped()));
+            i->setToolTip(0, s.value(4));
         if (!s.value(3).isEmpty())
             i->setIcon(1, FileModel::tagDots({s.value(3)}));
         if (s.value(5) == QLatin1String("1")) {
@@ -297,8 +297,7 @@ void ConnectionWindow::connectNow() {
 }
 
 void ConnectionWindow::remove() {
-    QMessageBox ask(QMessageBox::Warning, tr("Delete Connection"), tr("Delete “%1”?").arg(m_title->text()), QMessageBox::Cancel, this);
-    ask.setTextFormat(Qt::PlainText);
+    MessageBox ask(QMessageBox::Warning, tr("Delete Connection"), tr("Delete “%1”?").arg(m_title->text()), QMessageBox::Cancel, this);
     ask.setInformativeText(tr("Its settings are deleted. Files on the server stay as they are."));
     QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
     ask.setDefaultButton(QMessageBox::Cancel);
@@ -327,7 +326,7 @@ void ConnectionWindow::importFrom(bool folder) {
 
 void ConnectionWindow::reject() {
     if (state().value(3) == QLatin1String("1")) {
-        QMessageBox ask(QMessageBox::Question, tr("Discard Changes"), tr("Discard changes?"), QMessageBox::NoButton, this);
+        MessageBox ask(QMessageBox::Question, tr("Discard Changes"), tr("Discard changes?"), QMessageBox::NoButton, this);
         ask.setInformativeText(tr("Changes to a connection are not saved."));
         QPushButton *discard = ask.addButton(tr("Discard"), QMessageBox::DestructiveRole);
         QPushButton *stay = ask.addButton(tr("Keep Editing"), QMessageBox::RejectRole);

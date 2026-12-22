@@ -9,12 +9,12 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "messagebox.h"
 
 static QWidget *parentWindow() { return QApplication::activeWindow(); }
 
@@ -73,9 +73,8 @@ static void hostKey(quint64 req, const QString &host, const QString &text) {
     }
     if (fingerprint.endsWith(QLatin1Char('.')))
         fingerprint.chop(1);
-    auto *box = new QMessageBox(QMessageBox::Question, QObject::tr("Unknown Server"), QStringLiteral("<b>%1</b>").arg(QObject::tr("Trust %1?").arg(host).toHtmlEscaped()),
-                                QMessageBox::NoButton, parentWindow());
-    box->setTextFormat(Qt::RichText);
+    auto *box = new MessageBox(QMessageBox::Question, QObject::tr("Unknown Server"), QString(), QMessageBox::NoButton, parentWindow());
+    box->setHeading(QObject::tr("Trust %1?").arg(host));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QObject::tr("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server "
                                         "administrator gave you. Once trusted, it is saved in your known_hosts file.") +
@@ -89,10 +88,10 @@ static void hostKey(quint64 req, const QString &host, const QString &text) {
 }
 
 static void confirm(quint64 req, const QString &host, const QString &text) {
-    auto *box = new QMessageBox(QMessageBox::Question, host, text, QMessageBox::NoButton, parentWindow());
+    auto *box = new MessageBox(QMessageBox::Question, host, text, QMessageBox::NoButton, parentWindow());
     box->setAttribute(Qt::WA_DeleteOnClose);
     QPushButton *allow = box->addButton(QObject::tr("Allow"), QMessageBox::AcceptRole);
-    box->addButton(QObject::tr("Deny"), QMessageBox::RejectRole);
+    box->setDefaultButton(box->addButton(QObject::tr("Deny"), QMessageBox::RejectRole));
     QObject::connect(box, &QMessageBox::finished, box, [req, box, allow](int) { shellship_prompt_reply(req, box->clickedButton() == allow, "", false); });
     box->open();
 }
@@ -100,7 +99,7 @@ static void confirm(quint64 req, const QString &host, const QString &text) {
 // e.g. "Confirm user presence for key …": ssh shows it while it waits, and
 // ends the prompt itself; ours closes after a while.
 static void notice(const QString &host, const QString &text) {
-    auto *box = new QMessageBox(QMessageBox::Information, host, text, QMessageBox::Ok, parentWindow());
+    auto *box = new MessageBox(QMessageBox::Information, host, text, QMessageBox::Ok, parentWindow());
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setModal(false);
     box->show();
@@ -109,9 +108,8 @@ static void notice(const QString &host, const QString &text) {
 
 // An edited server file changed on the server since it was opened.
 static void changed(quint64 req, const QString &server, const QString &name) {
-    auto *box = new QMessageBox(QMessageBox::Warning, QObject::tr("File Changed on Server"),
-                                QStringLiteral("<b>%1</b>").arg(QObject::tr("“%1” Changed on %2").arg(name, server).toHtmlEscaped()), QMessageBox::NoButton, parentWindow());
-    box->setTextFormat(Qt::RichText);
+    auto *box = new MessageBox(QMessageBox::Warning, QObject::tr("File Changed on Server"), QString(), QMessageBox::NoButton, parentWindow());
+    box->setHeading(QObject::tr("“%1” Changed on %2").arg(name, server));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QObject::tr("Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?"));
     QPushButton *mine = box->addButton(QObject::tr("Overwrite Server"), QMessageBox::DestructiveRole);

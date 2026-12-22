@@ -14,7 +14,6 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
@@ -32,6 +31,7 @@
 #include "hub.h"
 #include "dialogs.h"
 #include "keyswindow.h"
+#include "messagebox.h"
 #include "syncdialog.h"
 #include "pane.h"
 #include "quickopen.h"
@@ -256,7 +256,7 @@ void MainWindow::buildActions() {
     });
     act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
     act("help-about", tr("About ShellShip"), {}, [this] {
-        QMessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
+        MessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
                                .arg(QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
         box.setTextFormat(Qt::RichText);
         box.setIconPixmap(windowIcon().pixmap(64));
@@ -919,8 +919,8 @@ void MainWindow::transferAnswer(int result, quint64 plan, const QString &heading
     }
     if (result != SHELLSHIP_TRANSFER_ASK)
         return;
-    QMessageBox box(QMessageBox::Question, tr("Names Already Taken"), QStringLiteral("<b>%1</b>").arg(heading.toHtmlEscaped()), QMessageBox::NoButton, this);
-    box.setTextFormat(Qt::RichText);
+    MessageBox box(QMessageBox::Question, tr("Names Already Taken"), QString(), QMessageBox::NoButton, this);
+    box.setHeading(heading);
     box.setInformativeText(body);
     QPushButton *replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
     QPushButton *keep = box.addButton(tr("Keep Both"), QMessageBox::AcceptRole);
@@ -943,8 +943,8 @@ void MainWindow::deleteSelection(bool permanent) {
     char *body = nullptr;
     char *button = nullptr;
     if (shellship_delete_question(t->id(), idx.constData(), idx.size(), permanent, &heading, &body, &button)) {
-        QMessageBox box(QMessageBox::Warning, tr("Delete"), QStringLiteral("<b>%1</b>").arg(take(heading).toHtmlEscaped()), QMessageBox::NoButton, this);
-        box.setTextFormat(Qt::RichText);
+        MessageBox box(QMessageBox::Warning, tr("Delete"), QString(), QMessageBox::NoButton, this);
+        box.setHeading(take(heading));
         box.setInformativeText(take(body));
         QPushButton *go = box.addButton(take(button), QMessageBox::DestructiveRole);
         go->setIcon(QIcon::fromTheme(permanent || t->remote() ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")));
@@ -1067,7 +1067,7 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
 
 void MainWindow::closeEvent(QCloseEvent *event) {
     if (!m_quitConfirmed && shellship_jobs_active() > 0 && shellship_setting_bool("confirm-quit")) {
-        const auto answer = QMessageBox::question(this, tr("Quit ShellShip?"), tr("Transfers are still running or waiting. Quitting stops them."),
+        const auto answer = MessageBox::question(this, tr("Quit ShellShip?"), tr("Transfers are still running or waiting. Quitting stops them."),
                                                   QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel);
         if (answer != QMessageBox::Yes) {
             event->ignore();

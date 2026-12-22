@@ -63,6 +63,7 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
     texts->setSpacing(1);
     l->addLayout(texts, 1);
     auto *title = new QLabel(row.value(Title), this);
+    title->setWordWrap(true);
     texts->addWidget(title);
     m_help = new QLabel(this);
     m_help->setTextFormat(Qt::PlainText);

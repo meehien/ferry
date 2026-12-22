@@ -10,7 +10,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
@@ -26,6 +25,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "messagebox.h"
 #include "optionrow.h"
 #include "style.h"
 
@@ -282,14 +282,14 @@ void SettingsDialog::exportSettings() {
         return;
     const QString error = take(shellship_settings_export(u8(file).constData()));
     if (!error.isEmpty())
-        QMessageBox::warning(this, tr("Export Settings"), error);
+        MessageBox::warning(this, tr("Export Settings"), error);
 }
 
 void SettingsDialog::importSettings() {
     const QString file = QFileDialog::getOpenFileName(this, tr("Import Settings"), QDir::homePath(), tr("ShellShip settings (*.ini)"));
     if (file.isEmpty())
         return;
-    QMessageBox ask(QMessageBox::Warning, tr("Import Settings"), tr("Replace all settings with those in “%1”?").arg(QFileInfo(file).fileName()), QMessageBox::Cancel, this);
+    MessageBox ask(QMessageBox::Warning, tr("Import Settings"), tr("Replace all settings with those in “%1”?").arg(QFileInfo(file).fileName()), QMessageBox::Cancel, this);
     ask.setInformativeText(tr("The file also sets the editor and terminal commands, which are programs that ShellShip starts. Import only a file you trust. "
                               "The present settings are kept as settings.before-import.ini."));
     QPushButton *yes = ask.addButton(tr("Import"), QMessageBox::AcceptRole);
@@ -299,7 +299,7 @@ void SettingsDialog::importSettings() {
         return;
     const QString error = take(shellship_settings_import(u8(file).constData()));
     if (!error.isEmpty()) {
-        QMessageBox::warning(this, tr("Import Settings"), error);
+        MessageBox::warning(this, tr("Import Settings"), error);
         return;
     }
     emit columnsChanged();

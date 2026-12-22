@@ -16,7 +16,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QMimeDatabase>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -29,6 +28,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "messagebox.h"
 #include "tabview.h"
 
 namespace {
@@ -454,7 +454,7 @@ WorkspacesDialog::WorkspacesDialog(QWidget *parent) : QDialog(parent) {
         QListWidgetItem *i = m_list->currentItem();
         if (!i)
             return;
-        if (QMessageBox::question(this, tr("Delete Workspace"), tr("Delete the workspace “%1”?").arg(i->text())) != QMessageBox::Yes)
+        if (MessageBox::question(this, tr("Delete Workspace"), tr("Delete the workspace “%1”?").arg(i->text())) != QMessageBox::Yes)
             return;
         shellship_delete_workspace(u8(i->text()).constData());
         fill();

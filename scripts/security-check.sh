@@ -42,6 +42,8 @@ fi
 if [ "${1:-}" != hostile ]; then
 diff -u "$LIST" <(reviewed) > "$LOGS/reviewed"
 result "S9  no code that needs a review was added or changed" $? "$LOGS/reviewed"
+! grep -nE 'new QMessageBox|QMessageBox::(question|warning|information|critical|about)\(|QMessageBox [a-z]+\(' crates/shellship-qt/cpp/*.cpp > "$LOGS/boxes"
+result "S4  the desktop theme draws no question and picks no default button" $? "$LOGS/boxes"
 [ "${1:-}" != reviewed ] || exit $failed
 
 cargo audit > "$LOGS/audit" 2>&1
