@@ -437,6 +437,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "delete", |c| crate::fileops::delete(c, false));
     add(window, ctx, "new-folder", crate::fileops::new_folder);
     add(window, ctx, "rename", crate::fileops::rename);
+    add(window, ctx, "duplicate", crate::fileops::duplicate);
 
 
     // Terminal and editor.
@@ -479,6 +480,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     // M5: compare and sync, info, and helpers for the context menu.
     add(window, ctx, "sync", crate::sync::dialog);
     add(window, ctx, "get-info", crate::info::dialog);
+    add(window, ctx, "checksums", crate::checksums::dialog);
     add(window, ctx, "open-selected", with_tab(|t| t.open_selected()));
     add(window, ctx, "copy-path", |c| {
         let Some(t) = c.active_tab() else { return };
@@ -565,7 +567,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         ("win.new-folder", &["F7"]),
         ("win.delete", &["F8"]),
         ("win.rename", &["F2"]),
+        ("win.duplicate", &["<Control><Shift>d"]),
         ("win.get-info", &["<Control>i"]),
+        ("win.checksums", &["<Control><Shift>i"]),
         ("win.sync", &["<Control><Shift>y"]),
         ("win.shortcuts", &["<Control>question"]),
         ("win.quit", &["<Control>q"]),

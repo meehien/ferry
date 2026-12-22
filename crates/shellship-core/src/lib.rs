@@ -12,6 +12,8 @@
 //! * [`private`]: folders only for the user
 //! * [`log`]: what happened, for the user to read
 //! * [`ops`]: recursive delete and size scans
+//! * [`onserver`]: copies from one folder of a server to another
+//! * [`sums`]: checksums, and the check of copies
 
 pub mod agent;
 pub mod attributes;
@@ -23,6 +25,7 @@ pub mod codec;
 pub mod keystore;
 pub mod log;
 pub mod native;
+pub mod onserver;
 pub mod ops;
 pub mod private;
 mod parts;
@@ -30,6 +33,7 @@ pub mod place;
 mod ranges;
 pub mod serverinfo;
 pub mod ssh;
+pub mod sums;
 pub mod tarstream;
 pub mod transfer;
 

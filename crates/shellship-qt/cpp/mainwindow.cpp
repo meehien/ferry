@@ -28,6 +28,7 @@
 #include <utility>
 
 #include "bridge.h"
+#include "checksums.h"
 #include "connectionwindow.h"
 #include "hub.h"
 #include "dialogs.h"
@@ -150,6 +151,7 @@ void MainWindow::buildActions() {
     act("edit-delete", tr("Delete"), {Qt::Key_F8, Qt::Key_Delete}, [this] { deleteSelection(false); })->setObjectName(QStringLiteral("delete"));
     act("edit-delete-shred", tr("Delete Permanently"), {QKeySequence(Qt::SHIFT | Qt::Key_Delete)}, [this] { deleteSelection(true); })->setObjectName(QStringLiteral("delete-permanently"));
     act("edit-rename", tr("Rename…"), {Qt::Key_F2}, [this] { renameSelection(); })->setObjectName(QStringLiteral("rename"));
+    act("edit-duplicate", tr("Duplicate"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D)}, [this] { duplicateSelection(); })->setObjectName(QStringLiteral("duplicate"));
     act("document-edit", tr("Edit"), {Qt::Key_F4}, [this] { openSelection(true); })->setObjectName(QStringLiteral("edit"));
     act("document-open", tr("Open with Default Application"), {}, [this] { openSelection(false); })->setObjectName(QStringLiteral("open-default"));
     act("search", tr("Quick Open…"), {QKeySequence(Qt::CTRL | Qt::Key_P)}, [this] { quickOpen(); })->setObjectName(QStringLiteral("quick-open"));
@@ -176,6 +178,7 @@ void MainWindow::buildActions() {
     act("edit-copy-path", tr("Copy Path"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)}, [this] { copyPath(); })->setObjectName(QStringLiteral("copy-path"));
     act("application-exit", tr("Quit"), {QKeySequence::Quit}, [this] { close(); })->setObjectName(QStringLiteral("quit"));
     act("document-properties", tr("Get Info"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [this] { getInfo(); })->setObjectName(QStringLiteral("info"));
+    act("document-encrypt", tr("Checksums…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [this] { checksums(); })->setObjectName(QStringLiteral("checksums"));
     act("document-preview", tr("Preview"), {Qt::Key_Space}, [this] { preview(); })->setObjectName(QStringLiteral("preview"));
     act("folder-sync", tr("Compare and Sync…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y)}, [this] { compareAndSync(); })->setObjectName(QStringLiteral("sync"));
     act("dialog-password", tr("SSH Keys…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)}, [this] { sshKeys(); })->setObjectName(QStringLiteral("ssh-keys"));
@@ -408,10 +411,12 @@ void MainWindow::buildMenuBar() {
     file->addAction(named("preview"));
     file->addSeparator();
     file->addAction(named("rename"));
+    file->addAction(named("duplicate"));
     file->addAction(named("delete"));
     file->addAction(named("delete-permanently"));
     file->addSeparator();
     file->addAction(named("info"));
+    file->addAction(named("checksums"));
     file->addAction(named("copy-path"));
     file->addSeparator();
     file->addAction(named("workspaces"));
@@ -1135,6 +1140,7 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         menu.addSeparator();
         if (one)
             menu.addAction(named("rename"));
+        menu.addAction(named("duplicate"));
         menu.addAction(named("delete"));
         if (!view->remote())
             menu.addAction(named("delete-permanently"));
@@ -1142,6 +1148,8 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
         menu.addMenu(m_commands);
         menu.addAction(named("copy-path"));
         menu.addAction(named("info"));
+        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; }))
+            menu.addAction(named("checksums"));
         if (!view->remote()) {
             // Colour tags (local files: servers have no extended attributes over SFTP).
             QMenu *tags = menu.addMenu(QIcon::fromTheme(QStringLiteral("tag")), tr("Tags"));
@@ -1256,6 +1264,21 @@ void MainWindow::getInfo() {
     connect(d, &InfoDialog::applied, t, &TabView::refresh);
     connect(d, &InfoDialog::queued, this, [this] { toast(tr("The change runs in the transfers")); });
     d->open();
+}
+
+void MainWindow::checksums() {
+    TabView *t = activeTab();
+    TabView *o = otherPane()->current();
+    if (t && o)
+        ChecksumsDialog::present(t, o, this);
+}
+
+void MainWindow::duplicateSelection() {
+    TabView *t = activeTab();
+    if (!t)
+        return;
+    const QVector<quint32> idx = t->selectedIndices();
+    shellship_duplicate(t->id(), idx.constData(), idx.size());
 }
 
 void MainWindow::preview() {

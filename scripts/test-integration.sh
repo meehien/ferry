@@ -9,7 +9,7 @@
 #   nosubsystem OpenSSH without the SFTP subsystem, sftp-server installed
 #   shell       OpenSSH without any SFTP: ShellShip falls back to SCP
 #   busybox     Dropbear and BusyBox as on a small router: no SFTP, scp or stat
-#   sftponly    OpenSSH that allows SFTP and no commands (permissions only)
+#   sftponly    OpenSSH that allows SFTP and no commands (permissions, copies on the server)
 #   login       prompts, keys, certificates, agent, jump hosts
 # ENGINES picks the SSH engines (default: openssh builtin).
 set -euo pipefail
@@ -73,9 +73,9 @@ run() { # kind, port, protocol, expected protocol, login user
     done
 }
 
-queue() { # port, engine: the transfer queue, which takes the engine from ShellShip's settings
+queue() { # port, engine: the transfer queue, which takes the engine from ShellShip's settings. The tests share one connection
     printf '[general]\nssh-engine=%s\n' "$2" > "$D/settings-$2.ini"
-    su $U -c "SHELLSHIP_SETTINGS=$D/settings-$2.ini XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-openssh SHELLSHIP_TEST_DIR=$D/data-$U SHELLSHIP_TEST_PORT=$1 $D/queue $ARGS"
+    su $U -c "SHELLSHIP_SETTINGS=$D/settings-$2.ini XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-openssh SHELLSHIP_TEST_DIR=$D/data-$U SHELLSHIP_TEST_PORT=$1 $D/queue --test-threads=1 $ARGS"
 }
 
 login() {
@@ -146,7 +146,7 @@ for kind in $KINDS; do
         ;;
     sftponly)
         openssh 2230 "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
-        ARGS=permissions_and_owners run sftponly 2230 sftp SFTP $U
+        ARGS="permissions_and_owners copies_on_the_server" run sftponly 2230 sftp SFTP $U
         ;;
     login) login ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;

@@ -10,6 +10,7 @@
 pub mod afterwards;
 pub mod askpass;
 pub mod browser;
+pub mod checksums;
 pub mod cmdline;
 pub mod commands;
 pub mod conn;

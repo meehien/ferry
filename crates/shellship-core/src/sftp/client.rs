@@ -587,6 +587,32 @@ impl Session {
         }
     }
 
+    /// Make a link at `path` that leads to `target`.
+    pub async fn symlink(&self, target: &str, path: &str) -> Result<()> {
+        if let Some(sh) = self.shell() {
+            return sh.symlink(target, path).await;
+        }
+        // In the order of OpenSSH, which other servers follow: the draft has it the other way round.
+        let p = self.send(SSH_FXP_SYMLINK, |b| {
+            put_string(b, &self.enc(target));
+            put_string(b, &self.enc(path));
+        })?;
+        expect_ok(p.wait().await?).with_context(|| format!("link {path}"))
+    }
+
+    /// Have the server copy `len` bytes between two open files, both from `at` on.
+    /// Only where it has the extension `copy-data`.
+    pub(crate) fn send_copy(&self, from: &Handle, to: &Handle, at: u64, len: u64) -> Result<Pending> {
+        self.send(SSH_FXP_EXTENDED, |b| {
+            put_string(b, b"copy-data");
+            put_string(b, &from.0);
+            b.put_u64(at);
+            b.put_u64(len);
+            put_string(b, &to.0);
+            b.put_u64(at);
+        })
+    }
+
     /// True once the channel has failed or closed; every request would fail.
     pub fn is_closed(&self) -> bool {
         match &self.link {
@@ -713,6 +739,7 @@ fn request_text(typ: u8, id: u32, body: &[u8]) -> String {
         SSH_FXP_RENAME => "rename",
         SSH_FXP_REALPATH => "resolve",
         SSH_FXP_READLINK => "read link",
+        SSH_FXP_SYMLINK => "make link",
         SSH_FXP_EXTENDED => "extension",
         _ => return String::new(),
     };

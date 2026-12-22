@@ -872,7 +872,7 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
     // Totals for the progress bar. Items that were moved have no size any more.
     let done = job.done.borrow().items;
     if done == 0 || job.total.get().is_none() {
-        let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| relayed(job, i, d)));
+        let twice = job.dest.as_ref().is_some_and(|d| job.items.iter().any(|i| i.src.server().is_some() && d.server().is_some() && i.src.server() != d.server()));
         let before = job.done.borrow().bytes;
         job.total.set(size_of(&job.items[done..], &job.rules).await.map(|t| before + if twice { 2 * t } else { t }));
     }
@@ -890,10 +890,14 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
             Op::Copy | Op::Move => {
                 let dest = job.dest.clone().expect("copy and move have a destination");
                 let target = dest.join(&item.target_name);
-                if relayed(job, item, &target) {
-                    relay(job, item, &target, &progress).await?;
-                } else {
-                    transfer_item(item, &target, job.op == Op::Move, &job.rules, &job.done.borrow().within.clone(), &progress).await?;
+                let within = job.done.borrow().within.clone();
+                match (&item.src, &target) {
+                    (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
+                        if a != b || !on_server(a, from, to, item, job.op == Op::Move, &job.rules, &within, &progress).await? {
+                            relay(job, item, &target, &progress).await?;
+                        }
+                    }
+                    _ => transfer_item(item, &target, job.op == Op::Move, &job.rules, &within, &progress).await?,
                 }
             }
         }
@@ -917,12 +921,47 @@ fn item_text(job: &Job, item: &Item, bytes: u64) -> String {
     }
 }
 
-/// Does an item go through this computer, from server to server? On one server
-/// a command copies, unless a folder is not copied as it is.
-fn relayed(job: &Job, item: &Item, target: &Location) -> bool {
-    let (Some(a), Some(b)) = (item.src.server(), target.server()) else { return false };
-    let whole = !item.is_dir || Rules { replace: Replace::All, ..(*job.rules).clone() }.plain();
-    a != b || job.op == Op::Copy && (job.rules.replace == Replace::Different || !whole)
+/// Copy or move within one server, where nothing goes over the network. False:
+/// this server can only do it through this computer.
+#[allow(clippy::too_many_arguments)]
+async fn on_server(server: &crate::vfs::Server, from: &str, to: &str, item: &Item, is_move: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<bool, Failure> {
+    if is_move {
+        let conn = connect(server).await?;
+        let (from, to) = (from.to_owned(), to.to_owned());
+        match Work::run(async move { conn.session.rename(&from, &to).await }).await {
+            Ok(()) => {
+                progress.bytes.fetch_add(if item.is_dir { 0 } else { item.size }, Ordering::Relaxed);
+                return Ok(true);
+            }
+            Err(e) if shellship_core::onserver::needs_copy(&e) => {}
+            Err(e) => return Err(fail(e)),
+        }
+    }
+    let pool = pool_for(server).await?;
+    let o = options(Some(server), within, rules);
+    let (from, to, progress2) = (from.to_owned(), to.to_owned(), progress.clone());
+    let copied = Work::run(async move {
+        let Some(stats) = shellship_core::onserver::copy(&pool, &from, &to, &o, &progress2).await? else { return Ok(false) };
+        checked(Some(&pool), Some(&pool), &o, &progress2, tree_result(Ok(stats))).await.map(|()| true)
+    });
+    if !copied.await.map_err(fail)? {
+        return Ok(false);
+    }
+    if is_move {
+        delete(item, false, progress).await?;
+    }
+    Ok(true)
+}
+
+/// Compare the new copies with their sources, if that is wanted. `result`: of the transfer.
+async fn checked(from: Option<&Pool>, to: Option<&Pool>, o: &Options, progress: &Arc<Progress>, result: anyhow::Result<()>) -> anyhow::Result<()> {
+    let Some(done) = o.finished.as_ref().filter(|_| o.rules.verify) else { return result };
+    let mut errors = match result {
+        Ok(()) => Vec::new(),
+        Err(e) => e.downcast::<FileErrors>()?.0,
+    };
+    errors.extend(shellship_core::sums::verify(from, to, done, progress).await?);
+    if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
 }
 
 /// Between two servers: through a temporary folder on this computer.
@@ -1059,10 +1098,13 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             Work::run(async move {
                 if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
-                } else if dir {
-                    tree_result(transfer::put_tree(&pool, &src, &path, &o, &progress2).await)
                 } else {
-                    transfer::put_file(&pool, &src, &path, &o, &progress2).await.map(|_| ())
+                    let r = if dir {
+                        tree_result(transfer::put_tree(&pool, &src, &path, &o, &progress2).await)
+                    } else {
+                        transfer::put_file(&pool, &src, &path, &o, &progress2).await.map(|_| ())
+                    };
+                    checked(None, Some(&pool), &o, &progress2, r).await
                 }
             })
             .await
@@ -1078,10 +1120,13 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             Work::run(async move {
                 if dir && plain && (tar || pool.prefers_tar()) {
                     shellship_core::tarstream::get_tree(&pool.master, &path, &dst, progress2).await
-                } else if dir {
-                    tree_result(transfer::get_tree(&pool, &path, &dst, &o, &progress2).await)
                 } else {
-                    transfer::get_file(&pool, &path, &dst, &o, &progress2).await.map(|_| ())
+                    let r = if dir {
+                        tree_result(transfer::get_tree(&pool, &path, &dst, &o, &progress2).await)
+                    } else {
+                        transfer::get_file(&pool, &path, &dst, &o, &progress2).await.map(|_| ())
+                    };
+                    checked(Some(&pool), None, &o, &progress2, r).await
                 }
             })
             .await
@@ -1091,33 +1136,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, rules: &Ar
             }
             Ok(())
         }
-        (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) if a == b => {
-            let conn = connect(a).await?;
-            let (from, to, older) = (from.clone(), to.clone(), rules.replace == Replace::Older);
-            Work::run(async move {
-                if is_move {
-                    conn.session.rename(&from, &to).await
-                } else {
-                    // Server-side copy: nothing crosses the network.
-                    let cp = if older { "cp -a -u" } else { "cp -a" };
-                    // Into the folder if it is there, not beside its files.
-                    let inside = [format!("{from}/."), to.clone()];
-                    let mut cmd = Vec::new();
-                    for (words, paths) in [("if test -d", &[from.clone()][..]), (" && ! test -L", &[from.clone()]), ("; then mkdir -p", &[to.clone()]), (&format!(" && {cp}"), &inside), (&format!("; else {cp}"), &[from, to])] {
-                        cmd.extend(conn.master.command_on(words, paths));
-                    }
-                    cmd.extend(b"; fi");
-                    conn.master.exec(&cmd).await.map(|_| ())
-                }
-            })
-            .await
-            .map_err(fail)?;
-            if let Some(size) = (!item.is_dir).then_some(item.size) {
-                progress.bytes.fetch_add(size, Ordering::Relaxed);
-            }
-            Ok(())
-        }
-        (Location::Remote { .. }, Location::Remote { .. }) => unreachable!("see relay"),
+        (Location::Remote { .. }, Location::Remote { .. }) => unreachable!("see on_server and relay"),
     }
 }
 
@@ -1190,6 +1209,10 @@ fn copy_tree(src: &Path, dst: &Path, rel: &Path, temporary: bool, rules: &Rules,
         }
     } else {
         copy_file(src, dst, &meta, temporary, progress).with_context(|| format!("{} → {}", src.display(), dst.display()))?;
+        if rules.verify {
+            let sum = |p| shellship_core::sums::local(p, shellship_core::sums::Kind::Sha256, progress);
+            anyhow::ensure!(sum(src)? == sum(dst)?, "{}: the copy differs from the original", dst.display());
+        }
         progress.files.fetch_add(1, Ordering::Relaxed);
     }
     Ok(())
@@ -1264,6 +1287,9 @@ pub fn status(job: &Job) -> String {
             }
             if job.total.get().is_none() && bytes == 0 && job.op != Op::Delete {
                 return "Preparing…".into();
+            }
+            if job.progress.borrow().checking.load(Ordering::Relaxed) {
+                return format!("Checking the copies · {amount}");
             }
             let mut s = amount;
             let speed = job.speed.get();

@@ -55,7 +55,7 @@ pub(crate) fn fixed(op: Op, items: &[Item], dest: Option<&Location>, trash: bool
     list("sizes", items.iter().map(|i| if i.is_dir { "folder".into() } else { i.size.to_string() }).collect());
     f.set_string(g, "leave-out", &rules.masks.to_string());
     f.set_string(g, "replace", REPLACE.iter().find(|r| r.0 == rules.replace)?.1);
-    for (key, on) in [("hidden", rules.hidden), ("empty-folders", rules.empty_folders), ("folder-times", rules.folder_times), ("safe-names", rules.safe_names)] {
+    for (key, on) in [("hidden", rules.hidden), ("empty-folders", rules.empty_folders), ("folder-times", rules.folder_times), ("safe-names", rules.safe_names), ("verify", rules.verify)] {
         f.set_boolean(g, key, on);
     }
     for (key, mode) in [("file-mode", rules.file_mode), ("folder-mode", rules.folder_mode)] {
@@ -121,6 +121,7 @@ fn read(f: &KeyFile, g: &str) -> Option<Saved> {
             folder_mode: mode("folder-mode"),
             folder_times: on("folder-times", plain.folder_times),
             safe_names: on("safe-names", plain.safe_names),
+            verify: on("verify", plain.verify),
         },
         done: f.string(g, "done").ok().and_then(|n| n.parse().ok()).unwrap_or(0).min(items.len()),
         items,
@@ -225,7 +226,7 @@ mod tests {
             Item { src: Location::Local("/home/u/a;b\nc=[d]".into()), is_dir: false, size: 5, target_name: "a 2;".into() },
             Item { src: Location::Remote { server: Server { host: "me@box".into(), port: Some(22) }, path: "/srv/ é|x".into() }, is_dir: true, size: 0, target_name: "\\x".into() },
         ];
-        let rules = Rules { masks: Masks::parse("*.log; /.git/"), hidden: false, replace: Replace::Older, file_mode: Some(0o640), safe_names: true, ..Rules::default() };
+        let rules = Rules { masks: Masks::parse("*.log; /.git/"), hidden: false, replace: Replace::Older, file_mode: Some(0o640), safe_names: true, verify: true, ..Rules::default() };
         let dest = Location::Local("/tmp/to".into());
         let text = format!("[1]\n{}{}\n[2]\n{}{}", fixed(Op::Move, &items, Some(&dest), false, &rules).unwrap(), changing(1, true, Some(500), Some("no\nspace")),
             fixed(Op::Delete, &items[..1], None, true, &Rules::default()).unwrap(), changing(0, false, None, None));

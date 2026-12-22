@@ -818,3 +818,143 @@ async fn login_failure_is_reported() {
     let msg = format!("{err:#}");
     assert!(msg.contains("ssh:") && (msg.contains("Permission denied") || msg.contains("refused")), "{msg}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_on_the_server() {
+    use shellship_core::onserver;
+    let e = need_env!("onserver");
+    let pool = Pool::open(e.master.clone(), 4).await.unwrap();
+    let s = pool.session(0);
+    fresh_dir(s, &e.dir).await;
+    let src = e.local.join("src");
+    std::fs::create_dir_all(src.join("sub/deep")).unwrap();
+    std::fs::create_dir_all(src.join("empty")).unwrap();
+    for (f, text) in [("a b.txt", "a"), ("-dash", "dash"), ("it's $HOME", "quote"), ("new\nline", "line"), ("sub/.hidden", "hidden"), ("sub/deep/x.log", "log"), ("zero", ""), ("run", "program")] {
+        std::fs::write(src.join(f), text).unwrap();
+        on_day(&src.join(f), 9000);
+    }
+    let large = pattern((130 << 20) + 17, 5);
+    std::fs::write(src.join("large"), &large).unwrap();
+    let p = Arc::new(Progress::default());
+    let o = Options::default();
+    let from = format!("{}/from", e.dir);
+    let st = transfer::put_tree(&pool, &src, &from, &o, &p).await.unwrap();
+    assert!(st.errors.is_empty(), "{:?}", st.errors);
+    let mode = async |path: &str, m: u32| {
+        let a = Attrs { permissions: Some(m), ..Default::default() };
+        shellship_core::sftp::expect_ok(s.send_setstat(path, &a).unwrap().wait().await.unwrap()).unwrap();
+    };
+    s.symlink("a b.txt", &format!("{from}/link")).await.unwrap();
+    s.symlink("sub", &format!("{from}/to-folder")).await.unwrap();
+    s.symlink("nowhere", &format!("{from}/broken")).await.unwrap();
+    mode(&format!("{from}/run"), 0o750).await;
+    mode(&format!("{from}/sub/deep"), 0o500).await;
+    let names = async |dir: &str| {
+        let mut n: Vec<String> = s.read_dir(dir).await.unwrap().into_iter().map(|e| e.name).collect();
+        n.sort();
+        n
+    };
+
+    // A new folder: everything, with modes, times and links.
+    let to = format!("{}/to", e.dir);
+    let bytes = || p.bytes.load(std::sync::atomic::Ordering::Relaxed);
+    let before = bytes();
+    let Some(st) = onserver::copy(&pool, &from, &to, &o, &p).await.unwrap() else { panic!("no way to copy") };
+    assert!(st.errors.is_empty() && st.files == 12, "{} files, {:?}", st.files, st.errors);
+    assert_eq!(bytes() - before, large.len() as u64 + 30);
+    assert_eq!(names(&to).await, names(&from).await);
+    assert_eq!(names(&format!("{to}/sub")).await, [".hidden", "deep"]);
+    assert_eq!((s.readlink(&format!("{to}/link")).await.unwrap(), s.readlink(&format!("{to}/broken")).await.unwrap()), ("a b.txt".into(), "nowhere".into()));
+    let perms = async |path: String| s.stat(&path).await.unwrap().permissions.unwrap() & 0o7777;
+    assert_eq!((perms(format!("{to}/run")).await, perms(format!("{to}/sub/deep")).await), (0o750, 0o500));
+    let back = e.local.join("back");
+    let st = transfer::get_tree(&pool, &to, &back, &o, &p).await.unwrap();
+    assert!(st.errors.is_empty(), "{:?}", st.errors);
+    assert_same_tree(&src, &back);
+    assert_eq!(day_of(&back.join("a b.txt")), 9000);
+
+    // Again into the same folder, over everything that is there.
+    mode(&format!("{to}/sub/deep"), 0o700).await;
+    std::fs::write(e.local.join("other"), "older and longer").unwrap();
+    transfer::put_file(&pool, &e.local.join("other"), &format!("{to}/zero"), &o, &p).await.unwrap();
+    let st = onserver::copy(&pool, &from, &to, &o, &p).await.unwrap().unwrap();
+    assert!(st.errors.is_empty() && st.files == 12, "{} files, {:?}", st.files, st.errors);
+    assert_eq!(s.stat(&format!("{to}/zero")).await.unwrap().size, Some(0));
+    assert_eq!(names(&to).await, names(&from).await);
+
+    // With rules, and with a check of each copy.
+    let done = Arc::new(transfer::Finished::default());
+    let rules = Rules { masks: Masks::parse("large; *.log"), empty_folders: false, verify: true, ..Rules::default() };
+    let some = Options { rules: Arc::new(rules), finished: Some(done.clone()), ..Options::default() };
+    let part = format!("{}/part", e.dir);
+    let st = onserver::copy(&pool, &from, &part, &some, &p).await.unwrap().unwrap();
+    assert!(st.errors.is_empty() && st.files == 10, "{} files, {:?}", st.files, st.errors);
+    assert_eq!(names(&format!("{part}/sub")).await, [".hidden"]);
+    assert!(!names(&part).await.contains(&"empty".to_string()));
+    let other = e.local.join("other");
+    transfer::put_file(&pool, &other, &format!("{part}/run"), &o, &p).await.unwrap();
+    let wrong = shellship_core::sums::verify(Some(&pool), Some(&pool), &done, &p).await.unwrap();
+    assert!(wrong.len() == 1 && wrong[0].contains("/run: the copy differs"), "{wrong:?}");
+    // Only that one is copied again.
+    let st = onserver::copy(&pool, &from, &part, &some, &p).await.unwrap().unwrap();
+    assert!(st.errors.is_empty() && shellship_core::sums::verify(Some(&pool), Some(&pool), &done, &p).await.unwrap().is_empty());
+    assert_eq!(s.stat(&format!("{part}/run")).await.unwrap().size, Some(7));
+
+    // One file under another name; a name that leads to the source itself; a folder in the way.
+    let twin = format!("{from}/a b 2.txt");
+    onserver::copy(&pool, &format!("{from}/a b.txt"), &twin, &o, &p).await.unwrap().unwrap();
+    assert_eq!(s.stat(&twin).await.unwrap().size, Some(1));
+    for to in [format!("{from}/link"), format!("{from}/empty")] {
+        let st = onserver::copy(&pool, &format!("{from}/a b.txt"), &to, &o, &p).await.unwrap().unwrap();
+        assert_eq!(st.errors.len(), 1, "{to}: {:?}", st.errors);
+    }
+    assert_eq!(s.stat(&format!("{from}/a b.txt")).await.unwrap().size, Some(1), "the source is as before");
+    assert!(onserver::copy(&pool, &format!("{from}/missing"), &twin, &o, &p).await.is_err());
+    // Commands that see no such place have to leave it to SFTP, which gives the reason here.
+    let nowhere = format!("{}/nowhere/x", e.dir);
+    if let Ok(Some(st)) = onserver::copy(&pool, &from, &nowhere, &o, &p).await {
+        assert!(!st.errors.is_empty());
+    }
+    assert!(!s.is_closed() && s.stat(&nowhere).await.is_err());
+
+    // Sums of both sides.
+    use shellship_core::sums::{self, Kind};
+    let paths = [format!("{from}/large"), format!("{from}/it's $HOME"), format!("{from}/missing"), format!("{from}/zero")];
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    for kind in Kind::ALL {
+        let mut got: Vec<Option<String>> = vec![None; 4];
+        sums::remote(&pool.master, s, &paths, kind, &p, |i, r| got[i] = r.ok(), || ()).await.unwrap();
+        let here = |f: &str| Some(sums::local(&src.join(f), kind, &p).unwrap());
+        assert_eq!(got, [here("large"), here("it's $HOME"), None, here("zero")], "{kind:?}");
+    }
+
+    // Stopped in the middle: nothing half-written stays.
+    let stopped = Arc::new(Progress::default());
+    let there = format!("{}/stopped", e.dir);
+    let (copy, ()) = tokio::join!(onserver::copy(&pool, &from, &there, &o, &stopped), async {
+        while stopped.files.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        stopped.cancel();
+    });
+    if copy.is_err() {
+        let left = |l: Vec<String>| l.into_iter().filter(|n| n.contains("shellship")).count();
+        // The commands tidy up after their end.
+        for _ in 0..500 {
+            if left(names(&there).await) == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(left(names(&there).await), 0);
+    }
+    mode(&format!("{from}/sub/deep"), 0o700).await;
+    mode(&format!("{to}/sub/deep"), 0o700).await;
+    if let Ok(a) = s.lstat(&format!("{there}/sub/deep")).await
+        && a.is_dir()
+    {
+        mode(&format!("{there}/sub/deep"), 0o700).await;
+    }
+    fresh_dir(s, &e.dir).await;
+    std::fs::remove_dir_all(&e.local).unwrap();
+}

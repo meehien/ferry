@@ -583,6 +583,10 @@ impl Shell {
         Ok(self.master.decode(out.strip_suffix(b"\n").unwrap_or(&out)))
     }
 
+    pub(crate) async fn symlink(&self, target: &str, path: &str) -> Result<()> {
+        self.run(self.start().add("ln -s ").path(target).add(" ").path(path)).await.map(|_| ())
+    }
+
     pub(crate) async fn mkdir(&self, path: &str) -> Result<()> {
         self.run(self.start().add("mkdir ").path(path)).await.map(|_| ())
     }
@@ -774,7 +778,7 @@ impl Shell {
 /// May a new file take the place of `$p`? Not when that is a link, special, has
 /// further names, an access list or another owner. `$keep` is its mode as `ls`
 /// writes it, `$gid` its group and `$other` is set when new files get another one.
-const LOOK: &str = "[ -d \"$p\" ] && { echo \"$p: Is a directory\" >&2; exit 1; }; set -f; keep=; gid=; other=; \
+pub(crate) const LOOK: &str = "[ -d \"$p\" ] && { echo \"$p: Is a directory\" >&2; exit 1; }; set -f; keep=; gid=; other=; \
     if [ -h \"$p\" ]; then q=$p; elif [ -e \"$p\" ]; then set -- $(LC_ALL=C ls -ldn \"$p\"); keep=$1; gid=$4; \
     case \"$1/$2\" in -*[+sStT]*) q=$p ;; -*/1) i=$(id); case \"$i\" in uid=$3[\\(\\ ]*) ;; *) q=$p ;; esac; \
     case \"$i\" in *\\ gid=$4[\\(\\ ]*) ;; *) other=1 ;; esac ;; *) q=$p ;; esac; fi; ";

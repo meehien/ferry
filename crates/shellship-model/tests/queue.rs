@@ -174,13 +174,38 @@ fn copies_on_one_server() {
         assert_eq!([read("to/tree/a"), read("to/tree/b"), read("to/tree/c"), read("to/tree/x.log")], ["new", "later", "stays", "log"]);
         copy("tree", "to", Rules::default()).await;
         assert_eq!([read("to/tree/b"), read("to/tree/c")], ["new", "stays"]);
-        // Something is left out, so that it goes through this computer.
+        // Something is left out.
         std::fs::create_dir_all(base.join("some")).unwrap();
         copy("tree", "some", Rules { masks: Masks::parse("*.log"), ..Rules::default() }).await;
         assert!(read("some/tree/a") == "new" && !base.join("some/tree/x.log").exists());
         // A link stays a link.
         copy("link", "to", Rules::default()).await;
         assert_eq!(std::fs::read_link(base.join("to/link")).unwrap(), Path::new("tree"));
+        // Each copy is checked.
+        std::fs::create_dir_all(base.join("checked")).unwrap();
+        copy("tree", "checked", Rules { verify: true, ..Rules::default() }).await;
+        assert_eq!([read("checked/tree/a"), read("checked/tree/x.log")], ["new", "log"]);
+        // A move into a folder that is there puts them together, and one to a new place is a rename.
+        let inode = |p: &str| std::os::unix::fs::MetadataExt::ino(&base.join(p).metadata().unwrap());
+        let node = inode("some/tree/a");
+        for (from, to) in [("checked", "to"), ("some", "checked")] {
+            let job = jobs::add(Op::Move, vec![Item { src: on(from).join("tree"), is_dir: true, size: 0, target_name: "tree".into() }], Some(on(to)), false);
+            while !job.state.borrow().finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(*job.state.borrow(), State::Done);
+            assert!(!base.join(from).join("tree").exists() || from == "checked");
+        }
+        assert_eq!([read("to/tree/a"), read("to/tree/c")], ["new", "stays"]);
+        assert_eq!(inode("checked/tree/a"), node);
+        // A duplicate, whatever the settings leave out.
+        let item = Item { src: on("from").join("tree"), is_dir: true, size: 0, target_name: "tree".into() };
+        assert!(matches!(shellship_model::fileops::duplicate(vec![item], &on("from"), ["tree".to_string()].into()), shellship_model::fileops::Start::Queued));
+        let job = jobs::jobs().into_iter().max_by_key(|j| j.id).unwrap();
+        while !job.state.borrow().finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!((&*job.state.borrow(), read("from/tree 2/x.log")), (&State::Done, "log".to_string()));
         std::fs::remove_dir_all(&base).unwrap();
     });
 }

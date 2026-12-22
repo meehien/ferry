@@ -55,22 +55,48 @@ pub struct Options {
     pub rules: Arc<Rules>,
 }
 
-/// The files that a tree transfer has finished, each by its source's path with
-/// the size and time it had then.
+/// The files that transfers have finished, by the path of each source.
 #[derive(Debug, Default)]
-pub struct Finished(Mutex<HashMap<String, (u64, Option<u32>)>>);
+pub struct Finished(Mutex<HashMap<String, Copied>>);
+
+#[derive(Debug)]
+struct Copied {
+    /// The source as it was then.
+    size: u64,
+    mtime: Option<u32>,
+    from: PathBuf,
+    to: PathBuf,
+    checked: bool,
+}
 
 impl Finished {
-    fn add(&self, path: &str, size: u64, mtime: Option<u32>) {
-        self.0.lock().unwrap().insert(path.into(), (size, mtime));
+    pub(crate) fn add(&self, from: &Path, size: u64, mtime: Option<u32>, to: &Path) {
+        let copied = Copied { size, mtime, from: from.into(), to: to.into(), checked: false };
+        self.0.lock().unwrap().insert(from.to_string_lossy().into(), copied);
     }
 
-    fn has(&self, path: &str, size: u64, mtime: Option<u32>) -> bool {
-        mtime.is_some() && self.0.lock().unwrap().get(path) == Some(&(size, mtime))
+    pub(crate) fn has(&self, path: &str, size: u64, mtime: Option<u32>) -> bool {
+        mtime.is_some() && self.0.lock().unwrap().get(path).is_some_and(|c| (c.size, c.mtime) == (size, mtime))
     }
 
     fn is_empty(&self) -> bool {
         self.0.lock().unwrap().is_empty()
+    }
+
+    /// The copies that were not compared with their sources yet: the name of
+    /// each here, its source and the copy.
+    pub(crate) fn unchecked(&self) -> Vec<(String, PathBuf, PathBuf)> {
+        self.0.lock().unwrap().iter().filter(|(_, c)| !c.checked).map(|(k, c)| (k.clone(), c.from.clone(), c.to.clone())).collect()
+    }
+
+    /// One that is not `good` has to be copied again.
+    pub(crate) fn checked(&self, name: &str, good: bool) {
+        let mut all = self.0.lock().unwrap();
+        if !good {
+            all.remove(name);
+        } else if let Some(c) = all.get_mut(name) {
+            c.checked = true;
+        }
     }
 }
 
@@ -89,6 +115,8 @@ pub struct Progress {
     /// Bytes that were there from an earlier try.
     pub skipped: AtomicU64,
     pub files: AtomicU64,
+    /// The copies are being compared with their sources.
+    pub checking: AtomicBool,
     paused: AtomicBool,
     cancelled: AtomicBool,
     leaving: AtomicBool,
@@ -286,7 +314,7 @@ impl Pool {
     }
 
     /// The connection is gone.
-    fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.sessions.iter().any(Session::is_closed)
     }
 
@@ -624,6 +652,9 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
     let r = work.await;
     let got = down.finish(r).await?;
     progress.files.fetch_add(1, Ordering::Relaxed);
+    if let Some(done) = &o.finished {
+        done.add(Path::new(remote), size, attrs.mtime, local);
+    }
     Ok(got)
 }
 
@@ -685,8 +716,8 @@ async fn read_blocks(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks,
 
 /// What an upload replaces.
 #[derive(Clone)]
-struct Old {
-    attrs: Attrs,
+pub(crate) struct Old {
+    pub attrs: Attrs,
     /// How many names the file has, where the server tells.
     names: Option<u32>,
     /// It has an access list, which a new file would not have.
@@ -695,13 +726,13 @@ struct Old {
 
 impl Old {
     /// The entry of a listing.
-    fn listed(e: &DirEntry) -> Old {
+    pub fn listed(e: &DirEntry) -> Old {
         let (names, access_list) = links_of(&e.long_name);
         Old { attrs: e.attrs.clone(), names, access_list }
     }
 
     /// None: nothing is there.
-    async fn find(s: &Session, pool: &Pool, remote: &str) -> Result<Option<Old>> {
+    pub async fn find(s: &Session, pool: &Pool, remote: &str) -> Result<Option<Old>> {
         let attrs = match s.lstat(remote).await {
             Ok(a) => a,
             Err(e) if is_not_found(&e) => return Ok(None),
@@ -725,7 +756,7 @@ impl Old {
     }
 
     /// A new file can take its place (the owner is checked with the new file).
-    fn can_go(&self, me: Option<&u32>) -> bool {
+    pub fn can_go(&self, me: Option<&u32>) -> bool {
         self.attrs.is_file() && self.names.is_none_or(|n| n == 1) && !self.access_list && (me.is_none() || self.attrs.uid.as_ref() == me)
     }
 }
@@ -755,20 +786,20 @@ pub(crate) fn beside(path: &str, name: &str) -> String {
 }
 
 /// An upload over SFTP: the open file, and what makes it the target.
-struct Upload {
+pub(crate) struct Upload {
     s: Session,
     target: String,
     /// The same as `target` in place.
-    path: String,
+    pub path: String,
     _name: Option<TempName>,
     old: Option<Old>,
     /// The mode that the new file has to get.
-    mode: Option<u32>,
+    pub mode: Option<u32>,
     record: Option<Arc<Record>>,
 }
 
 impl Upload {
-    async fn begin(s: &Session, pool: &Pool, target: &str, old: Option<Old>, mode: u32, o: &Options) -> Result<(Upload, Handle)> {
+    pub async fn begin(s: &Session, pool: &Pool, target: &str, old: Option<Old>, mode: u32, o: &Options) -> Result<(Upload, Handle)> {
         let fixed = o.rules.file_mode;
         let mode = fixed.unwrap_or(mode);
         let up = |path: String, name, mode: Option<u32>| Upload { s: s.clone(), target: target.into(), path, _name: name, old: old.clone(), mode: fixed.or(mode), record: None };
@@ -841,7 +872,7 @@ impl Upload {
 
     /// `result`: of writing the file. It gets its time and name, or what is
     /// there of it waits for the next try, or it goes away.
-    async fn finish(self, result: Result<()>, times: Option<Attrs>) -> Result<()> {
+    pub async fn finish(self, result: Result<()>, times: Option<Attrs>) -> Result<()> {
         let e = match result {
             Ok(()) => match self.commit(times).await {
                 Ok(()) => {
@@ -935,6 +966,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         }
         set_mode(&s0, remote, o.rules.file_mode).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
+        note(o, local, &meta, remote);
         return Ok(size);
     }
     let old = Old::find(&s0, pool, remote).await?;
@@ -975,7 +1007,15 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
     let r = write_file(pool, (own, h), &up.path, &file, size, up.record.clone(), o, progress).await;
     up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
     progress.files.fetch_add(1, Ordering::Relaxed);
+    note(o, local, &meta, remote);
     Ok(size)
+}
+
+/// This upload is finished.
+fn note(o: &Options, local: &Path, meta: &std::fs::Metadata, remote: &str) {
+    if let Some(done) = &o.finished {
+        done.add(local, meta.len(), times_of(meta).mtime, Path::new(remote));
+    }
 }
 
 /// Only a temporary file of ours.
@@ -1172,7 +1212,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
             let _permit = permit;
             let r = get_one(&p, &s, &remote, &local, &f.attrs, &o, &progress).await;
             if let (Ok(_), Some(done)) = (&r, &o.finished) {
-                done.add(&remote, f.attrs.size.unwrap_or(0), f.attrs.mtime);
+                done.add(Path::new(&remote), f.attrs.size.unwrap_or(0), f.attrs.mtime, &local);
             }
             r.map_err(|e| e.context(remote))
         });
@@ -1197,7 +1237,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
 }
 
 /// An error of one file does not stop the others, the end of the connection does.
-fn tally(stats: &mut TreeStats, r: Result<u64>, pool: &Pool) -> Result<()> {
+pub(crate) fn tally(stats: &mut TreeStats, r: Result<u64>, pool: &Pool) -> Result<()> {
     match r {
         Ok(n) => {
             stats.files += 1;
@@ -1468,9 +1508,7 @@ async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Opti
         up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
     }
-    if let Some(done) = &o.finished {
-        done.add(&local.to_string_lossy(), size, times_of(&meta).mtime);
-    }
+    note(o, local, &meta, remote);
     Ok(size)
 }
 

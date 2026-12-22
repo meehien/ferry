@@ -12,7 +12,7 @@ use crate::options::{self, Row, Shape};
 use crate::vfs::{Location, Server};
 
 /// The options, in the order shown.
-pub(crate) const IDS: [&str; 7] = ["leave-out", "copy-hidden", "copy-empty", "folder-times", "upload-file-mode", "upload-folder-mode", "safe-names"];
+pub(crate) const IDS: [&str; 8] = ["leave-out", "copy-hidden", "copy-empty", "folder-times", "upload-file-mode", "upload-folder-mode", "safe-names", "verify-copies"];
 
 /// Their values in the settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,11 +25,12 @@ pub struct Copying {
     pub file_mode: String,
     pub folder_mode: String,
     pub safe_names: bool,
+    pub verify: bool,
 }
 
 impl Default for Copying {
     fn default() -> Copying {
-        Copying { leave_out: String::new(), hidden: true, empty: true, folder_times: false, file_mode: "same".into(), folder_mode: "same".into(), safe_names: cfg!(windows) }
+        Copying { leave_out: String::new(), hidden: true, empty: true, folder_times: false, file_mode: "same".into(), folder_mode: "same".into(), safe_names: cfg!(windows), verify: false }
     }
 }
 
@@ -74,6 +75,7 @@ impl Way {
             folder_mode: mode("upload-folder-mode"),
             folder_times: on("folder-times"),
             safe_names: on("safe-names"),
+            verify: on("verify-copies"),
         }
     }
 }
@@ -193,7 +195,7 @@ mod tests {
             let mut f = Form::new(&[item], &there);
             assert_eq!(f.title(), "Copy “a” to “srv”");
             let ids: Vec<String> = f.rows().into_iter().map(|r| r.id).collect();
-            assert_eq!(ids, ["existing", "leave-out", "copy-hidden", "copy-empty", "folder-times", "upload-file-mode", "upload-folder-mode"]);
+            assert_eq!(ids, ["existing", "leave-out", "copy-hidden", "copy-empty", "folder-times", "upload-file-mode", "upload-folder-mode", "verify-copies"]);
             assert_eq!(f.existing(), None);
             for (id, v) in [("existing", "older"), ("leave-out", ""), ("copy-hidden", "false"), ("upload-file-mode", "nonsense")] {
                 f.set(id, v);

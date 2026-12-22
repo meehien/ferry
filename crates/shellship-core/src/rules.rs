@@ -31,11 +31,13 @@ pub struct Rules {
     pub folder_times: bool,
     /// Downloads get names that Windows can store too.
     pub safe_names: bool,
+    /// Compare each copy with its source, by their checksums.
+    pub verify: bool,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { masks: Masks::default(), hidden: true, empty_folders: true, replace: Replace::All, file_mode: None, folder_mode: None, folder_times: false, safe_names: false }
+        Rules { masks: Masks::default(), hidden: true, empty_folders: true, replace: Replace::All, file_mode: None, folder_mode: None, folder_times: false, safe_names: false, verify: false }
     }
 }
 

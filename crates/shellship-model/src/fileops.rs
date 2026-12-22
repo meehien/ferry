@@ -172,6 +172,22 @@ pub fn transfer(mut items: Vec<Item>, dest: &Location, taken: HashSet<String>, i
     }
 }
 
+/// Copy `items` within their own folder `dir`, under free names.
+pub fn duplicate(items: Vec<Item>, dir: &Location, taken: HashSet<String>) -> Start {
+    if items.is_empty() {
+        return Start::Refuse("Select files or folders to duplicate first".into());
+    }
+    let rules = copying::everything(copying::normal(dir.server(), dir));
+    match plan_transfer(items, dir, &taken, false) {
+        Plan::Go(op, items) => {
+            jobs::add_with(op, items, dir.clone(), rules);
+            Start::Queued
+        }
+        Plan::Refuse(why) => Start::Refuse(why),
+        Plan::Nothing | Plan::Ask { .. } => Start::Nothing,
+    }
+}
+
 /// Rename clashing items "name 2.ext", "name 3.ext"…
 pub fn keep_both(items: &mut [Item], taken: &HashSet<String>) {
     let mut used = taken.clone();

@@ -86,6 +86,8 @@ private:
     void toggleFavorite();
     void copyPath();
     void getInfo();
+    void checksums();
+    void duplicateSelection();
     void preview();
     void compareAndSync();
     void sshKeys();

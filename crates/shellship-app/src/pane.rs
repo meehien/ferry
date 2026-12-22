@@ -1361,6 +1361,11 @@ impl Tab {
         (0..self.store.n_items()).filter_map(|i| self.store.item(i)).filter(|o| entry(o).is_item()).map(|o| entry(&o).name.clone()).collect()
     }
 
+    /// The names of all files, without folders.
+    pub fn file_names(&self) -> HashSet<String> {
+        (0..self.store.n_items()).filter_map(|i| self.store.item(i)).filter(|o| entry(o).is_item() && !entry(o).is_dir).map(|o| entry(&o).name.clone()).collect()
+    }
+
     /// Reload and select `name` (after creating or renaming it).
     pub fn reload_selecting(self: &Rc<Self>, name: &str) {
         self.load(Some(name.to_string()));
@@ -1560,8 +1565,8 @@ fn context_menu(on_item: bool, remote: bool) -> gio::Menu {
     if on_item {
         section(&[("Open", "win.open-selected"), ("Edit", "win.edit"), ("Preview", "win.preview")]);
         section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other")]);
-        section(&[("Rename…", "win.rename"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
-        section(&[("Get Info", "win.get-info"), ("Copy Path", "win.copy-path")]);
+        section(&[("Rename…", "win.rename"), ("Duplicate", "win.duplicate"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")]);
+        section(&[("Get Info", "win.get-info"), ("Checksums…", "win.checksums"), ("Copy Path", "win.copy-path")]);
         if !remote {
             let tags = gio::Menu::new();
             for (id, label) in crate::tags::COLOURS {

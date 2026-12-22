@@ -112,6 +112,15 @@ fn start(ctx: &Rc<Ctx>, items: Vec<Item>, dest: Location, taken: HashSet<String>
     });
 }
 
+/// Ctrl+Shift+D: copies of the selection beside it.
+pub fn duplicate(ctx: &Rc<Ctx>) {
+    let Some(tab) = ctx.active_tab() else { return };
+    let items = items_of(&tab, &tab.selected_entries());
+    if let Start::Refuse(why) = shellship_model::fileops::duplicate(items, &tab.loc.borrow(), tab.all_names()) {
+        ctx.toast(&why);
+    }
+}
+
 /// Delete the selection: local files to the trash (Shift: permanently),
 /// server files permanently. Asks first unless switched off (trash only).
 pub fn delete(ctx: &Rc<Ctx>, permanent: bool) {
