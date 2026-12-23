@@ -53,8 +53,8 @@ export global M {
 export global Dbg { in property <bool> on; }
 
 export global Icons {
-    // The picture of a name; the colour is for those that follow the theme.
-    pure callback get(string, color) -> image;
+    // The picture of a name in so many pixels; the colour is for those that follow the theme.
+    pure callback get(string, color, int) -> image;
     // It is drawn in the colour of the text beside it.
     pure callback plain(string) -> bool;
 }
@@ -83,7 +83,7 @@ export component Picture inherits Image {
     in property <length> size: M.icon;
     width: size;
     height: size;
-    source: Icons.get(name, C.folder);
+    source: Icons.get(name, C.folder, round(size / 1phx));
     colorize: Icons.plain(name) ? tone : transparent;
     image-fit: contain;
 }

@@ -20,7 +20,7 @@ const FAR: isize = 1 << 40;
 
 pub fn connect(ui: &ui::AppWindow) {
     let icons = ui.global::<ui::Icons>();
-    icons.on_get(|name, folder| icons::get(&name, folder));
+    icons.on_get(|name, folder, side| icons::get(&name, folder, side));
     icons.on_plain(|name| icons::plain(&name));
 
     let a = ui.global::<ui::Act>();
@@ -180,6 +180,7 @@ fn typed_path(here: &Location, text: &str) -> Option<Location> {
 fn around(a: &ui::Act) {
     a.on_tool(|id, x, y| bars::tool_pressed(&id, x, y));
     a.on_bar_menu(bars::bar_menu);
+    a.on_status_menu(|x, y| app().menus.open(vec![act::item("show-status-bar")], (x, y), 0.0, 0.0));
     a.on_tools_rest(|from, x, y| bars::rest_menu(n(from), x, y));
     a.on_window_drag(top::drag);
     a.on_window_zoom(top::zoom);
@@ -211,7 +212,7 @@ fn around(a: &ui::Act) {
 
 fn menus(a: &ui::Act) {
     a.on_menu_title(bars::title);
-    a.on_menu_hover(|level, i| app().menus.hover(n(level), n(i)));
+    a.on_menu_hover(|level, i, x, y| app().menus.hover(n(level), n(i), (x, y)));
     a.on_menu_pick(|level, i| app().menus.pick(n(level), n(i)));
     a.on_menu_close(|| app().menus.close());
     a.on_menu_place(|level, x, y, w| app().menus.placed(n(level), x, y, w));

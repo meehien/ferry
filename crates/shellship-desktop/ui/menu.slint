@@ -7,12 +7,13 @@ component EntryRow inherits Rectangle {
     in property <MenuEntry> e;
     in property <bool> current;
     in property <bool> signs;
-    callback hover;
+    callback hover(length, length);
     callback pick;
-    height: e.line ? 9px : 26px;
+    height: e.line ? 9px : 24px;
     background: current && !e.line && !e.heading ? C.accent : transparent;
     border-radius: 4px;
-    property <color> fg: e.heading ? C.secondary : current ? C.on-accent : C.text;
+    // In a colour of its own: opacity would need a picture of its own for each such line.
+    property <color> fg: e.heading ? C.secondary : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
     if !e.line: Rectangle {
         accessible-role: button;
         accessible-label: e.label;
@@ -26,19 +27,20 @@ component EntryRow inherits Rectangle {
         padding-left: M.unit;
         padding-right: M.unit;
         spacing: M.unit;
-        opacity: e.enabled || e.heading ? 1 : 0.45;
         if signs: Rectangle {
             width: 14px;
             if e.on && !e.dot: Picture { name: e.radio ? "dot" : "check"; size: 14px; tone: fg; }
             if e.dot: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: e.colour; border-width: e.on ? 2px : 0; border-color: fg; }
         }
         Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
-        if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : C.secondary; } }
+        if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : e.enabled ? C.secondary : C.secondary.transparentize(0.55); } }
         if e.sub: VerticalLayout { alignment: center; Picture { name: "right"; size: 14px; tone: current ? C.on-accent : C.secondary; } }
     }
     TouchArea {
         clicked => { root.pick(); }
-        changed has-hover => { if (self.has-hover) { root.hover(); } }
+        function here() { root.hover(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        changed has-hover => { if (self.has-hover) { self.here(); } }
+        pointer-event(e) => { if (e.kind == PointerEventKind.move) { self.here(); } }
     }
 }
 
@@ -81,7 +83,7 @@ export component MenuPanel inherits Rectangle {
                 e: e;
                 current: i == menu.current;
                 signs: root.signs;
-                hover => { Act.menu-hover(root.level, i); }
+                hover(x, y) => { Act.menu-hover(root.level, i, x, y); }
                 pick => { Act.menu-pick(root.level, i); }
             }
         }
@@ -94,7 +96,7 @@ export component MenuBar inherits Rectangle {
     // It is the title bar, with this much room for the buttons of the window.
     in property <bool> blend;
     in property <length> end;
-    height: blend ? 32px : 28px;
+    height: blend ? 30px : 26px;
     background: C.toolbar;
     Grip {
         on: root.blend;

@@ -63,10 +63,15 @@ impl Density {
             Density::Large => 33,
         }
     }
-    /// The height for a text of this size in pixels, which the user can have larger.
+    /// The height for a text of this size in pixels, where the front end draws the rows itself.
     #[must_use]
     pub fn height_for(self, text: f32) -> f32 {
-        (self.row_height() as f32).max((text * 1.6).ceil())
+        let lines = match self {
+            Density::Compact => 1.55,
+            Density::Regular => 1.8,
+            Density::Large => 2.3,
+        };
+        (text * lines).round()
     }
     /// Of the lists with such rows, in the GTK version.
     pub fn css_class(self) -> &'static str {

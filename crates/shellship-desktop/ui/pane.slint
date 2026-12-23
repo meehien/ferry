@@ -13,7 +13,7 @@ component TabHead inherits Rectangle {
     horizontal-stretch: 0;
     min-width: 60px;
     preferred-width: min(260px, lay.preferred-width);
-    height: 30px;
+    height: 27px;
     background: t.on ? C.tab : ta.has-hover ? C.tint : transparent;
     border-top-left-radius: M.radius;
     border-top-right-radius: M.radius;
@@ -66,7 +66,7 @@ component TabHead inherits Rectangle {
             if t.pinned: Rectangle { width: 24px; height: 24px; Picture { name: "pin"; size: 12px; } }
         }
     }
-    TipOn { text: t.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 32px; }
+    TipOn { text: t.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 29px; }
 }
 
 component Tags inherits HorizontalLayout {
@@ -279,14 +279,14 @@ export component PaneView inherits Rectangle {
     VerticalLayout {
         // Tabs
         Rectangle {
-            height: 34px;
+            height: 30px;
             background: C.window;
             TouchArea {
                 double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             HorizontalLayout {
                 padding-left: M.unit;
-                padding-top: 4px;
+                padding-top: 3px;
                 spacing: 2px;
                 alignment: start;
                 for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; }
@@ -302,7 +302,7 @@ export component PaneView inherits Rectangle {
         }
         // Where it is
         Rectangle {
-            height: 32px;
+            height: 28px;
             background: p.active ? C.window.mix(C.accent, 0.78) : C.window;
             Rectangle { y: parent.height - 2px; height: 2px; background: p.active ? C.accent : C.border; }
             if !p.editing: TouchArea {
@@ -316,7 +316,7 @@ export component PaneView inherits Rectangle {
                 // The folders above, when they have no room.
                 if long: VerticalLayout {
                     alignment: center;
-                    Button { height: 26px; icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "Folders Above"; opened(x, y) => { Act.crumbs(root.n, x, y); } }
+                    Button { height: 24px; icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "Folders Above"; opened(x, y) => { Act.crumbs(root.n, x, y); } }
                 }
                 way := Flickable {
                     horizontal-stretch: 1;
@@ -358,7 +358,7 @@ export component PaneView inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
-                    Button { height: 26px; icon: "edit"; kind: "flat"; enabled: true; keys: false; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
+                    Button { height: 24px; icon: "edit"; kind: "flat"; enabled: true; keys: false; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
                 }
             }
             if p.editing: Field {
@@ -506,10 +506,15 @@ export component PaneView inherits Rectangle {
                 }
             }
         }
-        if p.status-bar: Rectangle {
-            height: 24px;
+        if p.status-bar: status-line := Rectangle {
+            height: 22px;
             background: C.window;
             Rectangle { y: 0; height: 1px; background: C.border; }
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.status-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                }
+            }
             Label { x: 1.5 * M.unit; width: parent.width - 3 * M.unit; text: p.status; font-size: M.small; color: C.secondary; overflow: elide; may-elide: true; }
         }
     }

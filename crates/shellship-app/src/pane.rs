@@ -264,6 +264,7 @@ impl Pane {
         root.append(&bar);
         root.append(&view);
         root.append(&status);
+        crate::menus::on_status_bar(&status);
         let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), ctx: Rc::downgrade(ctx) });
 
         // "+" after the tabs: favorites and New Connection…, each opening a new

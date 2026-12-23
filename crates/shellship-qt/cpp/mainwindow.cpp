@@ -386,6 +386,10 @@ void MainWindow::buildActions() {
         shellship_set_setting_bool("status-bar", on);
         showStatus();
     });
+    statusBar()->setContextMenuPolicy(Qt::ActionsContextMenu);
+    statusBar()->addAction(m_statusAction);
+    for (Pane *p : m_panes)
+        p->statusLine()->addAction(m_statusAction);
     act("configure-toolbars", "customize-toolbar", [this] { customizeToolbar(); });
     act("system-run", "edit-commands", [this] { showSettings(QStringLiteral("commands")); });
     act("help-about", "about", [this] {

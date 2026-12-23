@@ -7,6 +7,11 @@ use shellship_model::platform::App;
 pub const STORE: &str = "the keyring";
 pub const MONO: &str = "Noto Sans Mono";
 
+/// Of a text, and of one that says less, in pixels.
+pub fn text_sizes() -> (f32, f32) {
+    (13.0, 12.0)
+}
+
 pub fn start() {}
 pub fn backend() -> Result<(), slint::PlatformError> {
     Ok(())

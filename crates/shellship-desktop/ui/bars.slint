@@ -14,7 +14,7 @@ component ToolButton inherits Rectangle {
     property <bool> seeks: t.kind == "search" && !compact;
     property <bool> item: t.kind == "" || (t.kind == "search" && compact);
     width: t.kind == "space" ? 4 * M.unit : t.kind == "separator" ? 2 * M.unit + 1px : seeks ? seek.preferred-width : lay.preferred-width;
-    height: under && !compact ? 48px : 32px;
+    height: under && !compact ? 46px : 28px;
     border-radius: M.radius;
     background: item && (p.down || t.on) ? C.tint-strong : item && p.hover ? C.tint-strong : transparent;
     opacity: t.enabled ? 1 : 0.45;
@@ -26,7 +26,7 @@ component ToolButton inherits Rectangle {
     }
     if t.kind == "separator": Rectangle { width: 1px; height: parent.height - 2 * M.unit; background: C.border; }
     if seeks: Rectangle {
-        height: M.control;
+        height: 26px;
         border-radius: M.radius;
         border-width: 1px;
         border-color: p.hover ? C.faint : C.border;
@@ -86,10 +86,10 @@ export component Toolbar inherits Rectangle {
     in property <bool> blend;
     in property <length> before;
     in property <length> after;
-    in property <length> least: 42px;
+    in property <length> least: 38px;
     in property <bool> line-above;
     property <length> room: self.width - before - after - 6 * M.unit;
-    height: max(least, under && !compact ? 56px : 42px);
+    height: max(least, under && !compact ? 52px : 38px);
     background: C.toolbar;
     Grip {
         on: root.blend;
@@ -128,6 +128,8 @@ export component Toolbar inherits Rectangle {
             horizontal-stretch: 1;
             preferred-width: 0;
             alignment: start;
+            // At the other end than the buttons of the window
+            if more: VerticalLayout { alignment: center; padding-right: 2px; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
             for t[i] in first: Slot { t: t; shown: i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; }
         }
         HorizontalLayout {
@@ -143,7 +145,6 @@ export component Toolbar inherits Rectangle {
                 alignment: center;
                 Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
             }
-            if more: VerticalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
         }
     }
     if !root.blend: Rectangle { y: root.line-above ? 0 : parent.height - 1px; height: 1px; background: C.line; }
@@ -187,6 +188,7 @@ export component SideTools inherits Rectangle {
             vertical-stretch: 1;
             preferred-height: 0;
             alignment: start;
+            if more: HorizontalLayout { alignment: center; padding-bottom: 2px; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
             for t[i] in first: SideSlot { t: t; shown: i < root.fit; }
             for t[i] in middle: SideSlot { t: t; shown: first.length + i < root.fit; }
         }
@@ -199,7 +201,6 @@ export component SideTools inherits Rectangle {
                 alignment: center;
                 Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
             }
-            if more: HorizontalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
         }
     }
     Rectangle { x: root.line-at-end ? parent.width - 1px : 0; width: 1px; background: C.line; }

@@ -1,10 +1,10 @@
 //! Menus: the bar's, those of the right button and the lists of choices. The
 //! interface draws panels; what is open and where is known here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use slint::Color;
+use slint::{Color, Model, ModelRc, VecModel};
 
 use crate::app::{MENUS, app};
 use crate::models::model;
@@ -72,6 +72,9 @@ impl Item {
         self.keys = self::keys(keys);
         self
     }
+    fn height(&self) -> f32 {
+        if matches!(self.what, What::Line) { LINE } else { ROW }
+    }
     fn usable(&self) -> bool {
         self.enabled && matches!(self.what, What::Do(_) | What::Sub(_))
     }
@@ -84,6 +87,8 @@ pub fn keys(k: &str) -> String {
 }
 
 struct Level {
+    /// Another one for each menu that opens.
+    id: i32,
     items: Vec<Item>,
     /// Where it was asked for, and the other edge of what it belongs to.
     at: (f32, f32),
@@ -99,21 +104,38 @@ pub struct Menus {
     levels: RefCell<Vec<Level>>,
     /// The pointer is on another entry than the one whose menu is open.
     away: slint::Timer,
+    last_id: Cell<i32>,
+    /// Where the pointer was before, and the entry on its way to the open menu.
+    from: Cell<(f32, f32)>,
+    towards: Cell<usize>,
+    /// What the interface shows.
+    shown: Rc<VecModel<ui::Menu>>,
 }
 
-/// The way to a menu beside an entry leads over its neighbours: so long they do not take its place.
+/// The way to a menu beside an entry leads over its neighbours. They take its place when the pointer goes elsewhere, or
+/// rests on one of them for so long.
 const ON_THE_WAY: std::time::Duration = std::time::Duration::from_millis(250);
 
-const ROW: f32 = 26.0;
+const ROW: f32 = 24.0;
 const LINE: f32 = 9.0;
 const EDGE: f32 = 6.0;
 
 impl Level {
     /// Where the menu of entry `n` opens, and the other edges.
     fn beside(&self, n: usize) -> ((f32, f32), (f32, f32)) {
-        let above: f32 = self.items[..n].iter().map(|i| if matches!(i.what, What::Line) { LINE } else { ROW }).sum();
+        let above: f32 = self.items[..n].iter().map(Item::height).sum();
         let (x, y, width) = self.place;
         ((x + width - 4.0, y + above), (x + 4.0, y + above + ROW + 2.0 * EDGE))
+    }
+
+    /// Does the way from `a` over `b` lead to this menu?
+    fn is_ahead(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        let (x, y, width) = self.place;
+        let height = 2.0 * EDGE + self.items.iter().map(Item::height).sum::<f32>();
+        let edge = if a.0 < x { x } else { x + width };
+        let part = (b.0 - a.0) / (edge - a.0);
+        // Where that line meets the edge, with a little room above and below.
+        part > 0.0 && (y - ROW..y + height + ROW).contains(&(a.1 + (b.1 - a.1) / part))
     }
 }
 
@@ -125,8 +147,18 @@ impl Menus {
         }
         let current = if width > 0.0 { items.iter().position(|i| i.on == Some(true)) } else { None };
         self.away.stop();
-        *self.levels.borrow_mut() = vec![Level { items, at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
+        *self.levels.borrow_mut() = vec![Level { id: self.new_id(), items, at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
         app().change(MENUS);
+    }
+
+    /// For the interface, once.
+    pub fn model(&self) -> ModelRc<ui::Menu> {
+        self.shown.clone().into()
+    }
+
+    fn new_id(&self) -> i32 {
+        self.last_id.set(self.last_id.get().wrapping_add(1));
+        self.last_id.get()
     }
 
     pub fn close(&self) {
@@ -140,6 +172,11 @@ impl Menus {
 
     pub fn is_open(&self) -> bool {
         !self.levels.borrow().is_empty()
+    }
+
+    /// Of the first menu: its place and width.
+    pub fn place(&self) -> (f32, f32, f32) {
+        self.levels.borrow().first().map_or((0.0, 0.0, 0.0), |l| l.place)
     }
 
     pub fn placed(&self, level: usize, x: f32, y: f32, width: f32) {
@@ -156,17 +193,27 @@ impl Menus {
         }
     }
 
-    /// The pointer is on an entry.
-    pub fn hover(&self, level: usize, n: usize) {
-        self.away.stop();
-        let (open, here) = {
+    /// The pointer is on an entry, or moves there.
+    pub fn hover(&self, level: usize, n: usize, at: (f32, f32)) {
+        let from = self.from.get();
+        let far = (at.0 - from.0).hypot(at.1 - from.1) > 3.0;
+        if far {
+            self.from.set(at);
+        }
+        let on_the_way = {
             let all = self.levels.borrow();
-            (all.len() > level + 1, all.get(level).is_some_and(|l| l.current == Some(n)))
+            if all.get(level).is_none_or(|l| l.current == Some(n)) {
+                self.away.stop();
+                return;
+            }
+            all.get(level + 1).is_some_and(|next| if far { next.is_ahead(from, at) } else { self.away.running() })
         };
-        if open && !here {
-            self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || app().menus.go(level, n));
-        } else {
+        if !on_the_way {
+            self.away.stop();
             self.go(level, n);
+        } else if !self.away.running() || self.towards.get() != n {
+            self.towards.set(n);
+            self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || app().menus.go(level, n));
         }
     }
 
@@ -195,7 +242,7 @@ impl Menus {
         let (at, other) = next.1;
         let items = next.0();
         let current = first.then(|| items.iter().position(Item::usable)).flatten();
-        self.levels.borrow_mut().push(Level { items, at, other, width: 0.0, place: (at.0, at.1, 0.0), current });
+        self.levels.borrow_mut().push(Level { id: self.new_id(), items, at, other, width: 0.0, place: (at.0, at.1, 0.0), current });
         app().change(MENUS);
         true
     }
@@ -270,7 +317,10 @@ impl Menus {
         app().change(MENUS);
     }
 
-    pub fn show(&self) -> Vec<ui::Menu> {
+    /// What the interface has becomes what is open. A menu that stays keeps its panel, because to make a new one for each
+    /// movement of the pointer takes longer than the time until the next one.
+    pub fn show(&self) {
+        let shown = &self.shown;
         let entry = |i: &Item, checkable: bool| ui::MenuEntry {
             label: i.label.as_str().into(),
             keys: i.keys.as_str().into(),
@@ -284,10 +334,45 @@ impl Menus {
             colour: i.dot.unwrap_or_default(),
             heading: matches!(i.what, What::Heading),
         };
-        let level = |l: &Level| {
-            let signs = l.items.iter().any(|i| i.on.is_some() || i.dot.is_some());
-            ui::Menu { x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries: model(l.items.iter().map(|i| entry(i, signs)).collect()), current: l.current.map_or(-1, |n| n as i32) }
-        };
-        self.levels.borrow().iter().map(level).collect()
+        let levels = self.levels.borrow();
+        for n in (levels.len()..shown.row_count()).rev() {
+            shown.remove(n);
+        }
+        for (n, l) in levels.iter().enumerate() {
+            let old = shown.row_data(n);
+            let stays = old.as_ref().is_some_and(|m| m.id == l.id);
+            let entries = match old {
+                Some(m) if stays => m.entries,
+                _ => {
+                    let signs = l.items.iter().any(|i| i.on.is_some() || i.dot.is_some());
+                    model(l.items.iter().map(|i| entry(i, signs)).collect())
+                }
+            };
+            let new = ui::Menu { id: l.id, x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries, current: l.current.map_or(-1, |n| n as i32) };
+            if stays {
+                shown.set_row_data(n, new);
+            } else {
+                if n < shown.row_count() {
+                    shown.remove(n);
+                }
+                shown.insert(n, new);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_to_the_menu_beside() {
+        let items = vec![Item::new("a", || {}); 5];
+        let l = |x: f32| Level { id: 1, items: items.clone(), at: (0.0, 0.0), other: (0.0, 0.0), width: 0.0, place: (x, 100.0, 150.0), current: None };
+        let (right, left) = (l(200.0), l(-150.0));
+        assert!(right.is_ahead((100.0, 110.0), (110.0, 116.0)) && left.is_ahead((100.0, 110.0), (90.0, 116.0)));
+        for to in [(100.0, 116.0), (90.0, 112.0), (101.0, 120.0), (104.0, 90.0)] {
+            assert!(!right.is_ahead((100.0, 110.0), to), "{to:?}");
+        }
     }
 }

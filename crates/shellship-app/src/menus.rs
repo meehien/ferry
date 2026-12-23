@@ -121,6 +121,19 @@ fn fit_to_content(popover: &gtk::Popover) {
 /// it fits in neither half of the screen it is shrunk and scrolls. Placed to
 /// the right with the top aligned, GTK asks the compositor to slide it
 /// vertically instead, so a menu shorter than the screen is always whole.
+/// The menu of a status bar.
+pub fn on_status_bar(bar: &impl IsA<gtk::Widget>) {
+    let right = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+    let b = bar.as_ref().downgrade();
+    right.connect_pressed(move |_, _, x, y| {
+        let Some(b) = b.upgrade() else { return };
+        let menu = gio::Menu::new();
+        menu.append(Some(shellship_model::actions::label("show-status-bar")), Some("win.show-status-bar"));
+        popup_at(&b, &menu, x, y);
+    });
+    bar.add_controller(right);
+}
+
 pub fn popup_at(parent: &impl IsA<gtk::Widget>, menu: &impl IsA<gio::MenuModel>, x: f64, y: f64) {
     let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
     popover.set_parent(parent);

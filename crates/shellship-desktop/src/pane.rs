@@ -31,7 +31,7 @@ pub struct Pane {
 
 /// Of the names in the lists
 fn text_size() -> f32 {
-    13.0 * settings::peek(|s| s.list_text) as f32 / 100.0
+    crate::system::text_sizes().0 * settings::peek(|s| s.list_text) as f32 / 100.0
 }
 
 /// The name is never narrower.

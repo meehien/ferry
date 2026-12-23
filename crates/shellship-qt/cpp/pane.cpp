@@ -71,7 +71,8 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
 
     m_status = new QLabel(this);
     m_status->setContentsMargins(ui::unit(), ui::unit() / 3, ui::unit(), ui::unit() / 3);
-    m_status->setEnabled(false);
+    m_status->setForegroundRole(QPalette::PlaceholderText);
+    m_status->setContextMenuPolicy(Qt::ActionsContextMenu);
     layout->addWidget(m_status);
 
     connect(m_tabs, &QTabBar::currentChanged, this, [this](int i) {
@@ -245,6 +246,8 @@ void Pane::updateTab(TabView *view) {
         m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
     }
 }
+
+QWidget *Pane::statusLine() const { return m_status; }
 
 void Pane::showStatus(bool on) { m_status->setVisible(on); }
 

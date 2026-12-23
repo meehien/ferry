@@ -114,8 +114,8 @@ pub fn rest_menu(from: usize, x: f32, y: f32) {
 pub fn tool_pressed(id: &str, x: f32, y: f32) {
     let a = app();
     match id {
-        "menu" => a.menus.open(act::entries(actions::main_menu()), (x, y), 34.0, 0.0),
-        "favorites" => a.menus.open(favorites(), (x, y), 34.0, 0.0),
+        "menu" => a.menus.open(act::entries(actions::main_menu()), (x, y), 30.0, 0.0),
+        "favorites" => a.menus.open(favorites(), (x, y), 30.0, 0.0),
         _ => act::run(id),
     }
 }

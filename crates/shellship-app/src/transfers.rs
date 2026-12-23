@@ -328,6 +328,7 @@ pub fn activity_bar() -> gtk::Box {
     let list = gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").action_name("win.show-transfers").css_classes(["flat"]).build();
     crate::actions::tooltip(&list, "Transfers", "show-transfers");
     b.append(&list);
+    crate::menus::on_status_bar(&b);
 
     let weak = b.downgrade();
     let update = move || -> bool {

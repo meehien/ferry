@@ -5,7 +5,7 @@ use shellship_desktop::app::app;
 use shellship_desktop::stage::{self, Stage};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::LogicalPosition;
+use slint::{LogicalPosition, Model};
 
 fn press(s: &Stage, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
@@ -74,6 +74,34 @@ fn everything_is_pressed_where_it_is() {
             assert_eq!(a.sheets.top().map(|o| o.sheet.view().title), Some(title.into()), "an entry of a menu in a menu");
             stage::clear();
         }
+        // The highlight is where the pointer is, also beside an open menu. On the way into that one it stays.
+        on(&s, "Menu");
+        on(&s, "Tools");
+        let middle = |label: &str| {
+            let b = button(label);
+            (b.absolute_position().x + b.size().width / 2.0, b.absolute_position().y + b.size().height / 2.0)
+        };
+        let marked = || {
+            let shown = a.menus.model();
+            (0..shown.row_count()).filter_map(|n| shown.row_data(n)).map(|m| m.entries.row_data(m.current as usize).map(|e| e.label.to_string())).collect::<Vec<_>>()
+        };
+        let (tools, inside) = (middle("Tools"), middle("Saved Syncs and Searches…"));
+        assert_eq!(marked(), [Some("Tools".into()), None]);
+        for part in 1..=10u8 {
+            let part = f32::from(part) / 10.0;
+            stage::point(&s.window, tools.0 + (inside.0 - tools.0) * part, tools.1 + (inside.1 - tools.1) * part);
+            let _ = s.draw();
+        }
+        assert_eq!(marked(), [Some("Tools".into()), Some("Saved Syncs and Searches…".into())], "on the way into the menu beside");
+        stage::point(&s.window, tools.0, tools.1);
+        let _ = s.draw();
+        let above = middle("Tools").1 - 24.0;
+        for y in [tools.1 - 8.0, tools.1 - 16.0, above] {
+            stage::point(&s.window, tools.0, y);
+            let _ = s.draw();
+        }
+        assert!(marked()[0].as_deref().is_some_and(|l| l != "Tools"), "{:?}", marked());
+        stage::clear();
         menu_bar(true);
         stage::settle();
         let _ = s.draw();
@@ -94,6 +122,21 @@ fn everything_is_pressed_where_it_is() {
     let (x, y, w) = place(&s);
     assert!(x + w > 60.0 && y >= a.ui.get_title_height(), "{x} {y} {w}");
     stage::clear();
+    // The right button on the status bar hides it.
+    let _ = s.draw();
+    let bar = ElementHandle::find_by_element_id(&a.ui, "PaneView::status-line").next().expect("a status bar");
+    let position = LogicalPosition::new(bar.absolute_position().x + bar.size().width / 2.0, bar.absolute_position().y + bar.size().height / 2.0);
+    stage::point(&s.window, position.x, position.y);
+    s.window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    s.window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    let _ = s.draw();
+    on(&s, "Show Status Bar");
+    let shown = || shellship_model::settings::peek(|s| s.status_bar);
+    assert!(!shown());
+    shellship_desktop::act::run("show-status-bar");
+    assert!(shown());
+    stage::settle();
+    let _ = s.draw();
     // The second row of the list
     let area = (a.ui.get_area_x(), a.ui.get_area_y());
     press(&s, area.0 + 60.0, area.1 + 130.0);

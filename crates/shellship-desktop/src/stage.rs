@@ -290,7 +290,7 @@ pub fn scenes() -> Vec<Scene> {
     add("submenu", Box::new(|a| {
         bar_menu(2);
         settle();
-        a.menus.hover(0, 4);
+        a.menus.hover(0, 4, (0.0, 0.0));
     }));
     add("menu-of-a-file", Box::new(|a| {
         a.panes()[1].tab().end_filter();

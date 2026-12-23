@@ -24,7 +24,7 @@ const FILES: &[(&str, &[u8])] = files!(
 );
 
 thread_local! {
-    static MADE: RefCell<HashMap<(String, u32), Image>> = RefCell::default();
+    static MADE: RefCell<HashMap<(String, u32, i32), Image>> = RefCell::default();
 }
 
 /// It follows the colour of the text.
@@ -33,28 +33,34 @@ pub fn plain(name: &str) -> bool {
     shellship_model::icons::path(name).is_some() || WINDOW.iter().any(|(n, _)| *n == name)
 }
 
-/// `folder` is the colour of folders.
+/// `folder` is the colour of folders, `side` the size on the screen in pixels. It is drawn here once: an SVG would be
+/// drawn anew for each picture of the window.
 #[must_use]
-pub fn get(name: &str, folder: Color) -> Image {
+pub fn get(name: &str, folder: Color, side: i32) -> Image {
+    let side = side.clamp(1, 1024);
     let argb = if name == "folder" { folder.as_argb_encoded() } else { 0 };
-    MADE.with(|m| m.borrow_mut().entry((name.to_string(), argb)).or_insert_with(|| make(name, folder)).clone())
+    MADE.with(|m| m.borrow_mut().entry((name.to_string(), argb, side)).or_insert_with(|| make(name, folder, side)).clone())
 }
 
-fn make(name: &str, folder: Color) -> Image {
+fn make(name: &str, folder: Color, side: i32) -> Image {
     let svg = if name == "folder" {
         let c = |v: u8| f32::from(v) / 255.0;
-        shellship_model::theme::folder_svg(shellship_model::theme::Rgb(c(folder.red()), c(folder.green()), c(folder.blue()))).into_bytes()
+        shellship_model::theme::folder_svg(shellship_model::theme::Rgb(c(folder.red()), c(folder.green()), c(folder.blue())))
     } else if let Some(svg) = shellship_model::icons::svg(name, "#fff") {
-        svg.into_bytes()
+        svg
     } else if let Some((_, d)) = WINDOW.iter().find(|(n, _)| *n == name) {
-        format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="{d}" fill="none" stroke="#fff" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##).into_bytes()
+        format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="{d}" fill="none" stroke="#fff" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##)
     } else {
         match FILES.iter().find(|(n, _)| *n == name) {
-            Some((_, svg)) => svg.to_vec(),
+            Some((_, svg)) => String::from_utf8_lossy(svg).into_owned(),
             None => return Image::default(),
         }
     };
-    Image::load_from_svg_data(&svg).unwrap_or_default()
+    // The size stands in the first line.
+    let (head, rest) = svg.split_at(svg.find(" viewBox").unwrap_or(0));
+    let head = head.find(" width").map_or(head, |n| &head[..n]);
+    let drawn = Image::load_from_svg_data(format!("{head} width=\"{side}\" height=\"{side}\"{rest}").as_bytes()).ok().and_then(|i| i.to_rgba8_premultiplied());
+    drawn.map(Image::from_rgba8_premultiplied).unwrap_or_default()
 }
 
 /// The icon of a place, of a job or of a page of the settings, which the model names as the desktops do.
@@ -96,7 +102,10 @@ mod tests {
     #[test]
     fn every_picture_can_be_drawn() {
         for name in shellship_model::icons::LINES.iter().chain(WINDOW).map(|l| l.0).chain(FILES.iter().map(|f| f.0)).chain(["folder"]) {
-            assert!(get(name, Color::from_rgb_u8(1, 2, 3)).size().width > 0, "{name}");
+            for side in [14, 16, 33, 64] {
+                let size = get(name, Color::from_rgb_u8(1, 2, 3), side).size();
+                assert_eq!((size.width, size.height), (side as u32, side as u32), "{name}");
+            }
         }
         for p in shellship_model::options::PAGES {
             assert!(p.id == "files" || of(p.icons.0) != "folder-line", "{}", p.icons.0);
@@ -112,7 +121,7 @@ mod tests {
             let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
             for part in text.split("icon: \"").skip(1).chain(text.split("name: \"").skip(1)) {
                 let name = part.split('"').next().unwrap();
-                assert!(name.is_empty() || get(name, Color::default()).size().width > 0, "{name}");
+                assert!(name.is_empty() || get(name, Color::default(), 16).size().width > 0, "{name}");
             }
         }
     }

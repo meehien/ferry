@@ -102,6 +102,7 @@ impl App {
             focus: Cell::new(0),
         });
         app.ui.set_mac(cfg!(target_os = "macos"));
+        app.ui.set_menus(app.menus.model());
         APP.with(|a| a.replace(Some(app.clone())));
         app
     }
@@ -393,7 +394,7 @@ impl App {
         }
         if has(MENUS) {
             ui.set_menu_open(self.bar_menu.get());
-            ui.set_menus(ModelRc::new(slint::VecModel::from(self.menus.show())));
+            self.menus.show();
         }
     }
 
@@ -436,8 +437,12 @@ impl App {
         c.set_trough(of("--shellship-trough"));
         c.set_folder(colour(&theme::palette(&s).1["folder"].hex()));
         self.ui.set_dark(dark);
-        self.ui.global::<ui::M>().set_list(s.list_text as f32 / 100.0);
-        self.ui.global::<ui::M>().set_mono(crate::system::MONO.into());
+        let m = self.ui.global::<ui::M>();
+        let (font, small) = crate::system::text_sizes();
+        m.set_font(font);
+        m.set_small(small);
+        m.set_list(s.list_text as f32 / 100.0);
+        m.set_mono(crate::system::MONO.into());
     }
 
     // ---- the end ----------------------------------------------------------------------------------

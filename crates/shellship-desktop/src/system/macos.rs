@@ -11,6 +11,11 @@ pub use super::store::{keep_secret, secret};
 pub const STORE: &str = "the keychain";
 pub const MONO: &str = "Menlo";
 
+/// Of a text, and of one that says less, in pixels.
+pub fn text_sizes() -> (f32, f32) {
+    (13.0, 12.0)
+}
+
 /// As Slint makes it, but without its menus, and with a window that has our title bar from the start.
 pub fn backend() -> Result<(), slint::PlatformError> {
     let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_window_attributes_hook(|a| {

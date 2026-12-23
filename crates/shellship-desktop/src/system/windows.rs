@@ -15,10 +15,11 @@ use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW};
+use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, HTMAXBUTTON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    GetClientRect, GetCursorPos, HTMAXBUTTON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
 };
 
 use crate::top::Bar;
@@ -29,8 +30,25 @@ pub use super::store::{keep_secret, secret};
 pub const STORE: &str = "Credential Manager";
 pub const MONO: &str = "Consolas";
 
+/// Of a text, and of one that says less, in pixels. Windows writes its own windows in one size, which the user can change.
+pub fn text_sizes() -> (f32, f32) {
+    // SAFETY: a structure of numbers, for which 0 is a value; it is filled in when the call works.
+    let height = unsafe {
+        let mut m: NONCLIENTMETRICSW = std::mem::zeroed();
+        m.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
+        (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, m.cbSize, (&raw mut m).cast(), 0, 96) != 0).then_some(m.lfMessageFont.lfHeight)
+    };
+    let size = height.map_or(12.0, |h| h.unsigned_abs() as f32).clamp(11.0, 18.0);
+    (size, size)
+}
+
+/// ShellShip draws the window itself and only what has changed. With OpenGL each picture is a whole new one and waits for the
+/// screen, so on a large screen the menus came after the pointer.
 pub fn backend() -> Result<(), slint::PlatformError> {
-    Ok(())
+    if std::env::var_os("SLINT_BACKEND").is_some() {
+        return Ok(());
+    }
+    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()
 }
 
 /// They are in the window.

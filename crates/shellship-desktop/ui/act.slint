@@ -42,6 +42,7 @@ export global Act {
     // ---- toolbar and sidebar
     callback tool(string, length, length);
     callback bar-menu(length, length);
+    callback status-menu(length, length);
     callback tools-rest(int, length, length);
     callback crumbs(int, length, length);
     callback place(int, bool);
@@ -63,7 +64,7 @@ export global Act {
 
     // ---- menus
     callback menu-title(int, length, length, bool);
-    callback menu-hover(int, int);
+    callback menu-hover(int, int, length, length);
     callback menu-pick(int, int);
     callback menu-close();
     callback menu-place(int, length, length, length);

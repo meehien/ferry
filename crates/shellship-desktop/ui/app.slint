@@ -14,7 +14,7 @@ export { C, M, Dbg, Icons, Tip, Act }
 export component AppWindow inherits Window {
     title: caption;
     in property <string> caption: "ShellShip";
-    icon: Icons.get("shellship", C.folder);
+    icon: Icons.get("shellship", C.folder, 256);
     min-width: 720px;
     min-height: 440px;
     preferred-width: 1280px;
@@ -31,7 +31,7 @@ export component AppWindow inherits Window {
     in property <bool> zoom-hover;
     property <bool> buttons: blend && !mac;
     // How far down the title bar goes.
-    out property <length> title-height: !blend ? 0 : mac ? (whole-screen ? 0 : tools-top ? 52px : 28px) : !menu-bar && tools-top ? 42px : 32px;
+    out property <length> title-height: !blend ? 0 : mac ? (whole-screen ? 0 : tools-top ? 52px : 28px) : !menu-bar && tools-top ? 38px : 30px;
     no-frame: buttons;
     resize-border-width: buttons && !filled ? 5px : 0;
 
@@ -127,7 +127,7 @@ export component AppWindow inherits Window {
                 blend: root.blend;
                 before: root.mac ? (root.title-height > 0 ? 76px : 0) : 0;
                 after: root.buttons && !root.menu-bar ? 3 * 46px : 0;
-                least: root.mac && root.title-height > 0 ? root.title-height : 42px;
+                least: root.mac && root.title-height > 0 ? root.title-height : 38px;
             }
             HorizontalLayout {
                 vertical-stretch: 1;
@@ -202,7 +202,7 @@ export component AppWindow inherits Window {
             }
             // What runs now; without anything there is no line.
             if root.summary != "" || root.keeping != "": Rectangle {
-                height: 28px;
+                height: 24px;
                 background: C.window;
                 Rectangle { y: 0; height: 1px; background: C.border; }
                 HorizontalLayout {
@@ -276,7 +276,7 @@ export component AppWindow inherits Window {
 
         if root.menus.length > 0: TouchArea {
             x: 0;
-            y: root.menu-bar && root.menu-open >= 0 ? (root.blend ? 32px : 28px) : 0;
+            y: root.menu-bar && root.menu-open >= 0 ? (root.blend ? 30px : 26px) : 0;
             width: root.width;
             height: root.height - self.y;
             pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.menu-close(); } }

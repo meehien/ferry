@@ -27,6 +27,8 @@ public:
     void closeOthers();
     void setActive(bool active);
     void showStatus(bool on);
+    // Its menu has the actions of the widget.
+    QWidget *statusLine() const;
     bool isActive() const { return m_active; }
     // Open `encoded` here: in the current tab when it is on the same device,
     // otherwise in a new tab (so open connections stay).
