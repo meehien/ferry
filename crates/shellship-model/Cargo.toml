@@ -12,6 +12,9 @@ shellship-core = { path = "../shellship-core" }
 anyhow.workspace = true
 tokio.workspace = true
 libc = "0.2"
+kamadak-exif = "0.6"
+lofty = { version = "0.26", default-features = false }
+imagesize = "0.15"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 
 # Unix has iconv in its C library.

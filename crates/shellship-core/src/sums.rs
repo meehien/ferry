@@ -177,13 +177,7 @@ async fn read(s: &Session, path: &str, kind: Kind, progress: &Arc<Progress>) -> 
     let attrs = s.stat(path).await?;
     anyhow::ensure!(attrs.is_file(), "{path}: not a file");
     if let Some(shell) = s.shell() {
-        // Without a name, so that nothing of it can stay.
-        let dir = crate::private::new_temp_dir("shellship-sum")?;
-        let temp = dir.join("file");
-        let file = std::fs::File::options().read(true).write(true).create_new(true).open(&temp);
-        let _ = std::fs::remove_file(&temp);
-        let _ = std::fs::remove_dir(&dir);
-        let mut file = file?;
+        let mut file = crate::farfile::nameless()?;
         shell.get(path, &file, progress).await?;
         std::io::Seek::rewind(&mut file)?;
         let progress = progress.clone();

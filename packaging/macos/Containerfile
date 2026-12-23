@@ -1,7 +1,7 @@
 # Builds ShellShip for macOS (Apple Silicon) in Podman on the Mac itself, see scripts/build-macos.sh. Clang and LLVM's linker
 # work with the SDK of the Mac's own Command Line Tools, which the script puts at /sdk. The SDK is not in the image.
 FROM docker.io/library/rust:1-slim-trixie
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang lld llvm cmake make librsvg2-bin icnsutils \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang lld llvm cmake make librsvg2-bin \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add aarch64-apple-darwin \
     && printf '#!/bin/sh\nexec clang --target=arm64-apple-macos11 -isysroot /sdk -fuse-ld=lld "$@"\n' > /usr/local/bin/mac-cc \

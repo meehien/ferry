@@ -49,15 +49,16 @@ mkdir "$tmp/app"
     set -e
     cargo build --locked --release --target aarch64-apple-darwin -p shellship-desktop -p shellship-cli >&2
     A=/target/ShellShip.app/Contents
-    rm -rf /target/ShellShip.app /target/icon && mkdir -p $A/MacOS $A/Resources /target/icon
+    rm -rf /target/ShellShip.app /target/ShellShip.iconset && mkdir -p $A/MacOS $A/Resources /target/ShellShip.iconset
     cp /target/aarch64-apple-darwin/release/shellship-desktop $A/MacOS/shellship
     cp /target/aarch64-apple-darwin/release/shellship-cli $A/MacOS/
     llvm-strip -x $A/MacOS/shellship $A/MacOS/shellship-cli
-    for w in 16 32 128 256 512 1024; do rsvg-convert -w $w -h $w packaging/icons/io.github.meehien.ShellShip.svg -o /target/icon/$w.png; done
-    png2icns $A/Resources/ShellShip.icns /target/icon/*.png > /dev/null
+    draw() { rsvg-convert -w $1 -h $1 packaging/icons/io.github.meehien.ShellShip.svg -o /target/ShellShip.iconset/icon_$2.png; }
+    for w in 16 32 128 256 512; do draw $w ${w}x$w; draw $((2 * w)) ${w}x$w@2x; done
     V=$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)
     sed "s/VERSION/$V/" packaging/macos/Info.plist > $A/Info.plist
-    tar -C /target -cf - ShellShip.app' | tar -xf - -C "$tmp/app"
+    tar -C /target -cf - ShellShip.app ShellShip.iconset' | tar -xf - -C "$tmp/app"
+iconutil -c icns -o "$tmp/app/ShellShip.app/Contents/Resources/ShellShip.icns" "$tmp/app/ShellShip.iconset"
 # Signed for this computer. The requirement is the name only, so that the keychain knows the next build as the same app.
 codesign --force --deep --sign - --identifier io.github.meehien.ShellShip --requirements '=designated => identifier "io.github.meehien.ShellShip"' "$tmp/app/ShellShip.app"
 mkdir -p "$OUT"

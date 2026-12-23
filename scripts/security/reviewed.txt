@@ -110,7 +110,7 @@ crates/shellship-desktop/src/system/macos.rs	let _ = Command::new("/usr/bin/osas
 crates/shellship-desktop/src/system/macos.rs	unsafe: 1
 crates/shellship-desktop/src/system/mod.rs	let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
 crates/shellship-desktop/src/system/other.rs	eprintln!("{text}");
-crates/shellship-desktop/src/system/windows.rs	unsafe: 20
+crates/shellship-desktop/src/system/windows.rs	unsafe: 21
 crates/shellship-model/src/afterwards.rs	let out = crate::rt::blocking(move || crate::util::tool(program).args(args).stdin(std::process::Stdio::null()).output()).await;
 crates/shellship-model/src/askpass.rs	println!("{answer}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship askpass: {e}");

@@ -18,6 +18,7 @@ It was called ShellShip until December 2026. ShellShip takes over ShellShip's se
 - **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, also from one zone to another, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). It can be at any edge of the window.
 - **Tabs** can be dragged to another place or into the other pane.
 - **Panes and tabs:**
+  - a double click on the divider makes both panes equal;
   - the panes are side by side, one above the other, or only one is shown (View > Panes, or Settings > Appearance). Swap Panes (Ctrl+U) exchanges them;
   - a tab can have a name, a colour and a pin (right-click on it), and the session and workspaces keep them. A pinned tab can't be closed;
   - folders open in a new tab (Ctrl+Return) or in the other pane (Ctrl+Shift+O), and the back and forward buttons of a mouse work;
@@ -66,7 +67,7 @@ It was called ShellShip until December 2026. ShellShip takes over ShellShip's se
 - **Copy To and Move To** (Ctrl+F5, Ctrl+F6): into a folder that you type or choose from open tabs, favorites and recent folders. One file can get a new name on the way.
 - **Open With** lists the programs of this computer that can open the file, or takes a command. Files from a server are uploaded again when they are saved.
 - **Sizes of folders** in the list (Settings > File Lists, or the view options of one folder). They come in after the list, and the order by size uses them. On a server they need one that runs commands.
-- **Rename Many** (F2 with several files): find and replace (also with a regular expression), text before and after, a number, upper or lower case and the date. The window shows the new names before anything is renamed, and the ones that are taken.
+- **Rename Many** (F2 with several files): find and replace (also with a regular expression), text before and after, a number, upper or lower case and the date. A name can also have what is in a photo, song or video: the date when it was taken, camera, width, height, title, artist, album and track number, for example `{taken:%Y-%m-%d} {camera} {nnn}`. This works for files on a server too, and only the part of a file that has it is read. Files without it keep their names. The window shows the new names before anything is renamed, and the ones that are taken.
 - **Find Files** (Ctrl+F): by name pattern, text in the file, size, date and kind, below the folder of the pane. On a server that runs commands `find` and `grep` do it there. A result opens in its folder.
 - **Archives:** Compress packs the selected files into a zip, tar.gz, tar.xz, tar.zst, tar.bz2 or tar, and Extract unpacks one. On a server this is done by its own programs, so nothing is sent over the network. An archive with a name or a link that leads out of the folder is refused before anything is extracted.
 - **More for files:** New File, New Folder With Selection, New Symbolic Link, Change Target of Link and Show Original (which goes to the target of a link). Copy, cut and paste work with other file managers too. Copy Name, Path or URL, and Ctrl+V with a path or URL in the clipboard goes there. Compare Files opens two files in an external program such as Meld or KDiff3, also when one of them is on a server.

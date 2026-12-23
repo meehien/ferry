@@ -13,13 +13,14 @@ use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, HWND, LPARAM, LR
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW};
-use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, HTMAXBUTTON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    DestroyIcon, GetClientRect, GetCursorPos, HICON, HTMAXBUTTON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_DPICHANGED, WM_SETICON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
 };
 
 use crate::top::Bar;
@@ -153,6 +154,34 @@ pub fn dress(window: &Window, bar: Bar) {
     if let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
         // SAFETY: the window is of this thread. A second call changes nothing.
         unsafe { SetWindowSubclass(h.hwnd.get() as HWND, Some(title), 1, 0) };
+        own_icons(h.hwnd.get() as HWND);
+    }
+}
+
+/// The program's icon in the title bar and in the taskbar, each in the size that this screen shows: Windows picks the
+/// drawing of that size from the program, and does not scale another one.
+fn own_icons(window: HWND) {
+    thread_local! { static NOW: Cell<(HWND, u32, [HICON; 2])> = const { Cell::new((null_mut(), 0, [null_mut(); 2])) }; }
+    // SAFETY: the window is of this thread. The icons that it had before are ours, and it has the new ones then.
+    unsafe {
+        let dpi = GetDpiForWindow(window);
+        let (before, was, old) = NOW.get();
+        if dpi == 0 || (window, dpi) == (before, was) {
+            return;
+        }
+        let mut new = [null_mut(); 2];
+        for (i, (which, side)) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)].into_iter().enumerate() {
+            let side = GetSystemMetricsForDpi(side, dpi);
+            // app.rc has it under the number 1.
+            new[i] = LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, side, side, LR_DEFAULTCOLOR);
+            if !new[i].is_null() {
+                SendMessageW(window, WM_SETICON, which as WPARAM, new[i] as LPARAM);
+            }
+        }
+        NOW.set((window, dpi, new));
+        old.into_iter().filter(|i| !i.is_null()).for_each(|i| {
+            DestroyIcon(i);
+        });
     }
 }
 
@@ -172,6 +201,7 @@ unsafe extern "system" fn title(window: HWND, message: u32, w: WPARAM, l: LPARAM
             }
         }
         WM_NCMOUSELEAVE => hover(false),
+        WM_DPICHANGED => own_icons(window),
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if on_button => return 0,
         WM_NCLBUTTONUP if on_button => {
             let _ = slint::invoke_from_event_loop(|| crate::top::button(1));

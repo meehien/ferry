@@ -1047,6 +1047,33 @@ async fn copies_on_the_server() {
     }
     assert!(!s.is_closed() && s.stat(&nowhere).await.is_err());
 
+    // Parts of a file here and there. Without SFTP it is fetched whole, so a very large one is refused.
+    let whole_only = s.protocol() == "SCP";
+    let path = format!("{from}/large");
+    let size = s.stat(&path).await.unwrap().size.unwrap();
+    assert!(size > 50 << 20);
+    if whole_only {
+        assert!(shellship_core::farfile::open(s, &path, size).await.is_err());
+    }
+    let path = format!("{from}/{}", if whole_only { "it's $HOME" } else { "large" });
+    let size = s.stat(&path).await.unwrap().size.unwrap();
+    let mut whole = shellship_core::farfile::open(s, &path, size).await.unwrap();
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut all = Vec::new();
+        assert_eq!(whole.read_to_end(&mut all).unwrap() as u64, size);
+        for at in [size - 5, 40_000.min(size - 5), 0] {
+            let mut five = [0; 5];
+            whole.seek(SeekFrom::Start(at)).unwrap();
+            whole.read_exact(&mut five).unwrap();
+            assert_eq!(five, all[at as usize..][..5]);
+        }
+        assert!(whole.seek(SeekFrom::End(3)).unwrap() == size + 3 && whole.read(&mut [0; 9]).unwrap() == 0);
+    })
+    .await
+    .unwrap();
+    assert!(shellship_core::farfile::open(s, &from, 0).await.is_err());
+
     // Sums of both sides.
     use shellship_core::sums::{self, Kind};
     let paths = [format!("{from}/large"), format!("{from}/it's $HOME"), format!("{from}/missing"), format!("{from}/zero")];

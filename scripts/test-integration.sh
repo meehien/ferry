@@ -20,7 +20,7 @@ ARGS="${*:-}"
 U=dev
 D=/itest
 SFTP_SERVER=/usr/lib/ssh/sftp-server
-rm -rf $D/data/run   # no connection of an earlier run
+rm -rf "${D:?}"/data/run "${D:?}"/data-*   # nothing of an earlier run that stopped
 mkdir -p $D/data/run && chown $U $D $D/data $D/data/run && chmod 755 $D
 ssh-keygen -A >/dev/null
 groupadd -f shellshiptest && usermod -aG shellshiptest $U

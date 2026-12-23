@@ -57,7 +57,7 @@ touch "$LOGS/arguments"
 cargo test --locked --release -p shellship-core -p shellship-model --lib --no-run > "$LOGS/build" 2>&1 || result "the unit tests build" 1 "$LOGS/build"
 (ulimit -v 16777216 && PATH=$LOGS/bin:$PATH cargo test --locked --release -p shellship-core -p shellship-model --lib) > "$LOGS/unit" 2>&1
 result "S3  damaged answers and files are refused, and the other unit tests" $? "$LOGS/unit"
-for t in damaged_replies damaged_listings damaged_lines names_outside_the_folder links_out_of_the_folder server_copies_stay_in_the_cache only_for_the_user \
+for t in damaged_replies damaged_listings damaged_lines damaged_media names_outside_the_folder links_out_of_the_folder server_copies_stay_in_the_cache only_for_the_user \
     passphrases_without_arguments command_lines_in_a_shell one_argument_each names_in_scripts programs_with_a_shell; do
     grep -q "$t \.\.\. ok" "$LOGS/unit" || result "the test $t ran" 1
 done

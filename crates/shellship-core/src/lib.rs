@@ -14,6 +14,7 @@
 //! * [`renamed`]: what is left from the name before
 //! * [`os`]: what differs between Linux, macOS and Windows
 //! * [`ops`]: recursive delete and size scans
+//! * [`farfile`]: parts of a file on a server
 //! * [`find`]: searches in a folder
 //! * [`archive`]: pack files into one, and extract it
 //! * [`onserver`]: copies from one folder of a server to another
@@ -27,6 +28,7 @@ pub mod sftp;
 pub mod rules;
 pub mod shell;
 pub mod codec;
+pub mod farfile;
 pub mod find;
 pub mod keystore;
 mod links;

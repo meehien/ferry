@@ -4,12 +4,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use shellship_core::transfer::fold;
 use regex::{NoExpand, Regex, RegexBuilder};
 
 use crate::fmt;
+use crate::metadata::{self, Facts};
 use crate::names;
 use crate::options;
 use crate::tool::{self, Line, Mark, News, Tell, Tool};
@@ -71,14 +72,21 @@ impl Default for Form {
     }
 }
 
-/// What a pattern can have in it.
-const FIELDS: &str = "{name}, {n}, {nnn} for 001, {date}, {time}, {year}, {month}, {day}, {folder}";
+/// What a pattern can have in it, for the list that adds one. `{n}`, `{time}`, `{year}`, `{month}` and `{day}` work too.
+const FIELDS: [(&str, &str); 15] = [
+    ("", "Choose…"), ("name", "Name"), ("nnn", "Number"), ("folder", "Folder"), ("date", "Date changed"), ("taken", "Date taken"), ("taken:%H-%M-%S", "Time taken"), ("camera", "Camera"),
+    ("width", "Width"), ("height", "Height"), ("title", "Title"), ("artist", "Artist"), ("album", "Album"), ("track", "Track number"), ("date:%d.%m.%Y", "Date in another format"),
+];
+/// Those that are in the files themselves.
+const INSIDE: [&str; 8] = ["taken", "camera", "width", "height", "title", "artist", "album", "track"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub old: String,
     pub new: String,
     pub problem: Option<&'static str>,
+    /// The file has nothing for a field of the pattern: it keeps its name.
+    pub lacks: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -104,7 +112,11 @@ impl Preview {
         }
         match (self.rows.iter().filter(|r| r.problem.is_some()).count(), self.changes()) {
             (0, 0) => "No name changes yet".into(),
-            (0, n) => format!("{n} of {} names change", self.rows.len()),
+            (0, n) => {
+                let lacks = self.rows.iter().filter(|r| r.lacks.is_some()).count();
+                let rest = if lacks > 0 { format!(". Without this information: {lacks}") } else { String::new() };
+                format!("{n} of {} names change{rest}", self.rows.len())
+            }
             (1, _) => "One name is not possible".into(),
             (n, _) => format!("{n} names are not possible"),
         }
@@ -115,9 +127,10 @@ impl Preview {
     }
 }
 
-/// The new names of `files` in the folder `dir`, whose names are `taken`.
-pub fn preview(form: &Form, dir: &Location, files: &[FileEntry], taken: &HashSet<String>) -> Preview {
-    let same = || files.iter().map(|f| Row { old: f.name.clone(), new: f.name.clone(), problem: None }).collect();
+/// The new names of `files` in the folder `dir`, whose names are `taken`. `facts` are in the files, once they have been read.
+pub fn preview(form: &Form, dir: &Location, files: &[FileEntry], facts: &[Facts], taken: &HashSet<String>) -> Preview {
+    let keeps = |f: &FileEntry, lacks| Row { old: f.name.clone(), new: f.name.clone(), problem: None, lacks };
+    let same = || files.iter().map(|f| keeps(f, None)).collect();
     let find = match RegexBuilder::new(&if form.regex { form.find.clone() } else { regex::escape(&form.find) }).case_insensitive(form.any_case).build() {
         Ok(r) => Some(r).filter(|_| !form.find.is_empty()),
         Err(e) => return Preview { rows: same(), error: Some(format!("The regular expression is not valid: {}", reason(&e))) },
@@ -127,8 +140,11 @@ pub fn preview(form: &Form, dir: &Location, files: &[FileEntry], taken: &HashSet
     for (i, f) in files.iter().enumerate() {
         let (stem, ending) = if form.endings || f.is_dir { (f.name.as_str(), "") } else { split(&f.name) };
         let stem = form.letters.apply(&replaced(form, find.as_ref(), stem));
-        match expand(&form.pattern, &stem, form.first.saturating_add(i as u64), f.mtime, &folder) {
-            Ok(new) => rows.push(Row { old: f.name.clone(), new: new + ending, problem: None }),
+        let none = Facts::default();
+        let of = Values { name: &stem, number: form.first.saturating_add(i as u64), mtime: f.mtime, folder: &folder, facts: facts.get(i).unwrap_or(&none), dir };
+        match expand(&form.pattern, &of) {
+            Ok(Ok(new)) => rows.push(Row { old: f.name.clone(), new: new + ending, problem: None, lacks: None }),
+            Ok(Err(lacks)) => rows.push(keeps(f, Some(lacks))),
             Err(e) => return Preview { rows: same(), error: Some(e) },
         }
     }
@@ -179,27 +195,74 @@ pub fn split(name: &str) -> (&str, &str) {
     name.split_at(at)
 }
 
-fn expand(pattern: &str, name: &str, number: u64, mtime: Option<i64>, folder: &str) -> Result<String, String> {
+/// What the fields of a pattern are for one file.
+struct Values<'a> {
+    name: &'a str,
+    number: u64,
+    mtime: Option<i64>,
+    folder: &'a str,
+    facts: &'a Facts,
+    dir: &'a Location,
+}
+
+/// A field and its format, as in `{taken:%Y}`.
+fn field(text: &str) -> (&str, Option<&str>) {
+    text.split_once(':').map_or((text, None), |(f, format)| (f, Some(format)))
+}
+
+/// Has the pattern something that is in the files themselves?
+fn looks_inside(pattern: &str) -> bool {
+    pattern.split('{').skip(1).filter_map(|p| p.split_once('}')).any(|(f, _)| INSIDE.contains(&field(f).0))
+}
+
+/// Text from a file, which can have anything in it, as a part of a name.
+fn part(dir: &Location, text: &str) -> String {
+    let bad = |c: char| c == '/' || c.is_control();
+    let plain = text.replace(bad, "-");
+    if names::problem(dir, &plain).is_some() { plain.replace(['\\', ':', '*', '?', '"', '<', '>', '|'], "-") } else { plain }
+}
+
+/// The new name, or what the file lacks for it. An error is in the pattern.
+fn expand(pattern: &str, of: &Values) -> Result<Result<String, &'static str>, String> {
     let mut out = String::new();
     let mut rest = pattern;
+    let mut lacks = None;
     while let Some((before, after)) = rest.split_once('{') {
         out.push_str(before);
-        let (field, after) = after.split_once('}').ok_or("A “{” in the new name has no “}”")?;
-        let date = |f: &str| mtime.map(|t| fmt::date_as(f, t)).unwrap_or_default();
+        let (text, after) = after.split_once('}').ok_or("A “{” in the new name has no “}”")?;
+        let (field, format) = field(text);
+        if format.is_some() && !["date", "taken"].contains(&field) {
+            return Err(format!("“{{{field}}}” has no format"));
+        }
+        let format = format.unwrap_or("%Y-%m-%d");
+        let date = |f: &str| of.mtime.map(|t| fmt::date_as(f, t)).unwrap_or_default();
+        let mut inside = |value: Option<String>, name: &'static str| match value {
+            Some(v) => out.push_str(&part(of.dir, &v)),
+            None => lacks = lacks.or(Some(name)),
+        };
+        let f = of.facts;
         match field {
-            "name" => out.push_str(name),
-            "date" => out.push_str(&date("%Y-%m-%d")),
+            "taken" => inside(f.taken.map(|t| fmt::date_as(format, t)), "no date of a photo or video"),
+            "camera" => inside(f.camera.clone(), "no camera"),
+            "width" => inside(f.size.map(|s| s.0.to_string()), "no width"),
+            "height" => inside(f.size.map(|s| s.1.to_string()), "no height"),
+            "title" => inside(f.title.clone(), "no title"),
+            "artist" => inside(f.artist.clone(), "no artist"),
+            "album" => inside(f.album.clone(), "no album"),
+            "track" => inside(f.track.map(|n| format!("{n:02}")), "no track number"),
+            "name" => out.push_str(of.name),
+            "date" => out.push_str(&part(of.dir, &date(format))),
             "time" => out.push_str(&date("%H-%M-%S")),
             "year" => out.push_str(&date("%Y")),
             "month" => out.push_str(&date("%m")),
             "day" => out.push_str(&date("%d")),
-            "folder" => out.push_str(folder),
-            n if !n.is_empty() && n.bytes().all(|b| b == b'n') => out.push_str(&format!("{number:0width$}", width = n.len())),
-            other => return Err(format!("“{{{other}}}” is not known. Possible are {FIELDS}")),
+            "folder" => out.push_str(of.folder),
+            n if !n.is_empty() && n.bytes().all(|b| b == b'n') => out.push_str(&format!("{:0width$}", of.number, width = n.len())),
+            other => return Err(format!("“{{{other}}}” is not known")),
         }
         rest = after;
     }
-    Ok(out + rest)
+    Ok(lacks.map_or_else(|| Ok(out + rest), Err))
 }
 
 /// Rename as the preview shows. The result lists what could not be done.
@@ -277,18 +340,63 @@ pub struct Renames {
     form: RefCell<Form>,
     preview: RefCell<Preview>,
     busy: Cell<bool>,
+    /// None: not read yet.
+    facts: RefCell<Option<Vec<Facts>>>,
+    reading: Cell<bool>,
+    me: Weak<Renames>,
+    tell: RefCell<Option<Tell>>,
 }
 
 impl Renames {
     /// `files` of the folder `dir`, in the order of their numbers.
     pub fn open(dir: &Location, files: Vec<FileEntry>, taken: HashSet<String>) -> Rc<dyn Tool> {
         let form = Form::default();
-        let preview = preview(&form, dir, &files, &taken);
-        Rc::new(Renames { dir: dir.clone(), files, taken, form: RefCell::new(form), preview: RefCell::new(preview), busy: Cell::new(false) })
+        let preview = preview(&form, dir, &files, &[], &taken);
+        Rc::new_cyclic(|me| Renames {
+            dir: dir.clone(), files, taken, form: RefCell::new(form), preview: RefCell::new(preview), busy: Cell::new(false), facts: RefCell::new(None), reading: Cell::new(false),
+            me: me.clone(), tell: RefCell::new(None),
+        })
+    }
+
+    fn look_again(&self) {
+        let facts = self.facts.borrow();
+        *self.preview.borrow_mut() = preview(&self.form.borrow(), &self.dir, &self.files, facts.as_deref().unwrap_or_default(), &self.taken);
+    }
+
+    /// Read the files, for a pattern with something that is in them.
+    fn read(&self) {
+        let Some(me) = self.me.upgrade().filter(|_| self.facts.borrow().is_none() && !self.reading.replace(true)) else { return };
+        crate::exec::spawn_local(async move {
+            let facts = metadata::of(&me.dir, &me.files).await;
+            *me.facts.borrow_mut() = Some(facts);
+            me.reading.set(false);
+            me.look_again();
+            me.tell(News::Changed);
+        });
+    }
+
+    fn tell(&self, news: News) {
+        let tell = self.tell.borrow().clone();
+        if let Some(tell) = tell {
+            tell(news);
+        }
+    }
+
+    /// The names are not known until the files have been read.
+    fn waits(&self) -> bool {
+        self.reading.get() && looks_inside(&self.form.borrow().pattern)
     }
 }
 
 impl Tool for Renames {
+    fn begin(self: Rc<Self>, tell: Tell) {
+        *self.tell.borrow_mut() = Some(tell);
+    }
+
+    fn close(&self) {
+        *self.tell.borrow_mut() = None;
+    }
+
     fn title(&self) -> String {
         format!("Rename {} Items", self.files.len())
     }
@@ -302,7 +410,8 @@ impl Tool for Renames {
             tool::switch("any-case", "Ignore case", "", f.any_case),
             tool::switch("endings", "Include extensions", "", f.endings),
             tool::choice("letters", "Letters", "", &LETTERS, f.letters),
-            tool::text("pattern", "New name", &format!("Possible are {FIELDS}"), "{name}", &f.pattern),
+            tool::text("pattern", "New name", "", "{name}", &f.pattern),
+            tool::row("add", "Add to the name", "", options::Shape::Choice(FIELDS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()), ""),
             tool::row("first", "First number", "", options::Shape::Number { min: 0, max: 999_999, step: 1, unit: String::new(), zero: String::new() }, f.first.to_string()),
         ]
     }
@@ -319,9 +428,22 @@ impl Tool for Renames {
             "letters" => f.letters = tool::chosen(&LETTERS, value, f.letters),
             "pattern" => f.pattern = if value.is_empty() { "{name}".into() } else { value.into() },
             "first" => f.first = value.parse().unwrap_or(1),
+            "add" if !value.is_empty() => {
+                let space = if f.pattern.is_empty() { "" } else { " " };
+                f.pattern = format!("{}{space}{{{value}}}", f.pattern);
+                // After the list has closed.
+                if let Some(me) = self.me.upgrade() {
+                    crate::exec::spawn_local(async move { me.tell(News::Options) });
+                }
+            }
             _ => {}
         }
-        *self.preview.borrow_mut() = preview(&f, &self.dir, &self.files, &self.taken);
+        let inside = looks_inside(&f.pattern);
+        drop(f);
+        if inside {
+            self.read();
+        }
+        self.look_again();
     }
 
     fn columns(&self) -> Vec<&'static str> {
@@ -340,16 +462,21 @@ impl Tool for Renames {
         let p = self.preview.borrow();
         let Some(r) = p.rows.get(n) else { return Line::default() };
         let mark = if r.problem.is_some() { Mark::Problem } else if r.new == r.old { Mark::Dim } else { Mark::None };
-        let new = r.problem.map_or(r.new.clone(), |why| format!("{} ({why})", r.new));
+        let why = r.problem.or(r.lacks.filter(|_| !self.waits()));
+        let new = why.map_or(r.new.clone(), |why| format!("{} ({why})", r.new));
         Line { cells: vec![r.old.clone(), new.trim_start().into()], mark, check: None, hint: r.problem.unwrap_or_default().into() }
     }
 
     fn status(&self) -> String {
-        if self.busy.get() { "Renaming…".into() } else { self.preview.borrow().status() }
+        match () {
+            _ if self.busy.get() => "Renaming…".into(),
+            _ if self.waits() => "Reading the files…".into(),
+            _ => self.preview.borrow().status(),
+        }
     }
 
     fn button(&self) -> (String, bool) {
-        ("Rename".into(), !self.busy.get() && self.preview.borrow().ready())
+        ("Rename".into(), !self.busy.get() && !self.waits() && self.preview.borrow().ready())
     }
 
     fn press(self: Rc<Self>, tell: Tell) {
@@ -416,7 +543,7 @@ mod tests {
     }
 
     fn new(form: &Form, names: &[&str]) -> Vec<String> {
-        let p = preview(form, &Location::Local("/srv/photos".into()), &files(names), &HashSet::new());
+        let p = preview(form, &Location::Local("/srv/photos".into()), &files(names), &[], &HashSet::new());
         assert_eq!(p.error, None);
         p.rows.into_iter().map(|r| r.new).collect()
     }
@@ -434,10 +561,30 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_the_files() {
+        let facts = Facts { taken: Some(1_000_000_000), camera: Some("X 100".into()), size: Some((640, 480)), title: Some("AC/DC: Öl?".into()), track: Some(7), ..Facts::default() };
+        let look = |pattern: &str| {
+            let form = Form { pattern: pattern.into(), ..Form::default() };
+            preview(&form, &Location::Local("/d".into()), &files(&["a.jpg", "b.jpg"]), &[facts.clone(), Facts::default()], &HashSet::new())
+        };
+        let of = |pattern: &str| look(pattern).rows.remove(0).new;
+        assert_eq!(of("{taken:%Y} {camera} {width}x{height}"), "2001 X 100 640x480.jpg");
+        assert_eq!(of("{track} {title}"), if cfg!(windows) { "07 AC-DC- Öl-.jpg" } else { "07 AC-DC: Öl?.jpg" });
+        assert_eq!(of("{date:%Y}/x"), "2001/x.jpg");
+        // One without it keeps its name, and does not stop the others.
+        let p = look("{taken}");
+        assert_eq!((p.rows[1].new.as_str(), p.rows[1].lacks.is_some(), p.ready()), ("b.jpg", true, true));
+        assert_eq!(p.status(), "1 of 2 names change. Without this information: 1");
+        assert!(look("{name:x}").error.is_some() && look("{taken").error.is_some());
+        assert!(looks_inside("{name} {taken:%Y}") && !looks_inside("{name} taken {date}"));
+        assert!(FIELDS.iter().skip(1).all(|(f, _)| look(&format!("{{{f}}}")).error.is_none()));
+    }
+
+    #[test]
     fn problems() {
         let dir = Location::Local("/d".into());
         let taken: HashSet<String> = ["a", "b", "c"].map(String::from).into();
-        let look = |f: Form| preview(&f, &dir, &files(&["a", "b"]), &taken);
+        let look = |f: Form| preview(&f, &dir, &files(&["a", "b"]), &[], &taken);
         let of = |f: Form| look(f).rows.into_iter().map(|r| r.problem.is_some()).collect::<Vec<_>>();
         assert_eq!(of(Form { pattern: "x".into(), ..Form::default() }), [true, true]);
         assert_eq!(of(Form { find: "a".into(), replace: "c".into(), ..Form::default() }), [true, false]);

@@ -17,6 +17,7 @@
 #include <QMenuBar>
 #include <QPushButton>
 #include <QShortcut>
+#include <QMouseEvent>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
@@ -52,11 +53,35 @@
 
 namespace {
 QByteArray utf8(const QString &s) { return s.toUtf8(); }
+
+// A double click on the divider makes both sides equal.
+class EqualSides : public QObject {
+public:
+    explicit EqualSides(QSplitter *split) : QObject(split), m_split(split) { qApp->installEventFilter(this); }
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() != QEvent::MouseButtonDblClick || static_cast<QMouseEvent *>(e)->button() != Qt::LeftButton)
+            return false;
+        const auto *handle = m_split->handle(1);
+        if (o != handle) {
+            // Breeze puts a wider widget of its own over a divider, which does not pass this on.
+            if (!QByteArray(o->metaObject()->className()).endsWith("SplitterProxy"))
+                return false;
+            const QPoint at = handle->mapFromGlobal(static_cast<QMouseEvent *>(e)->globalPosition().toPoint());
+            if (!handle->rect().adjusted(-8, -8, 8, 8).contains(at))
+                return false;
+        }
+        m_split->setSizes({1000000, 1000000});
+        return true;
+    }
+
+private:
+    QSplitter *m_split;
+};
 }
 
 MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("ShellShip"));
-    setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.meehien.ShellShip"), QIcon::fromTheme(QStringLiteral("folder-remote"))));
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.meehien.ShellShip"), QIcon(QStringLiteral(":/io.github.meehien.ShellShip.svg"))));
     // The size (and, on X11, the place) it had when last closed.
     {
         int32_t w = 1280, h = 800;
@@ -96,6 +121,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         connect(m_panes[i], &Pane::message, this, &MainWindow::toast);
     }
     m_split->setSizes({1, 1});
+    new EqualSides(m_split);
     // The divider snaps to the middle when dragged near it.
     connect(m_split, &QSplitter::splitterMoved, this, [this](int pos, int) {
         const int total = (m_split->orientation() == Qt::Horizontal ? m_split->width() : m_split->height()) - m_split->handleWidth();
