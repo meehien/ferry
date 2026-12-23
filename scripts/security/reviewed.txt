@@ -23,7 +23,8 @@ crates/shellship-core/src/archive/here.rs	os::make_private_dir(&at)?;
 crates/shellship-core/src/archive/here.rs	let to = BufWriter::with_capacity(1 << 18, os::create(&new, How::New, 0o666)?);
 crates/shellship-core/src/archive/here.rs	let mut to = os::create(&at, How::Empty, 0o666)?;
 crates/shellship-core/src/attributes.rs	let mut old = m.mode() & 0o7777;
-crates/shellship-core/src/keystore.rs	crate::os::make_private_dirs(&self.dir)?;
+crates/shellship-core/src/keystore.rs	crate::os::make_private_dirs(&to).with_context(|| format!("creating {}", to.display()))?;
+crates/shellship-core/src/keystore.rs	crate::os::make_private_dirs(&self.dir())?;
 crates/shellship-core/src/keystore.rs	let mut f = crate::os::create(path, crate::os::How::New, mode).with_context(|| format!("creating {}", path.display()))?;
 crates/shellship-core/src/native/config.rs	let mut run = os::shell(&command);
 crates/shellship-core/src/native/config.rs	run = std::process::Command::new(shell);
@@ -55,11 +56,12 @@ crates/shellship-core/src/os/windows.rs	pub fn make_private_dirs(path: &Path) ->
 crates/shellship-core/src/os/windows.rs	make_private_dirs(p)?;
 crates/shellship-core/src/os/windows.rs	make_private_dir(path)
 crates/shellship-core/src/os/windows.rs	let mut c = std::process::Command::new(system_program("cmd.exe"));
-crates/shellship-core/src/os/windows.rs	unsafe: 46
+crates/shellship-core/src/os/windows.rs	unsafe: 47
 crates/shellship-core/src/parts.rs	let mut file = crate::os::create(&path, crate::os::How::Keep, 0o600).ok()?;
 crates/shellship-core/src/place.rs	&& let Ok(file) = os::create(&temp, How::New, mode)
 crates/shellship-core/src/place.rs	let file = os::create(target, How::Empty, mode).or_else(|_| File::create(target));
 crates/shellship-core/src/private.rs	None => std::env::temp_dir().join(&own),
+crates/shellship-core/src/private.rs	os::make_private_dir(&dir)?;
 crates/shellship-core/src/private.rs	match os::make_private_dir(dir) {
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
 crates/shellship-core/src/private.rs	match os::make_private_dir(&dir) {
@@ -122,6 +124,7 @@ crates/shellship-model/src/keys.rs	let mut cmd = tool("ssh-keygen");
 crates/shellship-model/src/keys.rs	cmd.args(["-t", "ed25519-sk", "-q", "-f"]).arg(path).arg("-C").arg(comment).args(["-N", ""]);
 crates/shellship-model/src/keys.rs	return run(tool("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
 crates/shellship-model/src/keystore.rs	let mut f = os::create(Path::new(&tmp), os::How::New, mode)?;
+crates/shellship-model/src/keystore.rs	os::make_private_dirs(&beside_ssh())?;
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
 crates/shellship-model/src/log.rs	let made = shellship_core::os::create(file, shellship_core::os::How::Empty, 0o600);

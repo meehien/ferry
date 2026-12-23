@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Console::*;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 use windows_sys::Win32::System::Threading::*;
-use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, GetComputerNameW, GetUserNameW};
+use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, GetComputerNameW, GetUserNameW};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath};
 use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
@@ -463,6 +463,13 @@ pub fn drives() -> Vec<(PathBuf, String)> {
         let end = name.iter().position(|c| *c == 0).filter(|_| ok).unwrap_or(0);
         (root.into(), String::from_utf16_lossy(&name[..end]))
     }).collect()
+}
+
+/// Is it on a stick or a card?
+pub fn is_removable(path: &Path) -> bool {
+    let root: PathBuf = path.components().take(2).collect();
+    // SAFETY: the text ends with 0.
+    unsafe { GetDriveTypeW(wide(root.as_ref()).as_ptr()) == DRIVE_REMOVABLE }
 }
 
 /// Make a file, or open the one that is there. A new one with a mode only for

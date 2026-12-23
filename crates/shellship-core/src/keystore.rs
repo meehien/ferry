@@ -47,22 +47,72 @@ struct Open {
 }
 
 pub struct Store {
-    dir: PathBuf,
+    dir: Mutex<PathBuf>,
     rounds: u32,
     open: Mutex<Option<Open>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { dir, rounds: ROUNDS, open: Mutex::new(None) }
+        Store { dir: Mutex::new(dir), rounds: ROUNDS, open: Mutex::new(None) }
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    pub fn dir(&self) -> PathBuf {
+        self.dir.lock().unwrap().clone()
+    }
+
+    /// Keep the keys in another folder from now on, and take them there. If there is a store in it already, then that one
+    /// is used and the old one stays where it is. The result is the folder: a new one inside `to` when that has other files,
+    /// or when others can write to it.
+    pub fn move_to(&self, to: &Path) -> Result<PathBuf> {
+        let from = self.dir();
+        let theirs = to.join(MASTER).exists();
+        if theirs && crate::os::others_write(to) {
+            bail!("Other users can write to {}", to.display());
+        }
+        // ShellShip's part of ssh's configuration stays in the usual folder.
+        let others = |dir: &Path| anyhow::Ok(std::fs::read_dir(dir)?.flatten().any(|f| f.file_name() != "config"));
+        let shared = !theirs && to.is_dir() && (crate::os::others_write(to) || others(to)?);
+        let to = if shared && to != from { to.join("shellship-keys") } else { to.to_path_buf() };
+        if to == from {
+            return Ok(to);
+        }
+        if !self.exists() || to.join(MASTER).exists() {
+            self.lock();
+            *self.dir.lock().unwrap() = to.clone();
+            return Ok(to);
+        }
+        // The last one makes it a store.
+        let keys = self.list()?.into_iter().flat_map(|e| [(e.path.clone(), 0o600), (public_path(&e.path), 0o644)]);
+        let files: Vec<_> = keys.filter(|(p, _)| p.exists()).chain([(self.master(), 0o600)]).collect();
+        let mut made = Vec::new();
+        let copied = (|| {
+            crate::os::make_private_dirs(&to).with_context(|| format!("creating {}", to.display()))?;
+            for (path, mode) in &files {
+                let text = Zeroizing::new(std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?);
+                let new = to.join(path.file_name().context("no name")?);
+                write_new(&new, &text, *mode)?;
+                made.push(new);
+            }
+            anyhow::Ok(crate::os::sync_folder(&to)?)
+        })();
+        if copied.is_err() {
+            for p in &made {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        copied?;
+        *self.dir.lock().unwrap() = to.clone();
+        for (path, _) in &files {
+            let _ = std::fs::remove_file(path);
+        }
+        // Only if nothing else is in it.
+        let _ = std::fs::remove_dir(&from);
+        Ok(to)
     }
 
     fn master(&self) -> PathBuf {
-        self.dir.join(MASTER)
+        self.dir().join(MASTER)
     }
 
     pub fn exists(&self) -> bool {
@@ -75,10 +125,10 @@ impl Store {
 
     /// The keys, by file name; the store may be locked.
     pub fn list(&self) -> Result<Vec<Entry>> {
-        let files = match std::fs::read_dir(&self.dir) {
+        let files = match std::fs::read_dir(self.dir()) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir.display())),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir().display())),
         };
         let mut all: Vec<Entry> = files.flatten().filter(|f| !f.file_name().as_encoded_bytes().starts_with(b".")).filter_map(|f| entry(f.path())).collect();
         all.sort_by(|a, b| a.path.cmp(&b.path));
@@ -103,7 +153,7 @@ impl Store {
         }
         let text = self.seal(&new_key(Kind::Ed25519, "")?, password)?;
         let mut open = self.open.lock().unwrap();
-        crate::os::make_private_dirs(&self.dir)?;
+        crate::os::make_private_dirs(&self.dir())?;
         // Never over an existing store.
         write_new(&self.master(), &text, 0o600)?;
         *open = Some(Open { password: Zeroizing::new(password.into()), keys: HashMap::new() });
@@ -177,7 +227,7 @@ impl Store {
         let text = self.seal(&key, &password)?;
         let name = file_name(name);
         let path = (1..)
-            .map(|n| self.dir.join(if n == 1 { name.clone() } else { format!("{name}_{n}") }))
+            .map(|n| self.dir().join(if n == 1 { name.clone() } else { format!("{name}_{n}") }))
             .find(|p| !p.exists() && !public_path(p).exists())
             .context("no free name")?;
         write_new(&path, &text, 0o600)?;
@@ -221,7 +271,7 @@ impl Store {
                 std::fs::rename(tmp, path).with_context(|| format!("writing {}", path.display()))?;
             }
             // The renames themselves have to reach the disk as well.
-            anyhow::Ok(crate::os::sync_folder(&self.dir)?)
+            anyhow::Ok(crate::os::sync_folder(&self.dir())?)
         })();
         if written.is_err() {
             for (tmp, _) in &files {
@@ -296,6 +346,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn it_can_move() {
+        let s = store("move");
+        s.create("one").unwrap();
+        let k = new_key(Kind::Ed25519, "").unwrap();
+        s.add(k.clone(), "me", "id_ed25519").unwrap();
+        let (old, base) = (s.dir(), s.dir().parent().unwrap().to_path_buf());
+        // Among other files it gets a folder of its own.
+        let docs = base.join("documents");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("letter"), "x").unwrap();
+        let new = s.move_to(&docs).unwrap();
+        assert!(new == docs.join("shellship-keys") && s.dir() == new && !old.exists() && closed(&new));
+        assert_eq!(s.move_to(&new).unwrap(), new);
+        let e = s.list().unwrap().remove(0);
+        assert!(closed(&e.path) && s.is_unlocked() && s.private(&e).unwrap().unwrap().key_data() == k.key_data());
+        assert_eq!(e.public.comment().to_string(), "me");
+        // A place that cannot be: it stays.
+        assert!(s.move_to(&docs.join("letter/x")).is_err() && s.dir() == new && s.exists());
+        // One with a store: that is used, and none is lost.
+        let other = Store { rounds: 1, ..Store::new(base.join("other")) };
+        other.create("two").unwrap();
+        s.move_to(&base.join("other")).unwrap();
+        assert!(!s.is_unlocked() && s.unlock("two").unwrap() && s.list().unwrap().is_empty() && e.path.exists());
+        std::fs::remove_dir_all(base.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn keys_survive_and_stay_secret() {
         let s = store("life");
         assert!(!s.exists() && s.list().unwrap().is_empty() && s.unlock("x").is_err());
@@ -306,7 +383,7 @@ pub(crate) mod tests {
         let first = s.add(a.clone(), "me@here\nkey x", "id_ed25519").unwrap();
         assert_eq!(s.add(b.clone(), "ünï", "id_ed25519.pub").unwrap(), s.dir().join("id_ed25519_2"));
         assert!(s.add(a.clone(), "again", "x").is_err());
-        assert!(closed(s.dir()) && closed(&first) && closed(&s.master()));
+        assert!(closed(&s.dir()) && closed(&first) && closed(&s.master()));
 
         s.lock();
         let all = s.list().unwrap();

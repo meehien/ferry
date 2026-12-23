@@ -12,6 +12,8 @@ fn main() {
     if let Some(done) = shellship_desktop::system::opened_with() {
         return done.unwrap_or_else(|e| shellship_desktop::system::complain(&e));
     }
+    #[cfg(windows)]
+    shellship_core::private::become_portable();
     #[cfg(target_os = "macos")]
     shellship_desktop::system::find_programs();
     // Folders and addresses to open, each in a tab.

@@ -37,6 +37,54 @@ pub fn portable_dir() -> Option<&'static Path> {
     DIR.get_or_init(|| portable_beside(&std::env::current_exe().ok()?)).as_deref()
 }
 
+/// Is that folder on a disk that is taken to other computers? Only Windows tells.
+pub fn goes_away(dir: &Path) -> bool {
+    #[cfg(windows)]
+    return os::is_removable(dir);
+    #[cfg(unix)]
+    return portable_dir().is_some_and(|d| dir.starts_with(d));
+}
+
+/// Make the folder, so that a program that is only copied to a place keeps everything there. Where the user can't write
+/// (e.g. below Program Files) or already has one nothing happens. What was kept in the profile before goes along.
+/// It has to come before anything asks for [`portable_dir`].
+#[cfg(windows)]
+pub fn become_portable() {
+    let Ok(program) = std::env::current_exe() else { return };
+    let installed = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(|v| os::folder_of(v)).any(|d| program.starts_with(d));
+    if !installed {
+        let _ = move_beside(&program, &os::config_dir().join("shellship"), &os::state_dir().join("shellship"));
+    }
+}
+
+/// The names that settings, queue and parts have in both places.
+#[cfg(any(windows, test))]
+fn move_beside(program: &Path, config: &Path, state: &Path) -> Result<()> {
+    let dir = program.parent().ok_or(ErrorKind::NotFound)?.join("shellship-data");
+    os::make_private_dir(&dir)?;
+    // Another copy of the program can still use the old settings. What is left to do must not be done twice.
+    let _ = copy_all(&config.join("settings.ini"), &dir.join("settings.ini"));
+    for name in ["queue", "parts"] {
+        let old = state.join(name);
+        if copy_all(&old, &dir.join(name)).is_ok() {
+            let _ = std::fs::remove_dir_all(&old);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn copy_all(from: &Path, to: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(from) {
+        Ok(m) if m.is_dir() => {
+            make_dir(to)?;
+            std::fs::read_dir(from)?.try_for_each(|e| e.and_then(|e| copy_all(&e.path(), &to.join(e.file_name()))))
+        }
+        Ok(m) if m.is_file() => std::fs::copy(from, to).map(drop),
+        _ => Ok(()),
+    }
+}
+
 /// Not one that another user made: the settings name programs that ShellShip starts.
 fn portable_beside(program: &Path) -> Option<PathBuf> {
     let dir = program.parent()?.join("shellship-data");
@@ -104,6 +152,26 @@ mod tests {
         std::fs::remove_file(base.join("shellship-data")).unwrap();
         std::fs::create_dir(base.join("shellship-data")).unwrap();
         assert_eq!(portable_beside(&program), Some(base.join("shellship-data")));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn it_takes_along_what_was_there() {
+        let base = new_temp_dir("shellship-private").unwrap();
+        let (here, config, state) = (base.join("here"), base.join("config"), base.join("state"));
+        for d in [&here, &config, &state.join("queue")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(config.join("settings.ini"), "s").unwrap();
+        std::fs::write(state.join("queue/1"), "q").unwrap();
+        let program = here.join("shellship");
+        move_beside(&program, &config, &state).unwrap();
+        let dir = portable_beside(&program).unwrap();
+        assert_eq!(std::fs::read(dir.join("settings.ini")).unwrap(), b"s");
+        assert_eq!(std::fs::read(dir.join("queue/1")).unwrap(), b"q");
+        assert!(config.join("settings.ini").exists() && !state.join("queue").exists());
+        // The second time it is there.
+        assert!(move_beside(&program, &config, &state).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

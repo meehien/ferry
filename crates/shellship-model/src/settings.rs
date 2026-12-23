@@ -442,6 +442,8 @@ pub struct Settings {
     pub ssh_engine: String,
     /// ShellShip's encrypted key store is in use.
     pub key_store: bool,
+    /// Where its keys are; empty: the usual place.
+    pub key_store_folder: String,
     /// Files: "Today 09:14" and "Yesterday" instead of full dates.
     pub relative_dates: bool,
     /// Files: sizes in KiB/MiB (1024) instead of KB/MB (1000).
@@ -514,6 +516,7 @@ impl Default for Settings {
             front_end: "auto".into(),
             ssh_engine: "auto".into(),
             key_store: false,
+            key_store_folder: String::new(),
             relative_dates: true,
             binary_sizes: false,
             upload_limit: 0,
@@ -900,6 +903,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         active_pane: old.active_pane,
         recent: old.recent,
         key_store: old.key_store,
+        key_store_folder: old.key_store_folder.clone(),
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);

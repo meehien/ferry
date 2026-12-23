@@ -358,6 +358,8 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
             let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(28).max_width_chars(28).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
             if let Shape::File { folder, .. } = r.kind {
+                // The keys move at once, so not with each letter.
+                entry.set_editable(r.id != "key-store-folder");
                 choose_button(&entry, &r.title, folder);
             }
             // Command lines need the whole width.

@@ -21,6 +21,8 @@ pub enum Kind {
     Number { min: u32, max: u32, step: u32, unit: &'static str, zero: &'static str },
     /// An empty field stores `empty`.
     Text { hint: &'static str, empty: &'static str },
+    /// A folder of this computer, or empty for the one that is shown then.
+    Folder(fn() -> String),
     /// #rrggbb, or empty for the desktop's.
     Colour,
     /// Not stored: what the options above it lead to.
@@ -161,6 +163,8 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("log-level", ("general", "log-level"), "connections" / "Log", "Write down", "",
               Kind::Choice(|| pairs(crate::log::LEVELS)), Session, log_level),
         switch!("key-store", "general", "connections" / "Keys", "Encrypted key store", crate::keystore::HINT, Session, key_store),
+        text!("key-store-folder", ("general", "key-store-folder"), "connections" / "Keys", "Key store folder", "The keys move along", Kind::Folder(crate::keystore::folder_hint), Session, key_store_folder,
+              needs = ("key-store", "true")),
         number!("at-once", "transfers" / "Queue", "Transfers at once", "", 1..=16 step 1, "", "", transfers_at_once),
         number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=100 step 1, "", "None", transfer_retries),
         switch!("notify", "transfers", "transfers" / "When All Are Done", "Show a notification", "", Transfers, notify_after),
@@ -256,6 +260,7 @@ impl Opt {
             Kind::Choice(all) => all().iter().any(|(v, _)| v == value).then(|| value.into()),
             Kind::Number { min, max, .. } => value.trim().parse::<i64>().ok().map(|n| n.clamp(*min as i64, *max as i64).to_string()),
             Kind::Text { empty, .. } => Some(if value.trim().is_empty() { empty.to_string() } else { value.trim().to_string() }),
+            Kind::Folder(_) => Some(value.trim().into()),
             Kind::Example => None,
             Kind::Colour => (value.is_empty() || crate::theme::Rgb::parse(value).is_some() && value.len() == 7).then(|| value.to_ascii_lowercase()),
         }
@@ -320,6 +325,9 @@ pub fn set(id: &str, value: &str) -> Result<(), String> {
     }
     if id == "key-store" {
         return crate::keystore::turn(v == "true");
+    }
+    if id == "key-store-folder" {
+        return crate::keystore::move_to(&v);
     }
     settings::update(o.change, |s| (o.set)(s, &v));
     Ok(())
@@ -425,6 +433,7 @@ fn row(o: &Opt) -> Row {
             Kind::Choice(all) => Shape::Choice(all()),
             Kind::Number { min, max, step, unit, zero } => Shape::Number { min: *min, max: *max, step: *step, unit: unit.to_string(), zero: zero.to_string() },
             Kind::Text { hint, empty } => Shape::Text { hint: hint.to_string(), empty: empty.to_string() },
+            Kind::Folder(hint) => Shape::File { hint: hint(), folder: true },
             Kind::Colour => Shape::Colour,
             Kind::Example => Shape::Example,
         },
@@ -599,6 +608,7 @@ pub(crate) mod tests {
             Kind::Choice(all) => all().into_iter().map(|(v, _)| v).find(|v| *v != now).unwrap(),
             Kind::Number { min, max, .. } => if now == max.to_string() { min } else { max }.to_string(),
             Kind::Text { .. } => "some \\ text; {file}".into(),
+            Kind::Folder(_) => String::new(),
             Kind::Colour => "#a0b1c2".into(),
             Kind::Example => String::new(),
         }
@@ -622,7 +632,7 @@ pub(crate) mod tests {
                 }
                 assert!(o.accept(&default_of(o)).is_some(), "{}: its default is possible", o.id);
                 // The key store writes to ~/.ssh.
-                if o.id == "key-store" {
+                if o.id.starts_with("key-store") {
                     continue;
                 }
                 // Each terminal has its own line, and this computer may have none.

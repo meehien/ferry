@@ -3,8 +3,8 @@
 //! ShellShip's own ssh-agent (`shellship_core::agent`), whichever engine they use.
 //!
 //! So does every other `ssh` of the user (a terminal, VS Code): `~/.ssh/config`
-//! includes `~/.ssh/shellship/config`, which names the agent while ShellShip runs, and
-//! otherwise the key files, for which `ssh` asks for the passphrase itself.
+//! includes `~/.ssh/shellship/config`, wherever the keys are. It names the agent while
+//! ShellShip runs, and otherwise the key files, for which `ssh` asks for the passphrase itself.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,10 +15,11 @@ use shellship_core::keystore::{Store, fingerprint};
 use shellship_core::native::keys as native;
 use shellship_core::native::prompt::Prompter;
 use shellship_core::os;
-use shellship_core::private::portable_dir;
+use shellship_core::private::{goes_away, portable_dir};
 use shellship_core::ssh::Target;
 
 use crate::keys::{Key, KeyType};
+use crate::places;
 use crate::settings::{self, Change};
 
 /// Shown with the setting.
@@ -26,10 +27,10 @@ pub const HINT: &str = "Private keys encrypted under one master password. Set it
 
 /// Shown before the master password is chosen.
 pub fn set_up() -> String {
-    let place = match portable_dir() {
-        Some(_) => "The keys are kept in the folder shellship-data beside ShellShip.",
-        None => "The keys are kept in ~/.ssh/shellship. ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.",
-    };
+    let mut place = format!("The keys are kept in {}.", places::tilde(&store().dir()));
+    if !goes_away(&store().dir()) {
+        place.push_str(" ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.");
+    }
     format!("Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.\n\n{place}")
 }
 
@@ -39,9 +40,38 @@ pub const PROMPT_HOST: &str = "Key Store";
 pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let store = Store::new(portable_dir().map_or_else(|| crate::keys::ssh_dir().join("shellship"), |d| d.join("keys")));
+        let own = settings::peek(|s| s.key_store_folder.clone());
+        let store = Store::new(if own.is_empty() { usual_folder() } else { places::expand_home(&own) });
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
+}
+
+/// The folder for `~/.ssh/config`, and the store's when ShellShip is not portable.
+fn beside_ssh() -> PathBuf {
+    crate::keys::ssh_dir().join("shellship")
+}
+
+/// Where the store is when the user has not chosen a folder. One that was made before ShellShip became portable stays in use.
+fn usual_folder() -> PathBuf {
+    let there = |d: &Path| Store::new(d.into()).exists();
+    let old = beside_ssh();
+    portable_dir().map(|d| d.join("keys")).filter(|d| there(d) || !there(&old)).unwrap_or(old)
+}
+
+/// Shown while no folder is chosen.
+pub(crate) fn folder_hint() -> String {
+    places::tilde(&usual_folder())
+}
+
+/// Take the store to another folder ("": the usual one).
+pub(crate) fn move_to(folder: &str) -> Result<(), String> {
+    let to = if folder.is_empty() { portable_dir().map_or_else(beside_ssh, |d| d.join("keys")) } else { places::expand_home(folder) };
+    if !to.is_absolute() {
+        return Err(format!("“{folder}” is not a full path"));
+    }
+    let now = text(store().move_to(&to))?;
+    settings::update(Change::Session, |s| s.key_store_folder = if folder.is_empty() && now == to { String::new() } else { places::tilde(&now) });
+    share()
 }
 
 fn store() -> &'static Store {
@@ -266,11 +296,11 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 /// Make the store's keys work in every other ssh, or no longer.
 fn share() -> Result<(), String> {
     // The computer's own ssh is left alone: the store goes away with the disk.
-    if portable_dir().is_some() {
+    if goes_away(&store().dir()) {
         return Ok(());
     }
     let ssh = crate::keys::ssh_dir();
-    let (config, own) = (ssh.join("config"), store().dir().join("config"));
+    let (config, own) = (ssh.join("config"), beside_ssh().join("config"));
     let on = in_use();
     let write = || -> std::io::Result<()> {
         if on {
@@ -279,6 +309,7 @@ fn share() -> Result<(), String> {
                 files.extend(native::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).filter(|p| p.exists()));
             }
             let text = ssh_config(&shared_socket(), &files);
+            os::make_private_dirs(&beside_ssh())?;
             if std::fs::read_to_string(&own).ok().as_deref() != Some(&text) {
                 write_whole(&own, &text)?;
             }
