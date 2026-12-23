@@ -669,6 +669,8 @@ dependencies = [
  "anyhow",
  "clap",
  "shellship-core",
+ "shellship-model",
+ "libc",
  "tokio",
 ]
 

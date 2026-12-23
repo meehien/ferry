@@ -26,10 +26,12 @@ ssh-keygen -A >/dev/null
 groupadd -f shellshiptest && usermod -aG shellshiptest $U
 usermod -p "*" $U   # useradd leaves the account locked ("!"), which sshd refuses
 cd "$SRC"
-for t in core/sftp_server core/login model/queue; do
+for t in core/sftp_server core/login model/queue cli/scripts; do
     TEST=$(cargo test --release -p "shellship-${t%/*}" --test "${t#*/}" --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
     install -m 755 "$TEST" "$D/${t#*/}"
 done
+cargo build --release -p shellship-cli
+install -m 755 "${CARGO_TARGET_DIR:-target}/release/shellship-cli" $D/shellship-cli
 pids=()
 cleanup() {
     [ "${#pids[@]}" = 0 ] || kill "${pids[@]}" 2>/dev/null || true
@@ -69,6 +71,9 @@ run() { # kind, port, protocol, expected protocol, login user
         echo "=== $1, $engine"
         su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-$1 SHELLSHIP_TEST_USER=$5 SHELLSHIP_TEST_DIR=$D/data-$5 SHELLSHIP_TEST_PORT=$2 \
             SHELLSHIP_TEST_PROTOCOL=$3 SHELLSHIP_TEST_EXPECT=$4 SHELLSHIP_TEST_ENGINE=$engine $D/sftp_server --test-threads=1 $ARGS"
+        case $1 in openssh | shell)
+            su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_HOST=itest-$1 SHELLSHIP_TEST_DIR=$D/data-$5 SHELLSHIP_TEST_ENGINE=$engine SHELLSHIP_CLI=$D/shellship-cli $D/scripts --test-threads=1 $ARGS" ;;
+        esac
         [ "$1" != openssh ] || queue "$2" "$engine"
     done
 }

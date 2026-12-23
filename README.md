@@ -100,7 +100,7 @@ Then:
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
-| `crates/shellship-cli` | `shellship-cli`, the engine from the command line (testing, scripting, benchmarks) |
+| `crates/shellship-cli` | `shellship-cli`, the engine and syncs from the command line (scripts, testing, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
 | `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox, and logins of every kind, each with both SSH engines |
 | `docs/layout.md`, `scripts/layout-check/` | How windows get their sizes, names and menus from one place, and the check that finds cut text, overlaps and edges that are not aligned |
@@ -115,7 +115,29 @@ The Qt front end (Qt 6 Widgets, CMake; it runs cargo itself):
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
     build-qt/shellship-qt
 
-`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`) and `info`, `--protocol` for SFTP or SCP, `--engine` for OpenSSH or the built-in SSH, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`, `--in-place`).
+`<host>` is anything `ssh` accepts. Run `shellship-cli --help` for `ls`, `get`, `put`, `get-dir`, `put-dir` (`--tar`), `sync` and `info`, `--protocol` for SFTP or SCP, `--engine` for OpenSSH or the built-in SSH, and for the tuning options (`--requests`, `--chunk`, `--channels`, `--files`, `--in-place`).
+
+## Scripts
+`shellship-cli <host> sync LOCAL REMOTE` makes two folders the same, with the options of the Compare and Sync window:
+
+    shellship-cli web sync --delete --leave-out "*.log; .git/" ./site /srv/www/site
+    shellship-cli web sync --dry-run --json ./site /srv/www/site
+    shellship-cli web sync --watch ./site /srv/www/site     # goes on until Ctrl+C or SIGTERM
+
+The default direction is to the server (`--direction to-local` and `both` are the others). Deleted files do not go to the trash. If the source folder is empty then `--delete` does nothing and the exit code is 1, because the folder can be a disk that is not mounted. The settings of the windows are not used.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done (also when a watch is ended) |
+| 1 | Some of it, or all, could not be done |
+| 2 | The command line is wrong |
+| 3 | No connection, no login, or the connection was lost |
+| 4 | Done, except for names that are a file on one side and a folder on the other |
+| 130 | Stopped with Ctrl+C or SIGTERM |
+
+- `--json` prints one object per line. `event` says what it is: `entry` (`ls`), `info`, `change` (what a sync does), `transfer` and `state` (`--watch`), `error`, `summary`, and always `end` with the exit code as the last one. A wrong command line is only explained on stderr.
+- `--log FILE` adds what happens on the connection and in the transfers to a file that only you can read. There are no secrets in it. `--log-level details` has every command.
+- Without a terminal nothing is ever asked: a login that needs a password ends with 3. `--batch` does the same in a terminal.
 
 ## Tests and benchmarks
     docker build -t shellship-dev docker/
@@ -140,7 +162,7 @@ Benchmark results are in `docs/bench/`. If the processors at both ends have AES 
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
 | M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
-| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done) |
+| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done), syncs, JSON and exit codes in `shellship-cli` (done) |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

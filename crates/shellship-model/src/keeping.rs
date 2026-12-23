@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use shellship_core::sync::{Action, Meta, Mode, of_local};
+use shellship_core::sync::{Action, Meta, of_local};
 use shellship_core::transfer::{Progress, is_not_found};
 use shellship_core::watch::{self, Change};
 use tokio::sync::mpsc::UnboundedSender;
@@ -19,7 +20,7 @@ use crate::sync::{self, Plan};
 use crate::vfs::Location;
 
 #[derive(Clone, Debug, PartialEq)]
-enum State {
+pub enum State {
     Working,
     /// With what is left alone, if something is.
     InSync(String),
@@ -31,6 +32,8 @@ enum Heard {
     Of(Change),
     /// The user or a new connection.
     Again,
+    /// Some time has passed since it went wrong.
+    Later,
 }
 
 struct Keeper {
@@ -39,7 +42,12 @@ struct Keeper {
     state: RefCell<State>,
     ended: Cell<bool>,
     tell: UnboundedSender<Heard>,
+    /// Nobody is there to help: it is told each state, and tries again by itself.
+    alone: Option<Box<dyn Fn(&State)>>,
 }
+
+/// Pauses before another try: they double from the first one to the last one.
+const PAUSES: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(300)];
 
 thread_local! {
     static KEEPERS: RefCell<Vec<Rc<Keeper>>> = const { RefCell::new(Vec::new()) };
@@ -76,7 +84,7 @@ pub fn keep(name: &str, on: bool) {
 }
 
 /// It ends, until the next [`start_all`].
-pub(crate) fn forget(name: &str) {
+pub fn forget(name: &str) {
     if let Some(k) = find(name) {
         k.ended.set(true);
         let _ = k.tell.send(Heard::Again);
@@ -90,9 +98,15 @@ pub fn start_all() {
     for v in saved::all() {
         let Some(name) = v.get("name").filter(|_| v.get("keep").is_some_and(|k| k == "true")) else { continue };
         if let Some(plan) = Plan::read(&v).filter(|p| find(name).is_none() && problem(p).is_none()) {
-            start(name, plan);
+            start(name, plan, None);
         }
     }
+}
+
+/// Keep this one going, which is not saved, until the program ends. Without a
+/// connection it tries again from time to time. ([`problem`] is None.)
+pub fn alone(name: &str, plan: Plan, each: impl Fn(&State) + 'static) {
+    start(name, plan, Some(Box::new(each)));
 }
 
 /// Compare all of it now.
@@ -125,9 +139,9 @@ pub fn summary() -> (String, bool) {
     }
 }
 
-fn start(name: &str, plan: Plan) {
+fn start(name: &str, plan: Plan, alone: Option<Box<dyn Fn(&State)>>) {
     let (tell, mut heard) = tokio::sync::mpsc::unbounded_channel();
-    let k = Rc::new(Keeper { name: name.into(), plan, state: RefCell::new(State::Working), ended: Cell::new(false), tell: tell.clone() });
+    let k = Rc::new(Keeper { name: name.into(), plan, state: RefCell::new(State::Working), ended: Cell::new(false), tell: tell.clone(), alone });
     KEEPERS.with(|all| all.borrow_mut().push(k.clone()));
     if !CONNECTIONS.replace(true) {
         crate::conn::watch(|server, status| {
@@ -143,6 +157,7 @@ fn start(name: &str, plan: Plan) {
         let Some((Location::Local(root), _)) = k.plan.ends().map(|(a, b)| (a.clone(), b.clone())) else { return };
         let mut watch = None;
         let mut todo = vec![Change::Lost];
+        let mut pause = PAUSES[0];
         while !k.ended.get() {
             k.set(State::Working);
             let mut lost = todo.contains(&Change::Lost);
@@ -167,7 +182,10 @@ fn start(name: &str, plan: Plan) {
                     todo.push(Change::Lost);
                     continue;
                 }
-                Ok((but, false)) => k.set(State::InSync(but)),
+                Ok((but, false)) => {
+                    pause = PAUSES[0];
+                    k.set(State::InSync(but));
+                }
                 // One file can be gone again by now, so all is looked at once.
                 Err(_) if !lost => {
                     todo.push(Change::Lost);
@@ -181,14 +199,25 @@ fn start(name: &str, plan: Plan) {
                     if !root.is_dir() {
                         watch = None;
                     }
+                    if k.alone.is_some() {
+                        let tell = tell.clone();
+                        crate::exec::after(pause, move || _ = tell.send(Heard::Later));
+                        pause = (pause * 2).min(PAUSES[1]);
+                    }
                 }
             }
             let mut next = heard.recv().await;
             while let Some(h) = next {
-                todo.push(match h {
-                    Heard::Of(c) => c,
-                    Heard::Again => Change::Lost,
-                });
+                match h {
+                    Heard::Of(c) => todo.push(c),
+                    Heard::Again => todo.push(Change::Lost),
+                    // It can be in order again since then.
+                    Heard::Later if todo.is_empty() => {
+                        next = heard.recv().await;
+                        continue;
+                    }
+                    Heard::Later => {}
+                }
                 next = heard.try_recv().ok();
             }
         }
@@ -197,6 +226,9 @@ fn start(name: &str, plan: Plan) {
 
 impl Keeper {
     fn set(&self, s: State) {
+        if let Some(tell) = &self.alone {
+            tell(&s);
+        }
         *self.state.borrow_mut() = s;
         jobs::announce();
     }
@@ -207,7 +239,7 @@ impl Keeper {
             if self.ended.get() {
                 break;
             }
-            if let Some(e) = jobs::quietly(w.op, w.items, w.dest, w.trash, w.rules).await {
+            if let Some(e) = jobs::quietly(w.op, w.items, w.dest, w.trash, w.rules).await.why {
                 return Err(e);
             }
         }
@@ -217,10 +249,8 @@ impl Keeper {
     /// Compare both folders. The result says what is left alone.
     async fn all(&self) -> Result<String, String> {
         let seen = sync::look(&self.plan, &Arc::new(Progress::default()), |_| ()).await?;
-        let (source, target) = if self.plan.opts.mode == Mode::ToRight { (0, 1) } else { (1, 0) };
-        // A disk that is not mounted looks like this.
-        if self.plan.opts.delete && seen.trees[source].all.is_empty() && seen.trees[source].out.is_empty() && !seen.trees[target].all.is_empty() {
-            return Err("The folder is empty, so nothing was deleted in the other one".into());
+        if seen.deletes_all(&self.plan.opts) {
+            return Err(sync::EMPTY.into());
         }
         let mut diffs = seen.compare(&self.plan.opts);
         let before = diffs.len();
@@ -252,7 +282,7 @@ impl Keeper {
                 continue;
             }
             let item = Item { src: to.join(old), is_dir: now.is_dir, size: now.size, target_name: new.clone() };
-            if let Some(e) = jobs::quietly(Op::Move, vec![item], Some(to.clone()), false, Default::default()).await {
+            if let Some(e) = jobs::quietly(Op::Move, vec![item], Some(to.clone()), false, Default::default()).await.why {
                 return Err(e);
             }
             paths.remove(old);

@@ -35,10 +35,12 @@ enum Slot {
 }
 
 type Watcher = Box<dyn Fn(&Server, Status) -> bool>;
+type Targets = Box<dyn Fn(&Server) -> Target>;
 
 thread_local! {
     static SLOTS: RefCell<HashMap<Server, Slot>> = RefCell::new(HashMap::new());
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
+    static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
 }
 
 pub fn status(server: &Server) -> Status {
@@ -72,7 +74,15 @@ fn notify(server: &Server, status: Status) {
     });
 }
 
+/// Connect with these, and not with what is saved for a server.
+pub fn targets(f: impl Fn(&Server) -> Target + 'static) {
+    TARGETS.with(|t| *t.borrow_mut() = Some(Box::new(f)));
+}
+
 pub fn target_for(server: &Server) -> Target {
+    if let Some(t) = TARGETS.with(|t| t.borrow().as_ref().map(|f| f(server))) {
+        return t;
+    }
     let mut t = Target::new(server.host.clone());
     t.port = server.port;
     t.env = crate::askpass::env(&server.label());

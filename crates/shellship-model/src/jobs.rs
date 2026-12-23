@@ -361,8 +361,8 @@ pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<
 }
 
 /// A part of what keeps a folder in sync. It is not in the queue's file, and no
-/// notification tells of its end. The result is None when it went well.
-pub(crate) async fn quietly(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, rules: Rules) -> Option<String> {
+/// notification tells of its end.
+pub async fn quietly(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, rules: Rules) -> Ended {
     let mut job = new_job(op, items, dest, trash, None, rules);
     Rc::get_mut(&mut job).expect("nobody else has it yet").quiet = true;
     put(&job);
@@ -379,13 +379,29 @@ pub(crate) async fn quietly(op: Op, items: Vec<Item>, dest: Option<Location>, tr
         }
         false
     });
-    let state = rx.await.ok()?;
+    let state = rx.await.unwrap_or(State::Stopped);
     remove(&job);
-    match state {
+    let why = match state {
         State::Failed(why) => Some(why),
         State::Stopped => Some("It was stopped".into()),
         _ => None,
+    };
+    let mut errors = job.errors.take();
+    if errors.is_empty() {
+        errors.extend(why.clone());
     }
+    Ended { files: job.files(), bytes: job.bytes(), why, errors }
+}
+
+/// How a job of [`quietly`] ended.
+pub struct Ended {
+    pub files: u64,
+    /// That were sent or received.
+    pub bytes: u64,
+    /// None: it went well.
+    pub why: Option<String>,
+    /// Every single thing that went wrong.
+    pub errors: Vec<String>,
 }
 
 pub fn add_with(op: Op, items: Vec<Item>, dest: Location, rules: Rules) -> Rc<Job> {

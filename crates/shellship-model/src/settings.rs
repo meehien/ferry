@@ -2,7 +2,7 @@
 //! format, see keyfile.rs). Changes are saved at once and announced to
 //! listeners, which apply them live (theme CSS, toolbar, file lists).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -728,6 +728,9 @@ impl Settings {
     }
 
     fn save(&self) {
+        if ALONE.get() {
+            return;
+        }
         let kf = self.write();
         let p = path();
         if let Some(dir) = p.parent() {
@@ -749,6 +752,14 @@ pub static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 thread_local! {
     static CURRENT: RefCell<Option<Settings>> = const { RefCell::new(None) };
     static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
+    static ALONE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Neither the user's settings nor a file: what is set stays in this process.
+/// (At startup, for programs that take all from their command line.)
+pub fn alone() {
+    ALONE.set(true);
+    CURRENT.with(|c| *c.borrow_mut() = Some(Settings::default()));
 }
 
 /// A copy of the current settings.

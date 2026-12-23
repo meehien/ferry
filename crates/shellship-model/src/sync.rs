@@ -100,6 +100,9 @@ impl Plan {
     }
 }
 
+/// Why nothing was done after [`Seen::deletes_all`].
+pub const EMPTY: &str = "The folder is empty, so nothing was deleted in the other one";
+
 /// Both folders as they are now, with the checksums that are needed.
 #[derive(Debug, Default)]
 pub struct Seen {
@@ -110,6 +113,17 @@ pub struct Seen {
 impl Seen {
     pub fn compare(&self, o: &Opts) -> Vec<Diff> {
         sync::compare(&self.trees[0], &self.trees[1], o, &self.sums)
+    }
+
+    /// With "delete" on, all in the other folder would go, because this one
+    /// has nothing. A disk that is not mounted looks like this.
+    pub fn deletes_all(&self, o: &Opts) -> bool {
+        let (source, target) = match o.mode {
+            Mode::ToRight => (0, 1),
+            Mode::ToLeft => (1, 0),
+            Mode::Both => return false,
+        };
+        o.delete && self.trees[source].all.is_empty() && self.trees[source].out.is_empty() && !self.trees[target].all.is_empty()
     }
 }
 
