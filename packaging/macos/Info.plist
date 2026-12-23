@@ -12,4 +12,5 @@
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>ShellShip opens your terminal with it, and turns the Mac off after the transfers when you ask for that.</string>
 </dict></plist>

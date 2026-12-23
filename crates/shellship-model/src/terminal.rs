@@ -215,9 +215,12 @@ fn script(dir: &Path, cmd: &[String]) -> std::io::Result<PathBuf> {
     let quote = shellship_core::ssh::shell_quote;
     let folder = shellship_core::private::new_temp_dir("shellship-terminal")?;
     let file = folder.join("ShellShip.command");
+    // No shell has read the user's own start files before it.
+    let path = std::env::var("PATH").unwrap_or_default();
     let text = format!(
-        "#!/bin/sh\nrm -rf {}\ncd {}\nexec {}\n",
+        "#!/bin/sh\nrm -rf {}\nexport PATH={}\ncd {}\nexec {}\n",
         quote(&folder.to_string_lossy()),
+        quote(&path),
         quote(&dir.to_string_lossy()),
         cmd.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
     );
@@ -235,8 +238,53 @@ fn start(loc: &Location, dir: &Path, cmd: Vec<String>) -> Result<(), String> {
     if cmdline::has(&line, "{script}") {
         v.script = script(dir, &cmd).map_err(|e| e.to_string())?.display().to_string();
     }
+    let script = v.script.clone();
     let argv = arguments(&Values { dir: dir.display().to_string(), cmd, ..v })?;
+    #[cfg(target_os = "macos")]
+    if let Some(app) = settings::peek(|s| if line_is_own(s) { None } else { bundle(in_use(s)) }) {
+        in_place_of_the_shell(app, script.into(), argv, dir.into());
+        return Ok(());
+    }
+    let _ = script;
     crate::util::start(&argv, Some(dir))
+}
+
+/// What terminal-on-macos.js knows a terminal by.
+#[cfg(target_os = "macos")]
+fn bundle(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "default" => "default",
+        "terminal" => "com.apple.Terminal",
+        "iterm" => "com.googlecode.iterm2",
+        "ghostty" => "com.mitchellh.ghostty",
+        _ => return None,
+    })
+}
+
+/// Terminals of macOS run a file inside a shell. Asked by a script they take the command alone, if the user
+/// allows it: macOS has a question for this, once. `argv`: the usual way, for when that does not work.
+#[cfg(target_os = "macos")]
+fn in_place_of_the_shell(app: &'static str, script: PathBuf, argv: Vec<String>, dir: PathBuf) {
+    use shellship_core::log::{Level, log};
+    std::thread::spawn(move || {
+        let r = std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", include_str!("terminal-on-macos.js"), app])
+            .args([&script, &script.with_file_name("ShellShip.terminal")])
+            .stdin(std::process::Stdio::null())
+            .output();
+        let why = match r {
+            Ok(o) if o.status.success() => return,
+            Ok(o) => String::from_utf8_lossy(&o.stderr).trim().to_string(),
+            Err(e) => e.to_string(),
+        };
+        log(Level::Normal, "terminal", || format!("No window without a shell: {why}"));
+        // The file is gone when it has run.
+        if script.exists()
+            && let Err(e) = crate::util::start(&argv, Some(&dir))
+        {
+            log(Level::Normal, "terminal", || e);
+        }
+    });
 }
 
 #[cfg(test)]

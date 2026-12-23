@@ -137,6 +137,7 @@ crates/shellship-model/src/saved.rs	fn tool(v: &Values) -> Option<Rc<dyn Tool>> 
 crates/shellship-model/src/settings.rs	eprintln!("shellship: cannot save {}: {e}", p.display());
 crates/shellship-model/src/sshconfig.rs	let mut ssh = tokio::process::Command::new("ssh");
 crates/shellship-model/src/terminal.rs	shellship_core::os::create(&file, shellship_core::os::How::New, 0o700)?.write_all(text.as_bytes())?;
+crates/shellship-model/src/terminal.rs	let r = std::process::Command::new("/usr/bin/osascript")
 crates/shellship-model/src/terminal_relay.rs	eprintln!("{message}");
 crates/shellship-model/src/terminal_relay.rs	eprintln!("Press Enter to close.");
 crates/shellship-model/src/terminal_relay.rs	match std::process::Command::new(program).args(parts).current_dir(dir).status() {

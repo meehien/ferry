@@ -47,7 +47,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **The queue:** waiting transfers can be moved up and down, and one transfer can have a speed limit of its own. After a restart (or a crash) the unfinished ones are back, paused, and large files go on where they broke off. Only changes of permissions and owners are not kept. When all are done ShellShip can show a notification, disconnect, or let the computer sleep or shut down. The last two are chosen for one time only, and there is a minute to say no.
 - **Log** (Ctrl+Shift+L): what was copied and what failed, and what happened on the connections, at four levels of detail. It stays in memory unless you save it. Passwords, passphrases, keys and the text of your own commands are never in it, see `docs/security.md`.
 - **On Windows and macOS:**
-  - the terminal button opens Windows Terminal (a tab or a window) or the default terminal of the Mac, in the current folder and already logged in;
+  - the terminal button opens Windows Terminal (a tab or a window) or the default terminal of the Mac, in the current folder and already logged in. On the Mac there is no local shell in between with Terminal, iTerm and Ghostty, if ShellShip is allowed to control them (macOS asks once);
   - passwords are kept in the Credential Manager or the Keychain, and deleted local files go to the Recycle Bin or the Trash;
   - Automatic uses the built-in SSH on Windows, because OpenSSH for Windows can't share one login between connections;
   - Windows can't have some characters in names, so `a:b` is stored as `a%3Ab` there;
