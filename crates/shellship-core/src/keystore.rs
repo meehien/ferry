@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -104,7 +103,7 @@ impl Store {
         }
         let text = self.seal(&new_key(Kind::Ed25519, "")?, password)?;
         let mut open = self.open.lock().unwrap();
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
+        crate::os::make_private_dirs(&self.dir)?;
         // Never over an existing store.
         write_new(&self.master(), &text, 0o600)?;
         *open = Some(Open { password: Zeroizing::new(password.into()), keys: HashMap::new() });
@@ -222,7 +221,7 @@ impl Store {
                 std::fs::rename(tmp, path).with_context(|| format!("writing {}", path.display()))?;
             }
             // The renames themselves have to reach the disk as well.
-            anyhow::Ok(std::fs::File::open(&self.dir)?.sync_all()?)
+            anyhow::Ok(crate::os::sync_folder(&self.dir)?)
         })();
         if written.is_err() {
             for (tmp, _) in &files {
@@ -256,7 +255,7 @@ fn entry(path: PathBuf) -> Option<Entry> {
 }
 
 fn write_new(path: &Path, text: &str, mode: u32) -> Result<()> {
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
+    let mut f = crate::os::create(path, crate::os::How::New, mode).with_context(|| format!("creating {}", path.display()))?;
     f.write_all(text.as_bytes())?;
     Ok(f.sync_all()?)
 }
@@ -289,9 +288,11 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(s.dir().parent().unwrap().parent().unwrap()).unwrap();
     }
 
-    fn mode(p: &Path) -> u32 {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    /// Nobody else can read or change it.
+    fn closed(p: &Path) -> bool {
+        #[cfg(unix)]
+        assert_eq!(crate::os::MetadataExt::mode(&p.metadata().unwrap()) & 0o777, if p.is_dir() { 0o700 } else { 0o600 });
+        !crate::os::others_read(p) && !crate::os::others_write(p)
     }
 
     #[test]
@@ -305,7 +306,7 @@ pub(crate) mod tests {
         let first = s.add(a.clone(), "me@here\nkey x", "id_ed25519").unwrap();
         assert_eq!(s.add(b.clone(), "ünï", "id_ed25519.pub").unwrap(), s.dir().join("id_ed25519_2"));
         assert!(s.add(a.clone(), "again", "x").is_err());
-        assert_eq!((mode(s.dir()), mode(&first), mode(&s.master())), (0o700, 0o600, 0o600));
+        assert!(closed(s.dir()) && closed(&first) && closed(&s.master()));
 
         s.lock();
         let all = s.list().unwrap();

@@ -11,6 +11,7 @@
 //! * [`serverinfo`]: ciphers, and the server's key
 //! * [`private`]: folders only for the user
 //! * [`log`]: what happened, for the user to read
+//! * [`os`]: what differs between Linux, macOS and Windows
 //! * [`ops`]: recursive delete and size scans
 //! * [`find`]: searches in a folder
 //! * [`archive`]: pack files into one, and extract it
@@ -32,8 +33,11 @@ pub mod log;
 pub mod native;
 pub mod onserver;
 pub mod ops;
+pub mod os;
 pub mod private;
 mod parts;
+#[cfg(any(test, target_os = "macos"))]
+mod plist;
 pub mod place;
 mod ranges;
 pub mod serverinfo;

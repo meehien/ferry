@@ -560,7 +560,7 @@ fn delete_dialog(ui: &Rc<Ui>, key: &Key) {
     glib::spawn_future_local(async move {
         let d = adw::AlertDialog::builder()
             .heading(format!("Move {} to the Trash?", key.name()))
-            .body("Servers that only accept this key will refuse you. You can restore it from the Trash.")
+            .body("Servers that only accept this key will refuse you.")
             .build();
         d.add_responses(&[("cancel", "Cancel"), ("delete", "Move to Trash")]);
         d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);

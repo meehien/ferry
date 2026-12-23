@@ -95,6 +95,10 @@ impl Browser {
         self.history.borrow().can_go_back()
     }
 
+    pub fn can_go_forward(&self) -> bool {
+        self.history.borrow().can_go_forward()
+    }
+
     pub fn navigate(self: &Rc<Self>, to: Location) {
         self.go_to(to, None);
     }
@@ -273,13 +277,7 @@ impl Browser {
 pub fn device_name(loc: &Location) -> String {
     match loc.server() {
         Some(s) => crate::sites::title(s),
-        None => {
-            let mut buf = [0u8; 256];
-            // SAFETY: the buffer's length is passed; gethostname writes at most that much.
-            let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            if ok && n > 0 { String::from_utf8_lossy(&buf[..n]).into_owned() } else { "localhost".into() }
-        }
+        None => shellship_core::os::computer_name(),
     }
 }
 

@@ -227,9 +227,16 @@ impl ColumnLayout {
         ("owner-group", "Owner:Group"),
     ];
 
+    /// Those that local folders, or servers, can have. Files on Windows have
+    /// no Unix owner and permissions.
+    pub fn of(remote: bool) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+        let unix = remote || !cfg!(windows);
+        Self::ALL.iter().filter(move |(id, _)| unix || !matches!(*id, "permissions" | "octal" | "owner" | "group" | "owner-group"))
+    }
+
     /// Shown in local folders, or on servers.
     pub fn shows(&self, id: &str, remote: bool) -> bool {
-        id == "name" || self.list(remote).iter().any(|c| c == id)
+        id == "name" || Self::of(remote).any(|c| c.0 == id) && self.list(remote).iter().any(|c| c == id)
     }
 
     pub fn set_shown(&mut self, id: &str, remote: bool, on: bool) {
@@ -915,6 +922,7 @@ mod tests {
         let full = columns.full_order();
         assert_eq!(&full[..4], ["size", "name", "owner", "modified"]);
         assert_eq!(full.len(), ColumnLayout::ALL.len());
+        assert_eq!((ColumnLayout::of(true).count(), ColumnLayout::of(false).count()), (full.len(), full.len() - if cfg!(windows) { 5 } else { 0 }));
 
         // Moving skips columns hidden in this mode: locally (size, modified,
         // kind shown) "kind" goes left past "modified", not past the hidden

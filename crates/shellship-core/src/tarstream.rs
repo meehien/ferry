@@ -123,7 +123,7 @@ pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, any_l
 /// the right to write.
 fn unpack(archive: &mut tar::Archive<impl Read>, top: &str, dir: &Path, any_link: bool) -> Result<Vec<String>> {
     let dir = dir.canonicalize()?;
-    let (mut folders, mut links) = (Vec::new(), Vec::<Link>::new());
+    let (mut folders, mut links) = (Vec::new(), Vec::<(PathBuf, PathBuf)>::new());
     for entry in archive.entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
@@ -135,11 +135,11 @@ fn unpack(archive: &mut tar::Archive<impl Read>, top: &str, dir: &Path, any_link
         let target = match target {
             Some(t) if kind.is_symlink() => Some(t),
             // A second name of a link.
-            Some(t) if kind.is_hard_link() => plain(&t).and_then(|t| links.iter().find(|l| l.rel == t)).map(|l| l.target.clone()),
+            Some(t) if kind.is_hard_link() => plain(&t).and_then(|t| links.iter().find(|l| l.0 == t)).map(|l| l.1.clone()),
             _ => None,
         };
         match (target, plain(&entry.path()?)) {
-            (Some(target), Some(rel)) => links.push(Link { rel, target, attrs: Attrs::default() }),
+            (Some(target), Some(rel)) => links.push((rel, target)),
             (Some(_), None) => {}
             (None, _) => {
                 entry.unpack_in(&dir)?;
@@ -147,9 +147,10 @@ fn unpack(archive: &mut tar::Archive<impl Read>, top: &str, dir: &Path, any_link
         }
     }
     let (rules, mut left_out) = (Rules::default(), Vec::new());
-    for l in links {
-        if let Err(e) = l.make(&dir, &rules, any_link) {
-            left_out.push(format!("{}: {e:#}", join_remote(top, &l.rel)));
+    for (rel, target) in links {
+        let link = Link { path: dir.join(&rel), depth: rel.components().count() - 1, target, attrs: Attrs::default() };
+        if let Err(e) = link.make(&rules, any_link) {
+            left_out.push(format!("{}: {e:#}", join_remote(top, &rel)));
         }
     }
     folders.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));

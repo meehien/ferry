@@ -35,6 +35,10 @@ impl History {
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
     }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
 }
 
 /// What Sync Browsing repeats in the other pane after a step from `from` to `to`.

@@ -1,0 +1,420 @@
+//! The window without a display: for pictures (`shots.rs`) and for the test of
+//! the layout (`tests/layout.rs`). It has a home folder of its own with some
+//! files, servers and keys, and [`scenes`] goes through everything it can show.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
+
+use shellship_model::exec::{Executor, LocalFuture};
+use shellship_model::settings::{self, Change};
+use shellship_model::vfs::Location;
+use slint::ComponentHandle;
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
+
+use crate::app::{App, app};
+use crate::sheets::{self, ask};
+use crate::{act, bars};
+
+// ---- a loop that is turned by hand ------------------------------------------------------------------
+
+#[derive(Default)]
+struct Bell {
+    rung: Mutex<bool>,
+    heard: Condvar,
+}
+
+impl Wake for Bell {
+    fn wake(self: Arc<Self>) {
+        *self.rung.lock().unwrap() = true;
+        self.heard.notify_all();
+    }
+}
+
+type Due = (Instant, Box<dyn FnOnce()>);
+
+#[derive(Default)]
+struct Turning {
+    tasks: RefCell<Vec<Pin<Box<dyn Future<Output = ()>>>>>,
+    timers: RefCell<Vec<Due>>,
+    bell: Arc<Bell>,
+}
+
+thread_local! {
+    static LOOP: Rc<Turning> = Rc::default();
+}
+
+struct ByHand;
+
+impl Executor for ByHand {
+    fn spawn_local(&self, f: LocalFuture) {
+        LOOP.with(|l| {
+            l.tasks.borrow_mut().push(f);
+            l.bell.clone().wake();
+        });
+    }
+    fn after(&self, d: Duration, f: Box<dyn FnOnce()>) {
+        LOOP.with(|l| l.timers.borrow_mut().push((Instant::now() + d, f)));
+    }
+    fn every(&self, d: Duration, mut f: Box<dyn FnMut() -> bool>) {
+        self.after(d, Box::new(move || {
+            if f() {
+                ByHand.every(d, f);
+            }
+        }));
+    }
+}
+
+/// Do what waits. False: there was nothing.
+fn turn() -> bool {
+    let l = LOOP.with(Rc::clone);
+    let mut some = false;
+    if std::mem::take(&mut *l.bell.rung.lock().unwrap()) {
+        some = true;
+        let waker = Waker::from(l.bell.clone());
+        let mut cx = Context::from_waker(&waker);
+        for mut t in l.tasks.take() {
+            if t.as_mut().poll(&mut cx) == Poll::Pending {
+                l.tasks.borrow_mut().push(t);
+            }
+        }
+    }
+    let now = Instant::now();
+    let (due, later): (Vec<Due>, Vec<Due>) = l.timers.take().into_iter().partition(|t| t.0 <= now);
+    l.timers.borrow_mut().extend(later);
+    for (_, f) in due {
+        some = true;
+        f();
+    }
+    slint::platform::update_timers_and_animations();
+    some
+}
+
+/// Turn until nothing has happened for a while. Folders are read on other threads.
+pub fn settle() {
+    const QUIET: Duration = Duration::from_millis(60);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut last = Instant::now();
+    while last.elapsed() < QUIET && Instant::now() < end {
+        if turn() {
+            last = Instant::now();
+        } else {
+            let bell = LOOP.with(|l| l.bell.clone());
+            let rung = bell.rung.lock().unwrap();
+            let _ = bell.heard.wait_timeout_while(rung, Duration::from_millis(10), |r| !*r).unwrap();
+        }
+    }
+}
+
+struct Headless(Rc<MinimalSoftwareWindow>);
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+// ---- the home folder ----------------------------------------------------------------------------------
+
+/// A folder for one run, removed at the end.
+pub struct Stage {
+    pub home: PathBuf,
+    pub window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn files(home: &Path) -> std::io::Result<()> {
+    for d in ["Documents/Reports", "Documents/Letters", "Downloads", "Pictures/Holiday", "Projects/website/css", "Projects/website/images", "Music", ".ssh"] {
+        std::fs::create_dir_all(home.join(d))?;
+    }
+    let sizes: &[(&str, usize)] = &[
+        ("budget-2026.ods", 48_213),
+        ("minutes of the meeting.odt", 21_004),
+        ("a very long file name that does not fit into a narrow column of the list.txt", 812),
+        ("notes.md", 3_902),
+        ("backup.tar.gz", 2_400_311),
+        ("photo.jpg", 1_833_004),
+        ("script.sh", 640),
+        ("readme.txt", 1_204),
+        (".hidden", 12),
+    ];
+    for (name, size) in sizes {
+        let line = b"The quick brown fox jumps over the lazy dog.\n";
+        let data: Vec<u8> = line.iter().copied().cycle().take(*size).collect();
+        std::fs::write(home.join("Documents").join(name), data)?;
+    }
+    for (name, text) in [("index.html", "<!doctype html>\n<title>Hello</title>\n"), ("server.conf", "listen 443 ssl;\n"), ("css/main.css", "body { margin: 0 }\n"), ("readme.txt", "Other text\n")] {
+        std::fs::write(home.join("Projects/website").join(name), text)?;
+    }
+    std::fs::write(
+        home.join(".ssh/config"),
+        "Host web\n  HostName web.example.org\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n\nHost database\n  HostName 192.0.2.17\n  User admin\n  Port 2222\n  ProxyJump web\n\nHost archive-of-the-department\n  HostName archive.example.org\n",
+    )?;
+    let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "me@computer", "-f"]).arg(home.join(".ssh/id_ed25519")).stdin(std::process::Stdio::null()).status();
+    std::fs::write(home.join(".ssh/known_hosts"), "")?;
+    Ok(())
+}
+
+fn own_settings(home: &Path) {
+    let fields = |f: &[(&str, &str)]| f.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
+    settings::update(Change::Commands, |s| {
+        s.commands = vec![
+            fields(&[("id", "a1"), ("name", "Count the Lines"), ("command", "wc -l {files}"), ("output", "panel"), ("shortcut", "Ctrl+Alt+L")]),
+            fields(&[("id", "a2"), ("name", "Restart the Web Server"), ("command", "sudo systemctl restart nginx"), ("place", "server")]),
+        ];
+        s.editors = vec![fields(&[("id", "b1"), ("files", "*.html, *.css"), ("command", "code --wait {file}")])];
+    });
+    let at = |p: &str| Location::Local(home.join(p));
+    settings::update(Change::Favorites, |s| s.favorites = vec![at("Projects/website").encode(), at("Documents/Reports").encode()]);
+    settings::update(Change::Session, |s| {
+        s.workspaces = vec![settings::Workspace { name: "Website".into(), panes: vec![(vec![at("Projects/website").encode()], 0), (vec![at("Documents").encode()], 0)], active: 0 }];
+    });
+}
+
+/// The window with that home folder. Once in a program, before anything else runs.
+pub fn open(width: f32, height: f32, scale: f32) -> Stage {
+    let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    files(&home).expect("the files of the stage");
+    for (name, folder) in [("HOME", ""), ("USERPROFILE", ""), ("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CACHE_HOME", ".cache"), ("SHELLSHIP_SETTINGS", "settings.ini")] {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var(name, home.join(folder)) };
+    }
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).expect("the first platform");
+    own_settings(&home);
+    let a = crate::start::window(ByHand, vec![Location::Local(home.join("Documents"))]).expect("the window");
+    shellship_model::jobs::listen(|| {
+        app().change(crate::app::JOBS);
+        true
+    });
+    a.panes()[1].tab().browser.navigate(Location::Local(home.join("Projects/website")));
+    let stage = Stage { home, window };
+    stage.size(width, height, scale);
+    a.ui.show().expect("show");
+    settle();
+    stage
+}
+
+impl Stage {
+    pub fn size(&self, width: f32, height: f32, scale: f32) {
+        self.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        self.window.set_size(slint::PhysicalSize::new((width * scale) as u32, (height * scale) as u32));
+        app().render_all();
+        settle();
+    }
+
+    /// Draw it as a screen would: width, height and the pixels.
+    #[must_use]
+    pub fn draw(&self) -> (u32, u32, Vec<slint::Rgb8Pixel>) {
+        let size = WindowAdapter::size(&*self.window);
+        let mut pixels = vec![slint::Rgb8Pixel::default(); (size.width * size.height) as usize];
+        self.window.request_redraw();
+        // Drawing can change sizes, and those the rest.
+        for _ in 0..8 {
+            if !self.window.draw_if_needed(|r| {
+                r.render(&mut pixels, size.width as usize);
+            }) {
+                break;
+            }
+            settle();
+        }
+        (size.width, size.height, pixels)
+    }
+}
+
+// ---- all there is to see ------------------------------------------------------------------------------
+
+fn select(names: &[&str]) {
+    app().tab().set_chosen(names.iter().map(|n| (*n).to_string()));
+}
+
+/// Close all that is open.
+pub fn clear() {
+    let a = app();
+    while let Some(o) = a.sheets.top() {
+        a.sheets.close(&o);
+    }
+    a.menus.close();
+    a.end_toast(None);
+    settle();
+}
+
+fn setting(id: &str, value: &str) {
+    shellship_model::options::set(id, value).expect(id);
+}
+
+/// A menu of the bar, where the bar has it.
+fn bar_menu(n: i32) {
+    bars::title(n, 60.0 * n as f32, 28.0, true);
+}
+
+pub type Scene = (String, Box<dyn Fn(&App)>);
+
+/// Each one is shown on the window as the one before it has left it, after [`clear`].
+#[must_use]
+pub fn scenes() -> Vec<Scene> {
+    let mut all: Vec<Scene> = Vec::new();
+    let mut add = |name: &str, f: Box<dyn Fn(&App)>| all.push((name.to_string(), f));
+    let run = |id: &'static str| Box::new(move |_: &App| act::run(id)) as Box<dyn Fn(&App)>;
+    let with = |names: &'static [&'static str], id: &'static str| {
+        Box::new(move |_: &App| {
+            select(names);
+            act::run(id);
+        }) as Box<dyn Fn(&App)>
+    };
+
+    add("main", Box::new(|_| select(&["notes.md", "readme.txt"])));
+    add("main-with-everything", Box::new(|a| {
+        a.sidebar.set(true);
+        settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = true);
+        a.bottom.open(0);
+        a.panes()[0].open(a.tab().loc());
+        a.panes()[1].tab().filtering.set(true);
+        a.panes()[1].tab().filter("*.css");
+        a.change(crate::app::LAYOUT | crate::app::SIDE | crate::app::PANES);
+    }));
+    for n in 0..bars::menu_titles().len() as i32 {
+        add(&format!("menu-{n}"), Box::new(move |_| bar_menu(n)));
+    }
+    add("submenu", Box::new(|a| {
+        bar_menu(2);
+        settle();
+        a.menus.hover(0, 4);
+    }));
+    add("menu-of-a-file", Box::new(|a| {
+        a.panes()[1].tab().end_filter();
+        select(&["notes.md"]);
+        act::context_menu(true, (300.0, 200.0));
+    }));
+    add("menu-of-the-folder", Box::new(|_| act::context_menu(false, (300.0, 200.0))));
+    add("menu-of-a-column", Box::new(|_| act::head_menu("size", (400.0, 120.0))));
+    add("menu-of-the-toolbar", Box::new(|_| bars::bar_menu(500.0, 60.0)));
+    add("log", Box::new(|a| a.bottom.open(1)));
+    add("path", Box::new(|a| {
+        a.bottom.toggle(1);
+        a.tab().editing.set(true);
+        a.change(crate::app::PANES);
+    }));
+    add("icons", Box::new(|a| {
+        a.tab().editing.set(false);
+        act::run("view-mode::icons");
+    }));
+    add("columns", run("view-mode::columns"));
+    add("groups", Box::new(|a| {
+        act::run("view-mode::list");
+        shellship_model::views::set(&a.tab().loc(), "group", "kind");
+    }));
+    add("stacked", Box::new(|a| {
+        shellship_model::views::set(&a.tab().loc(), "group", "none");
+        act::run("panes::stacked");
+    }));
+    add("one-pane", run("panes::one"));
+    add("differences", Box::new(|_| {
+        act::run("panes::side");
+        act::run("mark-differences");
+    }));
+    add("transfers", Box::new(|a| {
+        act::run("mark-differences");
+        select(&["photo.jpg", "budget-2026.ods"]);
+        act::run("copy-to-other");
+        a.bottom.open(0);
+    }));
+    add("text-under-icons", Box::new(|a| {
+        a.bottom.toggle(0);
+        settings::update(Change::Toolbar, |s| s.toolbar.style = settings::ToolbarStyle::TextUnderIcons);
+    }));
+    add("toast", Box::new(|a| {
+        settings::update(Change::Toolbar, |s| s.toolbar.style = settings::ToolbarStyle::ActionLabels);
+        a.toast("Sync Browsing on: steps repeat in the other pane");
+    }));
+
+    add("new-folder", run("new-folder"));
+    add("rename", with(&["notes.md"], "rename"));
+    add("rename-many", with(&["notes.md", "readme.txt", "photo.jpg"], "rename"));
+    add("new-link", run("new-link"));
+    add("delete", with(&["notes.md", "readme.txt"], "delete"));
+    add("delete-permanently", with(&["notes.md"], "delete-permanently"));
+    add("copy-over", with(&["readme.txt"], "copy-to-other"));
+    add("copy-with-options", with(&["notes.md"], "copy-with-options"));
+    add("compress", with(&["notes.md", "readme.txt"], "compress"));
+    add("open-with", with(&["notes.md"], "open-with"));
+    add("preview", with(&["notes.md"], "preview"));
+    add("checksums", with(&["notes.md", "readme.txt"], "checksums"));
+    add("properties", with(&["notes.md"], "get-info"));
+    add("properties-of-many", with(&["notes.md", "readme.txt", "Reports"], "get-info"));
+    add("find", run("find"));
+    add("quick-open", run("quick-open"));
+    add("quick-select", run("quick-select"));
+    add("view-options", run("view-options"));
+    add("tab-options", run("tab-options"));
+    add("connections", run("connect"));
+    add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
+    add("server", Box::new(|_| sheets::small::server(&shellship_model::vfs::Server::new("web"))));
+    add("keys", run("ssh-keys"));
+    add("sync", run("sync"));
+    add("saved", run("saved"));
+    add("workspaces", run("workspaces"));
+    add("shortcuts", run("shortcuts"));
+    add("about", run("about"));
+    add("favorite", Box::new(|a| sheets::small::favorite(&a.tab().loc())));
+    add("command", Box::new(|_| sheets::command::open(shellship_model::commands::List::Commands, Some("a1"))));
+    add("editor", Box::new(|_| sheets::command::open(shellship_model::commands::List::Editors, None)));
+    add("errors", Box::new(|_| sheets::small::errors(&["/srv/www/a: Permission denied".into(), "/srv/www/b: No space left on device".into()])));
+    for p in shellship_model::options::PAGES {
+        add(&format!("settings-{}", p.id), Box::new(|_| sheets::settings::open(p.id)));
+    }
+    add("settings-search", Box::new(|a| {
+        sheets::settings::open("");
+        if let Some(o) = a.sheets.top() {
+            o.sheet.clone().side_find("key");
+        }
+    }));
+
+    add("question-host-key", Box::new(|_| {
+        use shellship_model::askpass::Prompts;
+        let text = "The authenticity of host 'web.example.org (192.0.2.4)' can't be established.\nED25519 key fingerprint is SHA256:3xH0mV8yJxkq0mXv1wYc9nRr7Tq2bLp5dFs8GhJkLmN.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?";
+        shellship_model::exec::spawn_local(async move {
+            crate::host::Questions.host_key("web".into(), text.into()).await;
+        });
+    }));
+    add("question-password", Box::new(|_| {
+        use shellship_model::askpass::Prompts;
+        shellship_model::exec::spawn_local(async {
+            crate::host::Questions.secret("web".into(), "deploy@web.example.org's password:".into(), true, false).await;
+        });
+    }));
+    add("question-sleep", Box::new(|_| {
+        use shellship_model::afterwards::{Ended, Then};
+        sheets::ended::done(&Ended { text: String::new(), failed: false, then: Then::Sleep });
+    }));
+    add("message", Box::new(|_| ask::say("Can't Connect", "ssh: connect to host web.example.org port 22: Connection timed out")));
+    add("light", Box::new(|_| setting("theme", "light")));
+    all
+}
+
+/// Hold the pointer over a place of the window.
+pub fn point(window: &MinimalSoftwareWindow, x: f32, y: f32) {
+    window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+}
+
+/// All scenes one after the other; `see` looks at each of them.
+pub fn walk(stage: &Stage, mut see: impl FnMut(&Stage, &str)) {
+    for (n, (name, show)) in scenes().into_iter().enumerate() {
+        clear();
+        show(&app());
+        settle();
+        see(stage, &format!("{:02}-{name}", n + 1));
+    }
+    clear();
+}

@@ -1,0 +1,396 @@
+//! The actions of shellship-model's list (menus, shortcuts and toolbar), done.
+
+use shellship_model::actions::{self, Entry, Facts};
+use shellship_model::commands::{self, List};
+use shellship_model::settings::{self, Change, ColumnLayout};
+use shellship_model::shortcut::Shortcut;
+use shellship_model::tablook::{Look, TabOptions};
+use shellship_model::vfs::Location;
+use shellship_model::views::{self, Group};
+use shellship_model::{places, tags};
+
+use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
+use crate::files;
+use crate::menus::Item;
+use crate::sheets::{self, tool};
+
+/// Do an action by its name.
+pub fn run(id: &str) {
+    let a = app();
+    let t = a.tab();
+    if commands::from_toolbar(id).is_some() {
+        return files::command(id.trim_start_matches("command:"));
+    }
+    if let Some(mode) = id.strip_prefix("view-mode::") {
+        views::set(&t.loc(), "view-mode", mode);
+        return;
+    }
+    if let Some(how) = id.strip_prefix("panes::") {
+        return settings::update(Change::Layout, |s| s.panes = how.into());
+    }
+    match id {
+        "back" => t.browser.back(),
+        "forward" => t.browser.forward(),
+        "go-up" => t.browser.up(),
+        "go-home" => t.browser.navigate(Location::home()),
+        "reload" => t.browser.reload(),
+        "quick-open" => sheets::small::quick_open(""),
+        "add-favorite" => {
+            let loc = t.loc();
+            let on = !settings::peek(|s| s.favorites.contains(&loc.encode()));
+            places::set_favorite(&loc, on);
+            a.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
+        }
+        "open-selected" => files::open_selected(),
+        "open-with" => files::choose_program(),
+        "edit" => files::edit_selected(),
+        "preview" => sheets::small::preview(),
+        "copy-to-other" => files::to_other(false),
+        "move-to-other" => files::to_other(true),
+        "copy-with-options" => files::with_options(),
+        "copy-to" => files::to_folder(false),
+        "move-to" => files::to_folder(true),
+        "clipboard-cut" => files::to_clipboard(true),
+        "clipboard-copy" => files::to_clipboard(false),
+        "clipboard-paste" => files::paste(),
+        "copy-name" => files::copy_as("name"),
+        "copy-path" => files::copy_as("path"),
+        "copy-url" => files::copy_as("url"),
+        "new-folder" => files::new_folder(),
+        "new-file" => files::new_file(),
+        "new-folder-with" => files::new_folder_with(),
+        "new-link" => files::new_link(),
+        "change-link" => files::change_link(),
+        "show-original" => files::show_original(),
+        "rename" => files::rename(),
+        "duplicate" => files::duplicate(),
+        "delete" => files::delete(false),
+        "delete-permanently" => files::delete(true),
+        "compress" => files::compress(),
+        "extract" => files::extract(),
+        "compare" => files::compare(),
+        "checksums" => sheets::checksums::open(),
+        "get-info" => sheets::info::open(),
+        "find" => tool::open(shellship_model::finder::Finder::open(&t.loc())),
+        "select-all" => t.select_all(),
+        "select-invert" => t.invert(),
+        "quick-select" => sheets::small::quick_select(),
+        "show-hidden" => {
+            let on = !t.view.borrow().show_hidden;
+            views::set(&t.loc(), "show-hidden", if on { "true" } else { "false" });
+        }
+        "view-options" => sheets::small::view_options(),
+        "filter" => {
+            if t.filtering.get() {
+                t.end_filter();
+                a.focus();
+            } else {
+                t.filtering.set(true);
+                a.change(PANES);
+            }
+        }
+        "show-sidebar" => {
+            a.sidebar.set(!a.sidebar.get());
+            a.change(LAYOUT | SIDE | TOOLS);
+        }
+        "show-transfers" => {
+            a.bottom.toggle(0);
+            a.change(JOBS);
+        }
+        "show-log" => {
+            a.bottom.toggle(1);
+            a.change(JOBS);
+        }
+        "new-tab" => {
+            a.pane().open(t.loc());
+        }
+        "close-tab" => a.pane().close(a.pane().at.get()),
+        "close-other-tabs" => a.pane().close_others(),
+        "duplicate-tab" => a.open_as(Look { pinned: false, ..t.look() }, t.loc()),
+        "pin-tab" => t.set_look(Look { pinned: !t.look().pinned, ..t.look() }),
+        "tab-options" => tool::open(TabOptions::open(&t.loc(), t.look(), move |look| t.set_look(look))),
+        "tab-to-other" => {
+            a.other().open(t.loc());
+        }
+        "open-in-new-tab" => {
+            for l in files::folders() {
+                a.pane().open(l);
+            }
+        }
+        "open-in-other" => {
+            let mut all = files::folders().into_iter();
+            if let Some(first) = all.next() {
+                a.other().tab().browser.navigate(first);
+            }
+            for l in all {
+                a.other().open(l);
+            }
+        }
+        "swap-panes" => a.swap(),
+        "mark-differences" => a.set_marking(!a.marking()),
+        "sync-browsing" => {
+            let on = !a.sync_browsing.get();
+            a.sync_browsing.set(on);
+            a.toast(if on { "Sync Browsing on: steps repeat in the other pane" } else { "Sync Browsing off" });
+            a.change(TOOLS);
+        }
+        "connect" => sheets::connection::open(None),
+        "connection-settings" => on_server(|s| sheets::connection::open(Some(&s.label()))),
+        "server-information" => on_server(|s| sheets::small::server(&s)),
+        "disconnect" => on_server(|s| app().disconnect(&s)),
+        "ssh-keys" => sheets::keys::open(),
+        "terminal" => {
+            if let Err(e) = shellship_model::terminal::open(&t.loc()) {
+                a.toast(&e);
+            }
+        }
+        "open-vscode" => {
+            if let Err(e) = shellship_model::edit::open_folder_in_vscode(&t.loc()) {
+                a.toast(&e);
+            }
+        }
+        "sync" => {
+            let [l, r] = a.panes().map(|p| p.tab().loc());
+            let names = t.chosen().into_iter().map(|e| e.name).collect();
+            tool::open(shellship_model::sync::Sync::open(&l, &r, names));
+        }
+        "saved" => tool::open(shellship_model::saved::Saved::open()),
+        "workspaces" => sheets::small::workspaces(),
+        "edit-commands" => sheets::settings::open("commands"),
+        "show-menu-bar" => {
+            let on = !settings::peek(|s| s.toolbar.menu_bar);
+            settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = on);
+            if !on {
+                a.toast(&format!("The menus are at the end of the toolbar now{}", with_keys("show-menu-bar")));
+                settings::update(Change::Toolbar, |s| s.toolbar.visible = true);
+            }
+        }
+        "show-toolbar" => {
+            let on = !settings::peek(|s| s.toolbar.visible);
+            settings::update(Change::Toolbar, |s| {
+                s.toolbar.visible = on;
+                // One of the two always has every menu.
+                s.toolbar.menu_bar |= !on;
+            });
+        }
+        "customize-toolbar" => sheets::settings::open("toolbar"),
+        "preferences" => sheets::settings::open(""),
+        "shortcuts" => sheets::small::shortcuts(),
+        "about" => sheets::small::about(),
+        "quit" => sheets::small::quit(),
+        _ => {}
+    }
+}
+
+fn with_keys(id: &str) -> String {
+    actions::keys(id).first().map(|k| format!(" ({} brings the bar back)", crate::menus::keys(k))).unwrap_or_default()
+}
+
+fn on_server(f: impl FnOnce(shellship_model::vfs::Server)) {
+    match app().tab().loc().server().cloned() {
+        Some(s) => f(s),
+        None => app().toast("This tab is not on a server"),
+    }
+}
+
+/// Can it be done, and is it on (None: it is not for switching)?
+#[must_use]
+pub fn state(id: &str) -> (bool, Option<bool>) {
+    let a = app();
+    if a.pane().tabs.borrow().is_empty() {
+        return (true, None);
+    }
+    let t = a.tab();
+    let bar = |f: fn(&settings::ToolbarLayout) -> bool| settings::peek(|s| f(&s.toolbar));
+    let on = match id {
+        "show-hidden" => t.view.borrow().show_hidden,
+        "show-sidebar" => a.sidebar.get(),
+        "show-transfers" => a.bottom.is_shown(0),
+        "show-log" => a.bottom.is_shown(1),
+        "pin-tab" => t.look().pinned,
+        "mark-differences" => a.marking(),
+        "sync-browsing" => a.sync_browsing.get(),
+        "filter" => t.filtering.get(),
+        "show-menu-bar" => bar(|b| b.menu_bar),
+        "show-toolbar" => bar(|b| b.visible),
+        "back" => return (t.browser.can_go_back(), None),
+        "forward" => return (t.browser.can_go_forward(), None),
+        "go-up" => return (t.loc().parent().is_some(), None),
+        _ => match id.split_once("::") {
+            Some(("view-mode", m)) => t.view.borrow().mode == m,
+            Some(("panes", p)) => settings::peek(|s| s.panes == p),
+            _ => return (true, None),
+        },
+    };
+    (true, Some(on))
+}
+
+/// An action as an entry of a menu.
+#[must_use]
+pub fn item(id: &'static str) -> Item {
+    named(id, actions::label(id))
+}
+
+fn named(id: &'static str, label: &str) -> Item {
+    let (enabled, on) = state(id);
+    let mut i = Item::new(label, move || run(id)).when(enabled);
+    if let Some(k) = actions::keys(id).first().map(String::as_str).or(actions::fixed(id)) {
+        i = i.keys(k);
+    }
+    match on {
+        Some(on) if id.contains("::") => i.radio(on),
+        Some(on) if id != "filter" => i.on(on),
+        _ => i,
+    }
+}
+
+/// A menu of shellship-model.
+#[must_use]
+pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
+    menu.into_iter()
+        .filter_map(|e| {
+            Some(match e {
+                Entry::Do { id, label } => named(id, label),
+                Entry::Line => Item::line(),
+                Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
+                Entry::Own("commands") => Item::sub("Commands", own_commands),
+                Entry::Own("tags") => Item::sub("Tags", tag_menu),
+                Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),
+                Entry::Own("group-by") => Item::sub("Group By", group_menu),
+                Entry::Own("favorites") => Item::sub("Favorites", crate::bars::favorites),
+                Entry::Own(_) => return None,
+            })
+        })
+        .collect()
+}
+
+fn own_commands() -> Vec<Item> {
+    let mut all: Vec<Item> = commands::all(List::Commands).into_iter().map(|c| Item::new(c.title, move || files::command(&c.id)).keys(&c.shortcut)).collect();
+    if !all.is_empty() {
+        all.push(Item::line());
+    }
+    all.push(item("edit-commands"));
+    all
+}
+
+fn tag_menu() -> Vec<Item> {
+    let t = app().tab();
+    let all = t.chosen();
+    tags::COLOURS
+        .iter()
+        .map(|(id, label)| {
+            let on = !all.is_empty() && all.iter().all(|e| e.tags.iter().any(|x| x == id));
+            Item::new(*label, move || toggle_tag(id)).dot(crate::list::tag_colour(id)).on(on)
+        })
+        .collect()
+}
+
+fn toggle_tag(id: &str) {
+    let t = app().tab();
+    let Location::Local(dir) = t.loc() else { return app().toast("Tags are for local files") };
+    let paths: Vec<_> = t.chosen().iter().map(|e| dir.join(&e.name)).collect();
+    match tags::toggle(&paths, id) {
+        Ok(_) => t.browser.reload(),
+        Err(e) => app().toast(&format!("Can't tag: {e}")),
+    }
+}
+
+fn sort_menu() -> Vec<Item> {
+    let t = app().tab();
+    let v = t.view.borrow().clone();
+    let mut all: Vec<Item> = ColumnLayout::of(t.loc().server().is_some())
+        .map(|(id, label)| {
+            let (t, down) = (t.clone(), v.descending);
+            Item::new(*label, move || t.sort_by(id, down)).radio(v.sort == *id)
+        })
+        .collect();
+    all.push(Item::line());
+    for (label, down) in [("Ascending", false), ("Descending", true)] {
+        let (t, sort) = (t.clone(), v.sort.clone());
+        all.push(Item::new(label, move || t.sort_by(&sort, down)).radio(v.descending == down));
+    }
+    all
+}
+
+fn group_menu() -> Vec<Item> {
+    let t = app().tab();
+    let now = t.view.borrow().group;
+    Group::ALL
+        .iter()
+        .map(|(g, id, label)| {
+            let loc = t.loc();
+            Item::new(*label, move || {
+                views::set(&loc, "group", id);
+            })
+            .radio(now == *g)
+        })
+        .collect()
+}
+
+/// Of the selected files, or of the folder.
+pub fn context_menu(on_item: bool, at: (f32, f32)) {
+    let a = app();
+    let t = a.tab();
+    let loc = t.loc();
+    let mut f = Facts { remote: loc.server().is_some(), ..Facts::default() };
+    let menu = if on_item {
+        let all = t.chosen();
+        f.files = all.iter().any(|e| !e.is_dir);
+        f.folders = all.iter().any(|e| e.is_dir);
+        f.link = matches!(all.as_slice(), [e] if e.is_link);
+        f.archive = all.iter().any(|e| !e.is_dir && shellship_model::archives::is_archive(e));
+        entries(actions::selection_menu(f))
+    } else {
+        f.favorite = settings::peek(|s| s.favorites.contains(&loc.encode()));
+        let mut m = entries(actions::folder_menu(f));
+        // A way back while a bar is hidden.
+        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar, s.toolbar.visible));
+        if !bar || !tools {
+            m.push(Item::line());
+        }
+        if !bar {
+            m.push(item("show-menu-bar"));
+        }
+        if !tools {
+            m.push(item("show-toolbar"));
+        }
+        m
+    };
+    a.menus.open(menu, at, 0.0, 0.0);
+}
+
+/// Of the title of a column: which there are, and in which order.
+pub fn head_menu(id: &str, at: (f32, f32)) {
+    let t = app().tab();
+    let loc = t.loc();
+    let remote = loc.server().is_some();
+    let now = t.view.borrow().columns.clone();
+    let change = move |f: Box<dyn Fn(&mut ColumnLayout)>| {
+        let loc = loc.clone();
+        move || views::update(Some(&loc), |v| f(&mut v.columns))
+    };
+    let mut m = vec![Item::heading(if remote { "Columns on Servers" } else { "Columns in Local Folders" })];
+    for (c, label) in ColumnLayout::of(remote).filter(|(c, _)| *c != "name") {
+        let on = now.shows(c, remote);
+        m.push(Item::new(*label, change(Box::new(move |l| l.set_shown(c, remote, !on)))).on(on));
+    }
+    m.push(Item::line());
+    if id != "name" && !id.is_empty() {
+        for (label, step) in [("Move Left", -1), ("Move Right", 1)] {
+            let id = id.to_string();
+            m.push(Item::new(label, change(Box::new(move |l| l.move_shown(&id, remote, step)))));
+        }
+    }
+    m.push(Item::new("Reset Columns", change(Box::new(|l| *l = ColumnLayout::default()))));
+    app().menus.open(m, at, 0.0, 0.0);
+}
+
+/// The action or command that has these keys.
+#[must_use]
+pub fn with_shortcut(keys: &Shortcut) -> Option<String> {
+    if let Some(a) = actions::with_keys(keys) {
+        return Some(a.id.to_string());
+    }
+    let own = commands::all(List::Commands).into_iter().find(|c| Shortcut::any(&c.shortcut).as_ref() == Ok(keys))?;
+    Some(commands::toolbar_id(&own.id))
+}

@@ -385,8 +385,7 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
         let stream: Box<dyn Stream> = match &c.proxy {
             Proxy::None => Box::new(tcp(&c).await?),
             Proxy::Command(command) => {
-                let mut p = tokio::process::Command::new("sh");
-                p.arg("-c").arg(format!("exec {command}"));
+                let mut p = tokio::process::Command::from(crate::os::shell(&if cfg!(windows) { command.clone() } else { format!("exec {command}") }));
                 p.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).kill_on_drop(true);
                 let mut p = p.spawn().context("ssh: starting the ProxyCommand")?;
                 let (stdin, stdout) = (p.stdin.take().context("stdin")?, p.stdout.take().context("stdout")?);

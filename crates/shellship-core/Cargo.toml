@@ -22,3 +22,24 @@ data-encoding = "2.11"
 rand = "0.10"
 zeroize = "1.9"
 notify = "9"
+
+# Archives. The tests run everywhere.
+[target.'cfg(windows)'.dependencies]
+flate2 = "1.1"
+bzip2 = "0.6"
+lzma-rust2 = "0.27"
+zstd = "0.14"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "zstd"] }
+pageant = "0.2"
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_WindowsProgramming",
+    "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+flate2 = "1.1"
+bzip2 = "0.6"
+lzma-rust2 = "0.27"
+zstd = "0.14"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "zstd"] }

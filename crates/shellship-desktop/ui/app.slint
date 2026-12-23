@@ -1,0 +1,265 @@
+import { Palette } from "std-widgets.slint";
+import { C, M, Dbg, Icons, Tip, Label, Picture, TipOn } from "theme.slint";
+import { Button, Divider, Press, Bar } from "widgets.slint";
+import { Btn, Pane, Tab, Crumb, Column, Entry, Sheet, Row, Cell, Line, Side, Menu, MenuEntry, Tool, Place, Job, Panel } from "types.slint";
+import { Act } from "act.slint";
+import { MenuPanel, MenuBar } from "menu.slint";
+import { Toolbar, Sidebar, Bottom } from "bars.slint";
+import { PaneView } from "pane.slint";
+import { SheetView } from "sheet.slint";
+
+export { C, M, Dbg, Icons, Tip, Act }
+
+export component AppWindow inherits Window {
+    title: caption;
+    in property <string> caption: "ShellShip";
+    icon: Icons.get("shellship", C.folder);
+    min-width: 720px;
+    min-height: 440px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: C.window;
+    default-font-size: M.font;
+
+    in property <bool> menu-bar;
+    in property <[string]> menu-titles;
+    in property <int> menu-open: -1;
+    in property <bool> tools;
+    in property <[Tool]> tools-start;
+    in property <[Tool]> tools-center;
+    in property <[Tool]> tools-end;
+    in property <bool> tools-under;
+    in property <bool> tools-pictures: true;
+    in property <bool> tools-more;
+
+    in property <bool> sidebar;
+    in property <length> sidebar-width: 210px;
+    in property <[Place]> places;
+
+    in property <Pane> pane0;
+    in property <Pane> pane1;
+    // "side", "stacked" or "one"
+    in property <string> panes: "side";
+    in property <int> active;
+    // Of the first pane
+    in property <float> share: 0.5;
+
+    in property <bool> bottom;
+    in property <length> bottom-height: 200px;
+    in property <[Panel]> panels;
+    in property <int> panel;
+    in property <[Btn]> panel-buttons;
+    in property <[Job]> jobs;
+    in property <[Line]> log;
+    in property <string> panel-empty;
+    in property <int> log-tick;
+
+    in property <string> summary;
+    in property <float> summary-part: -1;
+    in property <string> keeping;
+    in property <bool> keeping-bad;
+
+    in property <[Sheet]> sheets;
+    in property <[Menu]> menus;
+    in property <string> toast;
+    in property <bool> dragging;
+    in property <string> drag-text;
+    in property <length> drag-x;
+    in property <length> drag-y;
+    in property <int> focus-tick;
+
+    out property <length> area-x: area.absolute-position.x;
+    out property <length> area-y: area.absolute-position.y;
+    out property <length> area-width: area.width;
+    out property <length> area-height: area.height;
+
+    in property <bool> dark <=> C.dark;
+    function scheme() { Palette.color-scheme = C.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { scheme(); keys.focus(); }
+    changed dark => { scheme(); }
+    changed focus-tick => { keys.focus(); }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if (Act.key-first(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) { return accept; }
+            reject
+        }
+        key-pressed(e) => {
+            if (Act.key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) { return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            if root.menu-bar: MenuBar { titles: root.menu-titles; open: root.menu-open; }
+            if root.tools: Toolbar {
+                first: root.tools-start;
+                middle: root.tools-center;
+                last: root.tools-end;
+                under: root.tools-under;
+                pictures: root.tools-pictures;
+                more: root.tools-more;
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                if root.sidebar: Sidebar { width: root.sidebar-width; places: root.places; }
+                if root.sidebar: Divider {
+                    width: 1px;
+                    started => { Act.sidebar-width(0, true); }
+                    moved(d) => { Act.sidebar-width(d, false); }
+                }
+                area := Rectangle {
+                    horizontal-stretch: 1;
+                    property <bool> side: root.panes == "side";
+                    property <bool> one: root.panes == "one";
+                    property <length> first: round((side ? self.width : self.height) * root.share / 1px) * 1px;
+                    PaneView {
+                        n: 0;
+                        p: root.pane0;
+                        visible: !area.one || root.active == 0;
+                        x: 0;
+                        y: 0;
+                        width: area.side ? area.first : area.width;
+                        height: area.side || area.one ? area.height : area.first;
+                    }
+                    PaneView {
+                        n: 1;
+                        p: root.pane1;
+                        visible: !area.one || root.active == 1;
+                        x: area.side ? area.first + 1px : 0;
+                        y: area.side || area.one ? 0 : area.first + 1px;
+                        width: area.width - self.x;
+                        height: area.height - self.y;
+                    }
+                    if !area.one: Divider {
+                        upright: area.side;
+                        x: area.side ? area.first : 0;
+                        y: area.side ? 0 : area.first;
+                        width: area.side ? 1px : area.width;
+                        height: area.side ? area.height : 1px;
+                        started => { Act.split(0, true); }
+                        moved(d) => { Act.split(d, false); }
+                        reset => { Act.split-reset(); }
+                    }
+                }
+            }
+            if root.bottom: Divider {
+                upright: false;
+                height: 1px;
+                started => { Act.panel-height(0, true); }
+                moved(d) => { Act.panel-height(d, false); }
+            }
+            if root.bottom: Bottom {
+                // The panes keep their first lines.
+                height: min(root.bottom-height, max(100px, root.height - 300px));
+                panels: root.panels;
+                current: root.panel;
+                buttons: root.panel-buttons;
+                jobs: root.jobs;
+                lines: root.log;
+                empty: root.panel-empty;
+                tick: root.log-tick;
+            }
+            // What runs now; without anything there is no line.
+            if root.summary != "" || root.keeping != "": Rectangle {
+                height: 28px;
+                background: C.window;
+                Rectangle { y: 0; height: 1px; background: C.border; }
+                HorizontalLayout {
+                    padding-left: M.unit;
+                    padding-right: M.unit;
+                    spacing: 2 * M.unit;
+                    alignment: end;
+                    if root.keeping != "": Rectangle {
+                        kt := Press { keys: false; tip: "Saved Syncs and Searches"; clicked => { Act.run("saved"); } }
+                        HorizontalLayout {
+                            padding-left: M.unit;
+                            padding-right: M.unit;
+                            spacing: M.unit;
+                            VerticalLayout { alignment: center; Picture { name: "sync"; size: 14px; } }
+                            Label { text: root.keeping; font-size: M.small; color: root.keeping-bad ? C.bad : C.secondary; }
+                        }
+                    }
+                    if root.summary != "": Rectangle {
+                        Press { keys: false; tip: "Transfers"; clicked => { Act.run("show-transfers"); } }
+                        HorizontalLayout {
+                            padding-left: M.unit;
+                            padding-right: M.unit;
+                            spacing: M.unit;
+                            Label { text: root.summary; font-size: M.small; color: C.secondary; }
+                            if root.summary-part >= 0: VerticalLayout { alignment: center; Bar { width: 100px; value: root.summary-part; } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Windows inside the window; only the one on top takes anything.
+        for s[i] in root.sheets: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            background: #00000059;
+            TouchArea { }
+            SheetView { s: s; room-width: root.width; room-height: root.height; }
+        }
+
+        if root.toast != "": Rectangle {
+            y: root.height - self.height - 40px;
+            width: min(root.width - 40px, tl.preferred-width);
+            height: tl.preferred-height;
+            background: C.dark ? #454545 : #303030;
+            border-radius: 8px;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000070;
+            tl := HorizontalLayout {
+                padding: 1.5 * M.unit;
+                padding-left: 2.5 * M.unit;
+                padding-right: 2.5 * M.unit;
+                Label { text: root.toast; color: white; wrap: word-wrap; accessible-live-region: polite; }
+            }
+            TouchArea { clicked => { Act.toast(); } }
+        }
+
+        if root.menus.length > 0: TouchArea {
+            x: 0;
+            y: root.menu-bar && root.menu-open >= 0 ? 28px : 0;
+            width: root.width;
+            height: root.height - self.y;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.menu-close(); } }
+        }
+        for m[i] in root.menus: MenuPanel { menu: m; level: i; room-width: root.width; room-height: root.height; }
+
+        if root.dragging: Rectangle {
+            x: root.drag-x + 14px;
+            y: root.drag-y + 10px;
+            width: dl.preferred-width;
+            height: 26px;
+            border-radius: 13px;
+            background: C.accent;
+            dl := HorizontalLayout { padding-left: 2 * M.unit; padding-right: 2 * M.unit; Label { text: root.drag-text; color: C.on-accent; } }
+        }
+
+        if Tip.shown: Rectangle {
+            property <length> most: 420px;
+            x: max(4px, min(Tip.x + 8px, root.width - self.width - 4px));
+            y: Tip.y + self.height + 4px <= root.height ? Tip.y : max(4px, Tip.y - self.height - 40px);
+            width: min(most, one.preferred-width + 18px);
+            height: tip.preferred-height + 10px;
+            background: C.popover;
+            border-width: 1px;
+            border-color: C.border;
+            border-radius: 5px;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #00000060;
+            one := Text { visible: false; text: Tip.text; font-size: M.small; }
+            tip := Label { x: 9px; y: 5px; width: parent.width - 18px; text: Tip.text; font-size: M.small; wrap: word-wrap; height: self.preferred-height; }
+        }
+    }
+}

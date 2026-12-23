@@ -2,6 +2,7 @@
 //! those of `shellship-core/tests/sftp_server.rs`; the server must be this
 //! computer, because its files are compared directly.
 //! `scripts/test-integration.sh` runs it.
+#![cfg(unix)]
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;

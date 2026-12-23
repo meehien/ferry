@@ -4,7 +4,6 @@
 //! After a break only the parts that are missing are moved.
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -12,6 +11,7 @@ use sha1::{Digest, Sha1};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::os::FileExt;
 use crate::parts::{Left, Ranges, Record};
 use crate::sftp::{Attrs, Session};
 use crate::shell::{BLOCK, Shell, Transfer};

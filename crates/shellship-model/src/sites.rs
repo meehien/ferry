@@ -55,7 +55,7 @@ const ADDRESS: [Field; 3] = [
 const FIELDS: [Field; 24] = [
     field("name", "Connection", "Name", "", Kind::Text { hint: "" }, line, false),
     field("group", "Connection", "Group", "", Kind::Text { hint: "" }, line, false),
-    field("colour", "Connection", "Colour", "", Kind::Choice(colours), choice_of_colour, false),
+    field("colour", "Connection", "Color", "", Kind::Choice(colours), choice_of_colour, false),
     field("note", "Connection", "Note", "", Kind::Text { hint: "" }, line, false),
     field("protocol", "Files", "Protocol", crate::protocol::HINT, Kind::Choice(|| pairs(crate::protocol::CHOICES)), |v| one_of(crate::protocol::CHOICES, v), true),
     field("remote-folder", "Files", "Start in", "", Kind::Text { hint: "the login folder" }, remote_folder, false),
@@ -125,7 +125,7 @@ fn remote_folder(v: &str) -> Result<String, String> {
 
 fn local_folder(v: &str) -> Result<String, String> {
     let v = line(v)?;
-    if v.is_empty() || crate::places::expand_home(&v).is_absolute() { Ok(v) } else { Err("Enter a full folder path, like /home/you/projects or ~/projects.".into()) }
+    if v.is_empty() || crate::places::expand_home(&v).is_absolute() { Ok(v) } else { Err(crate::places::FULL_PATH.into()) }
 }
 
 fn key_file(v: &str) -> Result<String, String> {
@@ -596,18 +596,19 @@ pub(crate) mod tests {
         let dir = shellship_core::private::new_temp_dir("shellship-sites").unwrap();
         std::fs::create_dir(dir.join(".ssh")).unwrap();
         std::fs::write(dir.join(".ssh/config"), ssh_config).unwrap();
-        let home = std::env::var_os("HOME");
+        let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = std::env::var_os(variable);
         // SAFETY: tests that set environment variables hold TEST_ENV.
         unsafe {
             std::env::set_var("SHELLSHIP_SETTINGS", dir.join("settings.ini"));
-            std::env::set_var("HOME", &dir);
+            std::env::set_var(variable, &dir);
         }
         settings::forget();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&dir)));
         settings::forget();
         match home {
-            Some(h) => unsafe { std::env::set_var("HOME", h) },
-            None => unsafe { std::env::remove_var("HOME") },
+            Some(h) => unsafe { std::env::set_var(variable, h) },
+            None => unsafe { std::env::remove_var(variable) },
         }
         std::fs::remove_dir_all(&dir).unwrap();
         r.unwrap_or_else(|e| std::panic::resume_unwind(e))
@@ -734,13 +735,14 @@ pub(crate) mod tests {
     #[test]
     fn what_ssh_is_told() {
         alone("", |dir| {
-            std::fs::write(dir.join("my \"key\" 100%"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
-            let mut d = draft(&[("host", "box"), ("key-file", "~/my \"key\" 100%"), ("jump", "a@gate:22, second"), ("compression", "yes"), ("address-family", "inet")]);
+            let key = if cfg!(windows) { "my key 100%" } else { "my \"key\" 100%" };
+            std::fs::write(dir.join(key), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+            let mut d = draft(&[("host", "box"), ("key-file", &format!("~/{key}")), ("jump", "a@gate:22, second"), ("compression", "yes"), ("address-family", "inet")]);
             d.save(true).unwrap();
             let t = crate::conn::target_for(&Server::new("box"));
             assert_eq!(t.options[1..], ["ProxyJump=a@gate:22,second", "AddressFamily=inet", "Compression=yes"]);
             let c = shellship_core::native::config::resolve(&t).unwrap();
-            assert_eq!(c.identity_files, [dir.join("my \"key\" 100%")]);
+            assert_eq!(c.identity_files, [dir.join(key)]);
             assert!(c.compression && c.ipv6 == Some(false));
             assert_eq!(c.proxy, shellship_core::native::config::Proxy::Jump(vec!["a@gate:22".into(), "second".into()]));
 
@@ -750,7 +752,8 @@ pub(crate) mod tests {
             d.save(true).unwrap();
             let c = shellship_core::native::config::resolve(&crate::conn::target_for(&Server::new("box"))).unwrap();
             let shellship_core::native::config::Proxy::Command(c) = c.proxy else { panic!("{:?}", c.proxy) };
-            assert!(c.ends_with(" --proxy-connect http://p:3128 'box' 22"), "{c}");
+            let q = if cfg!(windows) { '"' } else { '\'' };
+            assert!(c.ends_with(&format!(" --proxy-connect http://p:3128 {q}box{q} 22")), "{c}");
         });
     }
 

@@ -242,19 +242,20 @@ pub unsafe extern "C" fn shellship_delete(id: u64, idx: *const u32, n: u32, perm
 
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_new_folder_name(id: u64) -> *mut c_char {
-    out(fileops::new_folder_name(&names(id)))
+    browser(id).map_or(std::ptr::null_mut(), |b| out(fileops::new_folder_name(&b.location(), &names(id))))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_new_file_name(id: u64) -> *mut c_char {
-    out(fileops::new_file_name(&names(id)))
+    browser(id).map_or(std::ptr::null_mut(), |b| out(fileops::new_file_name(&b.location(), &names(id))))
 }
 
 /// What is wrong with `text` as a name in browser `id`'s folder; null if fine.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_name_problem(id: u64, text: *const c_char, initial: *const c_char, rename: bool) -> *mut c_char {
     let (t, i) = unsafe { (arg(text), arg(initial)) };
-    match fileops::name_problem(t.trim(), &i, rename, &names(id)) {
+    let Some(b) = browser(id) else { return std::ptr::null_mut() };
+    match fileops::name_problem(&b.location(), t.trim(), &i, rename, &names(id)) {
         Some(p) => out(p),
         None => std::ptr::null_mut(),
     }

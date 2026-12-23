@@ -276,7 +276,7 @@ async fn side(pool: Option<&Pool>, paths: &[&Path], progress: &Arc<Progress>) ->
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

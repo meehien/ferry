@@ -200,7 +200,6 @@ pub fn saved_types(c: &HostConfig) -> (Vec<String>, bool) {
 
 /// Save a server's key in the user's first known_hosts file.
 pub fn add(c: &HostConfig, key: &PublicKey) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let Some(file) = c.known_hosts.first() else { return Ok(()) };
     let name = saved_name(c);
     let name = if c.hash_known_hosts {
@@ -215,10 +214,10 @@ pub fn add(c: &HostConfig, key: &PublicKey) -> Result<()> {
     if let Some(dir) = file.parent()
         && !dir.exists()
     {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        crate::os::make_private_dirs(dir)?;
     }
     let unfinished = std::fs::read(file).is_ok_and(|t| t.last().is_some_and(|b| *b != b'\n'));
-    let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file)?;
+    let mut f = crate::os::create(file, crate::os::How::Append, 0o600)?;
     // One write, so that two programs adding a line do not mix theirs.
     f.write_all(format!("{}{name} {kind} {blob}\n", if unfinished { "\n" } else { "" }).as_bytes())?;
     Ok(())

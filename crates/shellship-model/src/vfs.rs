@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use shellship_core::os;
+use shellship_core::rules::{can_be_here, safe_name};
+
 /// An SSH destination: an alias from ~/.ssh/config, `host` or `user@host`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Server {
@@ -56,7 +59,7 @@ pub enum Location {
 
 impl Location {
     pub fn home() -> Location {
-        Location::Local(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()))
+        Location::Local(os::home())
     }
 
     pub fn server(&self) -> Option<&Server> {
@@ -88,11 +91,50 @@ impl Location {
         }
     }
 
+    /// What has this name in the folder, or this path of names with “/”.
     pub fn join(&self, name: &str) -> Location {
         match self {
+            Location::Local(p) if cfg!(windows) => {
+                // None of them may lead elsewhere.
+                let part = |n: &str| if can_be_here(n) { n.to_string() } else { safe_name(n) };
+                Location::Local(name.split('/').filter(|n| !n.is_empty()).fold(p.clone(), |p, n| p.join(part(n))))
+            }
             Location::Local(p) => Location::Local(p.join(name)),
             Location::Remote { server, path } => Location::Remote { server: server.clone(), path: remote_join(path, name) },
         }
+    }
+
+    /// Where a path leads that is written from this folder on.
+    pub fn within(&self, path: &str) -> Location {
+        match self {
+            Location::Local(p) => Location::Local(p.join(path)),
+            Location::Remote { .. } => self.join(path),
+        }
+    }
+
+    fn is_end(&self, c: char) -> bool {
+        c == '/' || cfg!(windows) && self.server().is_none() && c == '\\'
+    }
+
+    /// Is this the whole path of something on the same computer?
+    pub fn is_full(&self, path: &str) -> bool {
+        path.starts_with('/') || self.server().is_none() && Path::new(path).is_absolute()
+    }
+
+    /// "~" with something behind it.
+    pub fn is_in_home(&self, path: &str) -> bool {
+        path.strip_prefix('~').is_some_and(|r| r.starts_with(|c| self.is_end(c)))
+    }
+
+    /// A path without the separator at its end, which only a top folder has.
+    pub fn without_end<'a>(&self, path: &'a str) -> &'a str {
+        let short = path.trim_end_matches(|c| self.is_end(c));
+        if short.is_empty() || cfg!(windows) && short.ends_with(':') { path } else { short }
+    }
+
+    /// The last name in a path.
+    pub fn last_part<'a>(&self, path: &'a str) -> &'a str {
+        path.trim_end_matches(|c| self.is_end(c)).rsplit(|c| self.is_end(c)).next().unwrap_or_default()
     }
 
     /// The folder's own name, for tab titles (the server's name while a
@@ -103,11 +145,9 @@ impl Location {
                 return crate::sites::title(server);
             }
         let p = self.path_string();
-        let trimmed = p.trim_end_matches('/');
-        match trimmed.rsplit_once('/') {
-            Some((_, n)) if !n.is_empty() => n.to_string(),
-            _ if trimmed.is_empty() => "/".into(),
-            _ => trimmed.to_string(),
+        match self.last_part(&p) {
+            "" => "/".into(),
+            n => n.to_string(),
         }
     }
 
@@ -122,6 +162,12 @@ impl Location {
     /// file:// or sftp://, which [`Location::from_uri`] reads.
     pub fn uri(&self) -> String {
         match self {
+            Location::Local(p) if cfg!(windows) => {
+                let p = p.to_string_lossy().replace('\\', "/");
+                // `//server/folder` has its host already.
+                let start = if p.starts_with("//") { "file:" } else { "file:///" };
+                format!("{start}{}", percent_encode(p.as_bytes()))
+            }
             Location::Local(p) => format!("file://{}", percent_encode(p.as_os_str().as_encoded_bytes())),
             Location::Remote { server, path } => format!("sftp://{}{}", percent_encode(server.label().as_bytes()), percent_encode(path.as_bytes())),
         }
@@ -143,7 +189,7 @@ impl Location {
     /// file://, or sftp:// ssh:// shellship:// [user@]host[:port][/path]
     /// (no path: the login folder).
     pub fn from_uri(s: &str) -> Option<Location> {
-        if s.starts_with('/') {
+        if s.starts_with('/') || Path::new(s).is_absolute() {
             return Some(Location::Local(s.into()));
         }
         if let Some(rest) = s.strip_prefix("file://") {
@@ -151,9 +197,8 @@ impl Location {
             if rest.contains('#') {
                 return None;
             }
-            let rest = &rest[rest.find('/')?..];
-            use std::os::unix::ffi::OsStringExt;
-            return percent_decode(rest).filter(|b| !b.contains(&0)).map(|b| Location::Local(std::ffi::OsString::from_vec(b).into()));
+            let (host, path) = rest.split_at(rest.find('/')?);
+            return percent_decode(path).filter(|b| !b.contains(&0)).map(|b| Location::Local(local_path(host, b)));
         }
         let rest = ["sftp://", "ssh://", "shellship://"].iter().find_map(|p| s.strip_prefix(p))?;
         let (authority, path) = match rest.find('/') {
@@ -187,6 +232,24 @@ impl Location {
             }
             _ => None,
         }
+    }
+}
+
+/// The path in a file:// address.
+#[cfg(unix)]
+fn local_path(_host: &str, path: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(path).into()
+}
+
+/// The path in a file:// address: `/C:/folder`, or that of another computer.
+#[cfg(windows)]
+fn local_path(host: &str, path: Vec<u8>) -> PathBuf {
+    let path = String::from_utf8_lossy(&path).replace('/', "\\");
+    match path.strip_prefix('\\').filter(|p| p.as_bytes().get(1) == Some(&b':')) {
+        Some(p) => p.into(),
+        None if host.is_empty() || host.eq_ignore_ascii_case("localhost") => path.into(),
+        None => format!(r"\\{host}{path}").into(),
     }
 }
 
@@ -249,6 +312,8 @@ pub struct FileEntry {
     pub created: Option<i64>,
     /// Last access.
     pub accessed: Option<i64>,
+    /// The system hides it, whatever its name is.
+    pub hidden: bool,
     /// Colour and other tags (local files only).
     pub tags: Vec<String>,
     /// How it differs from the other pane, while differences are marked.
@@ -281,7 +346,7 @@ impl FileEntry {
         !self.is_parent_row() && !self.is_header()
     }
     pub fn is_hidden(&self) -> bool {
-        self.name.starts_with('.')
+        self.hidden || self.name.starts_with('.')
     }
     pub fn executable(&self) -> bool {
         self.mode.is_some_and(|m| m & 0o111 != 0)
@@ -318,7 +383,7 @@ pub async fn free_space(loc: &Location) -> Option<u64> {
     match loc {
         Location::Local(p) => {
             let p = p.clone();
-            crate::rt::blocking(move || local_space(&p)).await
+            crate::rt::blocking(move || os::free_space(&p)).await
         }
         Location::Remote { path, .. } if path.is_empty() => None,
         Location::Remote { server, path } => {
@@ -329,25 +394,14 @@ pub async fn free_space(loc: &Location) -> Option<u64> {
     }
 }
 
-fn local_space(dir: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `dir` ends with 0, and `s` is only read when the call has filled it.
-    let s = unsafe { (libc::statvfs(dir.as_ptr(), s.as_mut_ptr()) == 0).then(|| s.assume_init()) }?;
-    // The types of these differ between systems.
-    #[allow(clippy::unnecessary_cast)]
-    Some((s.f_frsize as u64).saturating_mul(s.f_bavail as u64))
-}
-
 fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(lmeta) = entry.path().symlink_metadata() else { continue };
         let is_link = lmeta.file_type().is_symlink();
+        let hidden = os::is_hidden(&lmeta);
         // Links show their target's kind and size; broken links stay links.
         let meta = if is_link { std::fs::metadata(entry.path()).unwrap_or(lmeta) } else { lmeta };
         out.push(FileEntry {
@@ -358,11 +412,21 @@ fn list_local(dir: &Path) -> Result<Vec<FileEntry>, String> {
             counted: false,
             mark: None,
             mtime: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
-            mode: Some(meta.permissions().mode() & 0o7777),
-            owner: Some(local_names::user(meta.uid())),
-            group: Some(local_names::group(meta.gid())),
+            #[cfg(unix)]
+            mode: Some(os::MetadataExt::mode(&meta) & 0o7777),
+            #[cfg(unix)]
+            owner: Some(local_names::user(os::MetadataExt::uid(&meta))),
+            #[cfg(unix)]
+            group: Some(local_names::group(os::MetadataExt::gid(&meta))),
+            #[cfg(windows)]
+            mode: None,
+            #[cfg(windows)]
+            owner: None,
+            #[cfg(windows)]
+            group: None,
+            hidden,
             created: meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
-            accessed: Some(meta.atime()),
+            accessed: meta.accessed().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
             tags: crate::tags::read(&entry.path()),
         });
     }
@@ -385,6 +449,7 @@ async fn list_remote(session: &shellship_core::sftp::Session, path: &str) -> Res
             created: None,
             accessed: a.atime.map(i64::from),
             tags: Vec::new(),
+            hidden: false,
             name: e.name,
             is_dir: a.is_dir(),
             is_link: a.is_symlink(),
@@ -447,8 +512,23 @@ mod tests {
         assert_eq!(Location::from_uri("http://x"), None);
         assert_eq!(Location::from_uri("file:///home/u/My%20Docs"), Some(Location::Local("/home/u/My Docs".into())));
         assert_eq!(Location::from_uri("file://localhost/tmp"), Some(Location::Local("/tmp".into())));
-        assert_eq!(Location::from_uri("file://other/tmp"), Some(Location::Local("/tmp".into())));
+        let other = if cfg!(windows) { "//other/tmp" } else { "/tmp" };
+        assert_eq!(Location::from_uri("file://other/tmp"), Some(Location::Local(other.into())));
         assert_eq!(Location::from_uri("file:///bad%2"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paths_of_windows() {
+        let l = Location::Local(r"C:\Users\me".into());
+        assert_eq!(l.crumbs().into_iter().map(|c| c.0).collect::<Vec<_>>(), ["C:", "Users", "me"]);
+        assert_eq!(l.join("a/b:c/../x").path_string(), r"C:\Users\me\a\b%3Ac\.%2E\x");
+        for (path, uri) in [(r"C:\a b", "file:///C:/a%20b"), (r"\\nas\films\x", "file://nas/films/x"), (r"D:\", "file:///D:/")] {
+            let l = Location::Local(path.into());
+            assert_eq!((l.uri().as_str(), Location::from_uri(uri).as_ref(), Location::from_uri(path).as_ref()), (uri, Some(&l), Some(&l)));
+        }
+        assert_eq!((l.without_end(r"C:\"), l.without_end(r"C:\a\"), l.last_part(r"a\b\"), l.last_part("..")), (r"C:\", r"C:\a", "b", ".."));
+        assert!(l.is_full("D:/x") && l.is_full(r"\\nas\x") && !l.is_full("x/y") && l.is_in_home(r"~\x"));
     }
 
     #[test]
@@ -462,11 +542,13 @@ mod tests {
     }
 }
 
-/// Local user and group names from /etc/passwd and /etc/group, read once.
-/// Ids without an entry there (LDAP, containers) show as numbers.
+/// Local user and group names from /etc/passwd and /etc/group, read once, or
+/// from macOS, which has its users elsewhere. Other ids (LDAP, containers)
+/// show as numbers.
+#[cfg(unix)]
 mod local_names {
     use std::collections::HashMap;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
 
     /// "name:x:id:…" lines → id → name.
     pub fn parse(text: &str) -> HashMap<u32, String> {
@@ -480,18 +562,28 @@ mod local_names {
             .collect()
     }
 
-    fn table(cell: &'static OnceLock<HashMap<u32, String>>, file: &str) -> &'static HashMap<u32, String> {
-        cell.get_or_init(|| parse(&std::fs::read_to_string(file).unwrap_or_default()))
+    type Known = Mutex<HashMap<u32, String>>;
+
+    fn name(known: &'static OnceLock<Known>, file: &str, id: u32) -> String {
+        let known = known.get_or_init(|| Mutex::new(parse(&std::fs::read_to_string(file).unwrap_or_default())));
+        let mut known = known.lock().unwrap();
+        known.entry(id).or_insert_with(|| {
+            #[cfg(target_os = "macos")]
+            if let Some(n) = shellship_core::os::account(id, file.ends_with("group")) {
+                return n;
+            }
+            id.to_string()
+        }).clone()
     }
 
     pub fn user(uid: u32) -> String {
-        static USERS: OnceLock<HashMap<u32, String>> = OnceLock::new();
-        table(&USERS, "/etc/passwd").get(&uid).cloned().unwrap_or_else(|| uid.to_string())
+        static USERS: OnceLock<Known> = OnceLock::new();
+        name(&USERS, "/etc/passwd", uid)
     }
 
     pub fn group(gid: u32) -> String {
-        static GROUPS: OnceLock<HashMap<u32, String>> = OnceLock::new();
-        table(&GROUPS, "/etc/group").get(&gid).cloned().unwrap_or_else(|| gid.to_string())
+        static GROUPS: OnceLock<Known> = OnceLock::new();
+        name(&GROUPS, "/etc/group", gid)
     }
 
     #[cfg(test)]

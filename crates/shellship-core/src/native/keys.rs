@@ -1,7 +1,6 @@
 //! Key files and the ssh-agent, without OpenSSH's tools.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -70,7 +69,7 @@ pub fn public_path(path: &Path) -> PathBuf {
 }
 
 fn write(path: &Path, text: &str, mode: u32) -> Result<()> {
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
+    let mut f = crate::os::create(path, crate::os::How::New, mode).with_context(|| format!("creating {}", path.display()))?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     Ok(())
@@ -108,9 +107,9 @@ pub fn change_passphrase(path: &Path, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 
-async fn agent() -> Result<AgentClient<tokio::net::UnixStream>> {
-    let socket = std::env::var_os("SSH_AUTH_SOCK").filter(|s| !s.is_empty()).context("no ssh-agent is running")?;
-    Ok(AgentClient::connect_uds(PathBuf::from(socket)).await?)
+async fn agent() -> Result<AgentClient<crate::os::Stream>> {
+    let socket = crate::os::usual_agent().context("no ssh-agent is running")?;
+    Ok(AgentClient::connect(crate::os::connect(&socket).await?))
 }
 
 /// Fingerprints of the agent's keys; None: there is no agent.
@@ -179,8 +178,7 @@ mod tests {
             change_passphrase(&path, "two", "").unwrap();
             assert!(!is_encrypted(&read()));
             assert_eq!(from_text(&read(), "").unwrap().public_key(), key.public_key());
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert!(!crate::os::others_read(&path));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

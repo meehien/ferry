@@ -1,16 +1,20 @@
 //! Folders that no other user of the computer can read or prepare.
 
 use std::io::{Error, ErrorKind, Result};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use crate::os;
 
 /// Where ShellShip's sockets are: `$XDG_RUNTIME_DIR/shellship`, or a folder of the
 /// user's own in the temporary folder. [`make_dir`] makes it.
 pub fn runtime_dir() -> PathBuf {
+    if cfg!(windows) {
+        return os::state_dir().join("shellship").join("run");
+    }
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d).join("shellship"),
-        None => std::env::temp_dir().join(format!("shellship-{}", crate::native::config::uid())),
+        None => std::env::temp_dir().join(format!("shellship-{}", os::uid())),
     }
 }
 
@@ -25,7 +29,7 @@ pub fn portable_dir() -> Option<&'static Path> {
 fn portable_beside(program: &Path) -> Option<PathBuf> {
     let dir = program.parent()?.join("shellship-data");
     let m = std::fs::symlink_metadata(&dir).ok()?;
-    (m.is_dir() && m.uid() == crate::native::config::uid()).then_some(dir)
+    (m.is_dir() && os::is_mine(&dir, &m)).then_some(dir)
 }
 
 /// Make `dir`, only for the user. An error if it is there and is a link or
@@ -34,33 +38,32 @@ pub fn make_dir(dir: &Path) -> Result<()> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+    match os::make_private_dir(dir) {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
         _ => {}
     }
     let m = std::fs::symlink_metadata(dir)?;
-    if !m.is_dir() || m.uid() != crate::native::config::uid() {
+    if !m.is_dir() || !os::is_mine(dir, &m) {
         return Err(Error::new(ErrorKind::PermissionDenied, format!("{} is not a folder of this user", dir.display())));
     }
-    if m.mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+    os::close_to_others(dir)
 }
 
 /// A new folder in the temporary folder, only for the user.
 pub fn new_temp_dir(name: &str) -> Result<PathBuf> {
     loop {
         let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        match os::make_private_dir(&dir) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             r => return r.map(|()| dir),
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
     use super::*;
 
     fn mode(p: &Path) -> u32 {
@@ -97,7 +100,7 @@ mod tests {
         std::fs::write(base.join("file"), "").unwrap();
         assert!(make_dir(&base.join("file")).is_err());
         // Another user's (as root in a test container every folder is ours).
-        if crate::native::config::uid() != 0 {
+        if os::uid() != 0 {
             assert!(make_dir(Path::new("/usr")).is_err());
         }
         std::fs::remove_dir_all(&base).unwrap();

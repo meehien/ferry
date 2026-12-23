@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use crate::rules::{class, wild};
 use crate::sftp::Session;
 use crate::ssh::Master;
-use crate::transfer::{Cancelled, Progress, join_remote};
+use crate::transfer::{Cancelled, Progress, remote_child};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum What {
@@ -372,7 +372,7 @@ async fn walk(s: &Session, root: &str, q: &Query, progress: &Arc<Progress>, mut 
             if !q.hidden && e.name.starts_with('.') {
                 continue;
             }
-            let path = join_remote(&dir, Path::new(&e.name));
+            let path = remote_child(&dir, &e.name);
             if e.attrs.is_dir() {
                 list(&mut listing, path.clone());
             }

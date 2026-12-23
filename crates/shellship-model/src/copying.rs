@@ -30,7 +30,7 @@ pub struct Copying {
 
 impl Default for Copying {
     fn default() -> Copying {
-        Copying { leave_out: String::new(), hidden: true, empty: true, folder_times: false, file_mode: "same".into(), folder_mode: "same".into(), safe_names: cfg!(windows), verify: false }
+        Copying { leave_out: String::new(), hidden: true, empty: true, folder_times: false, file_mode: "same".into(), folder_mode: "same".into(), safe_names: false, verify: false }
     }
 }
 
@@ -51,7 +51,8 @@ impl Way {
     fn has(&self, id: &str) -> bool {
         match id {
             "upload-file-mode" | "upload-folder-mode" => self.upload,
-            "safe-names" => self.download,
+            // On Windows itself it is always so.
+            "safe-names" => self.download && !cfg!(windows),
             _ => true,
         }
     }

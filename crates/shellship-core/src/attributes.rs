@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::os::{self, MetadataExt};
 use crate::sftp::{Attrs, Session, expect_data, expect_ok};
 use crate::ssh::Master;
 use crate::transfer::Progress;
@@ -579,11 +580,10 @@ impl LocalWalk<'_> {
     }
 
     fn item(&mut self, path: &Path, m: &std::fs::Metadata, modes: &Modes, enclosed: Option<&(Modes, Modes)>, link: bool) -> Result<()> {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, lchown};
-        let set = |mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        let set = |mode: u32| os::set_mode(path, mode);
         let new_owner = self.ids.0.is_some_and(|u| u != m.uid()) || self.ids.1.is_some_and(|g| g != m.gid());
         if new_owner {
-            if link { lchown(path, self.ids.0, self.ids.1)? } else { chown(path, self.ids.0, self.ids.1)? }
+            os::set_owner(path, self.ids.0, self.ids.1, link)?;
         }
         self.progress.files.fetch_add(1, Ordering::Relaxed);
         if link {
@@ -643,6 +643,7 @@ mod tests {
     }
 
     /// The words mean the same for the chmod of this computer.
+    #[cfg(unix)]
     #[test]
     fn as_chmod_does_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -667,6 +668,7 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_local_tree() {
         use std::os::unix::fs::{PermissionsExt, symlink};

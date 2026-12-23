@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use crate::os;
 use crate::ssh::Target;
 
 const MAX_INCLUDES: u32 = 16;
@@ -80,13 +81,9 @@ impl HostConfig {
 
 /// Read the configuration for `target`. It may run commands (`Match exec`).
 pub fn resolve(target: &Target) -> Result<HostConfig> {
-    let home = home();
-    let files = [(home.join(".ssh/config"), true), (PathBuf::from("/etc/ssh/ssh_config"), false)];
+    let home = os::home();
+    let files = [(home.join(".ssh/config"), true), (os::ssh_for_all().join("ssh_config"), false)];
     resolve_with(target, &home, &files)
-}
-
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn resolve_with(target: &Target, home: &Path, files: &[(PathBuf, bool)]) -> Result<HostConfig> {
@@ -170,7 +167,7 @@ impl Parser {
     }
 
     fn user(&self) -> String {
-        self.get("user").map(String::from).unwrap_or_else(local_user)
+        self.get("user").map(String::from).unwrap_or_else(os::user_name)
     }
 
     fn port(&self) -> Result<u16> {
@@ -263,14 +260,17 @@ impl Parser {
                         "host" => any(&self.hostname()),
                         "originalhost" => any(&self.alias),
                         "user" => any(&self.user()),
-                        "localuser" => any(&local_user()),
+                        "localuser" => any(&os::user_name()),
                         "tagged" => any(self.get("tag").unwrap_or_default()),
                         // Only when all before it matched: it runs a command.
                         "exec" if result => {
                             let command = self.expand(&value)?;
-                            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-                            std::process::Command::new(shell).arg("-c").arg(command)
-                                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                            let mut run = os::shell(&command);
+                            if let Some(shell) = std::env::var_os("SHELL").filter(|_| cfg!(unix)) {
+                                run = std::process::Command::new(shell);
+                                run.arg("-c").arg(command);
+                            }
+                            run.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
                                 .status().is_ok_and(|s| s.success())
                         }
                         "exec" => false,
@@ -303,17 +303,17 @@ impl Parser {
                 Some('%') => out.push('%'),
                 Some('d') => out.push_str(&self.home.to_string_lossy()),
                 Some('h') => out.push_str(&self.hostname()),
-                Some('i') => out.push_str(&uid().to_string()),
+                Some('i') => out.push_str(&os::uid().to_string()),
                 Some('j') => out.push_str(self.get("proxyjump").unwrap_or_default()),
                 Some('k') => out.push_str(self.get("hostkeyalias").unwrap_or(&self.alias)),
-                Some('L') => out.push_str(local_host().split('.').next().unwrap_or_default()),
-                Some('l') => out.push_str(&local_host()),
+                Some('L') => out.push_str(os::computer_name().split('.').next().unwrap_or_default()),
+                Some('l') => out.push_str(&os::computer_name()),
                 Some('n') => out.push_str(&self.alias),
                 Some('p') => out.push_str(&self.port()?.to_string()),
                 Some('r') => out.push_str(&self.user()),
-                Some('u') => out.push_str(&local_user()),
+                Some('u') => out.push_str(&os::user_name()),
                 Some('C') => {
-                    let id = format!("{}{}{}{}{}", local_host(), self.hostname(), self.port()?, self.user(), self.get("proxyjump").unwrap_or_default());
+                    let id = format!("{}{}{}{}{}", os::computer_name(), self.hostname(), self.port()?, self.user(), self.get("proxyjump").unwrap_or_default());
                     out.push_str(&super::known_hosts::sha1_hex(id.as_bytes()));
                 }
                 other => bail!("ssh: unknown token %{} in “{s}”", other.map(String::from).unwrap_or_default()),
@@ -325,6 +325,15 @@ impl Parser {
     /// A file name setting: tokens, `${VAR}` and `~`.
     fn file(&self, s: &str) -> Result<PathBuf> {
         let s = expand_env(&self.expand(s)?)?;
+        if cfg!(windows) {
+            // The rules for quotes make one \ of the first two.
+            if s.starts_with(r"\.\pipe\") {
+                return Ok(format!(r"\{s}").into());
+            }
+            if let Some(rest) = s.strip_prefix(r"~\") {
+                return Ok(self.home.join(rest));
+            }
+        }
         Ok(match s.strip_prefix("~/") {
             Some(rest) => self.home.join(rest),
             None => PathBuf::from(s),
@@ -362,7 +371,7 @@ impl Parser {
         };
         let agent = match self.get("identityagent") {
             Some("none") => None,
-            None | Some("SSH_AUTH_SOCK") => var("SSH_AUTH_SOCK"),
+            None | Some("SSH_AUTH_SOCK") => var("SSH_AUTH_SOCK").or_else(os::usual_agent),
             Some(s) => match s.strip_prefix('$').filter(|v| !v.starts_with('{')) {
                 Some(name) => var(name),
                 None => Some(self.file(s)?),
@@ -416,7 +425,7 @@ impl Parser {
             password_prompts: self.get("numberofpasswordprompts").and_then(|n| n.parse().ok()).unwrap_or(3),
             host_key_alias: self.get("hostkeyalias").map(String::from),
             known_hosts: self.known_hosts("userknownhostsfile", [ssh.join("known_hosts"), ssh.join("known_hosts2")])?,
-            global_known_hosts: self.known_hosts("globalknownhostsfile", ["/etc/ssh/ssh_known_hosts".into(), "/etc/ssh/ssh_known_hosts2".into()])?,
+            global_known_hosts: self.known_hosts("globalknownhostsfile", ["ssh_known_hosts", "ssh_known_hosts2"].map(|n| os::ssh_for_all().join(n)))?,
             strict,
             hash_known_hosts: self.yes("hashknownhosts", false),
             ciphers: self.get("ciphers").map(String::from),
@@ -467,37 +476,10 @@ fn expand_env(s: &str) -> Result<String> {
 
 /// ssh refuses a configuration that others can write to.
 fn check_owner(file: &Path) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    if let Ok(m) = std::fs::metadata(file)
-        && ((m.uid() != 0 && m.uid() != uid()) || m.mode() & 0o022 != 0)
-    {
+    if os::others_write(file) {
         bail!("ssh: Bad owner or permissions on {}", file.display());
     }
     Ok(())
-}
-
-pub fn uid() -> u32 {
-    unsafe { libc::getuid() }
-}
-
-pub fn local_user() -> String {
-    let mut buf = vec![0u8; 4096];
-    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found = std::ptr::null_mut();
-    let r = unsafe { libc::getpwuid_r(uid(), &mut pw, buf.as_mut_ptr().cast(), buf.len(), &mut found) };
-    if r == 0 && !found.is_null() {
-        return unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
-    }
-    std::env::var("USER").unwrap_or_else(|_| "root".into())
-}
-
-fn local_host() -> String {
-    let mut buf = [0u8; 256];
-    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } != 0 {
-        return "localhost".into();
-    }
-    let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
-    String::from_utf8_lossy(&buf[..end]).into_owned()
 }
 
 // ---- lines, words and patterns ------------------------------------------------------
@@ -624,11 +606,10 @@ mod tests {
             h
         }
         fn write(&self, name: &str, text: &str) {
-            use std::os::unix::fs::PermissionsExt;
             let f = self.0.join(".ssh").join(name);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(&f, text).unwrap();
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let _ = crate::os::set_mode(&f, 0o600);
         }
         fn get(&self, host: &str) -> HostConfig {
             self.target(Target::new(host)).unwrap()
@@ -660,7 +641,7 @@ mod tests {
 
     #[test]
     fn hosts_matches_and_includes() {
-        let h = Home::new("match", "Host *.lan !bad.lan\n  Port 1\n  Include sub/*.conf\nMatch originalhost gate user root\n  Port 2\nMatch host \"*.example\" !user root\n  Port 3\nMatch exec \"test %n = run\"\n  Port 4\nMatch final host *.org\n  Port 5\nHost gate\n  HostName x.example\n");
+        let h = Home::new("match", &"Host *.lan !bad.lan\n  Port 1\n  Include sub/*.conf\nMatch originalhost gate user root\n  Port 2\nMatch host \"*.example\" !user root\n  Port 3\nMatch exec \"test %n = run\"\n  Port 4\nMatch final host *.org\n  Port 5\nHost gate\n  HostName x.example\n".replace("test %n = run", if cfg!(windows) { "if %n==run (exit 0) else (exit 1)" } else { "test %n = run" }));
         h.write("sub/a.conf", "User inc\nHost other\n  User nope\n");
         assert_eq!((h.get("a.lan").port, h.get("a.lan").user.as_str()), (1, "inc"));
         assert_ne!(h.get("bad.lan").user, "inc");
@@ -682,6 +663,7 @@ mod tests {
         assert_eq!(h.get("c").proxy, Proxy::None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_files_others_can_change() {
         use std::os::unix::fs::PermissionsExt;

@@ -1,0 +1,7 @@
+# Builds ShellShip for Windows on Linux, see scripts/build-windows.sh.
+FROM docker.io/library/rust:1-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake make nasm gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-pc-windows-gnu
+ENV CARGO_TARGET_DIR=/target
+WORKDIR /src

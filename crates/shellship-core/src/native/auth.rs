@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use super::Client;
 use crate::log::{Level, log};
-use super::config::{HostConfig, uid};
+use super::config::HostConfig;
 use super::prompt::{Prompter, Secret};
 
 /// What the user typed, for further connections to the same server.
@@ -164,8 +164,7 @@ impl KeyFile {
         if let Ok(p) = PublicKey::from_openssh(text.trim()) {
             return Ok(Some(KeyFile { path: path.into(), public: Some(p), private: Private::None }));
         }
-        use std::os::unix::fs::MetadataExt;
-        if std::fs::metadata(path).is_ok_and(|m| m.uid() == uid() && m.mode() & 0o077 != 0) {
+        if crate::os::others_read(path) {
             bail!("The key {} was ignored: other users can read it.", path.display());
         }
         let inner = PrivateKey::from_openssh(text.as_str()).ok();
@@ -213,7 +212,7 @@ impl Login<'_> {
     }
 
     async fn agent(&self) -> Option<Agent> {
-        let mut agent = AgentClient::connect_uds(self.c.agent.as_ref()?).await.ok()?.dynamic();
+        let mut agent = AgentClient::connect(crate::os::connect(self.c.agent.as_ref()?).await.ok()?).dynamic();
         if let Some(b) = self.handle.agent_session_binding() {
             // Older agents do not know this.
             let _ = agent.bind_session(b, false).await;

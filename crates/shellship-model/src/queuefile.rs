@@ -6,10 +6,10 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use shellship_core::os;
 use shellship_core::rules::{Masks, Replace, Rules};
 
 use crate::jobs::{Item, Op};
@@ -171,8 +171,7 @@ fn take_over_in(dir: &Path) -> (Vec<Saved>, Left) {
             Err(TryLockError::Error(_)) => continue,
         }
         // Its owner may have put a newer one there since it was opened.
-        let same = |a: std::fs::Metadata, b: std::fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
-        if !file.metadata().ok().zip(path.metadata().ok()).is_some_and(|(a, b)| same(a, b)) {
+        if !os::is_at(&file, &path) {
             continue;
         }
         let mut text = String::new();
@@ -214,7 +213,7 @@ fn write_in(dir: &Path, own: &Mutex<Own>, number: u64, text: &str) -> std::io::R
     shellship_core::private::make_dir(dir)?;
     let path = own.file.as_ref().map(|f| f.0.clone()).unwrap_or_else(|| dir.join(format!("{:016x}.ini", crate::util::unique())));
     let new = path.with_extension("new");
-    let mut file = File::options().read(true).write(true).create(true).truncate(true).mode(0o600).open(&new)?;
+    let mut file = os::create(&new, os::How::Empty, 0o600)?;
     let _ = file.try_lock();
     file.write_all(text.as_bytes())?;
     std::fs::rename(&new, &path)?;
@@ -248,9 +247,12 @@ mod tests {
         assert_eq!((b.op, b.trash, b.done, b.begun, b.limit, b.error.is_none()), (Op::Delete, true, 0, false, None, true));
         // Nothing comes of a damaged one.
         assert!(parse(&text.replace("names=", "nam=")).is_empty() && parse("[1]\nop=copy\nfrom=local|/x;\nnames=x;\nsizes=1;\n").is_empty());
-        use std::os::unix::ffi::OsStrExt;
-        let odd = Item { src: Location::Local(std::ffi::OsStr::from_bytes(b"/\xff").into()), is_dir: false, size: 0, target_name: "x".into() };
-        assert!(fixed(Op::Delete, &[odd], None, true, &Rules::default()).is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let odd = Item { src: Location::Local(std::ffi::OsStr::from_bytes(b"/\xff").into()), is_dir: false, size: 0, target_name: "x".into() };
+            assert!(fixed(Op::Delete, &[odd], None, true, &Rules::default()).is_none());
+        }
     }
 
     #[test]

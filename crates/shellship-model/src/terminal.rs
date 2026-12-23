@@ -3,15 +3,17 @@
 //! terminal_relay.rs), so it opens instantly, already logged in, in the same
 //! folder.
 
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
 
 use crate::cmdline::{self, Values};
 use crate::settings::{self, Settings};
+use crate::terminal_relay::{self, What};
 use crate::vfs::Location;
 
 /// Known terminals: id, label and command line. `{dir}` is the working
-/// directory, `{cmd}` the command and its arguments (see cmdline.rs).
+/// directory, `{cmd}` the command and its arguments, `{script}` a file that
+/// runs them (see cmdline.rs).
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const TERMINALS: &[(&str, &str, &str)] = &[
     ("konsole", "Konsole", "konsole --workdir {dir} -e {cmd}"),
     ("ptyxis", "Ptyxis", "ptyxis --new-window --working-directory={dir} -- {cmd}"),
@@ -25,9 +27,45 @@ pub const TERMINALS: &[(&str, &str, &str)] = &[
     ("xfce4-terminal", "Xfce Terminal", "xfce4-terminal --working-directory={dir} -x {cmd}"),
     ("xterm", "XTerm", "xterm -e {cmd}"),
 ];
+#[cfg(windows)]
+pub const TERMINALS: &[(&str, &str, &str)] = &[
+    ("wt", "Windows Terminal, new tab", "wt -w 0 new-tab -d {dir} {cmd}"),
+    ("wt-window", "Windows Terminal, new window", "wt -w -1 new-tab -d {dir} {cmd}"),
+    ("conhost", "Windows Console", "conhost {cmd}"),
+    ("alacritty", "Alacritty", "alacritty --working-directory {dir} -e {cmd}"),
+    ("wezterm", "WezTerm", "wezterm-gui start --cwd {dir} -- {cmd}"),
+];
+#[cfg(target_os = "macos")]
+pub const TERMINALS: &[(&str, &str, &str)] = &[
+    ("default", "Default terminal", "open {script}"),
+    ("terminal", "Terminal", "open -a Terminal {script}"),
+    ("iterm", "iTerm", "open -a iTerm {script}"),
+    ("ghostty", "Ghostty", "open -a Ghostty {script}"),
+    ("kitty", "kitty", "kitty --single-instance --directory {dir} {cmd}"),
+    ("alacritty", "Alacritty", "alacritty --working-directory {dir} -e {cmd}"),
+    ("wezterm", "WezTerm", "wezterm start --cwd {dir} -- {cmd}"),
+];
+
+/// For a line of the user's own.
+pub(crate) const HINT: &str = if cfg!(windows) {
+    "wt -w 0 new-tab -d {dir} {cmd}"
+} else if cfg!(target_os = "macos") {
+    "open -a Terminal {script}"
+} else {
+    "konsole --workdir {dir} -e {cmd}"
+};
+
+fn is_installed(line: &str) -> bool {
+    let mut words = line.split(' ');
+    let program = words.next().unwrap_or_default();
+    if let (Some("-a"), Some(app)) = (words.next(), words.next()) {
+        return ["/Applications", "/System/Applications/Utilities"].iter().any(|d| PathBuf::from(format!("{d}/{app}.app")).is_dir());
+    }
+    crate::util::find_program(program).is_some()
+}
 
 pub fn installed() -> Vec<(&'static str, &'static str)> {
-    TERMINALS.iter().filter(|(id, _, _)| crate::util::find_program(id).is_some()).map(|(id, label, _)| (*id, *label)).collect()
+    TERMINALS.iter().filter(|(_, _, line)| is_installed(line)).map(|(id, label, _)| (*id, *label)).collect()
 }
 
 /// The terminal "Automatic" picks: the desktop's own first.
@@ -90,7 +128,7 @@ fn arguments(v: &Values) -> Result<Vec<String>, String> {
     if line.is_empty() {
         return Err(if settings::peek(|s| s.terminal == "custom") { "Enter a command line for the terminal in Settings > Editor and Terminal." } else { "No terminal found. Install one, or set a command line in Settings > Editor and Terminal." }.into());
     }
-    if !line.contains("{cmd}") && !line.contains("{cmdline}") {
+    if !["{cmd}", "{cmdline}", "{script}"].iter().any(|n| cmdline::has(&line, n)) {
         return Err("The terminal's command line needs {cmd}, the command that it runs.".into());
     }
     cmdline::arguments(&line, v).map_err(|e| format!("Terminal command: {e}"))
@@ -98,17 +136,27 @@ fn arguments(v: &Values) -> Result<Vec<String>, String> {
 
 /// What starts for an example on a server.
 pub(crate) fn example() -> String {
-    let v = Values { cmd: ["ssh", "-t", "web"].map(String::from).into(), dir: crate::places::home().display().to_string(), files: Vec::new(), ..cmdline::example(true) };
+    let v = Values { cmd: ["ssh", "-t", "web"].map(String::from).into(), dir: crate::places::home().display().to_string(), files: Vec::new(), script: "/tmp/ShellShip.command".into(), ..cmdline::example(true) };
     // It is shown in these settings.
     arguments(&v).map_or_else(|e| e.replace(" in Settings > Editor and Terminal", ""), |a| cmdline::shown(&a))
 }
 
+/// The user's shell for a terminal of this computer. None: the terminal knows.
+fn own_shell() -> Vec<String> {
+    if cfg!(windows) {
+        if settings::peek(|s| line(s).starts_with("wt ")) {
+            return Vec::new();
+        }
+        return vec![if crate::util::find_program("pwsh").is_some() { "pwsh" } else { "powershell" }.into()];
+    }
+    vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()), "-l".into()]
+}
+
 /// Open a terminal for `loc`.
 pub fn open(loc: &Location) -> Result<(), String> {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    let (dir, cmd): (String, Vec<String>) = match loc {
-        Location::Local(p) => (p.display().to_string(), vec![shell, "-l".into()]),
+    let home = shellship_core::os::home();
+    let (dir, cmd) = match loc {
+        Location::Local(p) => (p.clone(), own_shell()),
         Location::Remote { server, path } => {
             // The same ControlPath as the tab's connection: instant when it is up, a normal
             // login in the terminal otherwise (also for servers without SFTP).
@@ -123,53 +171,65 @@ pub fn open(loc: &Location) -> Result<(), String> {
                 Some(c) => c.master.native().is_some(),
                 None => crate::engine::for_server(&server.label()).is_built_in(),
             };
-            if built_in {
-                let cmd = crate::terminal_relay::command(server, &remote);
-                return start(loc, &home, cmd);
-            }
-            let master = match open {
-                Some(c) => c.master.clone(),
-                None => shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?,
+            let cmd = if built_in {
+                terminal_relay::command(What::Server(server.clone(), remote))
+            } else {
+                let master = match open {
+                    Some(c) => c.master.clone(),
+                    None => shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?,
+                };
+                let mut cmd = vec!["ssh".to_string()];
+                cmd.extend(master.ssh_args());
+                // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
+                cmd.extend(["-t".into(), "--".into(), server.host.clone()]);
+                cmd.push(remote);
+                easy_to_quote(&home, cmd)
             };
-            let mut cmd = vec!["ssh".to_string()];
-            cmd.extend(master.ssh_args());
-            // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
-            cmd.extend(["-t".into(), "--".into(), server.host.clone()]);
-            cmd.push(remote);
             (home, cmd)
         }
     };
     start(loc, &dir, cmd)
 }
 
+/// Terminals of Windows read the command again, each in its own way.
+fn easy_to_quote(dir: &Path, cmd: Vec<String>) -> Vec<String> {
+    if cfg!(windows) { terminal_relay::command(What::Here(dir.into(), cmd)) } else { cmd }
+}
+
 /// Open a terminal on this computer that runs `cmd`.
 pub(crate) fn run(dir: &str, cmd: Vec<String>) -> Result<(), String> {
-    start(&Location::Local(dir.into()), dir, cmd)
+    let dir = Path::new(dir);
+    start(&Location::Local(dir.into()), dir, easy_to_quote(dir, cmd))
+}
+
+/// A file that a terminal can open like a program. It deletes itself.
+fn script(dir: &Path, cmd: &[String]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let quote = shellship_core::ssh::shell_quote;
+    let folder = shellship_core::private::new_temp_dir("shellship-terminal")?;
+    let file = folder.join("ShellShip.command");
+    let text = format!(
+        "#!/bin/sh\nrm -rf {}\ncd {}\nexec {}\n",
+        quote(&folder.to_string_lossy()),
+        quote(&dir.to_string_lossy()),
+        cmd.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+    );
+    shellship_core::os::create(&file, shellship_core::os::How::New, 0o700)?.write_all(text.as_bytes())?;
+    Ok(file)
 }
 
 /// Start the terminal program with `cmd` in it.
-fn start(loc: &Location, dir: &str, cmd: Vec<String>) -> Result<(), String> {
-    let login = settings::peek(|s| cmdline::needs_login(&line(s)));
-    let place = loc.clone();
-    let mut v = crate::commands::for_place(&place)?;
-    if login && let Some(server) = loc.server() {
+fn start(loc: &Location, dir: &Path, cmd: Vec<String>) -> Result<(), String> {
+    let line = settings::peek(line);
+    let mut v = crate::commands::for_place(loc)?;
+    if cmdline::needs_login(&line) && let Some(server) = loc.server() {
         crate::commands::add_login(&mut v, server, crate::rt::block_on(crate::sshconfig::resolve(crate::conn::target_for(server))))?;
     }
-    let argv = arguments(&Values { dir: dir.into(), cmd, ..v })?;
-    let Some((program, args)) = argv.split_first() else { return Err("The terminal command is empty".into()) };
-    let cwd = PathBuf::from(dir);
-    if crate::util::find_program(program).is_none() {
-        return Err(format!("Can't start {program}: not found"));
+    if cmdline::has(&line, "{script}") {
+        v.script = script(dir, &cmd).map_err(|e| e.to_string())?.display().to_string();
     }
-    crate::util::app_command(program)
-        .args(args)
-        .current_dir(if cwd.is_dir() { cwd } else { "/".into() })
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Can't start {program}: {e}"))
+    let argv = arguments(&Values { dir: dir.display().to_string(), cmd, ..v })?;
+    crate::util::start(&argv, Some(dir))
 }
 
 #[cfg(test)]
@@ -178,27 +238,45 @@ mod tests {
 
     #[test]
     fn known_lines() {
-        let v = Values { dir: "/a b".into(), cmd: ["ssh", "-t", "host", "cd '/a b' && exec \"$SHELL\" -l"].map(String::from).into(), ..Values::default() };
+        let v = Values { dir: "/a b".into(), script: "/x y".into(), cmd: ["ssh", "-t", "host", "cd '/a b' && exec \"$SHELL\" -l"].map(String::from).into(), ..Values::default() };
         for (id, _, line) in TERMINALS {
             let argv = cmdline::arguments(line, &v).unwrap();
-            assert_eq!(argv[0], *id);
+            assert!(line.starts_with(&argv[0]));
+            if line.contains("{script}") {
+                assert_eq!(argv.last().unwrap(), "/x y");
+                continue;
+            }
             assert!(argv.ends_with(&v.cmd), "{id}");
-            assert_eq!(argv.iter().any(|a| a.ends_with("/a b")), *id != "xterm");
+            assert_eq!(argv.iter().any(|a| a.ends_with("/a b")), !["xterm", "conhost"].contains(id));
         }
+    }
+
+    /// The file runs the command in the folder and is gone.
+    #[cfg(unix)]
+    #[test]
+    fn as_a_file() {
+        let dir = shellship_core::private::new_temp_dir("shellship it's").unwrap();
+        let file = script(&dir, &["sh".into(), "-c".into(), "pwd; echo \"$1\"".into(), "x".into(), "a 'b; c".into()]).unwrap();
+        let out = std::process::Command::new(&file).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}\na 'b; c\n", dir.canonicalize().unwrap().display()));
+        assert!(!file.parent().unwrap().exists());
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
     fn own_lines() {
-        let mut s = Settings { terminal: "konsole".into(), ..Settings::default() };
-        assert_eq!(line(&s), "konsole --workdir {dir} -e {cmd}");
-        set_line(&mut s, "konsole --new-tab --profile Work --workdir {dir} -e {cmd}");
-        assert!(line_is_own(&s) && line(&s).contains("--profile Work"));
+        let (first, second) = (TERMINALS[0], TERMINALS[3]);
+        let mut s = Settings { terminal: first.0.into(), ..Settings::default() };
+        assert_eq!(line(&s), first.2);
+        let own = format!("{} --profile Work", first.2);
+        set_line(&mut s, &own);
+        assert!(line_is_own(&s) && line(&s) == own);
         // Another terminal has its own, and the first comes back.
-        s.terminal = "kitty".into();
-        assert!(!line_is_own(&s) && line(&s).starts_with("kitty "));
-        s.terminal = "konsole".into();
-        assert!(line(&s).contains("--profile Work"));
-        set_line(&mut s, "konsole --workdir {dir} -e {cmd}");
+        s.terminal = second.0.into();
+        assert!(!line_is_own(&s) && line(&s) == second.2);
+        s.terminal = first.0.into();
+        assert_eq!(line(&s), own);
+        set_line(&mut s, first.2);
         assert!(!line_is_own(&s));
     }
 }

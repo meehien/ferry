@@ -8,12 +8,12 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::{Context, Result};
+
+use crate::os::{self, How};
 
 /// The end of each temporary name.
 pub const SUFFIX: &str = ".shellship-part";
@@ -73,7 +73,8 @@ impl LocalFile {
     /// `mode`: of the source. A new file is never open for more users than it,
     /// also while it is being written.
     pub fn create(target: &Path, temporary: bool, mode: u32) -> Result<LocalFile> {
-        let mode = mode & 0o666 | 0o600;
+        // On Windows it is as open as its folder.
+        let mode = if cfg!(windows) { 0o666 } else { mode & 0o666 | 0o600 };
         let old = target.symlink_metadata().ok();
         let new = old.is_none();
         if temporary
@@ -82,29 +83,29 @@ impl LocalFile {
             let name = TempName::new(&dir.to_string_lossy(), &base.to_string_lossy());
             let temp = dir.join(&name.name);
             let _ = std::fs::remove_file(&temp);
-            let mode = if new { mode } else { 0o600 };
-            if old.as_ref().is_none_or(|m| m.is_file() && m.nlink() == 1)
-                && let Ok(file) = File::options().read(true).write(true).create_new(true).mode(mode).open(&temp)
+            let mode = if new || cfg!(windows) { mode } else { 0o600 };
+            if old.as_ref().is_none_or(|m| m.is_file() && os::names(target, m) == 1)
+                && let Ok(file) = os::create(&temp, How::New, mode)
             {
-                if old.is_none_or(|m| take_over(&file, target, &m)) {
+                if old.is_none_or(|m| os::take_over(&file, target, &m)) {
                     return Ok(LocalFile { file: Arc::new(file), target: target.into(), temp: Some(temp), _name: Some(name), new, keep: false });
                 }
                 let _ = std::fs::remove_file(&temp);
             }
         }
-        let file = File::options().read(true).write(true).create(true).truncate(true).mode(mode).open(target).or_else(|_| File::create(target));
+        let file = os::create(target, How::Empty, mode).or_else(|_| File::create(target));
         let file = file.with_context(|| format!("creating {}", target.display()))?;
         Ok(LocalFile { file: Arc::new(file), target: target.into(), temp: None, _name: None, new, keep: false })
     }
 
     /// Go on with an earlier temporary file of at least `size` bytes.
     pub(crate) fn go_on(target: &Path, temp: &Path, size: u64) -> Option<LocalFile> {
-        let file = File::options().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(temp).ok()?;
+        let file = os::open_no_link(File::options().read(true).write(true), temp).ok()?;
         let m = file.metadata().ok()?;
         let there = target.symlink_metadata().ok();
         // The target can have become something else since.
-        let fits = m.is_file() && m.nlink() == 1 && m.len() >= size && temp.parent() == target.parent()
-            && there.as_ref().is_none_or(|t| t.is_file() && t.nlink() == 1 && take_over(&file, target, t));
+        let fits = m.is_file() && os::names(temp, &m) == 1 && m.len() >= size && temp.parent() == target.parent()
+            && there.as_ref().is_none_or(|t| t.is_file() && os::names(target, t) == 1 && os::take_over(&file, target, t));
         fits.then(|| LocalFile { file: Arc::new(file), target: target.into(), temp: Some(temp.into()), _name: None, new: there.is_none(), keep: true })
     }
 
@@ -149,39 +150,10 @@ impl Drop for LocalFile {
     }
 }
 
-/// Give the new file the owner, mode and attributes (tags, access lists) of the
-/// old one. False when that is not possible.
-fn take_over(file: &File, old: &Path, m: &std::fs::Metadata) -> bool {
-    let Ok(now) = file.metadata() else { return false };
-    now.uid() == m.uid()
-        && (now.gid() == m.gid() || std::os::unix::fs::fchown(file, None, Some(m.gid())).is_ok())
-        && copy_attributes(old, file)
-        // Writing takes the set-user-ID bit away in place too.
-        && file.set_permissions(std::fs::Permissions::from_mode(m.mode() & 0o777)).is_ok()
-}
-
-fn copy_attributes(old: &Path, new: &File) -> bool {
-    let Ok(old) = File::open(old) else { return false };
-    let (from, to) = (old.as_raw_fd(), new.as_raw_fd());
-    let mut names = vec![0u8; 64 * 1024];
-    // SAFETY: the kernel writes at most the length that is passed, here and below.
-    let n = unsafe { libc::flistxattr(from, names.as_mut_ptr().cast(), names.len()) };
-    if n < 0 {
-        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOTSUP);
-    }
-    let mut value = vec![0u8; 64 * 1024];
-    names[..n as usize].split_inclusive(|b| *b == 0).filter_map(|n| std::ffi::CStr::from_bytes_with_nul(n).ok()).all(|name| {
-        // A label comes from the folder, and capabilities end with the old content.
-        if name.to_bytes().starts_with(b"security.") {
-            return true;
-        }
-        let n = unsafe { libc::fgetxattr(from, name.as_ptr(), value.as_mut_ptr().cast(), value.len()) };
-        n >= 0 && unsafe { libc::fsetxattr(to, name.as_ptr(), value.as_ptr().cast(), n as usize, 0) } == 0
-    })
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
     use super::*;
 
     fn names(dir: &Path) -> Vec<String> {

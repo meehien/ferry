@@ -1,0 +1,372 @@
+import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { Btn } from "types.slint";
+
+// What is pressed: takes the pointer, the keyboard (Tab, Space, Return) and shows a tooltip.
+export component Press {
+    in property <bool> enabled: true;
+    in property <string> tip;
+    in property <bool> keys: true;
+    in property <length> radius: M.radius;
+    out property <bool> hover: ta.has-hover && root.enabled;
+    out property <bool> down: ta.pressed && root.enabled;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+    callback menu(length, length);
+    public function take() { fs.focus(); }
+    fs := FocusScope {
+        enabled: root.enabled && root.keys;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (!e.modifiers.control && !e.modifiers.alt && (e.text == " " || e.text == Key.Return)) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if fs.has-focus: Rectangle {
+        border-width: 2px;
+        border-color: C.accent-text;
+        border-radius: root.radius;
+    }
+    TipOn { text: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+// A button with a text, an icon or both. kind: "" | "primary" | "danger" | "flat".
+export component Button inherits Rectangle {
+    in property <Btn> b;
+    in property <string> text: b.label;
+    in property <string> icon: b.icon;
+    in property <string> kind: b.kind;
+    in property <bool> enabled: b.enabled;
+    in property <bool> on: b.on;
+    in property <string> tip: b.tip;
+    in property <bool> keys: true;
+    callback clicked;
+    callback opened(length, length);
+    public function take() { p.take(); }
+    property <bool> strong: kind == "primary" || kind == "danger";
+    property <color> fg: strong ? (kind == "primary" ? C.on-accent : white) : on ? C.accent-text : C.text;
+    height: M.control;
+    min-width: max(M.control, lay.preferred-width);
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    border-radius: M.radius;
+    border-width: kind == "flat" || strong ? 0 : 1px;
+    border-color: C.border;
+    background: kind == "primary" ? (p.hover ? C.accent.brighter(12%) : C.accent) : kind == "danger" ? (p.hover ? C.danger.brighter(12%) : C.danger)
+        : p.down || on ? C.tint-strong : p.hover ? C.tint-strong : kind == "flat" ? transparent : C.tint;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: text != "" ? text : tip;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    lay := HorizontalLayout {
+        padding-left: root.text == "" ? M.unit : 2 * M.unit;
+        padding-right: self.padding-left;
+        spacing: M.unit;
+        alignment: center;
+        if root.icon != "": VerticalLayout { alignment: center; Picture { name: root.icon; tone: root.strong ? fg : root.on ? C.accent-text : C.icon; } }
+        if root.text != "": Label { text: root.text; color: fg; }
+    }
+    p := Press {
+        enabled: root.enabled;
+        keys: root.keys;
+        tip: root.tip;
+        clicked => {
+            root.opened(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            root.clicked();
+        }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled;
+    width: 38px;
+    height: M.control;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checked: on;
+    accessible-action-default => { if (enabled) { toggled(); } }
+    Rectangle {
+        height: 20px;
+        border-radius: 10px;
+        background: root.on ? C.accent : C.trough;
+        border-width: root.on ? 0 : 1px;
+        border-color: C.faint;
+        Rectangle {
+            x: root.on ? parent.width - self.width - 4px : 4px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.on ? C.on-accent : C.secondary;
+            animate x { duration: 100ms; easing: ease-out; }
+        }
+    }
+    Press { enabled: root.enabled; radius: 14px; clicked => { root.toggled(); } }
+}
+
+export component Tick inherits Rectangle {
+    in property <bool> on;
+    in property <bool> part;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    border-width: on || part ? 0 : 1px;
+    border-color: C.faint;
+    background: on || part ? C.accent : C.list;
+    if on: Picture { name: "check"; size: 12px; tone: C.on-accent; }
+    if part && !on: Rectangle { width: 8px; height: 2px; background: C.on-accent; }
+}
+
+// A box to tick: empty, ticked, or neither.
+export component Check inherits Rectangle {
+    in property <bool> on;
+    in property <bool> part;
+    in property <bool> enabled: true;
+    in property <string> text;
+    in property <string> label: text;
+    in property <string> tip;
+    callback toggled;
+    min-width: max(M.control, lay.preferred-width);
+    height: M.control;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checked: on;
+    accessible-action-default => { if (enabled) { toggled(); } }
+    lay := HorizontalLayout {
+        alignment: root.text == "" ? center : start;
+        padding-left: root.text == "" ? 0 : M.unit;
+        padding-right: self.padding-left;
+        spacing: M.unit;
+        VerticalLayout {
+            alignment: center;
+            Tick { on: root.on; part: root.part; }
+        }
+        if root.text != "": Label { text: root.text; }
+    }
+    Press { enabled: root.enabled; tip: root.tip; clicked => { root.toggled(); } }
+}
+
+// Shows the choice; the list of the others is a menu of the window.
+export component Select inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback opened(length, length, length);
+    height: max(M.control, t.preferred-height + 10px);
+    min-width: 80px;
+    preferred-width: t.preferred-width + M.icon + 5 * M.unit;
+    border-radius: M.radius;
+    border-width: 1px;
+    border-color: p.hover ? C.faint : C.border;
+    background: C.list;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { p.clicked(); }
+    t := Label {
+        x: 1.5 * M.unit;
+        width: parent.width - M.icon - 4 * M.unit;
+        height: parent.height;
+        text: root.text;
+        wrap: word-wrap;
+    }
+    Picture { x: parent.width - self.width - M.unit; name: "down"; }
+    p := Press {
+        enabled: root.enabled;
+        clicked => { root.opened(root.absolute-position.x, root.absolute-position.y + root.height + 2px, root.width); }
+    }
+}
+
+// One line of text. `edited` at every key, `commit` on Return or when the keyboard goes elsewhere.
+export component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> hint;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <bool> password;
+    in property <bool> mono;
+    in property <bool> bad;
+    in property <bool> clear;
+    in property <string> label: hint;
+    in property <TextHorizontalAlignment> align: left;
+    in-out property <string> text: value;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback commit(string);
+    // Return was pressed: true when that was all it does.
+    callback accepted(string);
+    callback key(KeyEvent) -> EventResult;
+    public function take() { input.focus(); input.select-all(); }
+    public function take-part(end: int) { input.focus(); input.set-selection-offsets(0, end); }
+    public function take-end() { input.focus(); input.set-selection-offsets(100000, 100000); }
+    property <bool> dirty;
+    property <length> room-left: icon == "" ? 1.5 * M.unit : M.icon + 2 * M.unit;
+    property <length> room-right: clear && text != "" ? M.control : 1.5 * M.unit;
+    height: M.control;
+    min-width: 40px;
+    horizontal-stretch: 1;
+    border-radius: M.radius;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: bad ? C.bad : input.has-focus ? C.accent-text : ta.has-hover ? C.faint : C.border;
+    background: C.list;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: text-input;
+    accessible-label: label;
+    accessible-value: password ? "" : input.text;
+    accessible-enabled: enabled;
+    accessible-action-set-value(v) => { root.text = v; root.edited(v); root.commit(v); }
+    if icon != "": Picture { x: M.unit; name: root.icon; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    if input.text == "" && input.preedit-text == "": Label {
+        x: root.room-left;
+        width: root.width - root.room-left - root.room-right;
+        text: root.hint;
+        color: C.faint;
+        overflow: elide;
+        may-elide: true;
+        horizontal-alignment: root.align;
+    }
+    Rectangle {
+        x: root.room-left;
+        width: root.width - root.room-left - root.room-right;
+        clip: true;
+        input := TextInput {
+            // The text moves so that the cursor stays in sight.
+            property <length> shift;
+            x: self.shift;
+            width: max(parent.width, self.preferred-width + 2px);
+            height: parent.height;
+            vertical-alignment: center;
+            horizontal-alignment: root.align;
+            single-line: true;
+            enabled: root.enabled;
+            text <=> root.text;
+            color: C.text;
+            font-size: M.font;
+            font-family: root.mono ? M.mono : "";
+            selection-background-color: C.accent;
+            selection-foreground-color: C.on-accent;
+            input-type: root.password ? InputType.password : InputType.text;
+            accessible-role: none;
+            cursor-position-changed(at) => {
+                if (at.x + self.shift < 0) { self.shift = -at.x; }
+                if (at.x + self.shift > parent.width - 2px) { self.shift = parent.width - 2px - at.x; }
+            }
+            edited => { root.dirty = true; root.edited(self.text); }
+            accepted => {
+                if (root.dirty) { root.dirty = false; root.commit(self.text); }
+                root.accepted(self.text);
+            }
+            key-pressed(e) => { root.key(e) }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    self.shift = 0;
+                    if (root.dirty) { root.dirty = false; root.commit(self.text); }
+                }
+            }
+        }
+    }
+    if clear && text != "": Button {
+        x: parent.width - self.width;
+        width: M.control;
+        text: "";
+        icon: "close";
+        kind: "flat";
+        enabled: true;
+        keys: false;
+        tip: "Clear";
+        clicked => { root.text = ""; root.edited(""); root.commit(""); }
+    }
+    // The program's value replaces the text while nobody types.
+    changed value => { if (!root.dirty || !input.has-focus) { root.text = root.value; } }
+}
+
+// The sign beside a title with a text that is not needed often.
+export component Info inherits Rectangle {
+    in property <string> text;
+    width: 24px;
+    height: 24px;
+    accessible-role: button;
+    accessible-label: "About this";
+    accessible-description: text;
+    Picture { name: "info"; size: 14px; tone: ta.has-hover ? C.text : C.faint; }
+    ta := TouchArea { }
+    TipOn { text: root.text; hover: ta.has-hover; at-x: root.absolute-position.x; at-y: root.absolute-position.y + root.height + 2px; }
+}
+
+export component Spinner inherits Rectangle {
+    in property <length> size: M.icon;
+    width: size;
+    height: size;
+    Path {
+        width: parent.size;
+        height: parent.size;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: C.accent-text;
+        stroke-width: 2px;
+        MoveTo { x: 8; y: 2; }
+        ArcTo { x: 14; y: 8; radius-x: 6; radius-y: 6; sweep: true; }
+        transform-rotation: mod(animation-tick(), 1s) / 1s * 360deg;
+    }
+}
+
+export component Bar inherits Rectangle {
+    // 0 to 1
+    in property <float> value;
+    in property <bool> busy;
+    height: 4px;
+    border-radius: 2px;
+    background: C.trough;
+    clip: true;
+    Rectangle {
+        x: root.busy ? (root.width + self.width) * (mod(animation-tick(), 1600ms) / 1600ms) - self.width : 0;
+        width: root.busy ? root.width / 4 : root.width * clamp(root.value, 0, 1);
+        border-radius: 2px;
+        background: C.accent-text;
+    }
+}
+
+// The edge between two parts: `moved` gives the way since the press.
+export component Divider inherits Rectangle {
+    in property <bool> upright: true;
+    callback started;
+    callback moved(length);
+    callback reset;
+    background: C.line;
+    // Wider than it looks.
+    ta := TouchArea {
+        x: root.upright ? -3px : 0;
+        y: root.upright ? 0 : -3px;
+        width: root.upright ? root.width + 6px : root.width;
+        height: root.upright ? root.height : root.height + 6px;
+        mouse-cursor: root.upright ? ew-resize : ns-resize;
+        property <length> from;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.from = root.upright ? self.absolute-position.x + self.mouse-x : self.absolute-position.y + self.mouse-y;
+                root.started();
+            }
+        }
+        moved => { root.moved((root.upright ? self.absolute-position.x + self.mouse-x : self.absolute-position.y + self.mouse-y) - self.from); }
+        double-clicked => { root.reset(); }
+    }
+}

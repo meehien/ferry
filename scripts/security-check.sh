@@ -25,10 +25,10 @@ result() { # name, 0 = passed, log
 reviewed() {
     local f
     find crates \( -name '*.rs' -o -name '*.cpp' \) ! -path '*/tests/*' | LC_ALL=C sort | while read -r f; do
-        sed '/^#\[cfg(test)\]$/,$d' "$f" | awk -v f="$f" '
+        sed -E '/^#\[cfg\((all\()?test[,)]/,$d' "$f" | awk -v f="$f" '
             /^[ \t]*\/\// { next }
             /(^|[^a-z_])unsafe([^a-z_]|$)/ { n++ }
-            /Command::new|app_command\(|QProcess|"-c"|"-[NP]"|temp_dir\(\)|from_mode|set_permissions|\.mode\(|println!|set_markup|use_markup|RichText|danger/ {
+            /Command::new|app_command\(|[^a-z_]tool\(["a-z]|os::shell\(|os::create\(|make_private|QProcess|"-c"|"-[NP]"|temp_dir\(\)|from_mode|set_permissions|\.mode\(|println!|set_markup|use_markup|RichText|danger/ {
                 sub(/^[ \t]+/, ""); print f "\t" $0 }
             END { if (n) print f "\tunsafe: " n }'
     done
@@ -86,7 +86,7 @@ mkdir -p "$XDG_RUNTIME_DIR"
 printf '%s\n' 'Host evil' '  HostName 127.0.0.1' '  Port 2290' '  User root' "  IdentityFile $W/key" '  IdentitiesOnly yes' \
     '  StrictHostKeyChecking no' '  UserKnownHostsFile /dev/null' '  LogLevel ERROR' > ~/.ssh/config
 for engine in openssh builtin; do
-    for attack in names links suid short toolong empty count length garbage cut nested; do
+    for attack in names links windows suid short toolong empty count length garbage cut nested; do
         rm -rf "$W/dl" "$W/asked" /tmp/escaped-*
         mkdir "$W/dl"
         # In 4 GiB of address space, in a minute, and never a panic (101) or a signal.
@@ -100,7 +100,7 @@ for engine in openssh builtin; do
         [ -z "$(find "$W/dl" -perm /7000 2>/dev/null)" ] || bad=1
         # Only the link that stays in the folder.
         [ $attack != links ] || [ "$(find "$W/dl" -type l -exec readlink {} +)" = good.txt ] || bad=1
-        case $attack in names | links | suid | short) [ "$(cat "$W/dl/chosen/good.txt" 2>/dev/null)" = 'written by the server' ] || bad=1 ;; *) [ $code != 0 ] || bad=1 ;; esac
+        case $attack in names | links | windows | suid | short) [ "$(cat "$W/dl/chosen/good.txt" 2>/dev/null)" = 'written by the server' ] || bad=1 ;; *) [ $code != 0 ] || bad=1 ;; esac
         echo "exit code $code; outside the folder: ${outside:-nothing}" >> "$LOGS/hostile"
         [ "${1:-}" != hostile ] || [ $bad = 1 ] || sed 's/^/      /' "$LOGS/hostile" | cut -c1-160 | tail -n 4
         result "S1-S3 hostile server: $attack, $engine" $bad "$LOGS/hostile"

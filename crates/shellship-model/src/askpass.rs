@@ -4,17 +4,17 @@
 //! `SSH_ASKPASS_REQUIRE=force`, so OpenSSH never reads from a terminal. When
 //! ssh needs a password, a key passphrase, a one-time code or a host-key
 //! decision, it runs `shellship "<prompt>"`; that process ([`client_main`])
-//! passes the prompt over a private Unix socket to the running app, which
+//! passes the prompt over a private socket to the running app, which
 //! answers from the keyring or asks the user through the front end's
 //! [`Prompts`], and sends the reply back.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use shellship_core::os;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
@@ -43,7 +43,7 @@ pub(crate) fn socket_dir() -> PathBuf {
 }
 
 fn socket_path() -> PathBuf {
-    socket_dir().join(format!("askpass-{}.sock", std::process::id()))
+    os::socket(&socket_dir(), &format!("askpass-{}.sock", std::process::id()))
 }
 
 /// Environment for ssh processes connecting to `host`.
@@ -59,9 +59,9 @@ pub fn env(host: &str) -> Vec<(String, String)> {
 
 // ---- the askpass process ------------------------------------------------------
 
-fn put(w: &mut impl Write, s: &str) -> std::io::Result<()> {
-    w.write_all(&(s.len() as u32).to_be_bytes())?;
-    w.write_all(s.as_bytes())
+async fn put(to: &mut os::Stream, s: &str) -> std::io::Result<()> {
+    to.write_u32(s.len() as u32).await?;
+    to.write_all(s.as_bytes()).await
 }
 
 /// If this process was started by ssh as its askpass program, or to show a
@@ -75,20 +75,17 @@ pub fn client_main() -> Option<i32> {
     let prompt = std::env::args().nth(1).unwrap_or_default();
     let host = std::env::var(HOST_VAR).unwrap_or_default();
     let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
-    let run = || -> std::io::Result<Option<String>> {
-        let mut s = std::os::unix::net::UnixStream::connect(&socket)?;
-        put(&mut s, &host)?;
-        put(&mut s, &prompt)?;
-        put(&mut s, &kind)?;
-        let mut ok = [0u8; 1];
-        s.read_exact(&mut ok)?;
-        let mut len = [0u8; 4];
-        s.read_exact(&mut len)?;
-        let mut answer = vec![0; u32::from_be_bytes(len) as usize];
-        s.read_exact(&mut answer)?;
-        Ok((ok[0] == 1).then(|| String::from_utf8_lossy(&answer).into_owned()))
+    let ask = async {
+        let mut s = os::connect(socket.as_ref()).await?;
+        for text in [&host, &prompt, &kind] {
+            put(&mut s, text).await?;
+        }
+        let ok = s.read_u8().await? == 1;
+        let mut answer = vec![0; s.read_u32().await? as usize];
+        s.read_exact(&mut answer).await?;
+        Ok(ok.then(|| String::from_utf8_lossy(&answer).into_owned()))
     };
-    Some(match run() {
+    Some(match crate::rt::alone(ask) {
         Ok(Some(answer)) => {
             println!("{answer}");
             0
@@ -110,7 +107,7 @@ struct Request {
     reply: oneshot::Sender<Option<String>>,
 }
 
-async fn get(s: &mut tokio::net::UnixStream) -> std::io::Result<String> {
+async fn get(s: &mut os::Stream) -> std::io::Result<String> {
     let len = s.read_u32().await? as usize;
     if len > 64 * 1024 {
         return Err(std::io::Error::other("prompt too long"));
@@ -131,15 +128,14 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
             eprintln!("shellship: {e}");
             return;
         }
-        let _ = std::fs::remove_file(&path);
-        let listener = match tokio::net::UnixListener::bind(&path) {
+        let mut listener = match os::listen(&path) {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("shellship: askpass socket {}: {e}", path.display());
                 return;
             }
         };
-        while let Ok((mut stream, _)) = listener.accept().await {
+        while let Ok(mut stream) = os::accept(&mut listener).await {
             let tx = tx.clone();
             tokio::spawn(async move {
                 let (Ok(host), Ok(prompt), Ok(kind)) = (get(&mut stream).await, get(&mut stream).await, get(&mut stream).await) else { return };
@@ -166,7 +162,7 @@ pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static)
 }
 
 pub fn remove_socket() {
-    let _ = std::fs::remove_file(socket_path());
+    os::remove_socket(&socket_path());
     crate::terminal_relay::remove_socket();
     crate::keystore::remove_sockets();
 }
@@ -255,11 +251,10 @@ pub fn key_file(prompt: &str) -> Option<String> {
         return rest.rfind('\'').map(|j| rest[..j].to_string()).filter(|s| !s.is_empty());
     }
     let lower = p.to_ascii_lowercase();
-    if !(lower.starts_with("enter passphrase for ") || lower.starts_with("enter pin for ")) {
-        return None;
-    }
-    // The path is the last word that looks like one.
-    p.split_whitespace().last().filter(|w| w.starts_with('/') || w.starts_with('~')).map(String::from)
+    let start = ["enter passphrase for ", "enter pin for "].into_iter().find(|s| lower.starts_with(s))?;
+    // The path is all that follows, or the last word.
+    let path = |w: &&str| w.starts_with('~') || w.starts_with('/') || std::path::Path::new(w).is_absolute();
+    Some(&p[start.len()..]).filter(path).or_else(|| p.split_whitespace().last().filter(path)).map(String::from)
 }
 
 #[cfg(test)]
@@ -283,6 +278,12 @@ mod tests {
         assert_eq!(key_file("Enter passphrase for key '/home/u/my keys/work key': ").as_deref(), Some("/home/u/my keys/work key"));
         assert_eq!(key_file("Enter passphrase for /home/u/.ssh/id_rsa: ").as_deref(), Some("/home/u/.ssh/id_rsa"));
         assert_eq!(key_file("Enter PIN for ED25519-SK key /home/u/.ssh/id_ed25519_sk: ").as_deref(), Some("/home/u/.ssh/id_ed25519_sk"));
+        assert_eq!(key_file("Enter passphrase for /home/u/my keys/id_rsa: ").as_deref(), Some("/home/u/my keys/id_rsa"));
+        if cfg!(windows) {
+            for p in [r"Enter passphrase for key 'C:\Users\M O\.ssh\id_rsa': ", r"Enter passphrase for C:\Users\M O\.ssh\id_rsa: "] {
+                assert_eq!(key_file(p).as_deref(), Some(r"C:\Users\M O\.ssh\id_rsa"));
+            }
+        }
         assert_eq!(key_file("deploy@prod's password: "), None);
         assert_eq!(key_file("Verification code: "), None);
     }

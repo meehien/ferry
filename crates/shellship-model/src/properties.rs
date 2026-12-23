@@ -94,7 +94,7 @@ impl Sheet {
             None => {
                 let local: Vec<PathBuf> = items.iter().filter_map(|i| match &i.src { Location::Local(p) => Some(p.clone()), _ => None }).collect();
                 crate::rt::blocking(move || {
-                    use std::os::unix::fs::MetadataExt;
+                    use shellship_core::os::MetadataExt;
                     let found = local.iter().map(|p| p.metadata().ok().map(|m| (Some(m.uid()), Some(m.gid()), Some(m.mode()), m.is_dir()))).collect();
                     (found, attributes::local_names())
                 })

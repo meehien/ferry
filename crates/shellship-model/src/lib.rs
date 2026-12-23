@@ -38,6 +38,7 @@ pub mod layout;
 pub mod links;
 pub mod log;
 pub mod marks;
+pub mod names;
 pub mod options;
 pub mod places;
 pub mod platform;

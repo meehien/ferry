@@ -8,7 +8,7 @@ use shellship_core::native::config::{self, Proxy, glob_files, split_keyword, wor
 
 /// Host aliases in the order they appear.
 pub fn hosts() -> Vec<String> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    let home = shellship_core::os::home();
     let ssh_dir = home.join(".ssh");
     let mut out = Vec::new();
     read(&ssh_dir.join("config"), &ssh_dir, &home, &mut out, 0);
@@ -95,7 +95,9 @@ pub async fn resolve(target: shellship_core::ssh::Target) -> Option<Resolved> {
             known_hosts: c.known_hosts,
         });
     }
-    let out = tokio::process::Command::new("ssh").arg("-G")
+    let mut ssh = tokio::process::Command::new("ssh");
+    shellship_core::os::quiet(ssh.as_std_mut());
+    let out = ssh.arg("-G")
         .args(target.options.iter().flat_map(|o| ["-o", o.as_str()]))
         .args(target.port.iter().flat_map(|p| ["-p".to_string(), p.to_string()]))
         .arg("--").arg(&target.host).output().await.ok()?;
@@ -115,9 +117,9 @@ fn parse_g(text: &str) -> Resolved {
             "port" => r.port = v.parse().unwrap_or(22),
             "proxyjump" if v != "none" => r.proxy_jump = Some(v.to_string()),
             "userknownhostsfile" => {
-                let home = std::env::var("HOME").unwrap_or_default();
+                let home = shellship_core::os::home();
                 r.known_hosts = v.split_whitespace().map(|p| match p.strip_prefix("~/") {
-                    Some(rest) => std::path::Path::new(&home).join(rest),
+                    Some(rest) => home.join(rest),
                     None => p.into(),
                 }).collect();
             }

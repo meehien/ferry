@@ -30,6 +30,15 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S10 | The log has no passwords, passphrases, keys or texts of your own commands in it, also at its highest level | The integration test `log_without_secrets` logs in with each of them, and looks for them in the log and in the error texts |
 | S11 | An archive writes only inside the new folder that it is extracted to, on this computer and on a server. It never makes a program with the set-user-ID bit | The unit test `what_gets_out`, and the integration test `archives` with archives that have such names, links and modes, on each kind of server |
 
+## Windows and macOS
+
+The checks above run on Linux. Most of the code is the same on the other two systems. What differs:
+
+- on Windows, S7 is kept with access lists: only the user, the system and the administrators can open the keys, the settings and the copies on their way. ShellShip's sockets are named pipes with the same list, and no other user's program can have their names. The unit tests of `crates/shellship-core/src/os/windows.rs` check this when they run on Windows;
+- Windows has no set-user-ID bit, and what a server says of permissions is not used for local files;
+- names that a path on Windows reads in another way (`a:b`, `con`, `..\x`) are changed before a download uses them, see `safe_name`;
+- passwords are in the Credential Manager or the Keychain. There, too, a program of the same user can read them.
+
 ## The list of reviewed code
 
 `scripts/security/reviewed.txt` holds each line that starts a program, uses a shell or the temporary folder, sets file modes, prints something or shows formatted text, and the number of `unsafe` in each file. The check fails when the code and the list differ. Then read the new lines and ask:
@@ -49,6 +58,7 @@ A security bug gets a check that fails with the bug and passes without it, befor
 ## What is not checked
 
 - The cryptography. It comes from OpenSSH, or from the library `russh` for the built-in engine, and only its published vulnerabilities are looked up.
+- Windows and macOS, by `scripts/security-check.sh`, which runs on Linux only. The attacks of the hostile server were also run by hand with `shellship-cli.exe` on Windows 11, and not yet on a Mac.
 - The windows. That they show names from a server as plain text was read in the code, no test covers it.
 - The `unsafe` code between Rust and Qt or GTK is counted and read, and no tool looks for memory errors in it.
 - A hostile server that speaks SCP. The attack server speaks SFTP only, and for SCP the unit tests damage the listings.

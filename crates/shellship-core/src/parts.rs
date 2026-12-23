@@ -8,8 +8,7 @@
 
 use std::fs::File;
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -123,8 +122,7 @@ fn folder() -> Option<PathBuf> {
     if let Some(d) = crate::private::portable_dir() {
         return Some(d.join("parts"));
     }
-    let set = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
-    Some(set("XDG_STATE_HOME").or_else(|| Some(set("HOME")?.join(".local/state")))?.join("shellship/parts"))
+    Some(crate::os::state_dir()).filter(|d| d.is_absolute()).map(|d| d.join("shellship").join("parts"))
 }
 
 fn escape(s: &str) -> String {
@@ -179,7 +177,7 @@ impl Record {
         let mut h = std::hash::DefaultHasher::new();
         key.hash(&mut h);
         let path = dir.join(format!("{:016x}", h.finish()));
-        let mut file = File::options().read(true).append(true).create(true).mode(0o600).open(&path).ok()?;
+        let mut file = crate::os::create(&path, crate::os::How::Keep, 0o600).ok()?;
         file.try_lock().ok()?;
         let mut text = String::new();
         // What is not text is not ours.
@@ -197,6 +195,7 @@ impl Record {
         s.last = Instant::now();
         let mut f = self.file.lock().unwrap();
         f.set_len(0)?;
+        f.rewind()?;
         f.write_all(format!("{}temp {}\ndone {}\n", self.header, escape(temp), done.text()).as_bytes())?;
         s.done = done;
         Ok(())
@@ -236,6 +235,8 @@ impl Record {
     pub fn remove(&self) {
         let mut s = self.state.lock().unwrap();
         if !std::mem::replace(&mut s.closed, true) {
+            // Windows may keep it until all have closed it.
+            let _ = self.file.lock().unwrap().set_len(0);
             let _ = std::fs::remove_file(&self.path);
         }
     }

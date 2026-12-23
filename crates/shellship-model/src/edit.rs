@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -50,7 +49,13 @@ pub trait EditUi {
     fn open_default(&self, path: &Path);
 }
 
-pub(crate) const EDITOR_HELP: &str = "{file} is one file, {files} all that are selected. An editor in a terminal needs one: konsole -e nvim {file}";
+pub(crate) const EDITOR_HELP: &str = if cfg!(windows) {
+    "{file} is one file, {files} all that are selected. An editor in a terminal needs one: wt nvim {file}"
+} else if cfg!(target_os = "macos") {
+    "{file} is one file, {files} all that are selected. An editor in a terminal needs one: wezterm start nvim {file}"
+} else {
+    "{file} is one file, {files} all that are selected. An editor in a terminal needs one: konsole -e nvim {file}"
+};
 
 /// The line with a place for the files.
 pub(crate) fn with_file(line: &str) -> String {
@@ -95,7 +100,7 @@ fn comparer() -> Option<String> {
     if !own.is_empty() && own != "auto" {
         return Some(with_file(&own));
     }
-    let known = ["meld", "kdiff3", "kompare", "bcompare", "code --diff", "codium --diff", "code-oss --diff"];
+    let known = ["meld", "WinMergeU", "kdiff3", "kompare", "bcompare", "code --diff", "codium --diff", "code-oss --diff"];
     known.into_iter().find(|l| crate::util::find_program(l.split(' ').next().unwrap_or(l)).is_some()).map(with_file)
 }
 
@@ -158,14 +163,10 @@ async fn start(line: &str, files: &[Opened], terminal: bool) -> Result<(), Strin
     v.files = files.iter().map(|f| f.local.display().to_string()).collect();
     v.dir = first.local.parent().map(|p| p.display().to_string()).unwrap_or_default();
     let argv = cmdline::arguments(line, &v).map_err(|e| format!("The command for the file: {e}"))?;
-    let program = &argv[0];
-    if crate::util::find_program(program).is_none() {
-        return Err(format!("Can't start {program}: not found"));
-    }
-    if terminal {
+    if terminal && crate::util::find_program(&argv[0]).is_some() {
         return crate::terminal::run(&v.dir, argv);
     }
-    crate::util::app_command(program).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
+    crate::util::start(&argv, None)
 }
 
 /// Open files with the editor or the default application. A server file is
@@ -420,7 +421,7 @@ pub fn open_folder_in_vscode(loc: &Location) -> Result<(), String> {
         Location::Local(p) => vec![p.display().to_string()],
         Location::Remote { server, path } => vec!["--folder-uri".into(), format!("vscode-remote://{}{}", remote_authority(server), path)],
     };
-    crate::util::app_command(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
+    crate::util::start(&[vec![code.to_string()], args].concat(), None)
 }
 
 #[cfg(test)]

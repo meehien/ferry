@@ -125,8 +125,16 @@ impl Tree {
             }
             let Some(done) = tasks.join_next().await else { return Ok(tree) };
             let (rel, entries) = done?;
-            for e in entries? {
+            let mut entries = entries?;
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut used = std::collections::HashSet::new();
+            for e in entries {
                 let child = join(&rel, &e.name);
+                // This computer has no such name, or takes it for another one's.
+                if cfg!(windows) && !crate::rules::can_be_here(&e.name) || cfg!(any(windows, target_os = "macos")) && !used.insert(crate::transfer::fold(&e.name)) {
+                    tree.out.insert(child);
+                    continue;
+                }
                 let is_dir = e.attrs.is_dir();
                 // Some servers do not say what it is.
                 let other = !is_dir && e.attrs.permissions.is_some_and(|p| !matches!(p & 0o170000, 0 | 0o100000));
@@ -522,7 +530,7 @@ mod tests {
         std::fs::write(base.join("d/e/f.txt"), b"abc").unwrap();
         std::fs::write(base.join("d/x.log"), b"abc").unwrap();
         std::fs::write(base.join(".hidden"), b"").unwrap();
-        std::os::unix::fs::symlink("d", base.join("link")).unwrap();
+        crate::os::make_link(Path::new("d"), &base.join("link")).unwrap();
         let scope = Scope { masks: Masks::parse("*.log"), hidden: false, subfolders: true, only: None };
         let tree = Tree::local(&base, &scope).unwrap();
         assert_eq!(tree.all.keys().collect::<Vec<_>>(), ["d", "d/e", "d/e/f.txt"]);

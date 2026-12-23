@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use crate::edit::With;
 use crate::options::Row;
+use crate::platform::App;
 use crate::tool::{self, Line, News, Tell, Tool};
 use crate::util;
 use crate::vfs::Location;
@@ -235,7 +236,13 @@ impl OpenWith {
     pub fn open(files: Vec<Location>) -> Rc<dyn Tool> {
         let dirs = data_dirs();
         let names: Vec<String> = files.iter().map(Location::name).collect();
-        let (all, fitting) = sorted(&names, &Types::read(&dirs), programs(&dirs), |t| defaults(t, &dirs));
+        let (all, fitting) = match crate::platform::get().programs(&names) {
+            Some(apps) => {
+                let program = |a: &App| Program { id: a.line.clone(), name: a.name.clone(), line: a.line.clone(), terminal: false, types: Vec::new(), quiet: false };
+                (apps.iter().map(program).collect(), apps.iter().filter(|a| a.fits).count())
+            }
+            None => sorted(&names, &Types::read(&dirs), programs(&dirs), |t| defaults(t, &dirs)),
+        };
         Rc::new(OpenWith { files, shown: RefCell::new((0..all.len()).collect()), all, fitting, find: RefCell::default(), line: RefCell::default() })
     }
 

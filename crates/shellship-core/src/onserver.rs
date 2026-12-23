@@ -6,7 +6,7 @@
 //! a file gets its name when it is complete.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -18,7 +18,7 @@ use crate::place::{SUFFIX, TempName};
 use crate::rules::Replace;
 use crate::sftp::proto::SSH_FXF_READ;
 use crate::sftp::{Attrs, Session, expect_ok};
-use crate::transfer::{Cancelled, Old, Options, Pool, Progress, TreeStats, Upload, beside, is_not_found, join_remote, split_remote, tally};
+use crate::transfer::{Cancelled, Old, Options, Pool, Progress, TreeStats, Upload, beside, is_not_found, remote_child, split_remote, tally};
 
 /// Files up to this size are copied together, and larger ones in pieces of it.
 const PIECE: u64 = 64 << 20;
@@ -26,7 +26,8 @@ const PIECE: u64 = 64 << 20;
 const PER_SCRIPT: (usize, u64) = (2000, 256 << 20);
 
 struct Folder {
-    rel: PathBuf,
+    /// From the one that is copied; its own is empty.
+    rel: String,
     from: String,
     to: String,
     attrs: Attrs,
@@ -116,7 +117,7 @@ async fn plan(pool: &Pool, from: &str, to: &str, o: &Options, progress: &Progres
         Err(e) if is_not_found(&e) => true,
         Err(e) => return Err(e),
     };
-    list(&mut listing, Folder { rel: PathBuf::new(), from: from.into(), to: to.into(), attrs, new });
+    list(&mut listing, Folder { rel: String::new(), from: from.into(), to: to.into(), attrs, new });
     while let Some(r) = listing.join_next().await {
         progress.gate().await?;
         let (folder, here, there) = r?;
@@ -128,11 +129,11 @@ async fn plan(pool: &Pool, from: &str, to: &str, o: &Options, progress: &Progres
         match here {
             Ok(entries) => {
                 for e in entries {
-                    let rel = folder.rel.join(&e.name);
-                    if o.rules.leaves_out(&rel, e.attrs.is_dir()) {
+                    let rel = if folder.rel.is_empty() { e.name.clone() } else { format!("{}/{}", folder.rel, e.name) };
+                    if o.rules.leaves_out_text(&rel, e.attrs.is_dir()) {
                         continue;
                     }
-                    let (from, to) = (join_remote(from, &rel), join_remote(to, &rel));
+                    let (from, to) = (remote_child(&folder.from, &e.name), remote_child(&folder.to, &e.name));
                     let old = old.remove(&e.name);
                     if e.attrs.is_dir() {
                         plan.stats.dirs += 1;
@@ -148,9 +149,9 @@ async fn plan(pool: &Pool, from: &str, to: &str, o: &Options, progress: &Progres
     }
     if !o.rules.empty_folders {
         let used: HashSet<&str> = plan.files.iter().flat_map(|f| std::iter::successors(Some(split_remote(&f.to).0), |p| Some(split_remote(p).0).filter(|_| p.len() > to.len()))).collect();
-        plan.folders.retain(|f| f.rel.as_os_str().is_empty() || used.contains(f.to.as_str()));
+        plan.folders.retain(|f| f.rel.is_empty() || used.contains(f.to.as_str()));
     }
-    plan.folders.sort_by_cached_key(|f| f.rel.components().count());
+    plan.folders.sort_by_cached_key(|f| f.rel.split('/').filter(|p| !p.is_empty()).count());
     Ok(plan)
 }
 

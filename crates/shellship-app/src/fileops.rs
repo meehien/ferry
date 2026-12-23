@@ -179,7 +179,7 @@ pub fn delete(ctx: &Rc<Ctx>, permanent: bool) {
 
 /// Ask for a name. `select_stem`: preselect the part before the extension.
 /// `rename`: the name must change, and the old name is not "taken".
-async fn ask_name(ctx: &Ctx, heading: &str, button: &str, initial: &str, rename: bool, stem: bool, taken: &HashSet<String>) -> Option<String> {
+async fn ask_name(ctx: &Ctx, tab: &Tab, heading: &str, button: &str, initial: &str, rename: bool, stem: bool, taken: &HashSet<String>) -> Option<String> {
     let d = adw::AlertDialog::builder().heading(heading).build();
     let entry = gtk::Entry::builder().text(initial).activates_default(true).build();
     let note = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).visible(false).build();
@@ -192,10 +192,10 @@ async fn ask_name(ctx: &Ctx, heading: &str, button: &str, initial: &str, rename:
     d.set_default_response(Some("ok"));
     d.set_close_response("cancel");
     let check = {
-        let (d, note, taken, initial) = (d.clone(), note.clone(), taken.clone(), initial.to_string());
+        let (d, note, dir, taken, initial) = (d.clone(), note.clone(), tab.loc.borrow().clone(), taken.clone(), initial.to_string());
         move |e: &gtk::Entry| {
             let t = e.text();
-            let problem = shellship_model::fileops::name_problem(&t, &initial, rename, &taken);
+            let problem = shellship_model::fileops::name_problem(&dir, &t, &initial, rename, &taken);
             note.set_label(problem.unwrap_or(""));
             note.set_visible(problem.is_some() && !t.is_empty());
             d.set_response_enabled("ok", problem.is_none() && !(rename && t.as_str() == initial));
@@ -237,12 +237,13 @@ pub fn new_folder_with(ctx: &Rc<Ctx>) {
 type Made = std::pin::Pin<Box<dyn Future<Output = Result<(), String>>>>;
 
 /// Ask for a name in the active folder, and make what has it.
-fn create(ctx: &Rc<Ctx>, heading: &'static str, suggest: fn(&HashSet<String>) -> String, make: impl FnOnce(Rc<Tab>, String) -> Made + 'static) {
+fn create(ctx: &Rc<Ctx>, heading: &'static str, suggest: fn(&Location, &HashSet<String>) -> String, make: impl FnOnce(Rc<Tab>, String) -> Made + 'static) {
     let Some(tab) = ctx.active_tab() else { return };
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
         let taken = tab.all_names();
-        let Some(name) = ask_name(&ctx, heading, "Create", &suggest(&taken), false, false, &taken).await else { return };
+        let name = suggest(&tab.loc.borrow(), &taken);
+        let Some(name) = ask_name(&ctx, &tab, heading, "Create", &name, false, false, &taken).await else { return };
         match make(tab.clone(), name.clone()).await {
             Ok(()) => tab.reload_selecting(&name),
             Err(e) => ctx.toast(&format!("Can't create “{name}”: {e}")),
@@ -416,7 +417,7 @@ pub fn rename(ctx: &Rc<Ctx>) {
     let ctx = ctx.clone();
     glib::spawn_future_local(async move {
         let taken = tab.all_names();
-        let Some(new) = ask_name(&ctx, &format!("Rename “{old}”"), "Rename", &old, true, !is_dir, &taken).await else { return };
+        let Some(new) = ask_name(&ctx, &tab, &format!("Rename “{old}”"), "Rename", &old, true, !is_dir, &taken).await else { return };
         let dir = tab.loc.borrow().clone();
         match shellship_model::fileops::rename(&dir, &old, &new).await {
             Ok(()) => tab.reload_selecting(&new),

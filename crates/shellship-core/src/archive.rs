@@ -1,13 +1,15 @@
 //! Archives: pack files into one, and extract one, on this computer or on a
 //! server. The programs there do the work (`tar`, `gzip`, `zip`…), so nothing
-//! goes over the network.
+//! goes over the network. Windows has not all of them, so that ShellShip does it there.
 //!
 //! An archive can come from anybody. Its list is read first, and one with a
 //! name that leads out of the folder is refused. The rest goes into a new
 //! folder that is only for the user, and from there to its place in one step.
 
+#[cfg(any(windows, test))]
+mod here;
+
 use std::collections::HashSet;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -106,7 +108,7 @@ impl Answers {
 fn word(m: Option<&Master>, path: &Path) -> Vec<u8> {
     match m {
         Some(m) => m.quote(&path.to_string_lossy()),
-        None => quote_path(path.as_os_str().as_bytes()),
+        None => quote_path(path.as_os_str().as_encoded_bytes()),
     }
 }
 
@@ -165,13 +167,17 @@ async fn run(m: Option<&Master>, dir: &Path, more: &[(&str, Vec<u8>)], body: &[u
 /// The result is what could not be read, and is missing in the archive.
 /// `m`: the server, or this computer.
 pub async fn pack(m: Option<&Master>, dir: &Path, names: &[&Path], target: &Path, format: Format, progress: &Arc<Progress>) -> Result<Vec<String>> {
+    #[cfg(windows)]
+    if m.is_none() {
+        return here::pack(dir, names, target, format, progress).await;
+    }
     let zip = format == Format::Zip;
     let mut body = b"cd \"$d\" || finish\nset --".to_vec();
     for n in names {
         body.push(b' ');
         // “-x” is an option, and “@x” an archive to bsdtar.
-        if zip || matches!(n.as_os_str().as_bytes().first(), Some(b'-' | b'@')) {
-            body.extend(word(m, &Path::new(".").join(n)));
+        if zip || matches!(n.as_os_str().as_encoded_bytes().first(), Some(b'-' | b'@')) {
+            body.extend(word(m, Path::new(&format!("./{}", n.display()))));
         } else {
             body.extend(word(m, n));
         }
@@ -241,8 +247,12 @@ fn unpacker(format: Format) -> (String, String) {
 
 /// Extract the archive `file` into the folder `dir`. What is in it gets a name
 /// that is free there: its own when it is one item, and else a new folder with
-/// the name `stem`.
-pub async fn extract(m: Option<&Master>, file: &Path, dir: &Path, stem: &str, format: Format, progress: &Arc<Progress>) -> Result<()> {
+/// the name `stem`. The result is what could not be made, and is missing.
+pub async fn extract(m: Option<&Master>, file: &Path, dir: &Path, stem: &str, format: Format, progress: &Arc<Progress>) -> Result<Vec<String>> {
+    #[cfg(windows)]
+    if m.is_none() {
+        return here::extract(file, dir, stem, format, progress).await;
+    }
     let vars = [("a", word(m, file)), ("n", word(m, Path::new(stem)))];
     // `unzip` takes a name with [ ] for several files.
     let begin = "[ -r \"$a\" ] || { echo \"“${a##*/}” cannot be read\"; finish; }\nln -s \"$a\" \"$t/a.zip\" || finish\n";
@@ -285,7 +295,7 @@ pub async fn extract(m: Option<&Master>, file: &Path, dir: &Path, stem: &str, fo
          mv \"$s\" \"$q\" 2>/dev/null || {{ chmod u+w \"$s\" && mv \"$s\" \"$q\" && chmod u-w \"$q\"; }} && say done"
     );
     let a = run(m, dir, &vars, rest.as_bytes(), progress).await?;
-    if a.has("done") { Ok(()) } else { Err(a.why()) }
+    if a.has("done") { Ok(Vec::new()) } else { Err(a.why()) }
 }
 
 /// Is there nothing in the archive that gets out of the folder it is extracted
@@ -354,6 +364,7 @@ fn plain(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::process::Command;
 
     #[test]
@@ -384,10 +395,12 @@ mod tests {
         assert!(ask(&["zip", "names 2 4", "l 2:lrwxrwxrwx  3.0 unx 4 bx stor 26-Jan-01 00:00 a", "n a", "n a/b"]).unwrap_err().contains("through a link"));
     }
 
+    #[cfg(unix)]
     fn sh(dir: &Path, script: &str) {
         assert!(Command::new("sh").arg("-ec").arg(script).current_dir(dir).status().unwrap().success(), "{script}");
     }
 
+    #[cfg(unix)]
     fn list(dir: &Path) -> Vec<String> {
         let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         all.sort();
@@ -395,6 +408,7 @@ mod tests {
     }
 
     /// With the programs of this computer, as far as they are there.
+    #[cfg(unix)]
     #[tokio::test]
     async fn here() {
         let base = crate::private::new_temp_dir("shellship-archive").unwrap();

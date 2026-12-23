@@ -494,7 +494,7 @@ void KeysWindow::trash() {
         return;
     }
     const QString name = QFileInfo(path).fileName();
-    if (MessageBox::question(this, tr("Move to Trash"), tr("Move %1 to the Trash?\n\nServers that only accept this key will refuse you. You can restore it from the Trash.").arg(name),
+    if (MessageBox::question(this, tr("Move to Trash"), tr("Move %1 to the Trash?\n\nServers that only accept this key will refuse you.").arg(name),
                              QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes)
         return;
     const QString err = take(shellship_key_trash(u8(path).constData()));

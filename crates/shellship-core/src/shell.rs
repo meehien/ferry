@@ -7,7 +7,6 @@
 //! `stat` where the server has it (GNU, BusyBox, BSD) and `ls` elsewhere.
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,6 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
 use crate::log::{Level, log};
+use crate::os::FileExt;
 use crate::channel::{Channel, Output, Reader, Stderr, Writer};
 use crate::sftp::{Attrs, DirEntry, SessionEnded, StatusCode, status_error};
 use crate::place::TempName;
@@ -204,7 +204,7 @@ pub(crate) async fn run_here(script: &[u8], progress: &Progress, mut line: impl 
     progress.gate().await?;
     let mut c = std::process::Command::new("sh");
     // A group of its own, so that Stop also ends what the script started.
-    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    crate::os::own_group(&mut c);
     c.current_dir("/").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let mut child = tokio::process::Command::from(c).spawn().context("starting sh")?;
     let group = child.id();
@@ -234,7 +234,7 @@ pub(crate) async fn run_here(script: &[u8], progress: &Progress, mut line: impl 
     if end.is_none()
         && let Some(g) = group
     {
-        end_group(g);
+        crate::os::end_group(g);
     }
     // It tidies up first.
     child.wait().await?;
@@ -296,16 +296,6 @@ pub(crate) fn quote_text(text: &[u8]) -> Vec<u8> {
     }
     out.push(b'\'');
     out
-}
-
-/// End a program on this computer and all others in its group.
-pub fn end_group(leader: u32) {
-    if let Ok(pid) = i32::try_from(leader)
-        && pid > 1
-    {
-        // SAFETY: only sends a signal.
-        unsafe { libc::kill(-pid, libc::SIGTERM) };
-    }
 }
 
 /// Send `input` to `sh`, and hand over the lines between its two markers. The
@@ -1172,7 +1162,7 @@ fn parse_ls(line: &[u8], full_time: bool, now: i64, caps: &Caps) -> Option<DirEn
     let mut name = line.get(at + 1..)?;
     if mode & 0o170000 == 0o120000 {
         // "name -> target": the size is the target's length.
-        let arrow = name.len().checked_sub(size as usize + 4).filter(|&i| name[i..].starts_with(b" -> ")).or_else(|| find(name, b" -> "));
+        let arrow = name.len().checked_sub(4).and_then(|n| n.checked_sub(usize::try_from(size).ok()?)).filter(|&i| name[i..].starts_with(b" -> ")).or_else(|| find(name, b" -> "));
         if let Some(i) = arrow {
             name = &name[..i];
         }
@@ -1185,7 +1175,7 @@ fn parse_ls(line: &[u8], full_time: bool, now: i64, caps: &Caps) -> Option<DirEn
 fn parse_full_time(w: &[String; 3]) -> Option<i64> {
     let mut d = w[0].splitn(3, '-').map(|v| v.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
-    Some(days_from_civil(y, m, day) * 86400 + clock(w[1].split('.').next()?)?)
+    Some(day_start(y, m, day)? + clock(w[1].split('.').next()?)?)
 }
 
 /// ["Jan", "31", "12:34"] (the last months) or ["Jan", "31", "2025"].
@@ -1193,12 +1183,12 @@ fn parse_short_time(w: &[String; 3], now: i64) -> Option<i64> {
     let m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| *m == w[0])? as i64 + 1;
     let day: i64 = w[1].parse().ok()?;
     if let Ok(y) = w[2].parse::<i64>() {
-        return Some(days_from_civil(y, m, day) * 86400);
+        return day_start(y, m, day);
     }
     let (year, _, _) = civil_from_days(now.div_euclid(86400));
-    let t = days_from_civil(year, m, day) * 86400 + clock(&w[2])?;
+    let t = day_start(year, m, day)? + clock(&w[2])?;
     // Without a year the date is in the past (a day's grace for the clocks).
-    Some(if t > now + 86400 { days_from_civil(year - 1, m, day) * 86400 + clock(&w[2])? } else { t })
+    Some(if t > now + 86400 { day_start(year - 1, m, day)? + clock(&w[2])? } else { t })
 }
 
 /// "12:34" or "12:34:56" in seconds.
@@ -1206,14 +1196,22 @@ fn clock(s: &str) -> Option<i64> {
     let mut t = 0;
     let mut n = 0;
     for part in s.split(':') {
-        t = t * 60 + part.parse::<i64>().ok()?;
+        t = t * 60 + i64::from(part.parse::<u16>().ok()?);
         n += 1;
+        if n > 3 {
+            return None;
+        }
     }
     match n {
         2 => Some(t * 60),
         3 => Some(t),
         _ => None,
     }
+}
+
+/// The Unix time when a day begins. A server can send any number.
+fn day_start(y: i64, m: i64, d: i64) -> Option<i64> {
+    ((0..100_000).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then(|| days_from_civil(y, m, d) * 86400)
 }
 
 /// Days since 1970-01-01 of a Gregorian date, and back (Howard Hinnant's algorithms).
@@ -1249,6 +1247,7 @@ mod tests {
     use super::*;
 
     /// A command's message can arrive after its output and its exit status.
+    #[cfg(unix)]
     #[tokio::test]
     async fn late_messages() {
         for (script, code, message) in [("rm /shellship/nope", 1, "No such file"), ("echo why >&2; false", 1, "why"), ("true", 0, "")] {
@@ -1296,6 +1295,7 @@ mod tests {
         assert_eq!(c, r#"exec sh -c 'kill -0 -$$ 2>/dev/null || echo "SHELLSHIP-PID $$"; printf "SHELLSHIP-BEGIN\n"; p=$(printf "/\303\251\040\047x\047\041\012x"); p=${p%x}; exec cat "$p"'"#);
     }
 
+    #[cfg(unix)]
     #[test]
     fn command_lines_in_a_shell() {
         for path in ["/tmp", "a b", "-x", "it's", "100%", "back\\slash", "new\nline\n", "é!", "$HOME`id`", ""] {

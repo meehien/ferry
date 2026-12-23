@@ -28,7 +28,7 @@ impl Link {
         // In the same folder the name alone is enough, and stays right when the folder moves.
         let target = to.map(|t| if t.parent().as_ref() == Some(dir) { t.name() } else { t.path_string() }).unwrap_or_default();
         let name = to.map(|t| t.name()).unwrap_or_else(|| "New Link".into());
-        let name = if taken.contains(&name) { crate::jobs::keep_both_name(&name, &taken) } else { name };
+        let name = crate::names::Names::of(dir, taken.clone()).free(&name);
         Self::with(dir, None, taken, name, target)
     }
 
@@ -64,7 +64,7 @@ impl Tool for Link {
         if !self.failed.borrow().is_empty() {
             return self.failed.borrow().clone();
         }
-        let problem = fileops::name_problem(&self.name.borrow(), "", false, &self.taken).filter(|_| self.old.is_none());
+        let problem = fileops::name_problem(&self.dir, &self.name.borrow(), "", false, &self.taken).filter(|_| self.old.is_none());
         problem.unwrap_or_default().into()
     }
 

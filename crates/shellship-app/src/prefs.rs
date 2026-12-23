@@ -450,8 +450,8 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
     let mut rows: Vec<ColourRow> = Vec::new();
     let mut groups: Vec<adw::PreferencesGroup> = Vec::new();
     for (key, label, group_name) in theme::KEYS.iter().filter(|(k, _, _)| *k != "accent") {
-        if groups.last().map(|g| g.title().as_str() != format!("{group_name} colours")).unwrap_or(true) {
-            let g = adw::PreferencesGroup::builder().title(format!("{group_name} colours")).build();
+        if groups.last().map(|g| g.title().as_str() != format!("{group_name} colors")).unwrap_or(true) {
+            let g = adw::PreferencesGroup::builder().title(format!("{group_name} colors")).build();
             page.add(&g);
             groups.push(g);
         }

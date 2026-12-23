@@ -1,7 +1,7 @@
 //! What a copy leaves out, and what its files and folders get at the target.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::sftp::Attrs;
 
@@ -44,8 +44,14 @@ impl Default for Rules {
 impl Rules {
     /// Is a file or folder left out? `path` is relative to the folder that is copied.
     pub fn leaves_out(&self, path: &Path, folder: bool) -> bool {
-        let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        !self.hidden && name.starts_with('.') || self.masks.matches(&path.to_string_lossy(), folder)
+        let text = path.to_string_lossy();
+        self.leaves_out_text(&if cfg!(windows) { text.replace('\\', "/").into() } else { text }, folder)
+    }
+
+    /// The same for a path with `/`.
+    pub(crate) fn leaves_out_text(&self, path: &str, folder: bool) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        !self.hidden && name.starts_with('.') || self.masks.matches(path, folder)
     }
 
     /// For the folder `inside` of the one that the masks were written for.
@@ -58,12 +64,10 @@ impl Rules {
         r
     }
 
-    /// Where a path from a server goes on this computer.
-    pub(crate) fn local<'a>(&self, rel: &'a Path) -> Cow<'a, Path> {
-        if !self.safe_names {
-            return Cow::Borrowed(rel);
-        }
-        Cow::Owned(rel.iter().map(|n| safe_name(&n.to_string_lossy())).collect::<PathBuf>())
+    /// What a file from a server is called on this computer. On Windows such a
+    /// name could be a path, or a part of another file.
+    pub(crate) fn local<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        if self.safe_names || cfg!(windows) { safe_name(name).into() } else { name.into() }
     }
 
     /// Does every file and folder go, as it is? Then the transfer needs no list of them.
@@ -85,6 +89,14 @@ impl Rules {
     pub(crate) fn replaces_attrs(&self, new: &Attrs, old: &Attrs) -> bool {
         self.replaces((new.size.unwrap_or(0), new.mtime), (old.size.unwrap_or(0), old.mtime))
     }
+}
+
+/// Can Windows store it as it is?
+#[must_use]
+pub fn can_be_here(name: &str) -> bool {
+    // A `%` is only special to `safe_name`.
+    let name = name.replace('%', "_");
+    safe_name(&name) == name
 }
 
 /// A name that Windows and its file systems can store: `a:b` is `a%3Ab`. Two
@@ -258,8 +270,8 @@ mod tests {
             assert_eq!(safe_name(name), safe);
         }
         let r = Rules { safe_names: true, ..Rules::default() };
-        assert_eq!(r.local(Path::new("a:/b?/c")), Path::new("a%3A/b%3F/c"));
-        assert_eq!(Rules::default().local(Path::new("a:")), Path::new("a:"));
+        assert_eq!(r.local("b?"), "b%3F");
+        assert_eq!(Rules::default().local("a:"), if cfg!(windows) { "a%3A" } else { "a:" });
     }
 
     #[test]

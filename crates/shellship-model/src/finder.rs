@@ -2,6 +2,7 @@
 //! or on a server.
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -101,9 +102,8 @@ impl Finder {
 
     /// The folder of a result, from the one that is searched on.
     fn place(&self, f: &Found) -> String {
-        let root = self.dir.path_string();
-        let folder = f.path.rsplit_once('/').map_or("", |p| p.0);
-        folder.strip_prefix(root.trim_end_matches('/')).unwrap_or(folder).trim_start_matches('/').to_string()
+        let folder = self.dir.at(&f.path).parent().map(|p| p.path_string()).unwrap_or_default();
+        Path::new(&folder).strip_prefix(self.dir.path_string()).map_or(folder.clone(), |p| p.to_string_lossy().into_owned())
     }
 }
 
@@ -202,7 +202,7 @@ impl Tool for Finder {
     fn line(&self, n: usize) -> Line {
         let all = self.found.borrow();
         let Some(f) = all.get(n) else { return Line::default() };
-        let name = f.path.rsplit('/').next().unwrap_or_default().to_string();
+        let name = self.dir.at(&f.path).name();
         let size = if f.is_dir { "Folder".into() } else { fmt::human_size(f.size) };
         Line { cells: vec![name, self.place(f), size, fmt::time(f.mtime)], hint: f.path.clone(), ..Line::default() }
     }

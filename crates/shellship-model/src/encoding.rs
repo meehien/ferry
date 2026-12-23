@@ -1,7 +1,7 @@
 //! Per-server file-name encodings, converted with the C library's iconv (as
-//! GLib's g_convert does), so every charset the system knows works.
+//! GLib's g_convert does), so every charset the system knows works. Windows
+//! has none: there it is `encoding_rs`.
 
-use std::ffi::CString;
 use std::sync::Arc;
 
 use shellship_core::codec::{Codec, NameCodec};
@@ -26,7 +26,27 @@ pub const CHARSETS: &[(&str, &str)] = &[
 
 /// Convert all of `input` from one charset to another; None if a character
 /// cannot be converted or the input ends mid-character (as g_convert fails).
+#[cfg(not(target_os = "linux"))]
 pub fn convert(input: &[u8], to: &str, from: &str) -> Option<Vec<u8>> {
+    let latin = |name: &str| name.eq_ignore_ascii_case("ISO-8859-1");
+    // The one of web browsers is another one.
+    let text: String = if latin(from) {
+        input.iter().map(|b| char::from(*b)).collect()
+    } else {
+        encoding_rs::Encoding::for_label(from.as_bytes())?.decode_without_bom_handling_and_without_replacement(input)?.into_owned()
+    };
+    if latin(to) {
+        return text.chars().map(|c| u8::try_from(c).ok()).collect();
+    }
+    let (out, _, failed) = encoding_rs::Encoding::for_label(to.as_bytes())?.encode(&text);
+    (!failed).then(|| out.into_owned())
+}
+
+/// Convert all of `input` from one charset to another; None if a character
+/// cannot be converted or the input ends mid-character (as g_convert fails).
+#[cfg(target_os = "linux")]
+pub fn convert(input: &[u8], to: &str, from: &str) -> Option<Vec<u8>> {
+    use std::ffi::CString;
     let (to, from) = (CString::new(to).ok()?, CString::new(from).ok()?);
     // SAFETY: iconv_open with valid C strings; the handle is closed below.
     let cd = unsafe { libc::iconv_open(to.as_ptr(), from.as_ptr()) };
@@ -62,9 +82,9 @@ pub fn convert(input: &[u8], to: &str, from: &str) -> Option<Vec<u8>> {
     })
 }
 
-struct IconvCodec(String);
+struct Charset(String);
 
-impl Codec for IconvCodec {
+impl Codec for Charset {
     fn decode(&self, raw: &[u8]) -> String {
         match convert(raw, "UTF-8", &self.0) {
             Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -79,7 +99,7 @@ impl Codec for IconvCodec {
 /// The codec configured for a server, if it does not use UTF-8.
 pub fn codec_for(server_label: &str) -> Option<NameCodec> {
     let charset = Some(crate::sites::value(server_label, "encoding")).filter(|c| !c.is_empty())?;
-    Some(NameCodec(Arc::new(IconvCodec(charset))))
+    Some(NameCodec(Arc::new(Charset(charset))))
 }
 
 #[cfg(test)]
@@ -87,11 +107,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn iconv_round_trip() {
-        let c = IconvCodec("ISO-8859-1".into());
+    fn there_and_back() {
+        let c = Charset("ISO-8859-1".into());
         assert_eq!(c.decode(b"caf\xe9"), "café");
         assert_eq!(c.encode("über"), b"\xfcber");
-        let j = IconvCodec("SHIFT_JIS".into());
+        let j = Charset("SHIFT_JIS".into());
         assert_eq!(j.decode(&j.encode("日本語.txt")), "日本語.txt");
         // Not convertible: kept as UTF-8, as before.
         assert_eq!(c.encode("日"), "日".as_bytes());

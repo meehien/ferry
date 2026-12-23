@@ -156,7 +156,7 @@ impl Session {
                     return Ok(s);
                 }
                 // Go on when the login worked (the shared connection is up) but SFTP did not.
-                Err(e) if format!("{e:#}").contains("subsystem request failed") || master.is_connected().await => {
+                Err(e) if format!("{e:#}").contains("subsystem request failed") || master.logs_in().await => {
                     log(Level::Normal, &master.label(), || format!("The server's SFTP does not work: {e:#}. Trying its sftp-server program"));
                 }
                 Err(e) => return Err(e),

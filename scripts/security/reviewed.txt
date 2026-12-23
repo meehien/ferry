@@ -15,89 +15,124 @@ crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_s
 crates/shellship-cli/src/main.rs	eprintln!();
 crates/shellship-cli/src/main.rs	eprintln!("{:.1} MiB were there from an earlier transfer", mib(there));
 crates/shellship-cli/src/main.rs	eprintln!("{:.1} MiB in {:.2} s = {:.1} MiB/s ({files} files)", mib(bytes), secs, mib(bytes) / secs);
+crates/shellship-cli/src/out.rs	Ok(LogFile { file: Mutex::new((os::create(path, os::How::Append, 0o600)?, [0; 2])) })
 crates/shellship-core/src/archive.rs	Format::Gzip => Some(("gzip", "-c", "-dc")),
 crates/shellship-core/src/archive.rs	Format::Bzip2 => Some(("bzip2", "-c", "-dc")),
-crates/shellship-core/src/attributes.rs	let set = |mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+crates/shellship-core/src/archive/here.rs	os::make_private_dir(&at)?;
+crates/shellship-core/src/archive/here.rs	let to = BufWriter::with_capacity(1 << 18, os::create(&new, How::New, 0o666)?);
+crates/shellship-core/src/archive/here.rs	let mut to = os::create(&at, How::Empty, 0o666)?;
 crates/shellship-core/src/attributes.rs	let mut old = m.mode() & 0o7777;
-crates/shellship-core/src/keystore.rs	std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
-crates/shellship-core/src/keystore.rs	let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
-crates/shellship-core/src/native/auth.rs	if std::fs::metadata(path).is_ok_and(|m| m.uid() == uid() && m.mode() & 0o077 != 0) {
-crates/shellship-core/src/native/config.rs	std::process::Command::new(shell).arg("-c").arg(command)
-crates/shellship-core/src/native/config.rs	&& ((m.uid() != 0 && m.uid() != uid()) || m.mode() & 0o022 != 0)
-crates/shellship-core/src/native/config.rs	unsafe: 5
-crates/shellship-core/src/native/keys.rs	let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(|| format!("creating {}", path.display()))?;
-crates/shellship-core/src/native/known_hosts.rs	std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-crates/shellship-core/src/native/known_hosts.rs	let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file)?;
-crates/shellship-core/src/native/mod.rs	let mut p = tokio::process::Command::new("sh");
-crates/shellship-core/src/native/mod.rs	p.arg("-c").arg(format!("exec {command}"));
-crates/shellship-core/src/native/prompt.rs	let mut child = tokio::process::Command::new(program);
-crates/shellship-core/src/native/prompt.rs	unsafe: 4
-crates/shellship-core/src/parts.rs	let mut file = File::options().read(true).append(true).create(true).mode(0o600).open(&path).ok()?;
-crates/shellship-core/src/place.rs	&& let Ok(file) = File::options().read(true).write(true).create_new(true).mode(mode).open(&temp)
-crates/shellship-core/src/place.rs	let file = File::options().read(true).write(true).create(true).truncate(true).mode(mode).open(target).or_else(|_| File::create(target));
-crates/shellship-core/src/place.rs	&& file.set_permissions(std::fs::Permissions::from_mode(m.mode() & 0o777)).is_ok()
-crates/shellship-core/src/place.rs	unsafe: 3
-crates/shellship-core/src/private.rs	None => std::env::temp_dir().join(format!("shellship-{}", crate::native::config::uid())),
-crates/shellship-core/src/private.rs	match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-crates/shellship-core/src/private.rs	if m.mode() & 0o077 != 0 {
-crates/shellship-core/src/private.rs	std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+crates/shellship-core/src/keystore.rs	crate::os::make_private_dirs(&self.dir)?;
+crates/shellship-core/src/keystore.rs	let mut f = crate::os::create(path, crate::os::How::New, mode).with_context(|| format!("creating {}", path.display()))?;
+crates/shellship-core/src/native/config.rs	let mut run = os::shell(&command);
+crates/shellship-core/src/native/config.rs	run = std::process::Command::new(shell);
+crates/shellship-core/src/native/config.rs	run.arg("-c").arg(command);
+crates/shellship-core/src/native/keys.rs	let mut f = crate::os::create(path, crate::os::How::New, mode).with_context(|| format!("creating {}", path.display()))?;
+crates/shellship-core/src/native/known_hosts.rs	crate::os::make_private_dirs(dir)?;
+crates/shellship-core/src/native/known_hosts.rs	let mut f = crate::os::create(file, crate::os::How::Append, 0o600)?;
+crates/shellship-core/src/native/mod.rs	let mut p = tokio::process::Command::from(crate::os::shell(&if cfg!(windows) { command.clone() } else { format!("exec {command}") }));
+crates/shellship-core/src/native/prompt.rs	let mut child = std::process::Command::new(program);
+crates/shellship-core/src/os/mod.rs	unsafe: 6
+crates/shellship-core/src/os/unix.rs	std::fs::metadata(path).is_ok_and(|m| (m.uid() != 0 && m.uid() != uid()) || m.mode() & 0o022 != 0)
+crates/shellship-core/src/os/unix.rs	std::fs::metadata(path).is_ok_and(|m| m.uid() == uid() && m.mode() & 0o077 != 0)
+crates/shellship-core/src/os/unix.rs	path.metadata().is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+crates/shellship-core/src/os/unix.rs	o.read(true).mode(mode);
+crates/shellship-core/src/os/unix.rs	pub fn make_private_dir(path: &Path) -> Result<()> {
+crates/shellship-core/src/os/unix.rs	std::fs::DirBuilder::new().mode(0o700).create(path)
+crates/shellship-core/src/os/unix.rs	pub fn make_private_dirs(path: &Path) -> Result<()> {
+crates/shellship-core/src/os/unix.rs	std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+crates/shellship-core/src/os/unix.rs	let mode = std::fs::metadata(path)?.mode() & 0o7777;
+crates/shellship-core/src/os/unix.rs	if mode & 0o077 == 0 { Ok(()) } else { std::fs::set_permissions(path, Permissions::from_mode(mode & 0o700)) }
+crates/shellship-core/src/os/unix.rs	std::fs::set_permissions(path, Permissions::from_mode(mode))
+crates/shellship-core/src/os/unix.rs	file.set_permissions(Permissions::from_mode(mode))
+crates/shellship-core/src/os/unix.rs	&& set_file_mode(file, m.mode() & 0o777).is_ok()
+crates/shellship-core/src/os/unix.rs	let mut c = std::process::Command::new("sh");
+crates/shellship-core/src/os/unix.rs	c.arg("-c").arg(command);
+crates/shellship-core/src/os/unix.rs	unsafe: 22
+crates/shellship-core/src/os/windows.rs	pub fn make_private_dir(path: &Path) -> Result<()> {
+crates/shellship-core/src/os/windows.rs	pub fn make_private_dirs(path: &Path) -> Result<()> {
+crates/shellship-core/src/os/windows.rs	make_private_dirs(p)?;
+crates/shellship-core/src/os/windows.rs	make_private_dir(path)
+crates/shellship-core/src/os/windows.rs	let mut c = std::process::Command::new(system_program("cmd.exe"));
+crates/shellship-core/src/os/windows.rs	unsafe: 46
+crates/shellship-core/src/parts.rs	let mut file = crate::os::create(&path, crate::os::How::Keep, 0o600).ok()?;
+crates/shellship-core/src/place.rs	&& let Ok(file) = os::create(&temp, How::New, mode)
+crates/shellship-core/src/place.rs	let file = os::create(target, How::Empty, mode).or_else(|_| File::create(target));
+crates/shellship-core/src/private.rs	None => std::env::temp_dir().join(format!("shellship-{}", os::uid())),
+crates/shellship-core/src/private.rs	match os::make_private_dir(dir) {
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
-crates/shellship-core/src/private.rs	match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+crates/shellship-core/src/private.rs	match os::make_private_dir(&dir) {
 crates/shellship-core/src/serverinfo.rs	let mut cmd = tokio::process::Command::new("ssh");
 crates/shellship-core/src/shell.rs	let mut c = std::process::Command::new("sh");
-crates/shellship-core/src/shell.rs	unsafe: 1
-crates/shellship-core/src/ssh.rs	std::env::split_paths(&p).any(|d| std::fs::metadata(d.join("ssh")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-crates/shellship-core/src/ssh.rs	let mut cmd = Command::new("ssh");
-crates/shellship-core/src/transfer.rs	let (mode, mtime) = (o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o));
-crates/shellship-core/src/transfer.rs	None => Upload::begin(&s0, pool, remote, old.clone(), meta.permissions().mode(), o).await?,
-crates/shellship-core/src/transfer.rs	None => Upload::begin(&s0, pool, remote, old, meta.permissions().mode(), o).await?,
-crates/shellship-core/src/transfer.rs	let _ = file.set_permissions(std::fs::Permissions::from_mode(p & 0o777));
-crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
-crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.permissions().mode(), o).await?;
-crates/shellship-model/src/afterwards.rs	let out = crate::rt::run(async move { tokio::process::Command::new(program).arg(word).stdin(std::process::Stdio::null()).output().await }).await;
+crates/shellship-core/src/ssh.rs	let mut cmd = std::process::Command::new("ssh");
+crates/shellship-core/src/transfer.rs	let (mode, mtime) = (o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o));
+crates/shellship-core/src/transfer.rs	None => Upload::begin(&s0, pool, remote, old.clone(), meta.mode(), o).await?,
+crates/shellship-core/src/transfer.rs	None => Upload::begin(&s0, pool, remote, old, meta.mode(), o).await?,
+crates/shellship-core/src/transfer.rs	match crate::os::create(&file, crate::os::How::New, 0o600) {
+crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
+crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
+crates/shellship-desktop/build.rs	println!("cargo:rerun-if-changed={file}");
+crates/shellship-desktop/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
+crates/shellship-desktop/src/bars.rs	Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.labelled), ..tool("favorites", &p.label, p.icon, &p.tip) }),
+crates/shellship-desktop/src/bars.rs	Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
+crates/shellship-desktop/src/bars.rs	Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &p.tip, "search", "") }),
+crates/shellship-desktop/src/files.rs	if sure(&title, &text, btn("delete", button).danger()).await {
+crates/shellship-desktop/src/host.rs	let q = Ask::new(&format!("“{name}” Changed on {server}"), text, vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()]);
+crates/shellship-desktop/src/sheet.rs	pub fn danger(mut self) -> Btn {
+crates/shellship-desktop/src/sheet.rs	self.kind = "danger".into();
+crates/shellship-desktop/src/sheet.rs	self.last.borrow().right.iter().find(|b| (b.kind == "primary" || b.kind == "danger") && b.enabled).map(|b| b.id.to_string())
+crates/shellship-desktop/src/sheets/ask.rs	let strong = |b: &Btn| b.kind == "primary" || b.kind == "danger";
+crates/shellship-desktop/src/sheets/connection.rs	!settings::peek(|s| s.confirm_remove) || sure(&format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
+crates/shellship-desktop/src/sheets/connection.rs	if sure("Discard changes?", "Changes to a connection are not saved.", btn("discard", "Discard").danger()).await {
+crates/shellship-desktop/src/sheets/ended.rs	View { title, text: Some(text), right: vec![btn("cancel", "Cancel"), btn("now", now).danger()], ..View::default() }
+crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger()).await {
+crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger()).await {
+crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Forget the key of {name}?"), "The next connection will show its key again and ask whether to trust it.", btn("forget", "Forget").danger()).await {
+crates/shellship-desktop/src/sheets/settings.rs	if sure(&format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
+crates/shellship-desktop/src/sheets/small.rs	if sure(&title, &text, btn("apply", "Apply to All").danger()).await {
+crates/shellship-desktop/src/shots.rs	println!("{}", file.display());
+crates/shellship-desktop/src/stage.rs	let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "me@computer", "-f"]).arg(home.join(".ssh/id_ed25519")).stdin(std::process::Stdio::null()).status();
+crates/shellship-desktop/src/stage.rs	let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
+crates/shellship-desktop/src/stage.rs	unsafe: 1
+crates/shellship-desktop/src/system/macos.rs	let out = Command::new("/usr/bin/open").arg(path).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+crates/shellship-desktop/src/system/macos.rs	Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).stdin(Stdio::null()).output().is_ok_and(|o| o.stdout.starts_with(b"Dark"))
+crates/shellship-desktop/src/system/macos.rs	let _ = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).status();
+crates/shellship-desktop/src/system/mod.rs	let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
+crates/shellship-desktop/src/system/other.rs	eprintln!("{text}");
+crates/shellship-desktop/src/system/windows.rs	unsafe: 14
+crates/shellship-model/src/afterwards.rs	let out = crate::rt::blocking(move || crate::util::tool(program).args(args).stdin(std::process::Stdio::null()).output()).await;
 crates/shellship-model/src/askpass.rs	println!("{answer}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship askpass: {e}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship: askpass socket {}: {e}", path.display());
 crates/shellship-model/src/askpass.rs	eprintln!("shellship: keyring: {e}");
-crates/shellship-model/src/browser.rs	unsafe: 1
-crates/shellship-model/src/commands.rs	let mut c = std::process::Command::new("sh");
-crates/shellship-model/src/commands.rs	let mut c = crate::util::app_command("sh");
-crates/shellship-model/src/edit.rs	crate::util::app_command(program).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
-crates/shellship-model/src/edit.rs	crate::util::app_command(code).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {code}: {e}"))
+crates/shellship-model/src/commands.rs	let (mut command, input) = (if app { crate::util::app_command("sh") } else { std::process::Command::new("sh") }, Some(format!("(eval {}) </dev/null\nexit $?\n", shellship_core::ssh::shell_quote(text))));
+crates/shellship-model/src/commands.rs	let mut c = std::process::Command::new(shellship_core::os::system_program(r"WindowsPowerShell\v1.0\powershell.exe"));
 crates/shellship-model/src/encoding.rs	unsafe: 5
-crates/shellship-model/src/fmt.rs	unsafe: 9
 crates/shellship-model/src/jobs.rs	std::fs::set_permissions(dst, meta.permissions())?;
 crates/shellship-model/src/jobs.rs	let to = LocalFile::create(dst, temporary, meta.mode())?;
 crates/shellship-model/src/jobs.rs	to.file.set_permissions(meta.permissions())?;
-crates/shellship-model/src/keys.rs	let out = Command::new("ssh-add").arg("-l").arg("-E").arg("sha256").stdin(Stdio::null()).output().ok()?;
-crates/shellship-model/src/keys.rs	let mut cmd = Command::new("ssh-add");
-crates/shellship-model/src/keys.rs	run(Command::new("ssh-add").arg("-d").arg("--").arg(key)).map(|_| ())
-crates/shellship-model/src/keys.rs	let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-crates/shellship-model/src/keys.rs	let mut cmd = Command::new("ssh-keygen");
+crates/shellship-model/src/keys.rs	let out = tool("ssh-add").arg("-l").arg("-E").arg("sha256").stdin(Stdio::null()).output().ok()?;
+crates/shellship-model/src/keys.rs	let mut cmd = tool("ssh-add");
+crates/shellship-model/src/keys.rs	run(tool("ssh-add").arg("-d").arg("--").arg(key)).map(|_| ())
+crates/shellship-model/src/keys.rs	let mut cmd = tool("ssh-keygen");
 crates/shellship-model/src/keys.rs	cmd.args(["-t", "ed25519-sk", "-q", "-f"]).arg(path).arg("-C").arg(comment).args(["-N", ""]);
-crates/shellship-model/src/keys.rs	return run(Command::new("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
-crates/shellship-model/src/keys.rs	std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-crates/shellship-model/src/keystore.rs	let mode = std::fs::metadata(&path).map_or(0o600, |m| m.permissions().mode() & 0o777);
-crates/shellship-model/src/keystore.rs	let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+crates/shellship-model/src/keys.rs	return run(tool("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
+crates/shellship-model/src/keystore.rs	let mut f = os::create(Path::new(&tmp), os::How::New, mode)?;
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
-crates/shellship-model/src/keystore.rs	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
-crates/shellship-model/src/log.rs	let made = std::fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(file);
+crates/shellship-model/src/log.rs	let made = shellship_core::os::create(file, shellship_core::os::How::Empty, 0o600);
 crates/shellship-model/src/properties.rs	let found = local.iter().map(|p| p.metadata().ok().map(|m| (Some(m.uid()), Some(m.gid()), Some(m.mode()), m.is_dir()))).collect();
 crates/shellship-model/src/proxy.rs	eprintln!("ssh: {}", e.replace(char::is_control, " "));
-crates/shellship-model/src/queuefile.rs	let mut file = File::options().read(true).write(true).create(true).truncate(true).mode(0o600).open(&new)?;
+crates/shellship-model/src/queuefile.rs	let mut file = os::create(&new, os::How::Empty, 0o600)?;
+crates/shellship-model/src/saved.rs	fn tool(v: &Values) -> Option<Rc<dyn Tool>> {
 crates/shellship-model/src/settings.rs	eprintln!("shellship: cannot save {}: {e}", p.display());
-crates/shellship-model/src/sshconfig.rs	let out = tokio::process::Command::new("ssh").arg("-G")
-crates/shellship-model/src/tags.rs	unsafe: 2
-crates/shellship-model/src/terminal.rs	crate::util::app_command(program)
-crates/shellship-model/src/terminal_relay.rs	eprintln!("{message}\r\nPress Enter to close.");
-crates/shellship-model/src/terminal_relay.rs	eprintln!("ShellShip does not answer: {e}\r\nPress Enter to close.");
+crates/shellship-model/src/sshconfig.rs	let mut ssh = tokio::process::Command::new("ssh");
+crates/shellship-model/src/terminal.rs	shellship_core::os::create(&file, shellship_core::os::How::New, 0o700)?.write_all(text.as_bytes())?;
+crates/shellship-model/src/terminal_relay.rs	eprintln!("{message}");
+crates/shellship-model/src/terminal_relay.rs	eprintln!("Press Enter to close.");
+crates/shellship-model/src/terminal_relay.rs	match std::process::Command::new(program).args(parts).current_dir(dir).status() {
 crates/shellship-model/src/terminal_relay.rs	Err(e) => return eprintln!("shellship: terminal socket {}: {e}", path.display()),
-crates/shellship-model/src/terminal_relay.rs	unsafe: 9
-crates/shellship-model/src/util.rs	let runnable = |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-crates/shellship-model/src/vfs.rs	mode: Some(meta.permissions().mode() & 0o7777),
-crates/shellship-model/src/vfs.rs	unsafe: 1
 crates/shellship-qt/cpp/dialogs.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/dialogs.cpp	n->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/mainwindow.cpp	box.setTextFormat(Qt::RichText);

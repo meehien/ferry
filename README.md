@@ -1,10 +1,10 @@
 # ShellShip
 
-A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. Both share one model (`crates/shellship-model`) and one settings file.
+A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in Rust. On Linux it looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. On Windows and macOS its windows are made with [Slint](https://slint.dev). All of them share one model (`crates/shellship-model`).
 
-**Status: M0–M8 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, and an Arch package. See Install below and the roadmap.
+**Status: M0–M8 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, an Arch package, and build scripts for Windows and macOS. See Install below and the roadmap.
 
-**Front ends.** `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes and text size; the Qt version takes its look (Breeze style, colours, icons) from the desktop and also has a menu bar (Ctrl+M; ☰ in the toolbar while it is hidden) and a toolbar that can sit on any edge.
+**Front ends.** On Linux `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes and text size; the Qt version takes its look (Breeze style, colours, icons) from the desktop and also has a menu bar (Ctrl+M; ☰ in the toolbar while it is hidden) and a toolbar that can sit on any edge. The version for Windows and macOS (`crates/shellship-desktop`) has the same features and draws all its windows itself.
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views, with a ".." row for the enclosing folder) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
@@ -40,6 +40,12 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
 - **Fast transfers:** pipelined requests, files of 64 MiB or more spread over up to 4 SSH connections (with SFTP and with SCP, and only where the further logins need no question), many small files in flight, an optional tar stream. A queue with pause, resume, stop, retry, speed limits and a limit on how many run at once.
 - **The queue:** waiting transfers can be moved up and down, and one transfer can have a speed limit of its own. After a restart (or a crash) the unfinished ones are back, paused, and large files go on where they broke off. Only changes of permissions and owners are not kept. When all are done ShellShip can show a notification, disconnect, or let the computer sleep or shut down. The last two are chosen for one time only, and there is a minute to say no.
 - **Log** (Ctrl+Shift+L): what was copied and what failed, and what happened on the connections, at four levels of detail. It stays in memory unless you save it. Passwords, passphrases, keys and the text of your own commands are never in it, see `docs/security.md`.
+- **On Windows and macOS:**
+  - the terminal button opens Windows Terminal (a tab or a window) or the default terminal of the Mac, in the current folder and already logged in;
+  - passwords are kept in the Credential Manager or the Keychain, and deleted local files go to the Recycle Bin or the Trash;
+  - Automatic uses the built-in SSH on Windows, because OpenSSH for Windows can't share one login between connections;
+  - Windows can't have some characters in names, so `a:b` is stored as `a%3Ab` there;
+  - if two names in a folder differ only in upper and lower case and the disk takes them for the same, then the second one gets a number (`readme 2.txt`).
 - **Safe transfers:** a file has a hidden temporary name (`.name.….shellship-part`) in the same folder until it is complete, and only then takes the place of the old one. So a transfer that breaks leaves the old file as it was.
   - After a lost connection ShellShip connects again and goes on with what is already there. It does the same for files of 16 MiB or more when it was closed or killed, if the source still has the same size and time;
   - links, files with several names (hard links), files of another owner and files in a folder where you can't create new ones are written in place, because a replacement would break them;
@@ -81,7 +87,7 @@ Arch Linux:
     curl -LO https://raw.githubusercontent.com/meehien/shellship/main/arch/PKGBUILD
     makepkg -si
 
-Other distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5), CMake and Ninja, then:
+Other Linux distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5), CMake and Ninja, then:
 
     cargo build --release -p shellship-app
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
@@ -92,6 +98,18 @@ Then:
 - `shellship --connect` opens the connection window.
 - Dolphin and Files (with python-nautilus) offer "Open in ShellShip".
 
+Windows (x86-64), built in a container on any computer with Podman:
+
+    scripts/build-windows.sh      # writes dist/shellship.exe and dist/shellship-cli.exe
+
+Keep the two files in the same folder, because the terminal button starts `shellship-cli.exe`. They need no installation.
+
+macOS (Apple Silicon), on the Mac, with Podman and the Command Line Tools:
+
+    git archive HEAD | sh scripts/build-macos.sh /Applications
+
+Both take folders and `sftp://user@host:port/path` on the command line and open each in a tab.
+
 ## Layout
 | Path | What |
 |---|---|
@@ -99,7 +117,8 @@ Then:
 | `crates/shellship-model` | The application model, with no GUI toolkit (no GTK, GLib or GIO): locations and listings, settings (GKeyFile format), saved connections and their import, shared connections, the transfer queue, compare and sync, folders that are kept in sync, themes, places, Quick Open, file-operation decisions, edit sessions, askpass. A front end installs its main loop (`exec`) and desktop services (`platform`, `secrets::SecretStore`, `askpass::Prompts`, `edit::EditUi`) |
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
-| `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer |
+| `crates/shellship-desktop` | The front end for Windows and macOS, in Slint. `ui/`: the windows, `src/sheets/`: what is in the dialogs, `src/system/`: what differs between the two systems. `shellship-shots` (feature `shots`) makes pictures of all of it without a display, and `tests/layout.rs` checks them at four sizes. Both also run on Linux |
+| `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer; containers for the Windows and macOS builds |
 | `crates/shellship-cli` | `shellship-cli`, the engine and syncs from the command line (scripts, testing, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
 | `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox, and logins of every kind, each with both SSH engines |
@@ -140,6 +159,7 @@ The default direction is to the server (`--direction to-local` and `both` are th
 - Without a terminal nothing is ever asked: a login that needs a password ends with 3. `--batch` does the same in a terminal.
 
 ## Tests and benchmarks
+    cargo test -p shellship-desktop --features shots      # the windows for Windows and macOS
     docker build -t shellship-dev docker/
     docker run --rm -v "$PWD:/src" -w /src shellship-dev scripts/test-integration.sh
     docker run --rm --cap-add NET_ADMIN -v "$PWD:/src" -w /src shellship-dev scripts/bench.sh [local lan wan50 wan150]
@@ -162,7 +182,7 @@ Benchmark results are in `docs/bench/`. If the processors at both ends have AES 
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
 | M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
-| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done), syncs, JSON and exit codes in `shellship-cli` (done) |
+| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done), syncs, JSON and exit codes in `shellship-cli` (done), a client for Windows and macOS (done, not tried on a Mac yet) |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

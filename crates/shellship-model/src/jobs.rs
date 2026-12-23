@@ -5,7 +5,6 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use shellship_core::archive::{self, Format};
+use shellship_core::os::{self, MetadataExt};
 use shellship_core::place::LocalFile;
 use shellship_core::rules::{Replace, Rules};
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
@@ -1073,7 +1073,8 @@ async fn extract_one(item: &Item, dest: &Location, progress: &Arc<Progress>) -> 
     let Some((format, stem)) = Format::of(&name) else { return Err(Failure::Several(vec!["This is no archive that ShellShip knows".into()])) };
     let (conn, dir) = place_of(dest).await?;
     let (file, stem, progress) = (PathBuf::from(item.src.path_string()), stem.to_string(), progress.clone());
-    Work::run(async move { archive::extract(conn.as_ref().map(|c| &c.master), &file, &dir, &stem, format, &progress).await }).await.map_err(fail)
+    let missing = Work::run(async move { archive::extract(conn.as_ref().map(|c| &c.master), &file, &dir, &stem, format, &progress).await }).await.map_err(fail)?;
+    if missing.is_empty() { Ok(()) } else { Err(Failure::Several(missing)) }
 }
 
 async fn execute_item(job: &Job, n: usize, progress: &Arc<Progress>) -> Result<(), Failure> {
@@ -1114,7 +1115,7 @@ fn item_text(job: &Job, item: &Item, bytes: u64) -> String {
         (Some(d), Op::Extract) => format!("Extracted {from} in {}", d.display()),
         (Some(d), Op::Move) => format!("Moved {from} to {}{size}", d.join(&item.target_name).display()),
         (Some(d), _) => format!("Copied {from} to {}{size}", d.join(&item.target_name).display()),
-        (None, _) if job.trash => format!("Moved {from} to the trash"),
+        (None, _) if job.trash => format!("Moved {from} to the {}", crate::fileops::TRASH),
         (None, _) => format!("Deleted {from}"),
     }
 }
@@ -1323,7 +1324,7 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, any_link: 
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
-                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
+                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) && transfer::keeps_names(&dst) {
                     without(shellship_core::tarstream::get_tree(&pool.master, &path, &dst, o.any_link, progress2).await?)
                 } else {
                     let r = if dir {
@@ -1351,7 +1352,7 @@ fn local_copy_or_move(src: &Path, dst: &Path, is_move: bool, temporary: bool, ru
         match std::fs::rename(src, dst) {
             Ok(()) => return Ok(()),
             // Another file system: copy, then delete.
-            Err(e) if e.raw_os_error() == Some(18) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
             Err(e) => return Err(anyhow::anyhow!("{}: {e}", src.display())),
         }
     }
@@ -1391,7 +1392,7 @@ fn copy_tree(src: &Path, dst: &Path, rel: &Path, temporary: bool, rules: &Rules,
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
         let _ = std::fs::remove_file(dst);
-        std::os::unix::fs::symlink(target, dst)?;
+        os::make_link(&target, dst)?;
     } else if meta.is_dir() {
         if rules.empty_folders || rel.as_os_str().is_empty() {
             std::fs::create_dir_all(dst)?;
@@ -1406,10 +1407,11 @@ fn copy_tree(src: &Path, dst: &Path, rel: &Path, temporary: bool, rules: &Rules,
         // One without files may not be there.
         if dst.is_dir() {
             if rules.folder_times
-                && let (Ok(t), Ok(d)) = (meta.modified(), std::fs::File::open(dst))
+                && let Ok(t) = meta.modified()
             {
-                let _ = d.set_modified(t);
+                let _ = os::set_folder_time(dst, t);
             }
+            #[cfg(unix)]
             std::fs::set_permissions(dst, meta.permissions())?;
         }
     } else {
@@ -1426,16 +1428,24 @@ fn copy_tree(src: &Path, dst: &Path, rel: &Path, temporary: bool, rules: &Rules,
 fn copy_file(src: &Path, dst: &Path, meta: &std::fs::Metadata, temporary: bool, progress: &Arc<Progress>) -> anyhow::Result<()> {
     anyhow::ensure!(meta.is_file(), "not a file, folder or link");
     let from = std::fs::File::open(src)?;
-    if let Ok(there) = dst.metadata() {
-        anyhow::ensure!((there.dev(), there.ino()) != (meta.dev(), meta.ino()), "the same file");
-    }
+    anyhow::ensure!(!os::same_file(src, dst), "the same file");
     let new = dst.symlink_metadata().is_err();
     let to = LocalFile::create(dst, temporary, meta.mode())?;
-    let copy = || -> anyhow::Result<()> {
+    let linux = cfg!(target_os = "linux");
+    let mut buf = vec![0; if linux { 0 } else { 1 << 20 }];
+    let mut piece = || -> std::io::Result<u64> {
+        if linux {
+            // The kernel copies, or shares the blocks where the file system can.
+            return std::io::copy(&mut (&from).take(16 << 20), &mut &*to.file);
+        }
+        let n = (&from).read(&mut buf)?;
+        std::io::Write::write_all(&mut &*to.file, &buf[..n])?;
+        Ok(n as u64)
+    };
+    let mut copy = || -> anyhow::Result<()> {
         loop {
             gate(progress)?;
-            // The kernel copies, or shares the blocks where the file system can.
-            match std::io::copy(&mut (&from).take(16 << 20), &mut &*to.file)? {
+            match piece()? {
                 0 => break,
                 n => progress.bytes.fetch_add(n, Ordering::Relaxed),
             };
@@ -1455,15 +1465,6 @@ fn copy_file(src: &Path, dst: &Path, meta: &std::fs::Metadata, temporary: bool, 
             Err(e)
         }
     }
-}
-
-/// "name 2.ext", "name 3.ext"… the first that is not in `taken`.
-pub fn keep_both_name(name: &str, taken: &std::collections::HashSet<String>) -> String {
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
-        _ => (name, String::new()),
-    };
-    (2..).map(|n| format!("{stem} {n}{ext}")).find(|c| !taken.contains(c)).expect("some free name")
 }
 
 /// "m:ss" or "h:mm:ss".
@@ -1544,14 +1545,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keep_both() {
-        let taken: std::collections::HashSet<String> = ["a.txt", "a 2.txt", "dir", ".env"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(keep_both_name("a.txt", &taken), "a 3.txt");
-        assert_eq!(keep_both_name("dir", &taken), "dir 2");
-        assert_eq!(keep_both_name(".env", &taken), ".env 2");
-    }
-
-    #[test]
     fn what_is_tried_again() {
         let again = |e: anyhow::Error| matches!(fail(e), Failure::Error(_, true));
         assert!(again(anyhow::anyhow!("SFTP channel closed: connection closed")));
@@ -1572,11 +1565,13 @@ mod tests {
         std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("a.txt"), b"hello").unwrap();
         std::fs::write(src.join("sub/b.bin"), vec![7u8; 1000]).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("a.txt", src.join("link")).unwrap();
         let p = Arc::new(Progress::default());
         let all = Rules::default();
         local_copy_or_move(&src, &base.join("copy"), false, true, &all, &p).unwrap();
         assert_eq!(std::fs::read(base.join("copy/sub/b.bin")).unwrap().len(), 1000);
+        #[cfg(unix)]
         assert_eq!(std::fs::read_link(base.join("copy/link")).unwrap(), PathBuf::from("a.txt"));
         assert_eq!(p.bytes.load(Ordering::Relaxed), 1005);
         local_copy_or_move(&base.join("copy"), &base.join("moved"), true, true, &all, &p).unwrap();
@@ -1596,10 +1591,11 @@ mod tests {
         std::fs::write(src.join(".hidden"), "h").unwrap();
         std::fs::write(src.join("sub/x.log"), "l").unwrap();
         let day = std::time::UNIX_EPOCH + Duration::from_secs(86_400);
-        std::fs::File::open(src.join("sub")).unwrap().set_modified(day).unwrap();
+        os::set_folder_time(&src.join("sub"), day).unwrap();
         let some = Rules { masks: shellship_core::rules::Masks::parse("*.log"), hidden: false, empty_folders: false, folder_times: true, ..Rules::default() };
         let to = base.join("some");
-        assert_eq!(size_with(&src, Path::new(""), &some), 5 + 1000 + 5);
+        let link = if cfg!(unix) { 5 } else { 0 };
+        assert_eq!(size_with(&src, Path::new(""), &some), 5 + 1000 + link);
         local_copy_or_move(&src, &to, false, true, &some, &p).unwrap();
         assert!(to.join("sub/b.bin").exists() && !to.join("sub/x.log").exists() && !to.join(".hidden").exists() && !to.join("empty").exists());
         assert_eq!(to.join("sub").metadata().unwrap().modified().unwrap(), day);

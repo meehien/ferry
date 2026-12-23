@@ -3,6 +3,7 @@
 
 /names      names that lead out of the folder
 /links      links that lead out of the folder
+/windows    names and links that lead out of it on Windows, or are something else there
 /suid       a program with the set-user-ID bit
 /toolong    more data than was asked for
 /short      less data than was asked for
@@ -22,6 +23,10 @@ i, o = sys.stdin.buffer, sys.stdout.buffer
 DATA = b'written by the server\n'
 DIR, FILE, LINK = 0o40755, 0o100644, 0o120777
 LINKS = {b'inside': b'good.txt', b'absolute': b'/tmp/escaped-link', b'up': b'../../escaped-link', b'round': b'x/../../escaped-link', b'empty': b'', b'zero': b'a\0b'}
+
+W_NAMES = [b'..\\escaped-back', b'x\\..\\..\\escaped-twice', b'\\escaped-root', b'C:\\escaped-drive', b'C:escaped-here', b'good.txt:stream', b'con', b'NUL.txt', b'GOOD.TXT',
+           b'good.txt.', b'good.txt ', b'a<b>|c?*"']
+W_LINKS = {b'w-up': b'..\\..\\escaped-link', b'w-drive': b'C:\\escaped-link', b'w-root': b'\\escaped-link', b'w-share': b'\\\\127.0.0.1\\c$', b'w-pipe': b'\\\\.\\pipe\\x'}
 
 
 def text(b):
@@ -58,6 +63,8 @@ def listing(r, path):
               + [(b'../escaped-folder', DIR), (b'/tmp/escaped-folder', DIR)])
     elif path == b'/links':
         names(r, [good] + [(n, LINK) for n in LINKS])
+    elif path == b'/windows':
+        names(r, [good] + [(n, FILE) for n in W_NAMES] + [(b'..\\escaped-folder', DIR)] + [(n, LINK) for n in W_LINKS])
     elif path == b'/suid':
         names(r, [good, (b'program', 0o106755)])
     elif path == b'/count':
@@ -87,9 +94,9 @@ while len(head := i.read(4)) == 4:
     if kind == 16:
         names(r, [(s if s.startswith(b'/') else b'/', DIR)])
     elif kind == 19:
-        names(r, [(LINKS.get(os.path.basename(s), b'good.txt'), LINK)])
+        names(r, [((LINKS | W_LINKS).get(os.path.basename(s), b'good.txt'), LINK)])
     elif kind in (7, 17):
-        send(105, r + attrs(FILE if os.path.basename(s) in (b'good.txt', b'program') else DIR))
+        send(105, r + attrs(FILE if os.path.basename(s) in (b'good.txt', b'program', *W_NAMES) else DIR))
     elif kind == 8:
         send(105, r + attrs(FILE))
     elif kind in (3, 11):

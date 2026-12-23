@@ -6,9 +6,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use shellship_core::transfer::fold;
 use regex::{NoExpand, Regex, RegexBuilder};
 
 use crate::fmt;
+use crate::names;
 use crate::options;
 use crate::tool::{self, Line, Mark, News, Tell, Tool};
 use crate::vfs::{FileEntry, Location};
@@ -130,22 +132,30 @@ pub fn preview(form: &Form, dir: &Location, files: &[FileEntry], taken: &HashSet
             Err(e) => return Preview { rows: same(), error: Some(e) },
         }
     }
-    let old: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    let folds = names::folds(dir);
+    let old: HashSet<String> = files.iter().map(|f| key(&f.name, folds)).collect();
+    let taken: HashSet<String> = taken.iter().map(|n| key(n, folds)).filter(|n| !old.contains(n)).collect();
     let mut count: HashMap<String, usize> = HashMap::new();
     for r in &rows {
-        *count.entry(r.new.clone()).or_default() += 1;
+        *count.entry(key(&r.new, folds)).or_default() += 1;
     }
     for r in &mut rows {
         r.problem = match r.new.as_str() {
             "" | "." | ".." => Some("There is no name left"),
-            n if n.contains('/') => Some("Names can't contain “/”"),
             n if n.len() > 255 => Some("The name is too long"),
-            n if count[n] > 1 => Some("Another one gets the same name"),
-            n if n != r.old && taken.contains(n) && !old.contains(n) => Some("This name is already taken"),
+            n if count[&key(n, folds)] > 1 => Some("Another one gets the same name"),
+            n if n != r.old && taken.contains(&key(n, folds)) => Some("This name is already taken"),
+            // A name that stays is possible, whatever this computer thinks of it.
+            n if n != r.old => names::problem(dir, n),
             _ => None,
         };
     }
     Preview { rows, error: None }
+}
+
+/// Two names with the same one can't be in a folder.
+fn key(name: &str, folds: bool) -> String {
+    if folds { fold(name) } else { name.into() }
 }
 
 /// The last line of a message, which has the reason.
@@ -198,16 +208,17 @@ pub async fn run(dir: &Location, preview: &Preview) -> Vec<String> {
         return Vec::new();
     }
     // The folder may have changed since: nothing is replaced.
+    let folds = names::folds(dir);
     let now: HashSet<String> = match crate::vfs::list(dir).await {
-        Ok(l) => l.into_iter().map(|e| e.name).collect(),
+        Ok(l) => l.into_iter().map(|e| key(&e.name, folds)).collect(),
         Err(e) => return vec![e],
     };
     let pairs = preview.pairs();
-    let old: HashSet<&str> = pairs.iter().map(|p| p.0.as_str()).collect();
-    if let Some((_, new)) = pairs.iter().find(|(_, new)| now.contains(new) && !old.contains(new.as_str())) {
+    let old: HashSet<String> = pairs.iter().map(|p| key(&p.0, folds)).collect();
+    if let Some((_, new)) = pairs.iter().find(|(_, new)| now.contains(&key(new, folds)) && !old.contains(&key(new, folds))) {
         return vec![format!("There is a “{new}” now. Nothing was renamed")];
     }
-    let groups = groups(&pairs);
+    let groups = groups(&pairs, folds);
     match dir {
         Location::Local(p) => {
             let p = p.clone();
@@ -368,19 +379,19 @@ fn is_temporary(path: &str) -> bool {
 /// room comes first. The members of a group need each other, so that a group
 /// ends with its first failure. In a circle (a to b, b to a) one waits under a
 /// temporary name, which is the first step of its group then.
-fn groups(pairs: &[(String, String)]) -> Vec<Vec<(String, String)>> {
-    let to: HashMap<&str, &str> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    let from: HashMap<&str, &str> = pairs.iter().map(|(a, b)| (b.as_str(), a.as_str())).collect();
+fn groups(pairs: &[(String, String)], folds: bool) -> Vec<Vec<(String, String)>> {
+    let to: HashMap<String, &str> = pairs.iter().map(|(a, b)| (key(a, folds), b.as_str())).collect();
+    let from: HashMap<String, &str> = pairs.iter().map(|(a, b)| (key(b, folds), a.as_str())).collect();
     let mut done = HashSet::new();
     let mut out = Vec::new();
     // First those at the end of a row: nobody has the name that they get.
-    let last = pairs.iter().filter(|(_, new)| !to.contains_key(new.as_str()));
+    let last = pairs.iter().filter(|(_, new)| !to.contains_key(&key(new, folds)));
     for (old, _) in last.chain(pairs) {
         let mut group = Vec::new();
         let mut at = Some(old.as_str());
         while let Some(old) = at.filter(|o| done.insert(*o)) {
-            group.push((old.to_string(), to[old].to_string()));
-            at = from.get(old).copied();
+            group.push((old.to_string(), to[&key(old, folds)].to_string()));
+            at = from.get(&key(old, folds)).copied();
         }
         if at.is_some() && !group.is_empty() {
             // Back at the first one, whose new name is the old one of the last.
@@ -456,17 +467,21 @@ mod tests {
         }
         // A row, a circle of three, and one alone.
         let pairs = [("1", "2"), ("2", "3"), ("3", "4"), ("a", "b"), ("b", "c"), ("c", "a"), ("x", "y")].map(|(a, b)| (a.to_string(), b.to_string()));
-        let all = groups(&pairs);
+        let all = groups(&pairs, false);
         assert_eq!(all.iter().map(Vec::len).sum::<usize>(), 8);
         for g in &all {
             local(&dir, g).unwrap();
         }
         assert_eq!(read(), "2=1 3=2 4=3 a=c b=a c=b y=x");
         // A failure in a circle leaves everything as it was, or renamed.
-        let circle = groups(&[("a", "b"), ("b", "gone/c"), ("gone/c", "a")].map(|(a, b)| (a.to_string(), b.to_string())));
+        let circle = groups(&[("a", "b"), ("b", "gone/c"), ("gone/c", "a")].map(|(a, b)| (a.to_string(), b.to_string())), false);
         assert!(local(&dir, &circle[0]).is_err());
         assert_eq!(read().split(' ').count(), 7);
         assert!(!read().contains(TEMPORARY));
+        // Where “A” is “a” a name can change its letters, and take one that becomes free.
+        for g in groups(&[("a", "A"), ("b", "X"), ("x", "y")].map(|(a, b)| (a.to_string(), b.to_string())), true) {
+            assert!(g[0].0 != "b" && (g[0].0 != "x" || g[1].0 == "b"), "{g:?}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

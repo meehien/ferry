@@ -1,0 +1,108 @@
+// Colours, measures and the texts of the interface. The colours come from the theme (shellship-model, theme.rs).
+
+export global C {
+    in property <bool> dark: true;
+    in property <color> window: #282828;
+    in property <color> text: #dedede;
+    in property <color> list: #1e1e1e;
+    in property <color> toolbar: #323232;
+    in property <color> sidebar: #2a2a2a;
+    in property <color> popover: #2c2c2c;
+    in property <color> card: #2e2e2e;
+    in property <color> accent: #0058d0;
+    in property <color> accent-text: #4d8ade;
+    in property <color> on-accent: #ffffff;
+    in property <color> border: #3a3a3a;
+    in property <color> zebra: #262626;
+    in property <color> secondary: #9b9b9b;
+    in property <color> faint: #727272;
+    in property <color> bar: #262626;
+    in property <color> line: #141414;
+    in property <color> column-line: #191919;
+    in property <color> other-selection: #464646;
+    in property <color> icon: #b0b0b0;
+    in property <color> hover: #dedede0a;
+    in property <color> tint: #dedede0f;
+    in property <color> tint-strong: #dedede1a;
+    in property <color> tab: #363636;
+    in property <color> panel: #232323;
+    in property <color> trough: #373737;
+    in property <color> folder: #4a9bec;
+    out property <color> bad: dark ? #f0716f : #c01c28;
+    out property <color> good: dark ? #6cc785 : #1a7f37;
+    out property <color> danger: #c42b1c;
+}
+
+// One unit is the space between things that belong together; groups are two apart (docs/ui-rules.md).
+export global M {
+    in property <length> unit: 6px;
+    in property <length> font: 13px;
+    in property <length> small: 12px;
+    in property <string> mono: "Consolas";
+    // Everything that is pressed is at least so high.
+    out property <length> control: 28px;
+    out property <length> icon: 16px;
+    out property <length> radius: 5px;
+}
+
+// Switched on by the layout test: every Label then says whether its text is cut.
+export global Dbg { in property <bool> on; }
+
+export global Icons {
+    // The picture of a name; the colour is for those that follow the theme.
+    pure callback get(string, color) -> image;
+    // It is drawn in the colour of the text beside it.
+    pure callback plain(string) -> bool;
+}
+
+// The hover text of the window: one at a time, above everything.
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> shown;
+}
+
+// All text is a Label. Only places of a fixed width may shorten a text (may-elide), and they show all of it on hover.
+export component Label inherits Text {
+    in property <bool> may-elide;
+    out property <bool> cut: self.wrap == TextWrap.no-wrap ? self.preferred-width > self.width + 0.5px : self.preferred-height > self.height + 0.5px;
+    font-size: M.font;
+    color: C.text;
+    vertical-alignment: center;
+    accessible-description: Dbg.on && self.cut && !self.may-elide ? "cut" : "";
+}
+
+export component Picture inherits Image {
+    in property <string> name;
+    in property <color> tone: C.icon;
+    in property <length> size: M.icon;
+    width: size;
+    height: size;
+    source: Icons.get(name, C.folder);
+    colorize: Icons.plain(name) ? tone : transparent;
+    image-fit: contain;
+}
+
+// Shows `text` after the pointer rested for 0.6 s.
+export component TipOn {
+    in property <string> text;
+    in property <bool> hover;
+    in property <length> at-x;
+    in property <length> at-y;
+    width: 0;
+    height: 0;
+    Timer {
+        interval: 600ms;
+        running: root.hover && root.text != "" && !(Tip.shown && Tip.text == root.text);
+        triggered => {
+            Tip.text = root.text;
+            Tip.x = root.at-x;
+            Tip.y = root.at-y;
+            Tip.shown = true;
+        }
+    }
+    changed hover => {
+        if (!self.hover && Tip.text == root.text) { Tip.shown = false; }
+    }
+}

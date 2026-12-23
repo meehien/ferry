@@ -1,0 +1,121 @@
+import { C, M, Label, Picture } from "theme.slint";
+import { Menu, MenuEntry } from "types.slint";
+import { Act } from "act.slint";
+
+component EntryRow inherits Rectangle {
+    in property <MenuEntry> e;
+    in property <bool> current;
+    in property <bool> signs;
+    callback hover;
+    callback pick;
+    height: e.line ? 9px : 26px;
+    background: current && !e.line && !e.heading ? C.accent : transparent;
+    border-radius: 4px;
+    property <color> fg: e.heading ? C.secondary : current ? C.on-accent : C.text;
+    if !e.line: Rectangle {
+        accessible-role: button;
+        accessible-label: e.label;
+        accessible-enabled: e.enabled;
+        accessible-action-default => { root.pick(); }
+    }
+    if e.line: Rectangle { height: 1px; background: C.border; }
+    // Not conditional: it says how wide the menu has to be.
+    HorizontalLayout {
+        visible: !e.line;
+        padding-left: M.unit;
+        padding-right: M.unit;
+        spacing: M.unit;
+        opacity: e.enabled || e.heading ? 1 : 0.45;
+        if signs: Rectangle {
+            width: 14px;
+            if e.on && !e.dot: Picture { name: e.radio ? "dot" : "check"; size: 14px; tone: fg; }
+            if e.dot: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: e.colour; border-width: e.on ? 2px : 0; border-color: fg; }
+        }
+        Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
+        if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : C.secondary; } }
+        if e.sub: VerticalLayout { alignment: center; Picture { name: "right"; size: 14px; tone: current ? C.on-accent : C.secondary; } }
+    }
+    TouchArea {
+        clicked => { root.pick(); }
+        changed has-hover => { if (self.has-hover) { root.hover(); } }
+    }
+}
+
+export component MenuPanel inherits Rectangle {
+    in property <Menu> menu;
+    in property <int> level;
+    in property <length> room-width;
+    in property <length> room-height;
+    property <length> wanted: list.preferred-height + 2 * M.unit;
+    property <bool> signs: menu.entries.length > 0 && menu.entries[0].checkable;
+    width: max(menu.width, list.preferred-width + 2 * M.unit);
+    height: min(wanted, room-height - 8px);
+    // To the other side, or upwards, where there is no room.
+    x: max(4px, menu.x + self.width + 4px <= room-width ? menu.x : min(menu.other-x - self.width, room-width - self.width - 4px));
+    y: max(4px, menu.y + self.height + 4px <= room-height ? menu.y : menu.other-y - self.height >= 4px && level == 0 ? menu.other-y - self.height : room-height - self.height - 4px);
+    background: C.popover;
+    border-width: 1px;
+    border-color: C.border;
+    border-radius: 7px;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000070;
+    // Submenus open beside it.
+    init => { Act.menu-place(root.level, root.x, root.y, root.width); }
+    changed x => { Act.menu-place(root.level, root.x, root.y, root.width); }
+    changed y => { Act.menu-place(root.level, root.x, root.y, root.width); }
+    changed width => { Act.menu-place(root.level, root.x, root.y, root.width); }
+    TouchArea { }
+    Flickable {
+        x: M.unit;
+        y: M.unit;
+        width: parent.width - 2 * M.unit;
+        height: parent.height - 2 * M.unit;
+        content-height: list.preferred-height;
+        mouse-drag-pan-enabled: false;
+        content-width: self.width;
+        // No width here: the menu is as wide as this wants to be.
+        list := VerticalLayout {
+            for e[i] in menu.entries: EntryRow {
+                e: e;
+                current: i == menu.current;
+                signs: root.signs;
+                hover => { Act.menu-hover(root.level, i); }
+                pick => { Act.menu-pick(root.level, i); }
+            }
+        }
+    }
+}
+
+export component MenuBar inherits Rectangle {
+    in property <[string]> titles;
+    in property <int> open: -1;
+    height: 28px;
+    background: C.window;
+    HorizontalLayout {
+        padding-left: M.unit;
+        alignment: start;
+        for t[i] in titles: Rectangle {
+            property <bool> hover <=> ta.has-hover;
+            background: i == root.open ? C.tint-strong : ta.has-hover ? C.tint : transparent;
+            // Reached with the arrow keys
+            property <bool> on: i == root.open;
+            changed on => { if (self.on) { Act.menu-title(i, self.absolute-position.x, self.absolute-position.y + self.height, false); } }
+            border-radius: 4px;
+            height: 24px;
+            y: 2px;
+            accessible-role: button;
+            accessible-label: t;
+            accessible-action-default => { Act.menu-title(i, self.absolute-position.x, self.absolute-position.y + self.height, true); }
+            HorizontalLayout { padding-left: 1.5 * M.unit; padding-right: 1.5 * M.unit; Label { text: t; } }
+            ta := TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { Act.menu-title(i, parent.absolute-position.x, parent.absolute-position.y + parent.height, true); }
+                }
+                changed has-hover => {
+                    if (self.has-hover && root.open >= 0 && root.open != i) { Act.menu-title(i, parent.absolute-position.x, parent.absolute-position.y + parent.height, false); }
+                }
+            }
+        }
+    }
+}

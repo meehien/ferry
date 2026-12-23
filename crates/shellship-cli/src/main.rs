@@ -140,8 +140,16 @@ fn has_terminal() -> bool {
     std::fs::File::options().read(true).write(true).open(name).is_ok()
 }
 
+fn main() {
+    // On Windows, this program is what ShellShip's window starts in a terminal.
+    if let Some(code) = shellship_model::askpass::client_main() {
+        std::process::exit(code);
+    }
+    work();
+}
+
 #[tokio::main]
-async fn main() {
+async fn work() {
     let cli = Cli::parse();
     CONNECTIONS.set_level(match cli.log_level.as_str() {
         "errors" => Level::Error,
@@ -312,7 +320,7 @@ async fn command(cli: &Cli, master: &Master, out: &Out, progress: &Arc<Progress>
         }
         Cmd::GetDir { remote, local, tar, tune } => {
             let pool = pool(tune).await?;
-            errors = if *tar {
+            errors = if *tar && transfer::keeps_names(local) {
                 tarstream::get_tree(master, remote, local, false, progress.clone()).await?
             } else {
                 transfer::get_tree(&pool, remote, local, &tune.options(), progress).await?.errors

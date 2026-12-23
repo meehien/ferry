@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 use shellship_core::native::keys as native;
 use shellship_core::native::prompt::Prompter;
 
+use crate::util::tool;
+
 fn has(tool: &str) -> bool {
     crate::util::find_program(tool).is_some()
 }
@@ -146,7 +148,7 @@ impl Key {
 }
 
 pub fn ssh_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()).join(".ssh")
+    shellship_core::os::home().join(".ssh")
 }
 
 /// Parse "type base64 comment".
@@ -205,13 +207,18 @@ pub fn all_keys() -> Vec<Key> {
 
 // ---- the agent ------------------------------------------------------------------------------
 
+/// Does OpenSSH's own program talk to the agent? On Windows it can be PuTTY's.
+fn agent_program() -> bool {
+    cfg!(unix) && has("ssh-add")
+}
+
 /// Fingerprints loaded in ssh-agent; None when no agent is reachable.
 pub fn agent_fingerprints() -> Option<Vec<String>> {
-    std::env::var_os("SSH_AUTH_SOCK")?;
-    if !has("ssh-add") {
+    shellship_core::os::usual_agent()?;
+    if !agent_program() {
         return crate::rt::block_on(native::agent_fingerprints());
     }
-    let out = Command::new("ssh-add").arg("-l").arg("-E").arg("sha256").stdin(Stdio::null()).output().ok()?;
+    let out = tool("ssh-add").arg("-l").arg("-E").arg("sha256").stdin(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // Exit status 1 with "The agent has no identities." is an empty agent.
     if !out.status.success() && out.status.code() != Some(1) {
@@ -232,22 +239,22 @@ fn run(cmd: &mut Command) -> Result<String, String> {
 
 /// Add a key to the agent; a passphrase is asked through ShellShip's askpass dialog.
 pub fn agent_add(key: &Path) -> Result<(), String> {
-    if !has("ssh-add") {
+    if !agent_program() {
         let (key, ask) = (key.to_path_buf(), Prompter { env: crate::askpass::env("ssh-agent"), silent: false });
         return crate::rt::block_on(async move { native::agent_add(&key, &ask).await }).map_err(|e| format!("{e:#}"));
     }
-    let mut cmd = Command::new("ssh-add");
+    let mut cmd = tool("ssh-add");
     cmd.arg("--").arg(key).envs(crate::askpass::env("ssh-agent"));
     run(&mut cmd).map(|_| ())
 }
 
 pub fn agent_remove(key: &Path) -> Result<(), String> {
-    if !has("ssh-add") {
+    if !agent_program() {
         let key = key.to_path_buf();
         return crate::rt::block_on(async move { native::agent_remove(&key).await }).map_err(|e| format!("{e:#}"));
     }
     // ssh-add -d wants the public key next to the private one.
-    run(Command::new("ssh-add").arg("-d").arg("--").arg(key)).map(|_| ())
+    run(tool("ssh-add").arg("-d").arg("--").arg(key)).map(|_| ())
 }
 
 // ---- generating and changing keys ---------------------------------------------------------
@@ -296,8 +303,7 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = shellship_core::os::set_mode(dir, 0o700);
     }
     // Not with ssh-keygen: it takes a passphrase only as an argument, which
     // every user of the computer can read, or by asking again.
@@ -307,7 +313,7 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
     if !has("ssh-keygen") {
         return Err("Keys on a security key need OpenSSH (ssh-keygen)".into());
     }
-    let mut cmd = Command::new("ssh-keygen");
+    let mut cmd = tool("ssh-keygen");
     cmd.args(["-t", "ed25519-sk", "-q", "-f"]).arg(path).arg("-C").arg(comment).args(["-N", ""]);
     // It asks for a touch (and maybe a PIN) through askpass.
     cmd.envs(crate::askpass::env("security key"));
@@ -327,7 +333,7 @@ pub fn generate(kind: KeyType, path: &Path, comment: &str, passphrase: &str) -> 
 pub fn change_passphrase(key: &Path, old: &str, new: &str) -> Result<(), String> {
     if !native::knows(key) && has("ssh-keygen") {
         // ssh-keygen asks for both itself, see `generate`.
-        return run(Command::new("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
+        return run(tool("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
     }
     native::change_passphrase(key, old, new).map_err(|e| format!("{e:#}"))
 }
@@ -452,8 +458,9 @@ pub async fn install(server: &crate::vfs::Server, key: &Key) -> Result<(), Strin
         };
         if let Some(text) = with_line(text, &line) {
             std::fs::write(&tmp, &text)?;
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            // On Windows the server's file gets the usual mode of a new one.
+            #[cfg(unix)]
+            shellship_core::os::set_mode(&tmp, 0o600)?;
             shellship_core::transfer::put_file(&pool, &tmp, path, &o, &progress).await?;
         }
         let _ = std::fs::remove_dir_all(&dir);

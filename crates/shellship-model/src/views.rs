@@ -226,7 +226,7 @@ impl Form {
         }
         let (now, normal) = (self.tab.view(&self.loc), self.normal());
         let Some(column) = id.strip_prefix(COLUMN) else { return options::view_row(id, &now, &normal) };
-        let title = ColumnLayout::ALL.iter().find(|(c, _)| *c == column)?.1;
+        let title = ColumnLayout::of(self.remote()).find(|(c, _)| *c == column)?.1;
         let on = now.columns.shows(column, self.remote());
         Some(Row {
             id: id.into(),
@@ -566,11 +566,11 @@ mod tests {
             f.set("for", "folder");
             f.set("group", "kind");
             f.set("show-hidden", "false");
-            f.set("column:owner", "true");
+            f.set("column:created", "true");
             f.set("density", "compact");
             settings::forget();
             let v = tab.view(&www);
-            assert_eq!((v.group, v.show_hidden, v.density, v.columns.shows("owner", false)), (Group::Kind, false, Density::Compact, true));
+            assert_eq!((v.group, v.show_hidden, v.density, v.columns.shows("created", false)), (Group::Kind, false, Density::Compact, true));
             assert_eq!(tab.view(&Location::Local("/srv/www/".into())), v);
             assert_eq!((tab.view(&sub), tab.view(&other)), (View::default(), View::default()));
             assert!(f.row_of("group").unwrap().changed);

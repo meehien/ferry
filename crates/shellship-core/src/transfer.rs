@@ -10,10 +10,9 @@
 //! A file is written under a temporary name first (see [`crate::place`]), and
 //! a large one goes on where an earlier transfer broke off (see [`crate::parts`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::future::Future;
-use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -24,6 +23,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::links::{self, Link};
+use crate::os::{FileExt, MetadataExt};
 use crate::parts::{self, Left, Ranges, Record, Source};
 use crate::place::{LocalFile, TempName};
 use crate::rules::{Replace, Rules};
@@ -957,12 +957,11 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
     // An earlier transfer of the same file.
     let record = (o.temporary && size >= parts::MIN_SIZE && (s0.shell().is_none() || ranges.is_some())).then(|| {
         let key = format!("up\0{}\0{}\0{remote}", server_id(&pool.master), local.display());
-        use std::os::unix::fs::MetadataExt;
         Record::open(&key, Source { size, mtime: (meta.mtime(), meta.mtime_nsec() as u32) })
     });
     let record = record.flatten();
     if let Some(shell) = s0.shell() {
-        let (mode, mtime) = (o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o));
+        let (mode, mtime) = (o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o));
         let attrs = Attrs { size: Some(size), permissions: Some(mode), mtime, ..Default::default() };
         match ranges {
             Some(_) => crate::ranges::put(pool, shell, file, &attrs, remote, connections, o.temporary, record, progress).await?,
@@ -992,7 +991,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         }
         let (mut up, h) = match up {
             Some(up) => up,
-            None => Upload::begin(&s0, pool, remote, old.clone(), meta.permissions().mode(), o).await?,
+            None => Upload::begin(&s0, pool, remote, old.clone(), meta.mode(), o).await?,
         };
         progress.skip(done.total());
         if up.is_temporary() && record.start(&up.path, done).is_ok() {
@@ -1004,7 +1003,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
     }
     let (up, h) = match started {
         Some(s) => s,
-        None => Upload::begin(&s0, pool, remote, old, meta.permissions().mode(), o).await?,
+        None => Upload::begin(&s0, pool, remote, old, meta.mode(), o).await?,
     };
     let n = channels_for(size, o.channels, pool.len());
     let own = if n == 1 { vec![s0] } else { (0..n).map(|i| pool.session(i).clone()).collect() };
@@ -1133,8 +1132,62 @@ pub struct TreeStats {
 }
 
 struct RemoteFile {
-    rel: PathBuf,
+    remote: String,
+    local: PathBuf,
+    /// Folders between it and the one that is copied.
+    depth: usize,
     attrs: Attrs,
+}
+
+/// Where the entries of a server's folder go. A file system that `folds` takes
+/// some of the names for the same one. The first in the order of
+/// the names keeps its name then, and the others get a number.
+fn local_names(entries: &[DirEntry], folds: impl FnOnce() -> bool, rules: &Rules) -> Vec<String> {
+    let mut names: Vec<String> = entries.iter().map(|e| rules.local(&e.name).into_owned()).collect();
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by(|a, b| entries[*a].name.cmp(&entries[*b].name));
+    let mut used = HashSet::with_capacity(names.len());
+    let again: Vec<usize> = order.into_iter().filter(|i| !used.insert(fold(&names[*i]))).collect();
+    if !again.is_empty() && folds() {
+        for i in again {
+            let (stem, ending) = match names[i].rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() && !entries[i].attrs.is_dir() => (s, format!(".{e}")),
+                _ => (names[i].as_str(), String::new()),
+            };
+            let new = (2..).map(|n| format!("{stem} {n}{ending}")).find(|n| !used.contains(&fold(n)));
+            names[i] = new.unwrap_or_default();
+            used.insert(fold(&names[i]));
+        }
+    }
+    names
+}
+
+/// What a file system compares that does not tell large from small letters.
+#[must_use]
+pub fn fold(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// Can a server's names go into this folder as they are? A tar stream has to
+/// store them unseen, so it can only be used where this is true.
+pub fn keeps_names(folder: &Path) -> bool {
+    !cfg!(windows) && !folds_case(folder)
+}
+
+/// Is a name in this folder, or the nearest one that is there, the same in
+/// small letters? The folder itself is the judge.
+pub fn folds_case(folder: &Path) -> bool {
+    let Some(folder) = folder.ancestors().find(|f| f.is_dir()) else { return cfg!(windows) };
+    let name = format!(".shellship-{:016x}-", rand::random::<u64>());
+    let (file, other) = (folder.join(format!("{name}a")), folder.join(format!("{name}A")));
+    match crate::os::create(&file, crate::os::How::New, 0o600) {
+        Ok(_) => {
+            let same = other.symlink_metadata().is_ok();
+            let _ = std::fs::remove_file(file);
+            same
+        }
+        Err(_) => cfg!(any(windows, target_os = "macos")),
+    }
 }
 
 /// Download a remote directory tree into `local_dir` (created if needed).
@@ -1155,53 +1208,57 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     let (mut files, mut links) = (Vec::new(), Vec::new());
     let mut listing = JoinSet::new();
     let walk_slots = Arc::new(Semaphore::new(o.files.max(1)));
-    let spawn_list = |listing: &mut JoinSet<_>, rel: PathBuf| {
+    // A folder: its path from the first one, there and here, and how deep it is.
+    let spawn_list = |listing: &mut JoinSet<_>, rel: String, remote: String, local: PathBuf, depth: usize| {
         let s = pool.any().clone();
-        let path = join_remote(remote_dir, &rel);
         let slots = walk_slots.clone();
         listing.spawn(async move {
             let _slot = slots.acquire_owned().await;
-            (rel, s.read_dir(&path).await)
+            let entries = s.read_dir(&remote).await;
+            (rel, remote, local, depth, entries)
         });
     };
-    spawn_list(&mut listing, PathBuf::new());
+    let folds = OnceLock::new();
+    spawn_list(&mut listing, String::new(), remote_dir.into(), local_dir.into(), 0);
     while let Some(r) = listing.join_next().await {
-        let (rel, entries) = r?;
+        let (rel, folder, dir, depth, entries) = r?;
         let entries = match entries {
             Ok(e) => e,
             Err(e) if pool.is_closed() => return Err(e),
             Err(e) => {
-                stats.errors.push(format!("{}: {e:#}", join_remote(remote_dir, &rel)));
+                stats.errors.push(format!("{folder}: {e:#}"));
                 continue;
             }
         };
-        for e in entries {
-            let child = rel.join(&e.name);
-            if rules.leaves_out(&child, e.attrs.is_dir()) {
+        let names = local_names(&entries, || *folds.get_or_init(|| folds_case(local_dir)), rules);
+        for (e, name) in entries.into_iter().zip(names) {
+            let child = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
+            if rules.leaves_out_text(&child, e.attrs.is_dir()) {
                 continue;
             }
+            let (remote, local) = (remote_child(&folder, &e.name), dir.join(name));
             if e.attrs.is_dir() {
                 if rules.empty_folders {
-                    std::fs::create_dir_all(local_dir.join(rules.local(&child)))?;
+                    std::fs::create_dir_all(&local)?;
                 }
                 if rules.folder_times {
-                    times.push((local_dir.join(rules.local(&child)), e.attrs));
+                    times.push((local.clone(), e.attrs));
                 }
                 stats.dirs += 1;
-                spawn_list(&mut listing, child);
-            } else if o.finished.as_ref().is_some_and(|f| f.has(&join_remote(remote_dir, &child), e.attrs.size.unwrap_or(0), e.attrs.mtime)) {
+                spawn_list(&mut listing, child, remote, local, depth + 1);
+            } else if o.finished.as_ref().is_some_and(|f| f.has(&remote, e.attrs.size.unwrap_or(0), e.attrs.mtime)) {
                 progress.skip(e.attrs.size.unwrap_or(0));
                 stats.files += 1;
             } else if e.attrs.is_symlink() {
-                links.push(RemoteFile { rel: child, attrs: e.attrs });
-            } else if stays(&local_dir.join(rules.local(&child)), &e.attrs, o) {
+                links.push(RemoteFile { remote, local, depth, attrs: e.attrs });
+            } else if stays(&local, &e.attrs, o) {
                 progress.skip(e.attrs.size.unwrap_or(0));
                 stats.kept += 1;
             } else {
                 if !rules.empty_folders {
-                    std::fs::create_dir_all(local_dir.join(rules.local(&rel)))?;
+                    std::fs::create_dir_all(&dir)?;
                 }
-                files.push(RemoteFile { rel: child, attrs: e.attrs });
+                files.push(RemoteFile { remote, local, depth, attrs: e.attrs });
             }
         }
     }
@@ -1213,8 +1270,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         let s = pool.any().clone();
         progress.gate().await?;
         let permit = slots.clone().acquire_owned().await?;
-        let remote = join_remote(remote_dir, &f.rel);
-        let local = local_dir.join(rules.local(&f.rel));
+        let (remote, local) = (f.remote, f.local);
         let (p, o, progress) = (pool.clone(), o.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
@@ -1235,7 +1291,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
     if progress.is_cancelled() {
         return Err(Cancelled.into());
     }
-    get_links(pool, remote_dir, local_dir, links, o, progress, &mut stats).await?;
+    get_links(pool, links, o, progress, &mut stats).await?;
     for (dir, attrs) in times {
         // One that was left out as empty is not there.
         if let Ok(d) = File::open(dir) {
@@ -1246,21 +1302,21 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
 }
 
 /// The links of a downloaded tree, after all of its files.
-async fn get_links(pool: &Pool, remote_dir: &str, local_dir: &Path, links: Vec<RemoteFile>, o: &Options, progress: &Progress, stats: &mut TreeStats) -> Result<()> {
+async fn get_links(pool: &Pool, links: Vec<RemoteFile>, o: &Options, progress: &Progress, stats: &mut TreeStats) -> Result<()> {
     let slots = Arc::new(Semaphore::new(o.files.max(1)));
     let mut tasks = JoinSet::new();
-    for RemoteFile { rel, attrs } in links {
-        let (s, slots, path) = (pool.any().clone(), slots.clone(), join_remote(remote_dir, &rel));
+    for RemoteFile { remote, local, depth, attrs } in links {
+        let (s, slots) = (pool.any().clone(), slots.clone());
         tasks.spawn(async move {
             let _slot = slots.acquire_owned().await;
-            let link = s.readlink(&path).await.map(|target| Link { rel, target: target.into(), attrs });
-            (path, link)
+            let link = s.readlink(&remote).await.map(|target| Link { path: local, depth, target: target.into(), attrs });
+            (remote, link)
         });
     }
     while let Some(r) = tasks.join_next().await {
         progress.gate().await?;
         let (path, link) = r?;
-        tally_link(stats, link.and_then(|l| l.make(local_dir, &o.rules, o.any_link)).context(path), pool)?;
+        tally_link(stats, link.and_then(|l| l.make(&o.rules, o.any_link)).context(path), pool)?;
     }
     Ok(())
 }
@@ -1316,7 +1372,7 @@ async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &A
             set_times(&file, attrs);
             // Without set-user-ID and the like: a server does not decide that here.
             if let Some(p) = attrs.permissions {
-                let _ = file.set_permissions(std::fs::Permissions::from_mode(p & 0o777));
+                let _ = crate::os::set_file_mode(&file, p & 0o777);
             }
         }
         Ok(reached)
@@ -1561,7 +1617,7 @@ async fn list_files(pool: &Pool, dirs: Vec<String>, o: &Options) -> Result<HashM
         };
         for e in list {
             if !e.attrs.is_dir() {
-                out.insert(join_remote(&dir, Path::new(&e.name)), Old::listed(&e));
+                out.insert(remote_child(&dir, &e.name), Old::listed(&e));
             }
         }
     }
@@ -1576,14 +1632,14 @@ async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Opti
     let meta = file.metadata()?;
     let size = meta.len();
     if let Some(shell) = s.shell() {
-        shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.permissions().mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
+        shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
         set_mode(s, remote, o.rules.file_mode).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
     } else if size >= parts::MIN_SIZE {
         // On its own it can go on after a break.
         put_from(pool, s.clone(), local, remote, &Options { channels: 1, ..o.clone() }, progress).await?;
     } else {
-        let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.permissions().mode(), o).await?;
+        let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
         let r = write_small(pool, s, h, &up.path, file, size, o, progress).await;
         up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
         progress.files.fetch_add(1, Ordering::Relaxed);
@@ -1632,6 +1688,15 @@ pub fn join_remote(dir: &str, rel: &Path) -> String {
     if out.is_empty() { ".".into() } else { out }
 }
 
+/// The path of what a remote folder has under this name, whatever is in it.
+pub fn remote_child(dir: &str, name: &str) -> String {
+    match dir {
+        "" | "." => name.into(),
+        _ if dir.ends_with('/') => format!("{dir}{name}"),
+        _ => format!("{dir}/{name}"),
+    }
+}
+
 pub(crate) fn times_of(meta: &std::fs::Metadata) -> Attrs {
     let secs = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32);
     Attrs { atime: secs(meta.accessed()).or(Some(0)), mtime: secs(meta.modified()), ..Default::default() }
@@ -1661,6 +1726,17 @@ pub fn is_not_found(e: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_differ_in_case_only() {
+        let entry = |name: &str, folder: bool| DirEntry { name: name.into(), raw_name: name.to_string().into(), long_name: String::new(), attrs: Attrs { permissions: Some(if folder { 0o040755 } else { 0o100644 }), ..Default::default() } };
+        let all = [entry("read.me", false), entry("Read.me", false), entry("READ.ME", false), entry("a:b", false), entry("read 2.me", false), entry("d.x", true), entry("D.x", true)];
+        let names = |folds: bool, safe_names: bool| local_names(&all, || folds, &Rules { safe_names, ..Rules::default() });
+        assert_eq!(names(true, true), ["read 4.me", "Read 3.me", "READ.ME", "a%3Ab", "read 2.me", "d.x 2", "D.x"]);
+        assert_eq!(names(false, false)[..3], ["read.me", "Read.me", "READ.ME"]);
+        assert_eq!(folds_case(&std::env::temp_dir().join("not/there")), cfg!(any(windows, target_os = "macos")));
+        assert_eq!(keeps_names(&std::env::temp_dir().join("not/there")), !cfg!(any(windows, target_os = "macos")));
+    }
 
     #[test]
     fn blocks_of_a_file() {

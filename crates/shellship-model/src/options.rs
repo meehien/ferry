@@ -30,6 +30,8 @@ pub enum Kind {
 pub enum FrontEnd {
     Gtk,
     Qt,
+    /// The one of Windows and macOS, which draws itself with the colours of the themes.
+    Desktop,
 }
 
 pub struct Opt {
@@ -81,7 +83,7 @@ fn pairs(p: &[(&str, &str)]) -> Pairs {
 }
 
 macro_rules! opt {
-    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $get:expr, $set:expr $(, $field:ident = $value:expr)*) => {{
+    ($id:literal, $file:expr, $page:literal / $section:literal, $title:expr, $help:expr, $kind:expr, $change:ident, $get:expr, $set:expr $(, $field:ident = $value:expr)*) => {{
         #[allow(unused_mut)]
         let mut o = Opt { id: $id, file: $file, page: $page, section: $section, title: $title, help: $help, kind: $kind, change: Change::$change, only: None, needs: None, get: $get, set: $set };
         $(o.$field = Some($value);)*
@@ -89,18 +91,18 @@ macro_rules! opt {
     }};
 }
 macro_rules! switch {
-    ($id:literal, $group:literal, $page:literal / $section:literal, $title:literal, $help:expr, $change:ident, $($field:ident).+) => {
+    ($id:literal, $group:literal, $page:literal / $section:literal, $title:expr, $help:expr, $change:ident, $($field:ident).+) => {
         opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$($field).+.to_string(), |s, v| s.$($field).+ = v == "true")
     };
 }
 macro_rules! number {
-    ($id:literal, $page:literal / $section:literal, $title:literal, $help:expr, $min:literal..=$max:literal step $step:literal, $unit:literal, $zero:literal, $field:ident) => {
+    ($id:literal, $page:literal / $section:literal, $title:expr, $help:expr, $min:literal..=$max:literal step $step:literal, $unit:literal, $zero:literal, $field:ident) => {
         opt!($id, ("transfers", $id), $page / $section, $title, $help, Kind::Number { min: $min, max: $max, step: $step, unit: $unit, zero: $zero },
              Transfers, |s| s.$field.to_string(), |s, v| if let Ok(n) = v.parse() { s.$field = n })
     };
 }
 macro_rules! text {
-    ($id:literal, $file:expr, $page:literal / $section:literal, $title:literal, $help:expr, $kind:expr, $change:ident, $($field:ident).+ $(, $extra:ident = $value:expr)*) => {
+    ($id:literal, $file:expr, $page:literal / $section:literal, $title:expr, $help:expr, $kind:expr, $change:ident, $($field:ident).+ $(, $extra:ident = $value:expr)*) => {
         opt!($id, $file, $page / $section, $title, $help, $kind, $change, |s| s.$($field).+.clone(), |s, v| s.$($field).+ = v.to_string() $(, $extra = $value)*)
     };
 }
@@ -111,7 +113,7 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("front-end", ("general", "front-end"), "general" / "Start and Quit", "Interface", "Takes effect when ShellShip starts again",
               Kind::Choice(|| pairs(&[("auto", "Match the desktop"), ("gtk", "GTK"), ("qt", "Qt")])), Session, front_end),
         switch!("confirm-quit", "general", "general" / "Questions", "Before quitting during transfers", "", Session, confirm_quit),
-        switch!("confirm-delete", "transfers", "general" / "Questions", "Before moving files to the Trash", "", Transfers, confirm_delete),
+        switch!("confirm-delete", "transfers", "general" / "Questions", if cfg!(windows) { "Before moving files to the Recycle Bin" } else { "Before moving files to the Trash" }, "", Transfers, confirm_delete),
         opt!("confirm-permanent", ("", ""), "general" / "Questions", "Before deleting files permanently", "", Kind::Switch, Session, |_| "true".into(), |_, _| (), needs = ("confirm-permanent", "never")),
         switch!("confirm-remove", "general", "general" / "Questions", "Before deleting connections and workspaces", "", Session, confirm_remove),
         text!("taken-names", ("transfers", "taken-names"), "general" / "Questions", "When names exist at the target", "",
@@ -119,12 +121,12 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("theme", ("appearance", "theme"), "appearance" / "Theme", "Theme", "",
               Kind::Choice(|| crate::theme::PRESETS.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain([("system".to_string(), "Automatic".to_string())]).collect()),
               Theme, theme, only = FrontEnd::Gtk),
-        text!("highlight", ("appearance", "highlight"), "appearance" / "Colours", "Highlight colour", "", Kind::Colour, Theme, highlight, only = FrontEnd::Qt),
+        text!("highlight", ("appearance", "highlight"), "appearance" / "Colors", "Highlight color", "", Kind::Colour, Theme, highlight, only = FrontEnd::Qt),
         opt!("density", ("appearance", "density"), "appearance" / "File Lists", "Row height", "", Kind::Choice(|| Density::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
              Views, |s| s.view.density.id().to_string(), |s, v| s.view.density = Density::parse(v)),
         opt!("list-text", ("appearance", "list-text"), "appearance" / "File Lists", "Text size", "",
              Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }, only = FrontEnd::Gtk),
-        switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colours", "", Theme, zebra),
+        switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colors", "", Theme, zebra),
         text!("panes", ("window", "panes"), "appearance" / "Window", "Panes", "", Kind::Choice(|| pairs(&[("side", "Side by side"), ("stacked", "One above the other"), ("one", "Only one")])), Layout, panes),
         text!("view-mode", ("places", "view"), "files" / "File Lists", "View", "", Kind::Choice(|| pairs(&[("list", "List"), ("icons", "Icons"), ("columns", "Columns")])), Views, view.mode),
         text!("sort", ("files", "sort"), "files" / "File Lists", "Sort by", "", Kind::Choice(|| pairs(settings::ColumnLayout::ALL)), Views, view.sort),
@@ -167,16 +169,16 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("upload-folder-mode", ("transfers", "upload-folder-mode"), "transfers" / "At the Target", "Permissions of uploaded folders", "", Kind::Choice(|| modes(&["755", "775", "750", "700"])), Transfers, copying.folder_mode),
         switch!("safe-names", "transfers", "transfers" / "At the Target", "Names that Windows can store", "A downloaded “a:b” becomes “a%3Ab”", Transfers, copying.safe_names),
         text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
-              Kind::Text { hint: "VS Code if installed, else the default application", empty: "auto" }, Editing, editor),
-        text!("compare-command", ("editing", "compare"), "editing" / "Editor", "Program to compare two files", crate::edit::COMPARE_HELP,
-              Kind::Text { hint: "The first that is installed: Meld, KDiff3, Kompare, VS Code", empty: "auto" }, Editing, compare),
+              Kind::Text { hint: "VS Code or the default application", empty: "auto" }, Editing, editor),
         opt!("editor-example", ("", ""), "editing" / "Editor", "Example", "", Kind::Example, Editing, |_| crate::edit::example(), |_, _| ()),
+        text!("compare-command", ("editing", "compare"), "editing" / "Editor", "Program to compare two files", crate::edit::COMPARE_HELP,
+              Kind::Text { hint: if cfg!(windows) { "Meld, WinMerge, KDiff3 or VS Code" } else if cfg!(target_os = "macos") { "Meld, KDiff3 or VS Code" } else { "Meld, KDiff3, Kompare or VS Code" }, empty: "auto" }, Editing, compare),
         text!("double-click", ("editing", "double-click"), "editing" / "Editor", "Double-click on a file", "",
               Kind::Choice(|| pairs(&[("edit", "Edit in the editor"), ("open", "Open with the default application")])), Editing, double_click),
         switch!("upload-on-save", "editing", "editing" / "Editor", "Upload server files when saved", "", Editing, upload_on_save),
         text!("terminal", ("editing", "terminal"), "editing" / "Terminal", "Terminal", "", Kind::Choice(terminals), Editing, terminal),
         opt!("terminal-command", ("", ""), "editing" / "Terminal", "Command line", "{dir} is the folder and {cmd} the command to run. {server}, {user}, {port} and {path} are those of the tab",
-             Kind::Text { hint: "konsole --workdir {dir} -e {cmd}", empty: "" }, Editing, crate::terminal::line, crate::terminal::set_line),
+             Kind::Text { hint: crate::terminal::HINT, empty: "" }, Editing, crate::terminal::line, crate::terminal::set_line),
         opt!("terminal-example", ("", ""), "editing" / "Terminal", "Example", "", Kind::Example, Editing, |_| crate::terminal::example(), |_, _| ()),
     ]
 });
@@ -364,12 +366,21 @@ fn row(o: &Opt) -> Row {
     }
 }
 
+fn is_in(o: &Opt, front: FrontEnd) -> bool {
+    // On Windows itself all names are such.
+    let there = match front {
+        FrontEnd::Desktop => o.only != Some(FrontEnd::Qt) && !["front-end", "list-text"].contains(&o.id),
+        _ => o.only.is_none_or(|f| f == front),
+    };
+    there && !(cfg!(windows) && o.id == "safe-names")
+}
+
 /// The options of a page, in order.
 pub fn rows(page: &str, front: FrontEnd) -> Vec<Row> {
     if page == "shortcuts" {
         return key_rows(front).collect();
     }
-    OPTIONS.iter().filter(|o| o.page == page && o.only.is_none_or(|f| f == front)).map(row).collect()
+    OPTIONS.iter().filter(|o| o.page == page && is_in(o, front)).map(row).collect()
 }
 
 fn key_rows(front: FrontEnd) -> impl Iterator<Item = Row> {
@@ -394,7 +405,7 @@ pub fn search(text: &str, front: FrontEnd) -> Vec<Row> {
         let hay = hay.to_lowercase();
         words.iter().all(|w| hay.contains(w.as_str()))
     };
-    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && o.only.is_none_or(|f| f == front)).map(row).chain(key_rows(front)).filter(|r| {
+    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && is_in(o, front)).map(row).chain(key_rows(front)).filter(|r| {
         let page = page_title(&r.page);
         let choices = match &r.kind {
             Shape::Choice(all) => all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(" "),
@@ -545,7 +556,8 @@ pub(crate) mod tests {
                 assert!(row(o).changed);
                 reset(o.id).unwrap();
                 settings::forget();
-                assert_eq!(get(o.id), Some(default_of(o)));
+                let ready = if o.id == "terminal-command" { String::new() } else { default_of(o) };
+                assert_eq!(get(o.id), Some(ready));
             }
             for (id, bad) in [("at-once", "many"), ("theme", "nice"), ("show-hidden", "yes"), ("highlight", "red"), ("nothing", "1")] {
                 assert!(set(id, bad).is_err(), "{id}={bad}");
@@ -565,6 +577,7 @@ pub(crate) mod tests {
             assert!(ids("tar small").contains(&"tar-folders".to_string()));
             assert!(ids("list-text").is_empty() && ids("").is_empty() && ids("theme").iter().all(|i| i != "theme"));
             assert!(search("theme", FrontEnd::Gtk).iter().any(|r| r.id == "theme"));
+            assert!(search("theme", FrontEnd::Desktop).iter().any(|r| r.id == "theme") && search("interface", FrontEnd::Desktop).iter().all(|r| r.id != "front-end"));
             assert!(search_pages("export").iter().any(|p| p.id == "general"));
         });
     }

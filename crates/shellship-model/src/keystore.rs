@@ -14,6 +14,7 @@ use shellship_core::agent::{self, Keys};
 use shellship_core::keystore::{Store, fingerprint};
 use shellship_core::native::keys as native;
 use shellship_core::native::prompt::Prompter;
+use shellship_core::os;
 use shellship_core::private::portable_dir;
 use shellship_core::ssh::Target;
 
@@ -197,7 +198,7 @@ pub async fn remove(id: String) -> Result<(), String> {
 
 /// Where the other programs' `ssh` finds the agent: the same in every run.
 fn shared_socket() -> PathBuf {
-    crate::askpass::socket_dir().join("agent.sock")
+    os::socket(&crate::askpass::socket_dir(), "agent.sock")
 }
 
 /// At the end of `~/.ssh/config`: ssh takes the first value it finds, so the
@@ -214,14 +215,24 @@ fn with_include(text: &str, on: bool) -> Option<String> {
     (!on && has).then(|| text.replacen(INCLUDE, "", 1))
 }
 
+/// A path between the quotes of `ssh`'s configuration.
+fn quoted(p: &Path) -> String {
+    let text = p.display().to_string().replace('%', "%%");
+    if cfg!(windows) { text.replace('\\', "\\\\") } else { text }
+}
+
 /// `~/.ssh/shellship/config`. `files`: the store's keys, then those ssh would try
 /// without this list, as it replaces ssh's own.
 fn ssh_config(socket: &Path, files: &[PathBuf]) -> String {
-    let quoted = |p: &Path| p.display().to_string().replace('%', "%%");
     let sock = quoted(socket);
-    // ssh-add ends with 2 if nobody answers there.
-    // The user's shell runs this, whichever it is.
-    let runs = format!("exec \"env 'SSH_AUTH_SOCK={sock}' sh -c 'ssh-add -l >/dev/null 2>&1; test $? -lt 2'\"");
+    let runs = if cfg!(windows) {
+        // `cmd` finds a pipe only with another \ before its name.
+        format!("exec \"if exist {} (exit 0) else (exit 1)\"", sock.replacen("pipe\\\\", "pipe\\\\\\\\", 1))
+    } else {
+        // ssh-add ends with 2 if nobody answers there.
+        // The user's shell runs this, whichever it is.
+        format!("exec \"env 'SSH_AUTH_SOCK={sock}' sh -c 'ssh-add -l >/dev/null 2>&1; test $? -lt 2'\"")
+    };
     let mut s = format!("# Written by ShellShip, which replaces it when the key store changes.\n# While ShellShip runs its agent has the keys.\nMatch {runs}\n    IdentityAgent \"{sock}\"\n");
     s.push_str(&format!("# Otherwise ssh asks for the master password as the keys' passphrase.\nMatch !{runs}\n"));
     for f in files {
@@ -233,14 +244,16 @@ fn ssh_config(socket: &Path, files: &[PathBuf]) -> String {
 /// Write `text` whole, through a link too.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let path = path.canonicalize().unwrap_or_else(|_| path.into());
-    let mode = std::fs::metadata(&path).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    #[cfg(unix)]
+    let mode = std::fs::metadata(&path).map_or(0o600, |m| os::MetadataExt::mode(&m) & 0o777);
+    #[cfg(windows)]
+    let mode = 0o600;
     let mut tmp = path.clone().into_os_string();
     tmp.push(".shellship-new");
     let _ = std::fs::remove_file(&tmp);
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+        let mut f = os::create(Path::new(&tmp), os::How::New, mode)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         std::fs::rename(&tmp, &path)
@@ -306,16 +319,12 @@ pub(crate) fn start() {
 static SOCKETS: Mutex<Option<HashMap<Option<PathBuf>, PathBuf>>> = Mutex::new(None);
 
 fn usual_agent() -> Option<PathBuf> {
-    std::env::var_os("SSH_AUTH_SOCK").filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| *p != shared_socket())
+    os::usual_agent().filter(|p| *p != shared_socket())
 }
 
 fn serve(path: &Path, upstream: Option<PathBuf>) -> std::io::Result<()> {
     shellship_core::private::make_dir(&crate::askpass::socket_dir())?;
-    let _ = std::fs::remove_file(path);
-    let listener = tokio::net::UnixListener::bind(path)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    tokio::spawn(agent::serve(listener, keys().clone(), upstream));
+    tokio::spawn(agent::serve(os::listen(path)?, keys().clone(), upstream));
     Ok(())
 }
 
@@ -324,7 +333,7 @@ fn listen() {
     static OURS: Mutex<bool> = Mutex::new(false);
     let mut ours = OURS.lock().unwrap();
     let path = shared_socket();
-    if *ours || std::os::unix::net::UnixStream::connect(&path).is_ok() {
+    if *ours || os::is_open(&path) {
         return;
     }
     match serve(&path, usual_agent()) {
@@ -345,7 +354,7 @@ fn socket(upstream: Option<PathBuf>) -> std::io::Result<PathBuf> {
     if let Some(p) = sockets.get(&upstream) {
         return Ok(p.clone());
     }
-    let path = crate::askpass::socket_dir().join(format!("agent-{}-{}.sock", std::process::id(), sockets.len()));
+    let path = os::socket(&crate::askpass::socket_dir(), &format!("agent-{}-{}.sock", std::process::id(), sockets.len()));
     serve(&path, upstream.clone())?;
     sockets.insert(upstream, path.clone());
     Ok(path)
@@ -353,10 +362,10 @@ fn socket(upstream: Option<PathBuf>) -> std::io::Result<PathBuf> {
 
 pub(crate) fn remove_sockets() {
     if SHARED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        let _ = std::fs::remove_file(shared_socket());
+        os::remove_socket(&shared_socket());
     }
     for p in SOCKETS.lock().unwrap().take().into_iter().flat_map(HashMap::into_values) {
-        let _ = std::fs::remove_file(p);
+        os::remove_socket(&p);
     }
 }
 
@@ -381,12 +390,23 @@ pub(crate) async fn attach(target: &mut Target) -> std::io::Result<()> {
 }
 
 fn identity_agent(path: &Path) -> String {
-    format!("IdentityAgent=\"{}\"", path.display().to_string().replace('%', "%%"))
+    format!("IdentityAgent=\"{}\"", quoted(path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ssh and ShellShip's own reader get the path that was meant.
+    #[test]
+    fn paths_in_the_configuration() {
+        let p = Path::new(if cfg!(windows) { r"\\.\pipe\shellship-1-agent 100%.sock" } else { "/run/a 100%/agent.sock" });
+        let option = identity_agent(p);
+        assert_eq!(shellship_core::native::config::words(option.split_once('=').unwrap().1), [p.display().to_string().replace('%', "%%")]);
+        let text = ssh_config(p, &[p.into()]);
+        assert_eq!(text.lines().filter(|l| l.ends_with(&format!("\"{}\"", quoted(p)))).count(), 2, "{text}");
+        assert!(!cfg!(windows) || text.contains(r"if exist \\\\.\\pipe\\\\shellship-1"), "{text}");
+    }
 
     #[test]
     fn include() {

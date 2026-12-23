@@ -7,7 +7,8 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 - The table in `crates/shellship-model/src/layout.rs` has the size of every window in characters and lines of the font. A window is never larger than 90 % of the screen, and one without a height is as high as its content.
 - One unit is a third of a line (6 pixels with a usual font). It is the space between things that belong together, and two units separate groups.
 - The front ends add only the size of their font: `layout.rs` in `shellship-app`, `layout.h` in `shellship-qt`. A window has no pixel sizes of its own.
-- All fields of a form have the same width and end at the same edge. Buttons are where the desktop has them: in the title bar in the GTK version, at the bottom right in the Qt version.
+- `shellship-desktop` draws its windows inside the main one. `ui/sheet.slint` lays all of them out, `src/sheet.rs` has their content, and `ui/theme.slint` has the unit, the font and the colours.
+- All fields of a form have the same width and end at the same edge. Buttons are where the desktop has them: in the title bar in the GTK version, at the bottom right in the Qt version and on Windows and macOS.
 
 ## Names and menus
 
@@ -21,7 +22,22 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 - An empty list says so in a few words.
 - Questions and warnings say what is going to happen.
 
-## The check
+## When there is no room
+
+- A text of more than one line goes on in the next one. Only what is in a column, a list or a title is shortened.
+- The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end.
+- The path loses its first folders. They are in a menu in front of it.
+- The last columns of a list go first, never the name.
+
+## The check of the Slint version
+
+`crates/shellship-desktop/tests/layout.rs` shows every window, menu and page of the settings at four sizes, without a display. It fails when a text is cut, when texts or buttons lie over each other or outside of their place, and when a button is smaller than 24 pixels. A new window needs a line in `scenes()` in `src/stage.rs`.
+
+    cargo test --release -p shellship-desktop --features shots --test layout
+
+`shellship-shots` makes a picture of each of them: `cargo run --release -p shellship-desktop --features shots --bin shellship-shots -- FOLDER [scale] [width] [height] [name]`.
+
+## The check of the GTK and Qt versions
 
 The two programs in `scripts/layout-check` are loaded into ShellShip and look at every window that is shown. They write down text that is cut, things that overlap or are outside of their place, buttons that are too small, and edges that are nearly aligned.
 

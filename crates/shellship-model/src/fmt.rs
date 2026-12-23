@@ -1,8 +1,9 @@
 //! Display formats: sizes, dates, natural name order.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
-use std::cell::Cell;
+use shellship_core::os::{format_time as strftime, local_time as local, unix_time};
 
 thread_local! {
     // Settings > Files, copied here by `apply` so formatting stays cheap.
@@ -89,23 +90,15 @@ pub(crate) fn day(text: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1900..10_000).contains(&y) {
         return None;
     }
-    // SAFETY: all zero is a valid tm; mktime reads and corrects it.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_isdst) = (y - 1900, m - 1, d, -1);
-    let t = unsafe { libc::mktime(&mut tm) as i64 };
+    let t = unix_time(y, m - 1, d, [0; 3]);
     // The 31st of February would be a day in March.
-    (tm.tm_mday == d).then_some(t)
+    local(t).is_some_and(|tm| tm.tm_mday == d).then_some(t)
 }
 
 /// The periods for groups by date, newest first: from when, and the name.
 pub(crate) fn periods(now: i64) -> Vec<(i64, String)> {
     let Some(today) = local(now) else { return vec![(i64::MIN, "Any Date".into())] };
-    let start = |year: i32, month: i32, day: i32| {
-        // SAFETY: all zero is a valid tm; mktime reads and corrects it.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_isdst) = (year, month, day, -1);
-        unsafe { libc::mktime(&mut tm) as i64 }
-    };
+    let start = |year: i32, month: i32, day: i32| unix_time(year + 1900, month, day, [0; 3]);
     let day = |back: i32| start(today.tm_year, today.tm_mon, today.tm_mday - back);
     let mut all = vec![(day(-1), "After Today".to_string()), (day(0), "Today".into()), (day(1), "Yesterday".into()), (day(7), "Previous 7 Days".into()), (day(30), "Previous 30 Days".into())];
     let months = (0..=today.tm_mon).rev().map(|m| {
@@ -123,29 +116,6 @@ pub(crate) fn periods(now: i64) -> Vec<(i64, String)> {
 
 pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
-/// The local broken-down time of a Unix time.
-fn local(secs: i64) -> Option<libc::tm> {
-    static TZ: std::sync::Once = std::sync::Once::new();
-    unsafe extern "C" {
-        fn tzset();
-    }
-    // SAFETY: tzset reads TZ once; localtime_r writes only into `tm`.
-    TZ.call_once(|| unsafe { tzset() });
-    let t = secs as libc::time_t;
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
-    let ok = unsafe { !libc::localtime_r(&t, tm.as_mut_ptr()).is_null() };
-    ok.then(|| unsafe { tm.assume_init() })
-}
-
-/// strftime in the process's locale (the front end sets it from the desktop).
-fn strftime(format: &str, tm: &libc::tm) -> String {
-    let Ok(f) = std::ffi::CString::new(format) else { return String::new() };
-    let mut buf = [0u8; 128];
-    // SAFETY: the buffer's length is passed; strftime writes at most that much.
-    let n = unsafe { libc::strftime(buf.as_mut_ptr().cast(), buf.len(), f.as_ptr(), tm) };
-    String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
 /// Case-insensitive order with numbers compared by value: file2 < file10.

@@ -21,12 +21,14 @@ pub struct Place {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    shellship_core::os::home()
 }
 
 /// A local path with the home folder as "~".
 pub fn tilde(p: &std::path::Path) -> String {
     match p.strip_prefix(home()) {
+        // Windows doesn't know it.
+        _ if cfg!(windows) => p.display().to_string(),
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => p.display().to_string(),
@@ -36,6 +38,9 @@ pub fn tilde(p: &std::path::Path) -> String {
 /// An XDG user folder (DESKTOP, DOCUMENTS, DOWNLOAD…) from user-dirs.dirs, as
 /// GLib's g_get_user_special_dir reads it (the desktop defaults to ~/Desktop).
 pub fn user_dir(name: &str) -> Option<PathBuf> {
+    if let Some(p) = shellship_core::os::user_folder(name) {
+        return Some(p);
+    }
     let text = std::fs::read_to_string(crate::util::config_dir().join("user-dirs.dirs")).unwrap_or_default();
     let key = format!("XDG_{name}_DIR");
     let found = text.lines().find_map(|l| {
@@ -67,7 +72,7 @@ pub fn places() -> Vec<Place> {
         };
         out.push(Place { name, detail, icon, loc, shellship });
     };
-    let user = std::env::var("USER").unwrap_or_else(|_| "Home".into());
+    let user = shellship_core::os::user_name();
     add(user, "user-home-symbolic", Location::Local(home()), false, &mut out);
     for (dir, icon) in [
         ("DESKTOP", "user-desktop-symbolic"),
@@ -173,10 +178,14 @@ pub fn replace_favorite(old: &Location, new: &Location, name: &str) {
 /// "~" and "~/…" as the home folder.
 pub fn expand_home(p: &str) -> PathBuf {
     match p.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => home().join(rest.trim_start_matches('/')),
+        Some("") => home(),
+        Some(rest) if rest.starts_with(std::path::is_separator) => home().join(rest.trim_start_matches(std::path::is_separator)),
         _ => PathBuf::from(p),
     }
 }
+
+/// Why a text is no folder on this computer.
+pub const FULL_PATH: &str = if cfg!(windows) { r"Enter a full folder path, like C:\Projects or ~\projects." } else { "Enter a full folder path, like /home/you/projects or ~/projects." };
 
 /// Read the edit form into a location, or say what is wrong.
 pub fn location_from_form(on_server: bool, server: &str, port: &str, folder: &str) -> Result<Location, &'static str> {
@@ -184,7 +193,7 @@ pub fn location_from_form(on_server: bool, server: &str, port: &str, folder: &st
     if !on_server {
         let p = expand_home(folder);
         if !p.is_absolute() {
-            return Err("Enter a full folder path, like /home/you/projects or ~/projects.");
+            return Err(FULL_PATH);
         }
         return Ok(Location::Local(p));
     }
@@ -218,17 +227,19 @@ mod tests {
     fn form() {
         let home = home();
         assert_eq!(location_from_form(false, "", "", "~/p"), Ok(Location::Local(home.join("p"))));
-        assert_eq!(location_from_form(false, "", "", "/srv/x"), Ok(Location::Local("/srv/x".into())));
+        let full = if cfg!(windows) { "D:/srv/x" } else { "/srv/x" };
+        assert_eq!(location_from_form(false, "", "", full), Ok(Location::Local(full.into())));
         assert!(location_from_form(false, "", "", "rel/x").is_err());
-        let r = location_from_form(true, "deploy@ironbox", "2222", "/var/www/").unwrap();
-        assert_eq!(r, Location::Remote { server: Server { host: "deploy@ironbox".into(), port: Some(2222) }, path: "/var/www".into() });
-        assert_eq!(location_from_form(true, "ironbox", "", "/"), Ok(Location::Remote { server: Server::new("ironbox"), path: "/".into() }));
-        assert_eq!(location_from_form(true, "ironbox", "", ""), Ok(Location::Remote { server: Server::new("ironbox"), path: String::new() }));
+        let r = location_from_form(true, "deploy@web", "2222", "/var/www/").unwrap();
+        assert_eq!(r, Location::Remote { server: Server { host: "deploy@web".into(), port: Some(2222) }, path: "/var/www".into() });
+        assert_eq!(location_from_form(true, "web", "", "/"), Ok(Location::Remote { server: Server::new("web"), path: "/".into() }));
+        assert_eq!(location_from_form(true, "web", "", ""), Ok(Location::Remote { server: Server::new("web"), path: String::new() }));
         assert!(location_from_form(true, "", "", "/x").is_err());
         assert!(location_from_form(true, "h", "70000", "/x").is_err());
         assert!(location_from_form(true, "h", "0", "/x").is_err());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn xdg_user_dirs() {
         let dir = std::env::temp_dir().join(format!("shellship-xdg-{}", std::process::id()));
@@ -260,7 +271,7 @@ mod tests {
         for l in [&a, &b, &c] {
             set_favorite(l, true);
         }
-        let b2 = Location::Remote { server: Server::new("ironbox"), path: "/srv".into() };
+        let b2 = Location::Remote { server: Server::new("web"), path: "/srv".into() };
         replace_favorite(&b, &b2, "Server files");
         let s = settings::get();
         assert_eq!(s.favorites, [a.encode(), b2.encode(), c.encode()]);

@@ -78,15 +78,16 @@ mod tests {
     }
 
     // A name that is not in the table would silently get the usual size.
+    #[cfg(unix)]
     #[test]
     fn every_window_of_the_front_ends_is_known() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut used = std::collections::BTreeSet::new();
-        for (folder, start) in [("shellship-qt/cpp", "ui::size("), ("shellship-app/src", "layout::size(")] {
+        for (folder, start) in [("shellship-qt/cpp", "ui::size("), ("shellship-app/src", "layout::size("), ("shellship-desktop/src/sheets", "fn size(&self) -> &'static str {")] {
             for f in std::fs::read_dir(crates.join(folder)).unwrap() {
                 let Ok(text) = std::fs::read_to_string(f.unwrap().path()) else { continue };
                 for call in text.split(start).skip(1) {
-                    let end = call.find(';').unwrap_or(call.len());
+                    let end = call.find([';', '}']).unwrap_or(call.len());
                     used.extend(call[..end].split('"').skip(1).step_by(2).map(str::to_owned));
                 }
             }

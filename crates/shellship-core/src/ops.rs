@@ -119,7 +119,7 @@ pub fn folder_size(folder: &Path, progress: &Progress) -> Option<u64> {
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() {
                 left.push(e.path());
-            } else if m.is_file() && !(std::os::unix::fs::MetadataExt::blocks(&m) == 0 && m.len() > 1 << 20) {
+            } else if m.is_file() && !(crate::os::MetadataExt::blocks(&m) == 0 && m.len() > 1 << 20) {
                 // One without blocks is not a real file, as /proc/kcore with 128 TB.
                 total += m.len();
             }

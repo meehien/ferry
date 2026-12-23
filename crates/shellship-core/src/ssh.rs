@@ -6,8 +6,6 @@
 //! (more SFTP sessions, an `exec`, the terminal button) open instantly.
 //! [`crate::native`] does the same without OpenSSH.
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,19 +40,21 @@ impl Engine {
 
     pub fn is_built_in(self) -> bool {
         match self {
-            Engine::Auto => !openssh_installed(),
+            // Without shared connections, OpenSSH on Windows logs in for each channel.
+            Engine::Auto => cfg!(windows) || !openssh_installed(),
             Engine::OpenSsh => false,
             Engine::BuiltIn => true,
         }
     }
 }
 
+/// OpenSSH has shared connections, except on Windows.
+const SHARED: bool = !cfg!(windows);
+
 /// Is `ssh` in the PATH?
 pub fn openssh_installed() -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| std::fs::metadata(d.join("ssh")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-    })
+    let name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| crate::os::is_program(&d.join(name))))
 }
 
 /// How files are accessed on a server.
@@ -211,10 +211,16 @@ impl Master {
         if self.slot != 0 {
             args.extend(["-o".into(), "BatchMode=yes".into()]);
         }
-        args.extend::<[String; 18]>([
-            "-o".into(), "ControlMaster=auto".into(),
-            "-o".into(), format!("ControlPath={}", control_path.display()),
-            "-o".into(), "ControlPersist=300".into(),
+        if SHARED {
+            args.extend::<[String; 6]>([
+                "-o".into(), "ControlMaster=auto".into(),
+                "-o".into(), format!("ControlPath={}", control_path.display()),
+                "-o".into(), "ControlPersist=300".into(),
+            ]);
+        } else {
+            args.extend::<[String; 4]>(["-o".into(), "ControlMaster=no".into(), "-o".into(), "ControlPath=none".into()]);
+        }
+        args.extend::<[String; 12]>([
             "-o".into(), "ForwardX11=no".into(),
             "-o".into(), "ForwardAgent=no".into(),
             // Settings in ~/.ssh/config meant for interactive logins that break
@@ -241,7 +247,9 @@ impl Master {
     /// `ssh` with the shared-connection options and the target's settings,
     /// ready for a final command or `-s subsystem`.
     pub fn command(&self) -> Command {
-        let mut cmd = Command::new("ssh");
+        let mut cmd = std::process::Command::new("ssh");
+        crate::os::quiet(&mut cmd);
+        let mut cmd = Command::from(cmd);
         cmd.envs(self.target.env.iter().map(|(k, v)| (k, v)));
         cmd.args(self.ssh_args());
         cmd.kill_on_drop(true);
@@ -275,7 +283,7 @@ impl Master {
             return n.open(self.slot, Request::Exec(remote_command)).await;
         }
         let mut cmd = self.channel_command();
-        cmd.arg("-T").arg("--").arg(&self.target.host).arg(OsStr::from_bytes(remote_command));
+        cmd.arg("-T").arg("--").arg(&self.target.host).arg(crate::os::argument(remote_command));
         self.spawn(cmd)
     }
 
@@ -363,15 +371,32 @@ impl Master {
         if let Some(n) = &self.native {
             return n.is_connected(self.slot).await;
         }
+        if !SHARED {
+            return true;
+        }
         let mut cmd = self.command();
         cmd.arg("-O").arg("check").arg("--").arg(&self.target.host).stdout(Stdio::null()).stderr(Stdio::null());
         cmd.status().await.map(|s| s.success()).unwrap_or(false)
+    }
+
+    /// Is the login fine, when something after it is not?
+    pub(crate) async fn logs_in(&self) -> bool {
+        if SHARED || self.native.is_some() {
+            return self.is_connected().await;
+        }
+        let mut cmd = self.command();
+        cmd.arg("--").arg(&self.target.host).arg("exit").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // 255 is ssh's own.
+        cmd.status().await.is_ok_and(|s| s.code() != Some(255))
     }
 
     /// Close the shared connection.
     pub async fn close(&self) -> Result<()> {
         if let Some(n) = &self.native {
             n.close().await;
+            return Ok(());
+        }
+        if !SHARED {
             return Ok(());
         }
         let mut cmd = self.command();

@@ -113,19 +113,31 @@ pub(crate) fn count(failed: Option<bool>, last: bool) {
 
 /// Let the computer sleep, or shut it down.
 pub async fn power(then: Then) -> Result<(), String> {
-    let word = match then {
-        Then::Sleep => "suspend",
-        Then::ShutDown => "poweroff",
-        _ => return Ok(()),
-    };
-    // elogind has them in loginctl.
-    let program = ["systemctl", "loginctl"].into_iter().find(|p| crate::util::find_program(p).is_some()).ok_or("Neither systemctl nor loginctl is installed.")?;
-    let out = crate::rt::run(async move { tokio::process::Command::new(program).arg(word).stdin(std::process::Stdio::null()).output().await }).await;
+    if !then.waits() {
+        return Ok(());
+    }
+    let (program, args) = command(then)?;
+    let out = crate::rt::blocking(move || crate::util::tool(program).args(args).stdin(std::process::Stdio::null()).output()).await;
     match out {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(e) => Err(format!("{program}: {e}")),
     }
+}
+
+fn command(then: Then) -> Result<(&'static str, Vec<&'static str>), String> {
+    let sleep = then == Then::Sleep;
+    if cfg!(windows) {
+        // `rundll32` would hibernate instead.
+        let script = "Add-Type -AssemblyName System.Windows.Forms; if (-not [Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { exit 1 }";
+        return Ok(if sleep { ("powershell.exe", vec!["-NoProfile", "-NonInteractive", "-Command", script]) } else { ("shutdown.exe", vec!["/s", "/t", "0"]) });
+    }
+    if cfg!(target_os = "macos") {
+        return Ok(if sleep { ("pmset", vec!["sleepnow"]) } else { ("osascript", vec!["-e", "tell application \"System Events\" to shut down"]) });
+    }
+    // elogind has them in loginctl.
+    let program = ["systemctl", "loginctl"].into_iter().find(|p| crate::util::find_program(p).is_some()).ok_or("Neither systemctl nor loginctl is installed.")?;
+    Ok((program, vec![if sleep { "suspend" } else { "poweroff" }]))
 }
 
 #[cfg(test)]

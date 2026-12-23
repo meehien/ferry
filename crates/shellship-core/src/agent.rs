@@ -11,11 +11,11 @@ use russh::keys::ssh_key::Signature;
 use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::{HashAlg, PrivateKey};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 use zeroize::Zeroizing;
 
 use crate::keystore::{Entry, Store};
 use crate::native::prompt::Prompter;
+use crate::os::{self, Listener, Stream};
 
 const FAILURE: u8 = 5;
 const REQUEST_IDENTITIES: u8 = 11;
@@ -146,7 +146,7 @@ fn put(out: &mut Vec<u8>, s: &[u8]) {
 }
 
 /// None: the other side is done.
-async fn read(s: &mut UnixStream) -> Result<Option<Zeroizing<Vec<u8>>>> {
+async fn read(s: &mut Stream) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let n = match s.read_u32().await {
         Ok(n) => n as usize,
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
@@ -160,14 +160,14 @@ async fn read(s: &mut UnixStream) -> Result<Option<Zeroizing<Vec<u8>>>> {
     Ok(Some(buf))
 }
 
-async fn write(s: &mut UnixStream, message: &[u8]) -> Result<()> {
+async fn write(s: &mut Stream, message: &[u8]) -> Result<()> {
     let mut out = Zeroizing::new(Vec::with_capacity(4 + message.len()));
     put(&mut out, message);
     Ok(s.write_all(&out).await?)
 }
 
 /// Ask the user's agent.
-async fn forward(upstream: &mut Option<UnixStream>, message: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+async fn forward(upstream: &mut Option<Stream>, message: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let s = upstream.as_mut()?;
     let answer = async {
         write(s, message).await?;
@@ -180,14 +180,14 @@ async fn forward(upstream: &mut Option<UnixStream>, message: &[u8]) -> Option<Ze
     answer
 }
 
-async fn client(mut s: UnixStream, keys: Arc<Keys>, upstream: Option<PathBuf>) -> Result<()> {
-    if s.peer_cred()?.uid() != crate::native::config::uid() {
+async fn client(mut s: Stream, keys: Arc<Keys>, upstream: Option<PathBuf>) -> Result<()> {
+    if !os::same_user(&s) {
         bail!("another user");
     }
     // One connection there for each here: some messages (session binding)
     // concern the connection.
     let mut up = match upstream {
-        Some(p) => UnixStream::connect(p).await.ok(),
+        Some(p) => os::connect(&p).await.ok(),
         None => None,
     };
     while let Some(message) = read(&mut s).await? {
@@ -209,8 +209,8 @@ async fn client(mut s: UnixStream, keys: Arc<Keys>, upstream: Option<PathBuf>) -
 }
 
 /// Answer on `listener`; `upstream` is the user's own agent.
-pub async fn serve(listener: UnixListener, keys: Arc<Keys>, upstream: Option<PathBuf>) {
-    while let Ok((s, _)) = listener.accept().await {
+pub async fn serve(mut listener: Listener, keys: Arc<Keys>, upstream: Option<PathBuf>) {
+    while let Ok(s) = os::accept(&mut listener).await {
         let (keys, upstream) = (keys.clone(), upstream.clone());
         tokio::spawn(async move {
             let _ = client(s, keys, upstream).await;
@@ -225,19 +225,20 @@ mod tests {
     use russh::keys::agent::client::AgentClient;
     use russh::keys::signature::Verifier;
 
-    fn listen(dir: &std::path::Path, name: &str) -> (PathBuf, UnixListener) {
-        let p = dir.join(name);
-        let _ = std::fs::remove_file(&p);
-        let l = UnixListener::bind(&p).unwrap();
+    fn listen(dir: &std::path::Path, name: &str) -> (PathBuf, Listener) {
+        let p = os::socket(dir, &format!("{name}-{:016x}", crate::random()));
+        let l = os::listen(&p).unwrap();
         (p, l)
     }
 
     /// An "askpass" that gives a wrong password first.
     fn askpass(dir: &std::path::Path) -> Prompter {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join("askpass");
-        std::fs::write(&p, "#!/bin/sh\necho \"$1\" >> \"$0.log\"\ncase $1 in That*) echo secret;; *) echo wrong;; esac\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (p, script) = match cfg!(windows) {
+            true => (dir.join("askpass.cmd"), "@echo off\r\necho %1>>\"%~dp0askpass.log\"\r\nset \"q=%~1\"\r\nif \"%q:~0,4%\"==\"That\" (echo secret) else (echo wrong)\r\n"),
+            false => (dir.join("askpass"), "#!/bin/sh\necho \"$1\" >> \"$0.log\"\ncase $1 in That*) echo secret;; *) echo wrong;; esac\n"),
+        };
+        std::fs::write(&p, script).unwrap();
+        let _ = os::set_mode(&p, 0o700);
         let env = [("SSH_ASKPASS", p.to_str().unwrap()), ("SSH_ASKPASS_REQUIRE", "force")];
         Prompter { env: env.map(|(k, v)| (k.into(), v.into())).into(), silent: false }
     }
@@ -264,7 +265,7 @@ mod tests {
         let mine = Arc::new(Keys::new(mine, askpass(&dir)));
         tokio::spawn(serve(l, mine.clone(), Some(up)));
 
-        let mut c = AgentClient::connect_uds(&sock).await.unwrap();
+        let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
         let ids = c.request_identities().await.unwrap();
         assert_eq!(ids.iter().map(|i| i.comment().to_string()).collect::<Vec<_>>(), ["mine", "mine", "mine", "theirs"]);
         assert!(!mine.store.is_unlocked(), "listing needs no password");
@@ -280,7 +281,7 @@ mod tests {
         // Without the user's agent.
         let (sock, l) = listen(&dir, "alone");
         tokio::spawn(serve(l, mine.clone(), Some(dir.join("nobody"))));
-        let mut c = AgentClient::connect_uds(&sock).await.unwrap();
+        let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
         assert_eq!(c.request_identities().await.unwrap().len(), 3);
         assert!(c.sign_request_signature(keys[3].public_key(), None, b"text").await.is_err());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();

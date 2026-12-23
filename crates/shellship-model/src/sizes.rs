@@ -151,6 +151,7 @@ mod tests {
         for (f, n) in [("a/one", 10), ("a/b/two", 200), ("a/b/c/three", 3000)] {
             std::fs::write(top.join(f), vec![0; n]).unwrap();
         }
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/", top.join("a/all")).unwrap();
         let progress = Progress::default();
         assert_eq!((ops::folder_size(&top.join("a"), &progress), ops::folder_size(&top.join("gone"), &progress)), (Some(3210), Some(0)));

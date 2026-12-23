@@ -53,7 +53,7 @@ impl Compress {
         let name = match entries.as_slice() {
             [one] if one.is_dir => one.name.clone(),
             [one] => renames::split(&one.name).0.into(),
-            _ => Some(dir.name()).filter(|n| !n.is_empty() && !n.contains('/')).unwrap_or_else(|| "Archive".into()),
+            _ => Some(dir.name()).filter(|n| crate::names::problem(dir, n).is_none()).unwrap_or_else(|| "Archive".into()),
         };
         let free = |n: usize| if n == 1 { name.clone() } else { format!("{name} {n}") };
         let name = (1..).map(free).find(|n| !taken.contains(&format!("{n}{}", LAST.get().ending()))).unwrap_or_default();
@@ -88,7 +88,7 @@ impl Tool for Compress {
         if self.name.borrow().is_empty() {
             return "The archive needs a name".into();
         }
-        fileops::name_problem(&self.file(), "", false, &self.taken).unwrap_or_default().into()
+        fileops::name_problem(&self.dir, &self.file(), "", false, &self.taken).unwrap_or_default().into()
     }
 
     fn button(&self) -> (String, bool) {

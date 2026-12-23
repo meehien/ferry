@@ -69,8 +69,8 @@ pub fn paste(content: impl Fn(&str) -> Option<String>, here: &Location) -> Paste
     match text.trim() {
         t if t.is_empty() || t.contains('\n') => Pasted::Nothing,
         "~" => Pasted::Place(Location::home()),
-        t if t.starts_with("~/") && here.server().is_none() => Pasted::Place(Location::Local(crate::places::expand_home(t))),
-        t if t.starts_with('/') => Pasted::Place(here.at(t)),
+        t if here.server().is_none() && here.is_in_home(t) => Pasted::Place(Location::Local(crate::places::expand_home(t))),
+        t if here.is_full(t) => Pasted::Place(here.at(t)),
         t => Location::from_uri(t).map_or(Pasted::Nothing, Pasted::Place),
     }
 }

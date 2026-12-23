@@ -5,10 +5,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use shellship_core::os;
 use shellship_core::rules::{Replace, Rules, safe_name};
 
 use crate::copying::{self, Form};
 use crate::jobs::{self, Item, Op};
+use crate::names::{self, Names};
 use crate::vfs::{FileEntry, Location};
 
 /// Items for `entries` of the folder `dir`.
@@ -18,8 +20,9 @@ pub fn items_in(dir: &Location, entries: &[FileEntry]) -> Vec<Item> {
 
 /// Is `inner` the same as or inside `outer` (same machine)?
 pub fn inside(inner: &Location, outer: &Location) -> bool {
-    let (a, b) = (inner.path_string(), outer.path_string());
-    inner.server() == outer.server() && (a == b || a.starts_with(&format!("{}/", b.trim_end_matches('/'))))
+    let of = |l: &Location| if names::folds(l) { shellship_core::transfer::fold(&l.path_string()) } else { l.path_string() };
+    // The parts of a server's path are the same as here.
+    inner.server() == outer.server() && Path::new(&of(inner)).starts_with(of(outer))
 }
 
 /// What copying or moving items into a folder comes to.
@@ -36,7 +39,7 @@ enum Plan {
 
 /// Plan copying (or moving) `items` into `dest`, whose names are `taken`.
 /// Duplicating in place always keeps both.
-fn plan_transfer(mut items: Vec<Item>, dest: &Location, taken: &HashSet<String>, is_move: bool) -> Plan {
+fn plan_transfer(mut items: Vec<Item>, dest: &Location, taken: &Names, is_move: bool) -> Plan {
     if dest.server().is_some_and(|_| matches!(dest, Location::Remote { path, .. } if path.is_empty())) {
         return Plan::Refuse("Wait until the server's folder has opened".into());
     }
@@ -47,8 +50,14 @@ fn plan_transfer(mut items: Vec<Item>, dest: &Location, taken: &HashSet<String>,
     if items.is_empty() {
         return Plan::Nothing;
     }
+    // Two from different folders, or with names that are one there.
+    let mut own = taken.none();
+    for i in &mut items {
+        i.target_name = own.free(&i.target_name);
+        own.add(&i.target_name);
+    }
     let same_folder = items.iter().all(|i| i.src.parent().as_ref() == Some(dest));
-    let clashes: Vec<String> = items.iter().filter(|i| taken.contains(&i.target_name)).map(|i| i.target_name.clone()).collect();
+    let clashes: Vec<String> = items.iter().filter(|i| taken.has(&i.target_name)).map(|i| i.target_name.clone()).collect();
     let op = if is_move { Op::Move } else { Op::Copy };
     if clashes.is_empty() {
         return Plan::Go(op, items);
@@ -87,9 +96,9 @@ impl Resolve {
 }
 
 /// Apply the answer: the items to queue (possibly none).
-fn resolve(mut items: Vec<Item>, taken: &HashSet<String>, how: Resolve) -> Vec<Item> {
+fn resolve(mut items: Vec<Item>, taken: &Names, how: Resolve) -> Vec<Item> {
     match how {
-        Resolve::Skip => items.retain(|i| !taken.contains(&i.target_name)),
+        Resolve::Skip => items.retain(|i| !taken.has(&i.target_name)),
         Resolve::KeepBoth => keep_both(&mut items, taken),
         Resolve::Replace | Resolve::Older | Resolve::Different => {}
     }
@@ -113,7 +122,7 @@ pub struct Question {
     op: Op,
     items: Vec<Item>,
     dest: Location,
-    taken: HashSet<String>,
+    taken: Names,
     rules: Rules,
 }
 
@@ -150,11 +159,12 @@ pub fn transfer(mut items: Vec<Item>, dest: &Location, taken: HashSet<String>, i
     if items.is_empty() {
         return Start::Refuse(format!("The {} leave out everything that is selected", if form.is_some() { "options" } else { "transfer settings" }));
     }
-    if rules.safe_names {
+    if rules.safe_names || cfg!(windows) && dest.server().is_none() && items[0].src.server().is_some() {
         for i in &mut items {
             i.target_name = safe_name(&i.target_name);
         }
     }
+    let taken = Names::for_new(dest, taken, items.iter().map(|i| i.target_name.as_str()));
     let (op, items, clashes) = match plan_transfer(items, dest, &taken, is_move) {
         Plan::Refuse(why) => return Start::Refuse(why),
         Plan::Nothing => return Start::Nothing,
@@ -193,7 +203,7 @@ pub fn duplicate(items: Vec<Item>, dir: &Location, taken: HashSet<String>) -> St
         return Start::Refuse("Select files or folders to duplicate first".into());
     }
     let rules = copying::everything(copying::normal(dir.server(), dir));
-    match plan_transfer(items, dir, &taken, false) {
+    match plan_transfer(items, dir, &Names::of(dir, taken), false) {
         Plan::Go(op, items) => {
             jobs::add_with(op, items, dir.clone(), rules);
             Start::Queued
@@ -204,13 +214,11 @@ pub fn duplicate(items: Vec<Item>, dir: &Location, taken: HashSet<String>) -> St
 }
 
 /// Rename clashing items "name 2.ext", "name 3.ext"…
-pub fn keep_both(items: &mut [Item], taken: &HashSet<String>) {
+fn keep_both(items: &mut [Item], taken: &Names) {
     let mut used = taken.clone();
     for i in items.iter_mut() {
-        if used.contains(&i.target_name) {
-            i.target_name = jobs::keep_both_name(&i.target_name, &used);
-        }
-        used.insert(i.target_name.clone());
+        i.target_name = used.free(&i.target_name);
+        used.add(&i.target_name);
     }
 }
 
@@ -250,29 +258,26 @@ pub fn items_from_files(files: &[std::path::PathBuf]) -> Vec<Item> {
         .collect()
 }
 
-/// What is wrong with `text` as a new name in a folder whose names are
+/// What is wrong with `text` as a new name in the folder `dir`, whose names are
 /// `taken`; None if it is fine. Renaming: `initial` is the old name (keeping
 /// it is not "taken", but there is nothing to do).
-pub fn name_problem(text: &str, initial: &str, rename: bool, taken: &HashSet<String>) -> Option<&'static str> {
-    if text.is_empty() || text == "." || text == ".." {
-        Some("Enter a name.")
-    } else if text.contains('/') {
-        Some("Names can't contain “/”.")
-    } else if !(rename && text == initial) && taken.contains(text) {
-        Some("That name is already taken.")
-    } else {
-        None
-    }
+pub fn name_problem(dir: &Location, text: &str, initial: &str, rename: bool, taken: &HashSet<String>) -> Option<&'static str> {
+    names::problem(dir, text).or_else(|| {
+        let folds = names::folds(dir);
+        let same = |a: &str| a == text || folds && shellship_core::transfer::fold(a) == shellship_core::transfer::fold(text);
+        let free = rename && same(initial) || !taken.contains(text) && !(folds && taken.iter().any(|t| same(t)));
+        (!free).then_some("That name is already taken.")
+    })
 }
 
 /// "New Folder", or "New Folder 2"… when taken.
-pub fn new_folder_name(taken: &HashSet<String>) -> String {
-    if taken.contains("New Folder") { jobs::keep_both_name("New Folder", taken) } else { "New Folder".into() }
+pub fn new_folder_name(dir: &Location, taken: &HashSet<String>) -> String {
+    Names::of(dir, taken.clone()).free("New Folder")
 }
 
 /// The same for a new file.
-pub fn new_file_name(taken: &HashSet<String>) -> String {
-    if taken.contains("New File") { jobs::keep_both_name("New File", taken) } else { "New File".into() }
+pub fn new_file_name(dir: &Location, taken: &HashSet<String>) -> String {
+    Names::of(dir, taken.clone()).free("New File")
 }
 
 /// Create the folder `loc`.
@@ -303,10 +308,10 @@ pub async fn make_file(loc: &Location) -> Result<(), String> {
 pub async fn make_link(loc: &Location, target: &str, exists: bool) -> Result<(), String> {
     let target = target.to_string();
     match loc {
-        Location::Local(p) if !exists => std::os::unix::fs::symlink(target, p).map_err(|e| e.to_string()),
+        Location::Local(p) if !exists => os::make_link(Path::new(&target), p).map_err(|e| e.to_string()),
         Location::Local(p) => {
             let temp = p.with_file_name(format!(".shellship-link-{:016x}", shellship_core::random()));
-            std::os::unix::fs::symlink(target, &temp).and_then(|()| std::fs::rename(&temp, p)).map_err(|e| {
+            os::make_link(Path::new(&target), &temp).and_then(|()| std::fs::rename(&temp, p)).map_err(|e| {
                 let _ = std::fs::remove_file(&temp);
                 e.to_string()
             })
@@ -336,17 +341,17 @@ pub async fn original(loc: &Location) -> Result<(Location, String), String> {
     let target = link_target(loc).await?;
     let failed = |e: String| format!("“{}” leads to “{target}”: {e}", loc.name());
     let place = match loc.parent() {
-        Some(dir) if !target.starts_with('/') => dir.join(&target),
+        Some(dir) if !loc.is_full(&target) => dir.within(&target),
         _ => loc.at(&target),
     };
-    let plain = !["", ".", ".."].contains(&target.trim_end_matches('/').rsplit('/').next().unwrap_or_default());
+    let plain = !["", ".", ".."].contains(&loc.last_part(&target));
     // The folder with its links and dots followed, but not the target: it can be a link itself.
     let place = match &place {
         Location::Local(p) => {
             p.symlink_metadata().map_err(|e| failed(e.to_string()))?;
             let real = match (p.parent(), p.file_name()) {
-                (Some(dir), Some(name)) if plain => dir.canonicalize().map(|d| d.join(name)),
-                _ => p.canonicalize(),
+                (Some(dir), Some(name)) if plain => os::real_path(dir).map(|d| d.join(name)),
+                _ => os::real_path(p),
             };
             Location::Local(real.map_err(|e| failed(e.to_string()))?)
         }
@@ -387,6 +392,10 @@ pub async fn rename(dir: &Location, old: &str, new: &str) -> Result<(), String> 
     }
 }
 
+/// What the system calls it.
+pub const TRASH: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+pub const MOVE_TO_TRASH: &str = if cfg!(windows) { "Move to Recycle Bin" } else { "Move to Trash" };
+
 /// Deleting: whether local items go to the trash, and the question to ask
 /// first (heading, body, button), or None when no question is wanted
 /// (trash, with confirmation switched off in Settings).
@@ -401,11 +410,11 @@ pub fn delete_plan(names: &[String], dir: &Location, permanent: bool) -> (bool, 
         many => format!("{} items", many.len()),
     };
     let q = if trash {
-        (format!("Move {what} to the Trash?"), "You can restore it from the Trash.".to_string(), "Move to Trash")
+        (format!("Move {what} to the {TRASH}?"), String::new(), MOVE_TO_TRASH)
     } else if remote {
         (format!("Delete {what}?"), format!("This deletes it on {} permanently. Folders are deleted with everything in them.", dir.server().map(|s| s.label()).unwrap_or_default()), "Delete")
     } else {
-        (format!("Delete {what} permanently?"), "It will not go to the Trash.".to_string(), "Delete")
+        (format!("Delete {what} permanently?"), String::new(), "Delete")
     };
     (trash, Some(q))
 }
@@ -438,7 +447,7 @@ mod tests {
     fn plans() {
         let dest = Location::Local("/d".into());
         let item = |p: &str, dir: bool| Item { src: Location::Local(p.into()), is_dir: dir, size: 1, target_name: p.rsplit('/').next().unwrap().into() };
-        let taken: HashSet<String> = ["a".to_string()].into();
+        let taken = Names::of(&dest, ["a".to_string()].into());
         assert!(matches!(plan_transfer(vec![item("/s/b", false)], &dest, &taken, false), Plan::Go(Op::Copy, _)));
         assert!(matches!(plan_transfer(vec![item("/d/a", false)], &dest, &taken, true), Plan::Nothing));
         assert!(matches!(plan_transfer(vec![item("/", true)], &dest, &taken, false), Plan::Refuse(_)));

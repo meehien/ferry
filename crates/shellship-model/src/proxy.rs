@@ -61,6 +61,10 @@ impl Proxy {
     /// The `ProxyCommand` of ssh_config(5): a line for the shell, with ssh's % tokens.
     pub fn command(&self) -> String {
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "shellship".into());
+        if cfg!(windows) {
+            // For `cmd`, which knows no other quotes.
+            return format!("\"{}\" {FLAG} {self} \"%h\" %p", exe.replace('%', "%%"));
+        }
         format!("{} {FLAG} {self} '%h' %p", shellship_core::ssh::shell_quote(&exe).replace('%', "%%"))
     }
 

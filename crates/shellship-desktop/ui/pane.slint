@@ -1,0 +1,508 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { Press, Button, Field, Spinner } from "widgets.slint";
+import { Pane, Tab, Entry, Column, Crumb } from "types.slint";
+import { Act } from "act.slint";
+
+component TabHead inherits Rectangle {
+    in property <Tab> t;
+    in property <int> pane;
+    in property <int> n;
+    in property <int> count;
+    // It gives way when the tabs do not fit.
+    horizontal-stretch: 0;
+    min-width: 60px;
+    preferred-width: min(260px, lay.preferred-width);
+    height: 30px;
+    background: t.on ? C.tab : ta.has-hover ? C.tint : transparent;
+    border-top-left-radius: M.radius;
+    border-top-right-radius: M.radius;
+    accessible-role: tab;
+    accessible-label: t.title;
+    accessible-item-selected: t.on;
+    accessible-action-default => { Act.tab(pane, n); }
+    if t.coloured: Rectangle { y: 0; height: 2px; background: t.colour; }
+    ta := TouchArea {
+        property <length> from;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.from = self.mouse-x;
+                if (e.button == PointerEventButton.left) { Act.tab(pane, n); }
+                if (e.button == PointerEventButton.right) { Act.tab-menu(pane, n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { Act.tab-close(pane, n); }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (self.mouse-x < 0 && n > 0) { Act.tab-moved(pane, n, max(0, n + ceil((self.mouse-x) / root.width) - 1)); }
+                if (self.mouse-x > root.width && n + 1 < count) { Act.tab-moved(pane, n, min(count - 1, n + floor(self.mouse-x / root.width))); }
+            }
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: 1.5 * M.unit;
+        padding-right: 3px;
+        spacing: M.unit;
+        VerticalLayout { alignment: center; Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; } }
+        Label { text: t.title; color: t.off ? C.faint : t.on ? C.text : C.secondary; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
+        VerticalLayout {
+            alignment: center;
+            if !t.pinned: Button {
+                height: 24px;
+                min-width: 24px;
+                icon: "close";
+                kind: "flat";
+                enabled: true;
+                keys: false;
+                tip: "Close";
+                opacity: t.on || ta.has-hover ? 1 : 0;
+                clicked => { Act.tab-close(pane, n); }
+            }
+            if t.pinned: Rectangle { width: 24px; height: 24px; Picture { name: "pin"; size: 12px; } }
+        }
+    }
+    TipOn { text: t.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 32px; }
+}
+
+component Tags inherits HorizontalLayout {
+    in property <[color]> colours;
+    spacing: 3px;
+    alignment: start;
+    for c in colours: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: c; } }
+}
+
+// What a row of any list does with the pointer.
+component RowTouch inherits TouchArea {
+    in property <int> pane;
+    in property <int> at;
+    property <length> from-x;
+    property <length> from-y;
+    property <bool> drags;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            if (e.button == PointerEventButton.left) {
+                self.from-x = self.mouse-x;
+                self.from-y = self.mouse-y;
+                self.drags = false;
+                Act.press(pane, at, e.modifiers.control, e.modifiers.shift);
+            }
+            if (e.button == PointerEventButton.right) { Act.menu(pane, at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            if (e.button == PointerEventButton.back) { Act.back(pane); }
+            if (e.button == PointerEventButton.forward) { Act.forward(pane); }
+        }
+        if (e.kind == PointerEventKind.move && self.pressed) {
+            if (!self.drags && (abs(self.mouse-x - self.from-x) > 6px || abs(self.mouse-y - self.from-y) > 6px)) { self.drags = true; }
+            if (self.drags) { Act.drag(pane, at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, e.modifiers.shift); }
+        }
+        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+            if (self.drags) {
+                self.drags = false;
+                Act.drop(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, e.modifiers.shift);
+            } else {
+                Act.release(pane, at, e.modifiers.control, e.modifiers.shift);
+            }
+        }
+        if (e.kind == PointerEventKind.cancel) {
+            if (self.drags) { Act.drop(-1px, -1px, false); }
+            self.drags = false;
+        }
+    }
+    double-clicked => { Act.open(pane, at); }
+}
+
+component FileRow inherits Rectangle {
+    in property <Entry> e;
+    in property <[Column]> columns;
+    in property <int> pane;
+    in property <int> n;
+    in property <bool> active;
+    in property <bool> zebra;
+    in property <length> icon-size;
+    in property <length> name-width;
+    property <color> fg: e.selected && active ? C.on-accent : e.dim ? C.secondary : C.text;
+    background: e.header ? C.window : e.selected ? (active ? C.accent : C.other-selection) : zebra && mod(n, 2) == 1 ? C.zebra : C.list;
+    accessible-role: list-item;
+    accessible-label: e.name;
+    accessible-item-selected: e.selected;
+    accessible-item-index: n;
+    accessible-action-default => { Act.open(pane, n); }
+    // The keyboard is here.
+    if e.current && active && !e.selected: Rectangle { border-width: 1px; border-color: C.accent-text; }
+    // The title of a group has the whole line.
+    if e.header: HorizontalLayout {
+        padding-left: 1.5 * M.unit;
+        padding-right: M.unit;
+        spacing: M.unit;
+        VerticalLayout { alignment: center; Picture { name: e.icon; size: icon-size; } }
+        Label { text: e.name; font-weight: 600; overflow: elide; may-elide: true; min-width: 0; horizontal-stretch: 1; }
+    }
+    if !e.header: HorizontalLayout {
+        Rectangle {
+            width: name-width;
+            HorizontalLayout {
+                padding-left: 1.5 * M.unit;
+                padding-right: M.unit;
+                spacing: M.unit;
+                VerticalLayout { alignment: center; Picture { name: e.icon; size: icon-size; tone: e.selected && active ? C.on-accent : C.icon; } }
+                Label {
+                    text: e.name;
+                    color: e.sign != "" && !(e.selected && active) ? e.sign-colour : fg;
+                    overflow: elide;
+                    may-elide: true;
+                    min-width: 0;
+                }
+                if e.sign != "": Label { text: e.sign; color: e.selected && active ? C.on-accent : e.sign-colour; horizontal-stretch: 0; }
+                if e.tags.length > 0: Tags { colours: e.tags; horizontal-stretch: 0; }
+                Rectangle { horizontal-stretch: 1; min-width: 0; }
+            }
+        }
+        for c[i] in columns: Rectangle {
+            width: i == 0 ? 0 : c.width;
+            visible: i > 0;
+            if i > 0 && c.tags && !e.header: HorizontalLayout { padding-left: 1.5 * M.unit; Tags { colours: e.tags; } }
+            if i > 0 && !c.tags && !e.header: Label {
+                x: 1.5 * M.unit;
+                width: parent.width - 3 * M.unit;
+                height: 100%;
+                text: e.cells[i];
+                color: e.selected && active ? C.on-accent : C.secondary;
+                font-family: c.mono ? M.mono : "";
+                font-size: M.small;
+                horizontal-alignment: c.right ? right : left;
+                overflow: elide;
+                may-elide: true;
+            }
+        }
+    }
+    ta := RowTouch { pane: root.pane; at: n; }
+    TipOn { text: e.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+component Heads inherits Rectangle {
+    in property <[Column]> columns;
+    in property <int> pane;
+    in property <length> name-width;
+    height: 24px;
+    background: C.bar;
+    HorizontalLayout {
+        for c[i] in columns: Rectangle {
+            width: i == 0 ? name-width : c.width;
+            background: ta.has-hover ? C.tint : transparent;
+            accessible-role: button;
+            accessible-label: c.title;
+            accessible-action-default => { Act.head(pane, c.id); }
+            HorizontalLayout {
+                padding-left: 1.5 * M.unit;
+                padding-right: 1.5 * M.unit;
+                spacing: 2px;
+                Label {
+                    text: c.title;
+                    font-size: M.small;
+                    color: c.sort != 0 ? C.text : C.secondary;
+                    overflow: elide;
+                    may-elide: true;
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    horizontal-alignment: c.right ? right : left;
+                }
+                if c.sort != 0: VerticalLayout { alignment: center; Picture { name: c.sort == 1 ? "up" : "down"; size: 12px; } }
+            }
+            ta := TouchArea {
+                property <length> from;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.head-menu(pane, c.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                    if (e.kind == PointerEventKind.down) { self.from = self.mouse-x; }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        if (abs(self.mouse-x - self.from) < 6px) { Act.head(pane, c.id); }
+                        else if (i > 0) { Act.head-moved(pane, c.id, parent.x + self.mouse-x); }
+                    }
+                }
+            }
+            // Between a column and the one before it: the width of the one on the right.
+            if i > 0: Rectangle {
+                x: 0;
+                width: 1px;
+                background: C.border;
+                TouchArea {
+                    x: -4px;
+                    width: 9px;
+                    mouse-cursor: ew-resize;
+                    moved => { if (self.pressed) { Act.head-width(pane, c.id, c.width - (self.mouse-x - self.pressed-x), false); } }
+                    pointer-event(e) => { if (e.kind == PointerEventKind.up) { Act.head-width(pane, c.id, c.width, true); } }
+                }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
+}
+
+component SideList inherits Rectangle {
+    in property <[Entry]> rows;
+    in property <int> pane;
+    in property <bool> after;
+    in property <length> row-height;
+    background: C.list;
+    ListView {
+        for e[i] in rows: Rectangle {
+            height: row-height;
+            background: e.selected ? C.other-selection : ta.has-hover ? C.tint : transparent;
+            HorizontalLayout {
+                padding-left: 1.5 * M.unit;
+                padding-right: M.unit;
+                spacing: M.unit;
+                VerticalLayout { alignment: center; Picture { name: e.icon; } }
+                Label { text: e.name; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
+            }
+            ta := TouchArea {
+                clicked => { Act.side-row(pane, after, i, false); }
+                double-clicked => { Act.side-row(pane, after, i, true); }
+            }
+        }
+    }
+}
+
+export component PaneView inherits Rectangle {
+    in property <Pane> p;
+    in property <int> n;
+    background: C.list;
+    clip: true;
+
+    changed width => { Act.pane-size(n, self.width, body.height); }
+    init => { Act.pane-size(n, self.width, body.height); }
+
+    VerticalLayout {
+        // Tabs
+        Rectangle {
+            height: 34px;
+            background: C.window;
+            TouchArea {
+                double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+            HorizontalLayout {
+                padding-left: M.unit;
+                padding-top: 4px;
+                spacing: 2px;
+                alignment: start;
+                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; }
+                add := Button {
+                    icon: "add";
+                    kind: "flat";
+                    enabled: true;
+                    keys: false;
+                    tip: "New Tab";
+                    opened(x, y) => { Act.tab-add(root.n, x, y); }
+                }
+            }
+        }
+        // Where it is
+        Rectangle {
+            height: 32px;
+            background: p.active ? C.window.mix(C.accent, 0.78) : C.window;
+            Rectangle { y: parent.height - 2px; height: 2px; background: p.active ? C.accent : C.border; }
+            if !p.editing: TouchArea {
+                clicked => { Act.touch(root.n); }
+                double-clicked => { Act.path-edit(root.n, true); }
+            }
+            if !p.editing: HorizontalLayout {
+                padding-left: M.unit;
+                padding-right: M.unit;
+                property <bool> long: crumbs.preferred-width > root.width - 2 * M.unit - 28px;
+                // The folders above, when they have no room.
+                if long: VerticalLayout {
+                    alignment: center;
+                    Button { height: 26px; icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "Folders Above"; opened(x, y) => { Act.crumbs(root.n, x, y); } }
+                }
+                way := Flickable {
+                    horizontal-stretch: 1;
+                    mouse-drag-pan-enabled: false;
+                    content-width: max(self.width, crumbs.preferred-width);
+                    // The end is what counts: it begins with the first one that fits with all after it.
+                    property <length> over: max(0px, crumbs.preferred-width - self.width);
+                    property <length> from;
+                    content-x: over > 0 ? -from : 0px;
+                    crumbs := HorizontalLayout {
+                        alignment: start;
+                        for c[i] in p.crumbs: HorizontalLayout {
+                            // All of it or nothing; the last one is shortened.
+                            visible: self.x >= way.over - 1px || c.last;
+                            property <length> end: way.over > 0 && self.x < way.over - 1px && self.x + self.width >= way.over - 1px ? (c.last ? self.x : self.x + self.width) : -1px;
+                            function begin() { if (self.end >= 0) { way.from = self.end; } }
+                            init => { self.begin(); }
+                            changed end => { self.begin(); }
+                            if i > 1: Label { text: "›"; color: C.faint; }
+                            Rectangle {
+                                min-width: 24px;
+                                border-radius: 4px;
+                                background: ct.has-hover && !c.last ? C.tint-strong : transparent;
+                                accessible-role: button;
+                                accessible-label: c.text;
+                                accessible-action-default => { Act.crumb(root.n, i); }
+                                HorizontalLayout {
+                                    padding-left: M.unit;
+                                    padding-right: M.unit;
+                                    Label { text: c.text; max-width: c.last ? root.width - 56px - 8 * M.unit : 100000px; overflow: elide; may-elide: c.last; font-weight: c.last ? 600 : 400; color: !p.active ? C.secondary : c.last ? C.text : C.secondary; }
+                                }
+                                ct := TouchArea {
+                                    clicked => { Act.crumb(root.n, i); }
+                                    double-clicked => { Act.path-edit(root.n, true); }
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button { height: 26px; icon: "edit"; kind: "flat"; enabled: true; keys: false; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
+                }
+            }
+            if p.editing: Field {
+                x: M.unit;
+                width: parent.width - 2 * M.unit;
+                value: p.path;
+                label: "Path";
+                init => { self.take(); }
+                accepted(t) => { Act.path-go(root.n, t); }
+                key(e) => {
+                    if (e.text == Key.Escape) { Act.touch(root.n); return accept; }
+                    reject
+                }
+                changed has-focus => { if (!self.has-focus) { Act.path-edit(root.n, false); } }
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            changed height => { Act.pane-size(root.n, root.width, self.height); }
+            // The place without files
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        if (e.button == PointerEventButton.right) { Act.menu(root.n, -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                        else if (e.button == PointerEventButton.back) { Act.back(root.n); }
+                        else if (e.button == PointerEventButton.forward) { Act.forward(root.n); }
+                        else { Act.press(root.n, -1, e.modifiers.control, e.modifiers.shift); }
+                    }
+                }
+            }
+            if p.state == "": VerticalLayout {
+                if p.mode == "list": Heads { columns: p.columns; pane: root.n; name-width: p.name-width; }
+                if p.mode != "icons": HorizontalLayout {
+                    if p.mode == "columns": SideList { width: root.width / 4; rows: p.before; pane: root.n; row-height: p.row-height; }
+                    if p.mode == "columns": Rectangle { width: 1px; background: C.border; }
+                    list := ListView {
+                        horizontal-stretch: 1;
+                        property <int> tick: p.scroll-tick;
+                        property <int> top: p.top-tick;
+                        function show() {
+                            if (p.scroll-row * p.row-height + self.content-y < 0) { self.content-y = -p.scroll-row * p.row-height; }
+                            else if ((p.scroll-row + 1) * p.row-height + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (p.scroll-row + 1) * p.row-height); }
+                        }
+                        changed tick => { self.show(); }
+                        changed top => { self.content-y = 0; }
+                        for e[i] in p.rows: FileRow {
+                            height: p.row-height;
+                            e: e;
+                            columns: p.mode == "list" ? p.columns : [];
+                            pane: root.n;
+                            n: i;
+                            active: p.active;
+                            zebra: p.zebra;
+                            icon-size: p.icon-size;
+                            name-width: p.mode == "list" ? p.name-width : root.width / 2 - 2px;
+                        }
+                    }
+                    if p.mode == "columns": Rectangle { width: 1px; background: C.border; }
+                    if p.mode == "columns": SideList { width: root.width / 4; rows: p.after; pane: root.n; after: true; row-height: p.row-height; }
+                }
+                if p.mode == "icons": grid := ListView {
+                    property <int> per: max(1, floor((root.width - 14px) / 116px));
+                    property <int> tick: p.scroll-tick;
+                    function show() {
+                        if (floor(p.scroll-row / self.per) * 96px + self.content-y < 0) { self.content-y = -floor(p.scroll-row / self.per) * 96px; }
+                        else if ((floor(p.scroll-row / self.per) + 1) * 96px + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (floor(p.scroll-row / self.per) + 1) * 96px); }
+                    }
+                    changed tick => { self.show(); }
+                    for line in ceil(p.rows.length / self.per): Rectangle {
+                        height: 96px;
+                        HorizontalLayout {
+                            alignment: start;
+                            padding-left: M.unit;
+                            for k in grid.per: Rectangle {
+                                property <int> i: line * grid.per + k;
+                                property <Entry> e: p.rows[i];
+                                width: 116px;
+                                if i < p.rows.length: Rectangle {
+                                    x: 3px;
+                                    y: 3px;
+                                    width: parent.width - 6px;
+                                    height: parent.height - 6px;
+                                    border-radius: M.radius;
+                                    background: e.selected ? (p.active ? C.accent : C.other-selection) : gt.has-hover ? C.tint : transparent;
+                                    border-width: e.current && p.active && !e.selected ? 1px : 0;
+                                    border-color: C.accent-text;
+                                    Picture { y: 6px; name: e.icon; size: 48px; tone: e.selected && p.active ? C.on-accent : C.icon; }
+                                    Label {
+                                        x: 4px;
+                                        y: 58px;
+                                        width: parent.width - 8px;
+                                        height: 28px;
+                                        text: e.name;
+                                        font-size: 11px;
+                                        wrap: char-wrap;
+                                        overflow: elide;
+                                        may-elide: true;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: top;
+                                        color: e.selected && p.active ? C.on-accent : e.sign != "" ? e.sign-colour : C.text;
+                                    }
+                                    gt := RowTouch { pane: root.n; at: i; }
+                                    TipOn { text: e.tip != "" ? e.tip : e.name; hover: gt.has-hover; at-x: gt.absolute-position.x + gt.mouse-x; at-y: gt.absolute-position.y + gt.height + 4px; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if p.state == "" && p.empty != "": VerticalLayout {
+                alignment: center;
+                padding: 4 * M.unit;
+                Label { text: p.empty; color: C.secondary; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            if p.state == "loading": VerticalLayout { alignment: center; Rectangle { height: 28px; Spinner { size: 24px; } } }
+            if p.state == "message": VerticalLayout {
+                alignment: center;
+                padding: 4 * M.unit;
+                spacing: 2 * M.unit;
+                Label { text: p.message; horizontal-alignment: center; wrap: word-wrap; }
+                HorizontalLayout { alignment: center; Button { text: "Try Again"; icon: "reload"; enabled: true; clicked => { Act.retry(root.n); } } }
+            }
+            // Dropping puts the files here.
+            if p.drop: Rectangle { border-width: 2px; border-color: C.accent-text; background: C.accent.transparentize(0.88); }
+        }
+        if p.filtering: Rectangle {
+            height: 36px;
+            background: C.window;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                Field {
+                    value: p.filter;
+                    hint: "Filter names";
+                    icon: "search";
+                    clear: true;
+                    init => { self.take-end(); }
+                    edited(t) => { Act.filter(root.n, t); }
+                    accepted(t) => { Act.filter-close(root.n, true); }
+                    key(e) => {
+                        if (e.text == Key.Escape) { Act.filter-close(root.n, false); return accept; }
+                        if (e.text == Key.DownArrow) { Act.filter-close(root.n, true); return accept; }
+                        reject
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 24px;
+            background: C.window;
+            Rectangle { y: 0; height: 1px; background: C.border; }
+            Label { x: 1.5 * M.unit; width: parent.width - 3 * M.unit; text: p.status; font-size: M.small; color: C.secondary; overflow: elide; may-elide: true; }
+        }
+    }
+}

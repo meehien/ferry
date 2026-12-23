@@ -1,14 +1,9 @@
-//! Colour tags on local files, in the `user.xdg.tags` extended attribute
-//! (comma-separated), as Dolphin and other freedesktop file managers use it.
-//! Servers have no extended attributes over SFTP, so tags are local only.
+//! Tags on local files. The system has the place for them: see
+//! `shellship_core::os::tags`. There are none over SFTP.
 
 use std::path::Path;
 
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
-
-/// The attribute GIO calls `xattr::xdg.tags`.
-const ATTR: &std::ffi::CStr = c"user.xdg.tags";
+use shellship_core::os;
 
 /// The colour tags, in menu order: (id, label).
 pub const COLOURS: &[(&str, &str)] = &[("red", "Red"), ("orange", "Orange"), ("yellow", "Yellow"), ("green", "Green"), ("blue", "Blue"), ("purple", "Purple"), ("grey", "Grey")];
@@ -17,25 +12,13 @@ pub fn parse(value: &str) -> Vec<String> {
     value.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()
 }
 
-/// A file's tags (empty when there are none or the file system has no xattrs).
-/// Symbolic links themselves have none (no following, as before).
+/// A file's tags. None when the file system can't have them.
 pub fn read(path: &Path) -> Vec<String> {
-    let Ok(p) = CString::new(path.as_os_str().as_bytes()) else { return Vec::new() };
-    let mut buf = vec![0u8; 1024];
-    // SAFETY: the buffer's length is passed; lgetxattr writes at most that much.
-    let n = unsafe { libc::lgetxattr(p.as_ptr(), ATTR.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
-    if n <= 0 {
-        return Vec::new();
-    }
-    parse(&String::from_utf8_lossy(&buf[..n as usize]))
+    parse(&os::tags::read(path))
 }
 
 fn write(path: &Path, tags: &[String]) -> Result<(), String> {
-    let p = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let value = tags.join(",");
-    // SAFETY: pointers and lengths come from live Rust values.
-    let r = unsafe { libc::lsetxattr(p.as_ptr(), ATTR.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
-    if r == 0 { Ok(()) } else { Err(format!("{}: {}", path.display(), std::io::Error::last_os_error())) }
+    os::tags::write(path, &tags.join(",")).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Add `tag` to every path, or remove it from all if they all have it.

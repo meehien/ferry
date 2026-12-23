@@ -2,17 +2,17 @@
 //! lists in the settings, edited in a small form each.
 //!
 //! A command is text for `sh`, with the placeholders of cmdline.rs. It runs on
-//! this computer or on the server. Each has an id that stays the same when the
+//! this computer or on the server. PowerShell runs it on a computer with Windows. Each has an id that stays the same when the
 //! command changes: the toolbar knows its button as "command:ID".
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use shellship_core::transfer::Progress;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 use crate::cmdline::{self, Values};
 use crate::edit::EditUi;
@@ -205,12 +205,12 @@ impl Draft {
         match self.list {
             List::Editors => vec![
                 field("files", "File types", "", hint("*.md *.txt")),
-                field("command", "Editor command", crate::edit::EDITOR_HELP, hint("kate {file}")),
+                field("command", "Editor command", crate::edit::EDITOR_HELP, hint(if cfg!(windows) { "notepad {file}" } else if cfg!(target_os = "macos") { "open -t {file}" } else { "kate {file}" })),
                 example,
             ],
             List::Commands => vec![
                 field("name", "Name", "", hint("Checksum")),
-                field("command", "Command", "{file} runs it once for each selected file, {files} once for all. {dir} is the folder, {path} the path on the server. {server}, {user} and {port} are for ssh", hint("sha256sum {files}")),
+                field("command", "Command", "{file} runs it once for each selected file, {files} once for all. {dir} is the folder, {path} the path on the server. {server}, {user} and {port} are for ssh", hint(if cfg!(windows) { "certutil -hashfile {file} SHA256" } else if cfg!(target_os = "macos") { "shasum -a 256 {files}" } else { "sha256sum {files}" })),
                 field("place", "Run it", "", Shape::Choice(vec![("here".into(), "On this computer".into()), ("server".into(), "On the server".into())])),
                 example,
                 field("output", "Show the output in a window", "", Shape::Switch),
@@ -231,7 +231,10 @@ impl Draft {
         }
         let shown = match self.list {
             List::Editors => cmdline::arguments(&crate::edit::with_file(line), &cmdline::example(false)).map(|a| cmdline::shown(&a)),
-            List::Commands => usable(line).and_then(|()| cmdline::script(line, &cmdline::example(text(&self.values, "place") == "server"))),
+            List::Commands => usable(line).and_then(|()| {
+                let server = text(&self.values, "place") == "server";
+                cmdline::script(line, &cmdline::example(server), !server)
+            }),
         };
         shown.unwrap_or_else(|e| e)
     }
@@ -267,7 +270,7 @@ impl Draft {
                 if line.is_empty() {
                     return Err(problem("command", "Enter a command."));
                 }
-                usable(&line).and_then(|()| cmdline::script(&line, &cmdline::example(false))).map_err(|e| problem("command", &e))?;
+                usable(&line).and_then(|()| cmdline::script(&line, &cmdline::example(false), get("place") != "server")).map_err(|e| problem("command", &e))?;
                 if !get("shortcut").is_empty() {
                     let keys = Shortcut::parse(&get("shortcut")).map_err(|e| problem("shortcut", &e))?;
                     let other = all(List::Commands).into_iter().filter(|e| e.id != id).find(|e| Shortcut::parse(&e.shortcut).is_ok_and(|s| s == keys)).map(|e| e.title);
@@ -296,7 +299,7 @@ fn usable(line: &str) -> Result<(), String> {
     if cmdline::has(line, "{files}") && (cmdline::has(line, "{file}") || cmdline::has(line, "{path}")) {
         return Err("Use {files} alone: {file} and {path} run the command once for each file.".into());
     }
-    if cmdline::has(line, "{cmd}") || cmdline::has(line, "{cmdline}") {
+    if cmdline::has(line, "{cmd}") || cmdline::has(line, "{cmdline}") || cmdline::has(line, "{script}") {
         return Err("{cmd} is only for the terminal.".into());
     }
     Ok(())
@@ -387,9 +390,9 @@ async fn start(ui: &Rc<dyn CommandUi>, f: &Fields, dir: &Location, items: Vec<It
         files.push(if copies { crate::edit::copy_here(&edit_ui, &i.place, i.is_dir).await? } else { path_of(&i.place)? });
     }
     let texts: Vec<String> = if each && !items.is_empty() {
-        items.iter().zip(&files).map(|(i, file)| cmdline::script(line, &Values { files: vec![file.clone()], path: path_of(&i.place)?, ..base.clone() })).collect::<Result<_, _>>()?
+        items.iter().zip(&files).map(|(i, file)| cmdline::script(line, &Values { files: vec![file.clone()], path: path_of(&i.place)?, ..base.clone() }, !on_server)).collect::<Result<_, _>>()?
     } else {
-        vec![cmdline::script(line, &Values { files, ..base.clone() })?]
+        vec![cmdline::script(line, &Values { files, ..base.clone() }, !on_server)?]
     };
     let at = match dir {
         Location::Remote { server, path } if on_server => At::Server(server.clone(), path.clone()),
@@ -434,7 +437,7 @@ pub(crate) fn add_login(v: &mut Values, server: &Server, found: Option<crate::ss
 }
 
 enum At {
-    Here(std::path::PathBuf),
+    Here(PathBuf),
     Server(Server, String),
 }
 
@@ -521,71 +524,116 @@ async fn execute(ui: &Rc<dyn CommandUi>, name: &str, at: At, texts: Vec<String>,
     }
 }
 
-/// `sh` on this computer, which reads the text from its input: an argument
-/// could be too long for many files.
-fn local_shell(dir: &Path) -> tokio::process::Command {
-    let mut c = std::process::Command::new("sh");
-    c.current_dir(if dir.is_dir() { dir } else { Path::new("/") });
+/// A command of this computer, ready to start, and what its shell reads from
+/// its input: an argument could be too long for many files.
+struct Local {
+    command: std::process::Command,
+    input: Option<String>,
+    /// For the files of the run. It goes when the command has ended.
+    folder: Folder,
+}
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `app`: it can start programs that go on after ShellShip.
+fn local(dir: &Path, text: &str, app: bool) -> std::io::Result<Local> {
+    let folder = Folder(shellship_core::private::new_temp_dir("shellship-command")?);
+    #[cfg(unix)]
+    let (mut command, input) = (if app { crate::util::app_command("sh") } else { std::process::Command::new("sh") }, Some(format!("(eval {}) </dev/null\nexit $?\n", shellship_core::ssh::shell_quote(text))));
+    #[cfg(windows)]
+    let (mut command, input) = {
+        let file = folder.0.join("command.ps1");
+        std::fs::write(&file, powershell(text))?;
+        let mut c = std::process::Command::new(shellship_core::os::system_program(r"WindowsPowerShell\v1.0\powershell.exe"));
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(file);
+        (c, None)
+    };
+    command.current_dir(if dir.is_dir() { dir.into() } else { crate::places::home() });
     // A group of its own, so that Stop also ends what the command started.
-    std::os::unix::process::CommandExt::process_group(&mut c, 0);
-    c.into()
+    if cfg!(windows) || !app {
+        shellship_core::os::own_group(&mut command);
+    }
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    Ok(Local { command, input, folder })
 }
 
-fn local_input(text: &str) -> String {
-    format!("(eval {}) </dev/null\nexit $?\n", shellship_core::ssh::shell_quote(text))
+/// The file for PowerShell. The mark at its start says that it is UTF-8, and
+/// the end gives the result of the last command.
+#[cfg(windows)]
+fn powershell(text: &str) -> String {
+    format!("\u{feff}$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false\n{text}\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}\n")
 }
 
-async fn feed(child: &mut tokio::process::Child, text: &str) {
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(local_input(text).as_bytes()).await;
+async fn feed(child: &mut tokio::process::Child, text: Option<String>) {
+    if let (Some(mut stdin), Some(text)) = (child.stdin.take(), text) {
+        let _ = stdin.write_all(text.as_bytes()).await;
+    }
+}
+
+/// Pass on the lines of `chunks`, up to `mark`.
+async fn lines_until(mark: &[u8], mut chunks: tokio::sync::mpsc::Receiver<Vec<u8>>, line: &mut (dyn FnMut(&str) + Send)) {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = chunks.recv().await {
+        let from = buf.len().saturating_sub(mark.len());
+        buf.extend(chunk);
+        let end = buf[from..].windows(mark.len()).position(|w| w == mark).map(|i| from + i);
+        if let Some(i) = end {
+            buf.truncate(i);
+        }
+        let ready = if end.is_some() { buf.len() } else { buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1) };
+        for l in buf[..ready].split_inclusive(|b| *b == b'\n') {
+            line(String::from_utf8_lossy(l).trim_end_matches(['\n', '\r']));
+        }
+        buf.drain(..ready);
+        if end.is_some() {
+            return;
+        }
     }
 }
 
 async fn here(dir: &Path, text: &str, progress: &Progress, line: &mut (dyn FnMut(&str) + Send)) -> Result<i32, String> {
-    let mut c = local_shell(dir);
+    let e = |e: std::io::Error| e.to_string();
+    let Local { command: mut c, input, folder: _folder } = local(dir, text, false).map_err(e)?;
     // One pipe for both, so that the order stays.
-    let (read, write) = std::io::pipe().map_err(|e| e.to_string())?;
-    c.stdin(Stdio::piped()).stdout(write.try_clone().map_err(|e| e.to_string())?).stderr(write);
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
-    drop(c);
-    let group = child.id();
-    feed(&mut child, text).await;
-    let rest = read.try_clone().map_err(|e| e.to_string())?;
-    let file = tokio::net::unix::pipe::Receiver::from_owned_fd(read.into()).map_err(|e| e.to_string())?;
-    let mut lines = tokio::io::BufReader::new(file);
-    let mut buf = Vec::new();
-    let work = async {
-        loop {
-            tokio::select! {
-                biased;
-                r = lines.read_until(b'\n', &mut buf) => {
-                    let n = r.unwrap_or(0);
-                    if !buf.is_empty() {
-                        line(String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r']));
-                        buf.clear();
-                    }
-                    if n == 0 {
-                        break;
-                    }
-                }
-                // A program that goes on in the background can keep the pipe
-                // open. What the command printed is in the pipe by now (64 KiB
-                // at most), and reading does not wait.
-                _ = child.wait() => {
-                    buf.extend(lines.buffer());
-                    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(rest, 1 << 16), &mut buf);
-                    String::from_utf8_lossy(&buf).lines().for_each(&mut *line);
-                    break;
-                }
+    let (mut read, mut write) = std::io::pipe().map_err(e)?;
+    c.stdout(write.try_clone().map_err(e)?).stderr(write.try_clone().map_err(e)?);
+    let mut child = tokio::process::Command::from(c).spawn().map_err(e)?;
+    let leader = child.id();
+    let (chunks, taken) = tokio::sync::mpsc::channel(16);
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = vec![0; 1 << 16];
+        while let Ok(n @ 1..) = read.read(&mut buf) {
+            if chunks.blocking_send(buf[..n].to_vec()).is_err() {
+                break;
             }
         }
-        child.wait().await.map(|s| s.code().unwrap_or(-1)).map_err(|e| e.to_string())
+    });
+    feed(&mut child, input).await;
+    // A program that goes on in the background can keep the pipe open. So the
+    // output ends with a mark, which is behind all that the command printed.
+    let mark = format!("{:016x}{:016x}", shellship_core::random(), shellship_core::random()).into_bytes();
+    let end = mark.clone();
+    let work = async {
+        let ended = async {
+            let status = child.wait().await;
+            let _ = tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut write, &end)).await;
+            status
+        };
+        let (status, ()) = tokio::join!(ended, lines_until(&mark, taken, line));
+        status.map(|s| s.code().unwrap_or(-1)).map_err(e)
     };
     tokio::select! {
         r = work => r,
         _ = progress.stopped() => {
-            if let Some(g) = group {
-                shellship_core::shell::end_group(g);
+            if let Some(l) = leader {
+                shellship_core::os::end_group(l);
             }
             Err("Stopped".into())
         }
@@ -595,33 +643,26 @@ async fn here(dir: &Path, text: &str, progress: &Progress, line: &mut (dyn FnMut
 /// Without a window: perhaps a program with its own, which goes on after ShellShip.
 /// What it prints goes to a file, where the reason for a failure is read.
 async fn detached(dir: &Path, text: &str, line: &mut (dyn FnMut(&str) + Send)) -> Result<i32, String> {
+    use std::io::{Read, Seek, SeekFrom};
     let e = |e: std::io::Error| e.to_string();
-    let folder = shellship_core::private::new_temp_dir("shellship-command").map_err(|x| x.to_string())?;
-    let log = folder.join("output");
-    let result = async {
-        let out = std::fs::File::create(&log).map_err(e)?;
-        let read = std::fs::File::open(&log).map_err(e)?;
-        let mut c = crate::util::app_command("sh");
-        c.current_dir(if dir.is_dir() { dir } else { Path::new("/") }).stdin(Stdio::piped()).stdout(out.try_clone().map_err(e)?).stderr(out);
-        let mut child = tokio::process::Command::from(c).spawn().map_err(e)?;
-        // The file stays for the programs that have it open.
-        let _ = std::fs::remove_dir_all(&folder);
-        feed(&mut child, text).await;
-        let code = child.wait().await.map_err(e)?.code().unwrap_or(-1);
-        if code != 0 {
-            use std::io::{Read, Seek, SeekFrom};
-            let mut read = read;
-            let len = read.metadata().map_err(e)?.len();
-            read.seek(SeekFrom::Start(len.saturating_sub(4096))).map_err(e)?;
-            let mut tail = Vec::new();
-            read.take(4096).read_to_end(&mut tail).map_err(e)?;
-            String::from_utf8_lossy(&tail).lines().for_each(line);
-        }
-        Ok(code)
+    let Local { command: mut c, input, folder } = local(dir, text, true).map_err(e)?;
+    let log = folder.0.join("output");
+    let out = std::fs::File::create(&log).map_err(e)?;
+    let mut read = std::fs::File::open(&log).map_err(e)?;
+    // The file stays for the programs that have it open.
+    let _ = std::fs::remove_file(&log);
+    c.stdout(out.try_clone().map_err(e)?).stderr(out);
+    let mut child = tokio::process::Command::from(c).spawn().map_err(e)?;
+    feed(&mut child, input).await;
+    let code = child.wait().await.map_err(e)?.code().unwrap_or(-1);
+    if code != 0 {
+        let len = read.metadata().map_err(e)?.len();
+        read.seek(SeekFrom::Start(len.saturating_sub(4096))).map_err(e)?;
+        let mut tail = Vec::new();
+        read.take(4096).read_to_end(&mut tail).map_err(e)?;
+        String::from_utf8_lossy(&tail).lines().for_each(line);
     }
-    .await;
-    let _ = std::fs::remove_dir_all(&folder);
-    result
+    Ok(code)
 }
 
 #[cfg(test)]
@@ -698,19 +739,21 @@ mod tests {
     }
 
     fn ran(show: bool, text: &str, progress: &Progress) -> (Result<i32, String>, Vec<String>) {
+        let dir = std::env::temp_dir();
         let mut lines = Vec::new();
         let mut line = |l: &str| lines.push(l.to_string());
         let r = wait(async {
-            if show { here(Path::new("/tmp"), text, progress, &mut line).await } else { detached(Path::new("/tmp"), text, &mut line).await }
+            if show { here(&dir, text, progress, &mut line).await } else { detached(&dir, text, &mut line).await }
         });
         (r, lines)
     }
 
+    #[cfg(unix)]
     #[test]
     fn on_this_computer() {
         let p = Progress::default();
         let (r, lines) = ran(true, "pwd; echo wrong >&2; echo last; printf end; exit 3", &p);
-        assert_eq!((r, lines), (Ok(3), ["/tmp", "wrong", "last", "end"].map(String::from).into()));
+        assert_eq!((r, lines), (Ok(3), [&std::env::temp_dir().canonicalize().unwrap().display().to_string(), "wrong", "last", "end"].map(String::from).into()));
         // A mistake in the text, and a program that goes on.
         assert!(matches!(ran(true, "if", &p).0, Ok(c) if c != 0));
         let started = std::time::Instant::now();
@@ -722,6 +765,7 @@ mod tests {
         assert_eq!(ran(false, "echo why; false", &p), (Ok(1), vec!["why".into()]));
     }
 
+    #[cfg(unix)]
     #[test]
     fn stop_ends_the_group() {
         let p = Arc::new(Progress::default());
@@ -738,5 +782,39 @@ mod tests {
             assert!(started.elapsed().as_secs() < 10, "{pid} still runs");
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn the_mark_ends_the_output() {
+        let split = |parts: &[&str]| {
+            let (tx, rx) = tokio::sync::mpsc::channel(16);
+            parts.iter().for_each(|p| tx.try_send(p.as_bytes().to_vec()).unwrap());
+            let mut lines = Vec::new();
+            wait(lines_until(b"MARK", rx, &mut |l| lines.push(l.to_string())));
+            lines
+        };
+        assert_eq!(split(&["a\r\nb", "c\n\nenMA", "RKx\n"]), ["a", "bc", "", "en"]);
+        assert_eq!(split(&["a\nMARK"]), ["a"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows() {
+        let p = Progress::default();
+        let (r, lines) = ran(true, "(Get-Location).Path; cmd /c 'echo wrong >&2'; 'é €'; cmd /c 'echo end& exit 3'", &p);
+        assert_eq!((r, lines[1..].iter().map(|l| l.trim()).collect::<Vec<_>>()), (Ok(3), vec!["wrong", "é €", "end"]));
+        assert!(matches!(ran(true, "if (", &p).0, Ok(c) if c != 0));
+        assert_eq!(ran(true, "Get-Item C:\\no\\such 2>$null", &p).0, Ok(1));
+        let started = std::time::Instant::now();
+        let (r, lines) = ran(true, "Start-Process -NoNewWindow ping '-n 20 127.0.0.1'; 1..20000; 'end'", &p);
+        assert!(r == Ok(0) && lines.len() >= 20001 && lines.contains(&"end".to_string()), "{r:?} {}", lines.len());
+        assert!(started.elapsed().as_secs() < 15);
+        assert_eq!(ran(false, "'fine'", &p), (Ok(0), vec![]));
+        assert_eq!(ran(false, "'why'; exit 4", &p), (Ok(4), vec!["why".into()]));
+        let stop = Arc::new(Progress::default());
+        let s = stop.clone();
+        let started = std::time::Instant::now();
+        assert!(wait(here(&std::env::temp_dir(), "'x'; ping -n 60 127.0.0.1", &stop, &mut |_| s.cancel())).is_err());
+        assert!(started.elapsed().as_secs() < 15);
     }
 }

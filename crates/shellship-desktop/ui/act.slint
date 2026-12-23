@@ -1,0 +1,86 @@
+
+// What the user does. Everything goes to the program (src/wire.rs), which changes the models.
+export global Act {
+    // An action by its name (shellship-model, actions.rs).
+    callback run(string);
+
+    // ---- panes: 0 or 1
+    callback touch(int);
+    callback tab(int, int);
+    callback tab-close(int, int);
+    callback tab-menu(int, int, length, length);
+    callback tab-moved(int, int, int);
+    callback tab-add(int, length, length);
+    callback crumb(int, int);
+    callback path-edit(int, bool);
+    callback path-go(int, string);
+    callback filter(int, string);
+    callback filter-close(int, bool);
+    callback retry(int);
+    callback head(int, string);
+    callback head-menu(int, string, length, length);
+    // The last one says true.
+    callback head-width(int, string, length, bool);
+    callback head-moved(int, string, length);
+    callback pane-size(int, length, length);
+    // pane, row, ctrl, shift
+    callback press(int, int, bool, bool);
+    callback release(int, int, bool, bool);
+    callback open(int, int);
+    // row -1: the empty place below the list
+    callback menu(int, int, length, length);
+    callback side-row(int, bool, int, bool);
+    // The pointer moves with the button held, on the window.
+    callback drag(int, int, length, length, bool);
+    callback drop(length, length, bool);
+    callback back(int);
+    callback forward(int);
+
+    // ---- toolbar and sidebar
+    callback tool(string, length, length);
+    callback bar-menu(length, length);
+    callback tools-rest(int, length, length);
+    callback crumbs(int, length, length);
+    callback place(int, bool);
+    callback place-menu(int, length, length);
+    callback sidebar-width(length, bool);
+    callback split(length, bool);
+    callback split-reset();
+    callback panel-height(length, bool);
+    callback panel(int);
+    callback panel-close(int);
+    callback panel-button(string, length, length);
+    callback job(int, string, length, length);
+
+    // ---- menus
+    callback menu-title(int, length, length, bool);
+    callback menu-hover(int, int);
+    callback menu-pick(int, int);
+    callback menu-close();
+    callback menu-place(int, length, length, length);
+
+    // ---- the window on top
+    // A field can say it when another window is already on top: which window, row, value.
+    callback row(string, string, string);
+    callback row-typed(string, string);
+    callback row-default(string);
+    callback row-choose(string, length, length, length);
+    callback row-button(string, string, length, length);
+    callback side(int);
+    callback side-open(int);
+    callback side-find(string);
+    callback side-menu(int, length, length);
+    callback find(string);
+    callback line(int, bool, bool);
+    callback line-open(int);
+    callback line-check(int);
+    callback line-menu(int, length, length);
+    callback button(string, length, length);
+    callback close();
+    callback enter();
+
+    callback toast();
+    // Before anything that has the keyboard, and after it; true when it did something.
+    callback key-first(string, bool, bool, bool, bool) -> bool;
+    callback key(string, bool, bool, bool, bool) -> bool;
+}

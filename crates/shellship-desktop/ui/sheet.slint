@@ -1,0 +1,547 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { Press, Button, Switch, Check, Select, Field, Info, Spinner, Tick } from "widgets.slint";
+import { Sheet, Row, Line, Side, Column, Btn } from "types.slint";
+import { Act } from "act.slint";
+
+// One option. The title is on the left, the control on the right; under it what needs the whole width.
+component FormRow inherits Rectangle {
+    in property <string> sheet;
+    in property <Row> r;
+    in property <int> focus-tick;
+    in property <string> focus-row;
+    in property <bool> resets;
+    // One column for the controls of all rows.
+    in property <length> control-width;
+    property <bool> wide: r.kind == "note" || r.kind == "area" || r.kind == "item" || r.kind == "buttons" || r.kind == "cells" || r.kind == "heading" || r.kind == "line" || r.kind == "secret" || r.kind == "tick" || r.kind == "code";
+    accessible-role: groupbox;
+    accessible-label: r.title;
+    lay := VerticalLayout {
+        if r.kind == "heading": VerticalLayout {
+            padding-top: 2 * M.unit;
+            padding-bottom: M.unit;
+            Label { text: r.title; font-weight: 600; color: C.secondary; font-size: M.small; }
+        }
+        if r.kind == "note": Label { text: r.value; wrap: word-wrap; color: r.bad ? C.bad : C.text; }
+        if r.kind == "line" || r.kind == "secret": VerticalLayout {
+            padding-top: 3px;
+            padding-bottom: 3px;
+            Field {
+                value: r.value;
+                hint: r.hint;
+                enabled: r.enabled;
+                bad: r.bad;
+                password: r.kind == "secret";
+                label: r.title;
+                property <int> tick: focus-tick;
+                function look() { if (root.focus-row == r.id) { if (r.part > 0) { self.take-part(r.part); } else { self.take(); } } }
+                init => { self.look(); }
+                changed tick => { self.look(); }
+                edited(t) => { Act.row-typed(r.id, t); }
+                commit(t) => { Act.row(sheet, r.id, t); }
+                accepted(t) => { Act.enter(); }
+            }
+        }
+        if r.kind == "tick": HorizontalLayout {
+            alignment: start;
+            Check { on: r.on; text: r.title; enabled: r.enabled; toggled => { Act.row(sheet, r.id, r.on ? "false" : "true"); } }
+        }
+        if r.kind == "code": TextInput {
+            read-only: true;
+            text: r.value;
+            color: C.text;
+            font-size: M.small;
+            font-family: M.mono;
+            wrap: char-wrap;
+            single-line: false;
+            selection-background-color: C.accent;
+            selection-foreground-color: C.on-accent;
+            accessible-label: r.title;
+        }
+        if !wide: HorizontalLayout {
+            padding-top: 3px;
+            padding-bottom: 3px;
+            spacing: 2 * M.unit;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                title := Label { text: r.title; wrap: word-wrap; color: r.enabled ? C.text : C.faint; horizontal-stretch: r.help == "" ? 1 : 0; }
+                if r.help != "": VerticalLayout { alignment: center; Info { text: r.help; } }
+                if r.help != "": Rectangle { horizontal-stretch: 1; }
+            }
+            // Before the control, so that all controls end at the same edge.
+            if resets: VerticalLayout {
+                alignment: center;
+                Button { icon: "reset"; kind: "flat"; enabled: r.changed; opacity: r.changed ? 1 : 0; tip: "Back to the Default"; clicked => { Act.row-default(r.id); } }
+            }
+            if r.kind != "switch": HorizontalLayout {
+                width: control-width;
+                spacing: M.unit;
+                if r.kind == "choice": VerticalLayout {
+                    alignment: center;
+                    Select { text: r.choice; enabled: r.enabled; label: r.title; opened(x, y, w) => { Act.row-choose(r.id, x, y, w); } }
+                }
+                if r.kind == "text" || r.kind == "password" || r.kind == "file" || r.kind == "combo" || r.kind == "number": VerticalLayout {
+                    alignment: center;
+                    f := Field {
+                        value: r.value;
+                        hint: r.hint;
+                        enabled: r.enabled;
+                        bad: r.bad;
+                        password: r.kind == "password";
+                        label: r.title;
+                        align: r.kind == "number" ? right : left;
+                        property <int> tick: focus-tick;
+                        function look() { if (root.focus-row == r.id) { self.take(); } }
+                        init => { self.look(); }
+                        changed tick => { self.look(); }
+                        edited(t) => { Act.row-typed(r.id, t); }
+                        commit(t) => { Act.row(sheet, r.id, t); }
+                        accepted(t) => { Act.enter(); }
+                    }
+                }
+                if r.kind == "number" && r.unit != "": Label { text: r.unit; color: C.secondary; }
+                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "minus"; enabled: r.enabled; tip: "Less"; clicked => { Act.row-button(r.id, "less", 0, 0); } } }
+                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "add"; enabled: r.enabled; tip: "More"; clicked => { Act.row-button(r.id, "more", 0, 0); } } }
+                if r.kind == "file": VerticalLayout { alignment: center; Button { text: "Choose…"; enabled: r.enabled; clicked => { Act.row-button(r.id, "choose", 0, 0); } } }
+                if r.kind == "combo": VerticalLayout { alignment: center; Button { icon: "down"; enabled: r.enabled; tip: "Choices"; opened(x, y) => { Act.row-choose(r.id, x, y, 200px); } } }
+                if r.kind == "keys": VerticalLayout {
+                    alignment: center;
+                    Button { text: r.on ? "Press the new keys" : r.value == "" ? "None" : r.value; enabled: r.enabled; on: r.on; clicked => { Act.row-button(r.id, "keys", 0, 0); } }
+                }
+                if r.kind == "keys" && r.value != "" && !r.on: VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: r.enabled; tip: "No Keys"; clicked => { Act.row(sheet, r.id, ""); } } }
+                if r.kind == "keys": Rectangle { }
+                if r.kind == "colour": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: M.control;
+                        height: M.control;
+                        border-radius: M.radius;
+                        border-width: 1px;
+                        border-color: C.border;
+                        background: r.colour;
+                        accessible-role: button;
+                        accessible-label: "Choose " + r.title;
+                        Press { enabled: r.enabled; tip: "Choose a Color"; clicked => { Act.row-choose(r.id, parent.absolute-position.x, parent.absolute-position.y + parent.height + 2px, 200px); } }
+                    }
+                }
+                if r.kind == "colour": VerticalLayout { alignment: center; Field { value: r.value; hint: "#rrggbb"; enabled: r.enabled; mono: true; label: r.title; commit(t) => { Act.row(sheet, r.id, t); } } }
+                if r.kind == "example" || r.kind == "value": TextInput {
+                    // Read only, so that it can be selected and copied.
+                    read-only: true;
+                    text: r.value;
+                    color: r.bad ? C.bad : r.kind == "value" ? C.text : C.secondary;
+                    font-size: M.font;
+                    font-family: r.kind == "example" ? M.mono : "";
+                    wrap: word-wrap;
+                    single-line: false;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    selection-background-color: C.accent;
+                    selection-foreground-color: C.on-accent;
+                    accessible-label: r.title;
+                }
+            }
+            if r.kind == "switch": Switch { on: r.on; enabled: r.enabled; label: r.title; toggled => { Act.row(sheet, r.id, r.on ? "false" : "true"); } }
+        }
+        if r.kind == "cells": HorizontalLayout {
+            min-height: M.control;
+            Label { width: 90px; text: r.title; }
+            for c[i] in r.cells: Rectangle {
+                horizontal-stretch: i == 3 ? 0 : 1;
+                preferred-width: i == 3 ? 150px : 60px;
+                if c.label != "" && r.id == "head": Label { text: c.label; color: C.secondary; }
+                if r.id != "head": HorizontalLayout {
+                    alignment: i == 3 ? start : center;
+                    Check { on: c.on; part: c.part; text: i == 3 ? c.label : ""; label: r.title + ": " + c.label; tip: c.tip; enabled: r.enabled; toggled => { Act.row-button(r.id, i, 0, 0); } }
+                }
+            }
+        }
+        if r.kind == "item": Rectangle {
+            border-radius: M.radius;
+            background: C.card;
+            border-width: 1px;
+            border-color: C.border;
+            HorizontalLayout {
+                padding: 3px;
+                padding-left: 1.5 * M.unit;
+                spacing: M.unit;
+                if r.icon != "": VerticalLayout { alignment: center; Picture { name: r.icon; } }
+                Label { text: r.title; wrap: word-wrap; horizontal-stretch: r.detail == "" ? 1 : 0; }
+                if r.detail != "": Label { text: r.detail; color: C.secondary; font-family: M.mono; font-size: M.small; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
+                if r.value != "": Label { text: r.value; color: C.secondary; }
+                for b in r.buttons: VerticalLayout { alignment: center; Button { b: b; kind: "flat"; opened(x, y) => { Act.row-button(r.id, b.id, x, y); } } }
+            }
+        }
+        if r.kind == "item": Rectangle { height: 4px; }
+        if r.kind == "buttons": HorizontalLayout {
+            padding-top: 3px;
+            padding-bottom: 3px;
+            spacing: M.unit;
+            alignment: start;
+            for b in r.buttons: Button { b: b; opened(x, y) => { Act.row-button(r.id, b.id, x, y); } }
+            if r.help != "": VerticalLayout { alignment: center; Info { text: r.help; } }
+        }
+        if r.kind == "area": VerticalLayout {
+            padding-top: 3px;
+            padding-bottom: 3px;
+            spacing: 4px;
+            HorizontalLayout { alignment: start; Label { text: r.title; } if r.help != "": Info { text: r.help; } }
+            Rectangle {
+                height: 78px;
+                border-radius: M.radius;
+                border-width: area.has-focus ? 2px : 1px;
+                border-color: r.bad ? C.bad : area.has-focus ? C.accent-text : C.border;
+                background: C.list;
+                Flickable {
+                    x: M.unit;
+                    y: 5px;
+                    width: parent.width - 2 * M.unit;
+                    height: parent.height - 10px;
+                    content-height: max(self.height, area.preferred-height);
+                    mouse-drag-pan-enabled: false;
+                    area := TextInput {
+                        width: parent.width;
+                        property <string> value: r.value;
+                        text: r.value;
+                        changed value => { if (!self.has-focus) { self.text = self.value; } }
+                        single-line: false;
+                        wrap: word-wrap;
+                        color: C.text;
+                        font-size: M.font;
+                        accessible-label: r.title;
+                        selection-background-color: C.accent;
+                        selection-foreground-color: C.on-accent;
+                        edited => { Act.row-typed(r.id, self.text); }
+                        changed has-focus => { if (!self.has-focus) { Act.row(sheet, r.id, self.text); } }
+                    }
+                }
+                if r.hint != "" && area.text == "": Label { x: M.unit; y: 5px; text: r.hint; color: C.faint; vertical-alignment: top; }
+            }
+        }
+    }
+}
+
+component LineRow inherits Rectangle {
+    in property <Line> l;
+    in property <[Column]> columns;
+    in property <int> n;
+    property <color> fg: l.current || l.selected ? (l.selected ? C.on-accent : C.text) : l.mark == 2 ? C.bad : l.mark == 1 ? C.faint : C.text;
+    background: l.selected ? C.accent : l.header ? C.window : mod(n, 2) == 1 ? C.zebra : transparent;
+    accessible-role: list-item;
+    accessible-label: l.cells[0];
+    accessible-item-selected: l.selected;
+    accessible-item-index: n;
+    accessible-action-default => { Act.line-open(n); }
+    if l.current && !l.selected: Rectangle { border-width: 1px; border-color: C.accent-text; }
+    ta := TouchArea {
+        enabled: !l.header;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                if (e.button == PointerEventButton.left && !(l.check > 0 && self.mouse-x < 30px)) { Act.line(n, e.modifiers.control, e.modifiers.shift); }
+                if (e.button == PointerEventButton.right) { Act.line-menu(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && l.check > 0 && self.mouse-x < 30px) { Act.line-check(n); }
+        }
+        double-clicked => { if (!(l.check > 0 && self.mouse-x < 30px)) { Act.line-open(n); } }
+    }
+    HorizontalLayout {
+        for c[i] in columns: Rectangle {
+            width: c.width;
+            HorizontalLayout {
+                padding-left: 1.5 * M.unit;
+                padding-right: M.unit;
+                spacing: M.unit;
+                if i == 0 && l.check > 0: VerticalLayout { alignment: center; Tick { on: l.check == 2; } }
+                if i == 0 && l.icon != "": VerticalLayout { alignment: center; Picture { name: l.icon; tone: l.selected ? C.on-accent : C.icon; } }
+                if i == 0 && l.coloured: VerticalLayout { alignment: center; Rectangle { width: 10px; height: 10px; border-radius: 5px; background: l.colour; } }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Label {
+                        text: l.cells[i];
+                        color: i == 0 || l.selected ? fg : l.mark == 2 ? C.bad : l.mark == 1 ? C.faint : i == 0 ? fg : C.secondary;
+                        font-weight: l.header ? 600 : 400;
+                        font-family: c.mono ? M.mono : "";
+                        horizontal-alignment: c.right ? right : left;
+                        overflow: elide;
+                        may-elide: true;
+                        min-width: 0;
+                    }
+                    if i == 0 && l.detail != "": Label { text: l.detail; color: l.selected ? C.on-accent : C.secondary; font-size: M.small; overflow: elide; may-elide: true; min-width: 0; }
+                }
+            }
+        }
+    }
+    TipOn { text: l.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 2px; }
+}
+
+component Table inherits Rectangle {
+    in property <Sheet> s;
+    border-width: 1px;
+    border-color: C.border;
+    border-radius: M.radius;
+    background: C.list;
+    clip: true;
+    TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.line-menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } } }
+    VerticalLayout {
+        padding: 1px;
+        if s.heads: Rectangle {
+            height: 24px;
+            background: C.bar;
+            HorizontalLayout {
+                for c[i] in s.columns: Rectangle {
+                    width: c.width;
+                    if i > 0: Rectangle { x: 0; width: 1px; background: C.border; }
+                    Label { x: 1.5 * M.unit; width: parent.width - 2.5 * M.unit; text: c.title; color: C.secondary; font-size: M.small; horizontal-alignment: c.right ? right : left; overflow: elide; may-elide: true; }
+                }
+            }
+        }
+        list := ListView {
+            property <int> tick: s.scroll-tick;
+            function show() {
+                if (s.scroll-line * s.line-height + self.content-y < 0) { self.content-y = -s.scroll-line * s.line-height; }
+                else if ((s.scroll-line + 1) * s.line-height + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (s.scroll-line + 1) * s.line-height); }
+            }
+            changed tick => { self.show(); }
+            for l[i] in s.lines: LineRow { height: s.line-height; l: l; columns: s.columns; n: i; }
+        }
+    }
+}
+
+export component SheetView inherits Rectangle {
+    in property <Sheet> s;
+    in property <length> room-width;
+    in property <length> room-height;
+
+    property <length> side-width: s.has-side ? s.side-width : 0;
+    property <length> pad: 3 * M.unit;
+    property <length> inner: self.width - side-width - 2 * pad;
+    property <bool> foot-shown: s.left.length + s.right.length > 0;
+    property <length> form-height: s.rows.length > 0 ? form-size : 0;
+    property <length> form-size;
+    property <length> bar: 12px;
+
+    width: min(max(s.width, side-width + buttons.preferred-width), room-width - 4 * M.unit);
+    height: min(s.height > 0 ? s.height : head.height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height, room-height - 4 * M.unit);
+    background: C.window;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: C.border;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000080;
+    accessible-role: groupbox;
+    accessible-label: s.title;
+    TouchArea { }
+
+    head := Rectangle {
+        y: 0;
+        height: 42px;
+        HorizontalLayout {
+            padding-left: root.pad;
+            padding-right: M.unit;
+            spacing: 2px;
+            Label { text: s.title; font-size: 15px; font-weight: 600; overflow: elide; may-elide: true; min-width: 0; }
+            if s.info != "": VerticalLayout { alignment: center; Info { text: s.info; } }
+            Rectangle { horizontal-stretch: 1; }
+            if s.busy: VerticalLayout { alignment: center; Spinner { } }
+            VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close (Esc)"; clicked => { Act.close(); } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
+    }
+
+    if s.has-side: Rectangle {
+        x: 1px;
+        y: head.height;
+        width: side-width - 1px;
+        height: root.height - head.height - 1px;
+        background: C.sidebar;
+        border-bottom-left-radius: 8px;
+        VerticalLayout {
+            padding: M.unit;
+            spacing: M.unit;
+            if s.side-find: Field { value: s.side-search; hint: s.side-hint; icon: "search"; clear: true; edited(t) => { Act.side-find(t); }
+                property <int> tick: s.focus-tick;
+                function look() { if (s.focus == "side") { self.take(); } }
+                init => { self.look(); }
+                changed tick => { self.look(); }
+            }
+            ListView {
+                for e[i] in s.side: Rectangle {
+                    height: e.header ? 26px : e.detail != "" ? 40px : 30px;
+                    border-radius: M.radius;
+                    background: e.on ? C.accent : st.has-hover && !e.header ? C.tint : transparent;
+                    if !e.header: Rectangle {
+                        accessible-role: list-item;
+                        accessible-label: e.title;
+                        accessible-item-selected: e.on;
+                        accessible-action-default => { Act.side(i); }
+                    }
+                    st := TouchArea {
+                        enabled: !e.header;
+                        clicked => { Act.side(i); }
+                        double-clicked => { Act.side-open(i); }
+                        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) { Act.side-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
+                    }
+                    HorizontalLayout {
+                        padding-left: 1.5 * M.unit;
+                        padding-right: 1.5 * M.unit;
+                        spacing: 1.5 * M.unit;
+                        if e.icon != "" && !e.header: VerticalLayout { alignment: center; Picture { name: e.icon; tone: e.on ? C.on-accent : C.icon; } }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Label { text: e.title; color: e.on ? C.on-accent : e.header ? C.secondary : C.text; font-weight: e.header ? 600 : 400; font-size: e.header ? 11px : M.font; overflow: elide; may-elide: true; min-width: 0; }
+                            if e.detail != "" && !e.header: Label { text: e.detail; color: e.on ? C.on-accent : C.secondary; font-size: 11px; overflow: elide; may-elide: true; min-width: 0; }
+                        }
+                        if e.coloured: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: e.colour; } }
+                        if e.sign != "": VerticalLayout { alignment: center; Picture { name: e.sign; size: 12px; tone: e.on ? C.on-accent : C.good; } }
+                    }
+                    TipOn { text: e.tip; hover: st.has-hover; at-x: st.absolute-position.x + st.mouse-x; at-y: st.absolute-position.y + parent.height + 2px; }
+                }
+            }
+            if s.side-buttons.length > 0: HorizontalLayout {
+                spacing: M.unit;
+                for b in s.side-buttons: Button { b: b; horizontal-stretch: 1; opened(x, y) => { Act.button(b.id, x, y); } }
+            }
+        }
+        Rectangle { x: parent.width - 1px; width: 1px; background: C.border; }
+    }
+
+    main := Rectangle {
+        x: side-width + pad;
+        y: head.height;
+        // The bar of a scroll view is in the margin.
+        width: inner + bar;
+        height: root.height - head.height - foot.height;
+        VerticalLayout {
+            padding-top: M.unit;
+            padding-bottom: M.unit;
+            top-part := VerticalLayout {
+                padding-right: bar;
+                if s.heading != "": VerticalLayout { padding-top: M.unit; padding-bottom: M.unit; Label { text: s.heading; font-size: 16px; font-weight: 600; overflow: elide; may-elide: true; } }
+                if s.icon != "" || (s.has-text && s.height == 0): HorizontalLayout {
+                    padding-top: M.unit;
+                    padding-bottom: M.unit;
+                    spacing: 2.5 * M.unit;
+                    if s.icon != "": VerticalLayout { alignment: start; Picture { name: s.icon; size: 32px; tone: s.icon == "warning" ? #e5a50a : C.accent-text; } }
+                    Label { text: s.text; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: top; font-family: s.mono ? M.mono : ""; }
+                }
+                if s.find: VerticalLayout {
+                    padding-top: M.unit;
+                    padding-bottom: M.unit;
+                    Field {
+                        value: s.find-text;
+                        hint: s.find-hint;
+                        icon: "search";
+                        clear: true;
+                        property <int> tick: s.focus-tick;
+                        function look() { if (s.focus == "find") { self.take(); } }
+                        init => { self.look(); }
+                        changed tick => { self.look(); }
+                        edited(t) => { Act.find(t); }
+                        accepted(t) => { Act.enter(); }
+                    }
+                }
+            }
+            if s.rows.length > 0: scroll := ScrollView {
+                vertical-stretch: s.table || s.has-text ? 0 : 1;
+                // Beside a table the options take what they need, up to half of the window.
+                preferred-height: s.table ? min(root.form-size, s.height / 2) : root.form-size;
+                min-height: s.table ? min(root.form-size, 90px) : 0;
+                max-height: s.table ? min(root.form-size, s.height / 2) : 100000px;
+                content-width: self.width;
+                content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    x: 0;
+                    width: root.inner;
+                    alignment: start;
+                    property <length> h: self.preferred-height;
+                    changed h => { root.form-size = self.h; }
+                    init => { root.form-size = self.h; }
+                    if !s.halves: VerticalLayout {
+                        for r in s.rows: FormRow { sheet: s.id; resets: s.resets; r: r; focus-tick: s.focus-tick; focus-row: s.focus; control-width: min(360px, root.inner * 0.52); }
+                    }
+                    if s.halves: VerticalLayout {
+                        for k in ceil(s.rows.length / 2): HorizontalLayout {
+                            spacing: 4 * M.unit;
+                            FormRow { sheet: s.id; resets: s.resets; width: (root.inner - 4 * M.unit) / 2; r: s.rows[2 * k]; focus-tick: s.focus-tick; focus-row: s.focus; control-width: self.width * 0.5; }
+                            VerticalLayout {
+                                width: (root.inner - 4 * M.unit) / 2;
+                                if 2 * k + 1 < s.rows.length: FormRow { sheet: s.id; resets: s.resets; r: s.rows[2 * k + 1]; focus-tick: s.focus-tick; focus-row: s.focus; control-width: self.width * 0.5; }
+                            }
+                        }
+                    }
+                }
+            }
+            if s.table: VerticalLayout {
+                vertical-stretch: 1;
+                padding-top: s.rows.length > 0 ? 2 * M.unit : M.unit;
+                padding-right: bar;
+                Table { s: s; vertical-stretch: 1; min-height: 80px; }
+            }
+            if s.has-picture: VerticalLayout { padding-right: bar; vertical-stretch: 1; Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                Image {
+                    source: s.picture;
+                    // Small ones as they are, large ones as large as the window.
+                    width: min(parent.width, self.source.width * 1px);
+                    height: min(parent.height, self.source.height * 1px);
+                    image-fit: contain;
+                }
+            } }
+            if s.has-text && s.height > 0: VerticalLayout { padding-right: bar; vertical-stretch: 1; Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: C.border;
+                border-radius: M.radius;
+                background: C.list;
+                ScrollView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-width: self.width;
+                    content-height: body.preferred-height + 12px;
+                    body := TextInput {
+                        x: 1.5 * M.unit;
+                        y: M.unit;
+                        width: parent.visible-width - 4 * M.unit;
+                        read-only: true;
+                        single-line: false;
+                        wrap: s.mono ? char-wrap : word-wrap;
+                        text: s.text;
+                        color: C.text;
+                        font-family: s.mono ? M.mono : "";
+                        font-size: s.mono ? M.small : M.font;
+                        selection-background-color: C.accent;
+                        selection-foreground-color: C.on-accent;
+                        accessible-label: s.title;
+                    }
+                }
+            } }
+            bottom-part := VerticalLayout {
+                padding-right: bar;
+                if s.status != "": VerticalLayout { padding-top: M.unit; Label { text: s.status; wrap: word-wrap; color: s.bad ? C.bad : C.secondary; } }
+            }
+        }
+    }
+
+    foot := Rectangle {
+        x: side-width;
+        y: root.height - self.height;
+        width: root.width - side-width;
+        height: foot-shown ? M.control + 4 * M.unit : M.unit;
+        buttons := HorizontalLayout {
+            padding: 2 * M.unit;
+            padding-left: root.pad;
+            padding-right: root.pad;
+            spacing: M.unit;
+            for b in s.left: Button { b: b; opened(x, y) => { Act.button(b.id, x, y); } }
+            Rectangle { horizontal-stretch: 1; }
+            for b in s.right: Button { b: b; opened(x, y) => { Act.button(b.id, x, y); } }
+        }
+    }
+}

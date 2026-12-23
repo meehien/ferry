@@ -704,7 +704,8 @@ mod tests {
             assert_eq!((s.line(0).check, s.line(0).mark, s.line(1).cells[1].as_str()), (Some(false), Mark::Dim, "Copy to the left"));
             let plan = s.plan.borrow().clone();
             let w = work(&plan, &s.chosen());
-            let short: Vec<_> = w.iter().map(|w| (w.op, w.items[0].src.path_string(), w.items[0].target_name.clone(), w.dest.as_ref().map(Location::path_string))).collect();
+            let path = |l: &Location| l.path_string().replace(std::path::MAIN_SEPARATOR, "/");
+            let short: Vec<_> = w.iter().map(|w| (w.op, path(&w.items[0].src), w.items[0].target_name.clone(), w.dest.as_ref().map(path))).collect();
             assert_eq!(
                 short,
                 [

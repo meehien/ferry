@@ -79,8 +79,7 @@ pub fn clear(kind: Kind) {
 /// Only for the user: there are names of files in it.
 pub fn save(kind: Kind, file: &std::path::Path) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let made = std::fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(file);
+    let made = shellship_core::os::create(file, shellship_core::os::How::Empty, 0o600);
     made.and_then(|mut f| f.write_all(text(kind).as_bytes())).map_err(|e| format!("{}: {e}", file.display()))
 }
 
@@ -128,8 +127,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("shellship-log-{}", std::process::id()));
         save(Kind::Transfers, &file).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("Copied a\n"));
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!shellship_core::os::others_read(&file));
         std::fs::remove_file(file).unwrap();
         assert!(LEVELS.windows(2).all(|l| level(l[0].0) < level(l[1].0)));
     }

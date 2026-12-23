@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use shellship_core::log::{CONNECTIONS, Level, TRANSFERS};
-use shellship_core::transfer;
+use shellship_core::{os, transfer};
 use shellship_model::log::{Kind, lines};
 
 /// The README lists them. They never change.
@@ -172,11 +172,7 @@ pub struct LogFile {
 impl LogFile {
     /// Only the user can read a new one: there are names of files in it.
     pub fn open(path: &Path) -> std::io::Result<LogFile> {
-        let mut options = File::options();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        Ok(LogFile { file: Mutex::new((options.open(path)?, [0; 2])) })
+        Ok(LogFile { file: Mutex::new((os::create(path, os::How::Append, 0o600)?, [0; 2])) })
     }
 
     /// Add what is new.
@@ -248,6 +244,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         // The second file goes on after the first one, and the log is new in each program.
         assert_eq!((text.matches("Copied one").count(), text.matches("Copied two").count()), (2, 1), "{text}");
+        #[cfg(unix)]
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&path.metadata().unwrap().permissions()) & 0o777, 0o600);
         std::fs::remove_file(path).unwrap();

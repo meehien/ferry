@@ -2,11 +2,10 @@
 //! under a new name.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
-use crate::fileops;
 use crate::jobs::Item;
+use crate::names;
 use crate::options::Row;
 use crate::places;
 use crate::settings;
@@ -33,17 +32,25 @@ fn written(to: &Location, here: &Location) -> String {
 /// The folder that the text means, seen from `here`.
 fn typed(text: &str, here: &Location) -> Option<Location> {
     let text = text.trim();
-    let text = if text.len() > 1 { text.trim_end_matches('/') } else { text };
+    let text = here.without_end(text);
     match text {
         "" => None,
         t if t.contains("://") => Location::from_uri(t),
-        t if t.starts_with('/') => Some(here.at(t)),
-        t if t == "~" || t.starts_with("~/") => match here.server() {
-            None => Some(Location::Local(places::expand_home(t))),
+        t if here.is_full(t) => Some(here.at(t)),
+        t if t == "~" || here.is_in_home(t) => match here.server() {
+            None => Some(Location::Local(tidy(&places::expand_home(t)))),
             Some(_) => None,
         },
-        t => Some(here.join(t)),
+        t => Some(match here.within(t) {
+            Location::Local(p) => Location::Local(tidy(&p)),
+            l => l,
+        }),
     }
+}
+
+/// With the separators of this system.
+fn tidy(p: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) { p.components().collect() } else { p.into() }
 }
 
 impl CopyTo {
@@ -115,7 +122,7 @@ impl Tool for CopyTo {
             return self.failed.borrow().clone();
         }
         if self.items.len() == 1
-            && let Some(p) = fileops::name_problem(&self.name.borrow(), "", false, &HashSet::new())
+            && let Some(p) = names::problem(self.dest().as_ref().unwrap_or(&self.here), &self.name.borrow())
         {
             return p.into();
         }
@@ -161,7 +168,7 @@ mod tests {
     #[test]
     fn folders() {
         let here = Location::Local("/home/me".into());
-        let to = |t: &str| typed(t, &here).map(|l| l.encode());
+        let to = |t: &str| typed(t, &here).map(|l| l.encode()).map(|t| if cfg!(windows) { t.replace('\\', "/") } else { t });
         assert_eq!(to("/srv/www/"), Some("local|/srv/www".into()));
         assert_eq!(to("/"), Some("local|/".into()));
         assert_eq!(to("sub/dir"), Some("local|/home/me/sub/dir".into()));
@@ -170,6 +177,7 @@ mod tests {
         assert!(to("~/x").unwrap().ends_with("/x"));
         let web = Location::decode("sftp|web||/srv").unwrap();
         assert_eq!(typed("/etc", &web), Location::decode("sftp|web||/etc"));
+        let here = Location::Local(if cfg!(windows) { r"C:\me\a b" } else { "/me/a b" }.into());
         assert_eq!(typed(&written(&here, &web), &web), Some(here));
     }
 }

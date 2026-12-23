@@ -341,7 +341,7 @@ pub fn selection_menu(f: Facts) -> Vec<Entry> {
     m.extend(acts(&["-", "clipboard-cut", "clipboard-copy"]));
     m.push(copy_as_text());
     m.extend(acts(&["-", "rename", "duplicate"]));
-    m.push(named("delete", if f.remote { "Delete…" } else { "Move to Trash" }));
+    m.push(named("delete", if f.remote { "Delete…" } else { crate::fileops::MOVE_TO_TRASH }));
     m.push(Entry::Line);
     let mut tools = acts(&["new-folder-with", "new-link"]);
     if f.link {

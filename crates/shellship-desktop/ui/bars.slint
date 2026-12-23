@@ -1,0 +1,300 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { Press, Button, Bar } from "widgets.slint";
+import { Tool, Place, Job, Panel, Btn, Line } from "types.slint";
+import { Act } from "act.slint";
+
+component ToolButton inherits Rectangle {
+    in property <Tool> t;
+    in property <bool> under;
+    in property <bool> pictures: true;
+    // Only the icon, where there is no room for more.
+    in property <bool> compact;
+    property <bool> seeks: t.kind == "search" && !compact;
+    property <bool> item: t.kind == "" || (t.kind == "search" && compact);
+    width: t.kind == "space" ? 4 * M.unit : t.kind == "separator" ? 2 * M.unit + 1px : seeks ? seek.preferred-width : lay.preferred-width;
+    height: under && !compact ? 46px : 32px;
+    border-radius: M.radius;
+    background: item && (p.down || t.on) ? C.tint-strong : item && p.hover ? C.tint-strong : transparent;
+    opacity: t.enabled ? 1 : 0.45;
+    if item || seeks: Rectangle {
+        accessible-role: button;
+        accessible-label: t.label;
+        accessible-enabled: t.enabled;
+        accessible-action-default => { if (t.enabled) { Act.tool(t.id, self.absolute-position.x, self.absolute-position.y + self.height); } }
+    }
+    if t.kind == "separator": Rectangle { width: 1px; height: parent.height - 2 * M.unit; background: C.border; }
+    if seeks: Rectangle {
+        height: M.control;
+        border-radius: M.radius;
+        border-width: 1px;
+        border-color: p.hover ? C.faint : C.border;
+        background: C.list;
+    }
+    seek := HorizontalLayout {
+        visible: seeks;
+        padding-left: M.unit;
+        padding-right: 2 * M.unit;
+        spacing: M.unit;
+        if seeks: VerticalLayout { alignment: center; Picture { name: t.icon; } }
+        if seeks: Label { text: t.label; color: C.secondary; horizontal-stretch: 1; }
+    }
+    if item && under && !compact: VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+        alignment: center;
+        Rectangle { height: M.icon; Picture { name: t.icon; tone: t.on ? C.accent-text : C.icon; } }
+        Label { text: t.label; font-size: 11px; horizontal-alignment: center; }
+    }
+    lay := HorizontalLayout {
+        visible: item && (!under || compact);
+        padding-left: 1.5 * M.unit;
+        padding-right: 1.5 * M.unit;
+        spacing: M.unit;
+        if item && (compact || (!under && root.pictures)): VerticalLayout { alignment: center; Picture { name: t.icon; tone: t.on ? C.accent-text : C.icon; } }
+        if item && !compact && (t.shown || under || !root.pictures): Label { text: t.label; color: t.on ? C.accent-text : C.text; font-size: under ? 11px : M.font; }
+    }
+    p := Press {
+        enabled: (item || seeks) && t.enabled;
+        keys: false;
+        tip: t.tip != "" ? t.tip : t.label;
+        clicked => { Act.tool(t.id, root.absolute-position.x, root.absolute-position.y + root.height); }
+        menu(x, y) => { Act.bar-menu(x, y); }
+    }
+}
+
+component Slot inherits VerticalLayout {
+    in property <Tool> t;
+    in property <bool> shown;
+    in property <bool> under;
+    in property <bool> pictures;
+    in property <bool> compact;
+    alignment: center;
+    padding-right: shown ? 2px : 0;
+    if shown: ToolButton { t: t; under: root.under; pictures: root.pictures; compact: root.compact; }
+}
+
+export component Toolbar inherits Rectangle {
+    in property <[Tool]> first;
+    in property <[Tool]> middle;
+    in property <[Tool]> last;
+    in property <bool> under;
+    in property <bool> pictures: true;
+    in property <bool> more;
+    height: under && !compact ? 54px : 42px;
+    background: C.toolbar;
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+    // With all texts; it only says how much room that takes.
+    Rectangle {
+        x: 0;
+        width: 0;
+        height: 0;
+        visible: false;
+        full := HorizontalLayout {
+            for t in first: ToolButton { t: t; under: root.under; pictures: root.pictures; }
+            for t in middle: ToolButton { t: t; under: root.under; pictures: root.pictures; }
+            for t in last: ToolButton { t: t; under: root.under; pictures: root.pictures; }
+        }
+    }
+    property <int> count: first.length + middle.length + last.length;
+    property <bool> compact: full.preferred-width + root.count * 2px + (more ? 34px : 0) + 6 * M.unit > self.width;
+    // Without room for all icons, the last ones are in a menu.
+    property <int> slots: floor((self.width - 6 * M.unit) / 34px) - (more ? 1 : 0);
+    property <int> fit: !compact || count <= slots ? count : slots - 1;
+    HorizontalLayout {
+        // With a place of its own it does not ask for room, but takes what there is.
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding-left: M.unit;
+        padding-right: M.unit;
+        spacing: 2 * M.unit;
+        // The outer zones are equal, so that the one between them is in the middle while there is room.
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            alignment: start;
+            for t[i] in first: Slot { t: t; shown: i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            for t[i] in middle: Slot { t: t; shown: first.length + i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            alignment: end;
+            for t[i] in last: Slot { t: t; shown: first.length + middle.length + i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; }
+            if fit < count: VerticalLayout {
+                alignment: center;
+                Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
+            }
+            if more: VerticalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[Place]> places;
+    background: C.sidebar;
+    ListView {
+        x: M.unit;
+        y: M.unit;
+        width: parent.width - M.unit;
+        height: parent.height - 2 * M.unit;
+        for p[i] in places: Rectangle {
+            height: p.header ? 28px : 26px;
+            width: parent.visible-width - M.unit;
+            border-radius: 4px;
+            background: p.header ? transparent : p.on ? C.tint-strong : ta.has-hover ? C.tint : transparent;
+            if !p.header: Rectangle {
+                accessible-role: button;
+                accessible-label: p.title;
+                accessible-action-default => { Act.place(i, false); }
+            }
+            HorizontalLayout {
+                padding-left: M.unit;
+                padding-right: M.unit;
+                spacing: M.unit;
+                if !p.header: Rectangle {
+                    width: M.icon;
+                    if !p.coloured: Picture { name: p.icon; }
+                    if p.coloured: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: p.colour; }
+                }
+                Label {
+                    text: p.title;
+                    color: p.header ? C.secondary : C.text;
+                    font-size: p.header ? 11px : M.font;
+                    font-weight: p.header ? 600 : 400;
+                    vertical-alignment: p.header ? bottom : center;
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    overflow: elide;
+                    may-elide: true;
+                }
+                if p.connected: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: C.good; } }
+            }
+            ta := TouchArea {
+                enabled: !p.header;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.place-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { Act.place(i, true); }
+                }
+                clicked => { Act.place(i, false); }
+            }
+            TipOn { text: p.header ? "" : p.detail; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 30px; }
+        }
+    }
+}
+
+component JobRow inherits Rectangle {
+    in property <Job> j;
+    in property <int> n;
+    height: 32px;
+    HorizontalLayout {
+        padding-left: 2 * M.unit;
+        padding-right: M.unit;
+        spacing: 2 * M.unit;
+        VerticalLayout { alignment: center; Picture { name: j.icon; } }
+        Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            Label { width: 100%; text: j.title; overflow: elide; may-elide: true; }
+            t1 := TouchArea { }
+            TipOn { text: j.title; hover: t1.has-hover; at-x: t1.absolute-position.x + t1.mouse-x; at-y: t1.absolute-position.y + 30px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            width: max(80px, min(160px, root.width / 9));
+            if j.bar: Bar { value: j.fraction; busy: j.busy; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            Label { width: 100%; text: j.status; color: j.bad ? C.bad : C.secondary; overflow: elide; may-elide: true; }
+            t2 := TouchArea { }
+            TipOn { text: j.status; hover: t2.has-hover; at-x: t2.absolute-position.x + t2.mouse-x; at-y: t2.absolute-position.y + 30px; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            // Room for the usual ones, so that the columns of all rows are in line.
+            min-width: 4 * M.control;
+            for b in j.buttons: VerticalLayout {
+                alignment: center;
+                Button { b: b; text: ""; kind: "flat"; opened(x, y) => { Act.job(n, b.id, x, y); } }
+            }
+        }
+    }
+}
+
+// Below the panes: the transfers, the log and the output of commands.
+export component Bottom inherits Rectangle {
+    in property <[Panel]> panels;
+    in property <int> current;
+    in property <[Btn]> buttons;
+    in property <[Job]> jobs;
+    in property <[Line]> lines;
+    in property <string> empty;
+    in property <int> tick;
+    in property <int> last;
+    background: C.panel;
+    VerticalLayout {
+        Rectangle {
+            height: 34px;
+            background: C.window;
+            HorizontalLayout {
+                padding-left: M.unit;
+                padding-right: M.unit;
+                spacing: M.unit;
+                for p[i] in panels: Rectangle {
+                    horizontal-stretch: 0;
+                    accessible-role: tab;
+                    accessible-label: p.title;
+                    accessible-item-selected: i == root.current;
+                    accessible-action-default => { Act.panel(i); }
+                    Rectangle { y: parent.height - 2px; height: 2px; background: i == root.current ? C.accent-text : transparent; }
+                    pt := TouchArea { clicked => { Act.panel(i); } }
+                    HorizontalLayout {
+                        padding-left: M.unit;
+                        padding-right: M.unit;
+                        spacing: 2px;
+                        Label { text: p.title; color: i == root.current ? C.text : pt.has-hover ? C.text : C.secondary; font-weight: i == root.current ? 600 : 400; }
+                        if p.closes: VerticalLayout { alignment: center; Button { height: 24px; min-width: 24px; text: ""; icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close"; clicked => { Act.panel-close(i); } } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for b in buttons: VerticalLayout {
+                    alignment: center;
+                    Button { b: b; kind: "flat"; opened(x, y) => { Act.panel-button(b.id, x, y); } }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
+        }
+        Rectangle {
+            if current == 0: ListView {
+                for j[i] in jobs: JobRow { j: j; n: i; }
+            }
+            if current > 0: log := ListView {
+                property <int> tick: root.tick;
+                function down() { if (self.content-height > self.visible-height) { self.content-y = self.visible-height - self.content-height; } }
+                changed tick => { self.down(); }
+                changed content-height => { self.down(); }
+                for l in lines: Rectangle {
+                    height: 20px;
+                    HorizontalLayout {
+                        padding-left: 2 * M.unit;
+                        padding-right: 2 * M.unit;
+                        Label { text: l.detail; font-family: M.mono; font-size: M.small; color: l.mark == 2 ? C.bad : C.text; }
+                    }
+                }
+            }
+            if empty != "": Label { text: empty; color: C.secondary; }
+        }
+    }
+}

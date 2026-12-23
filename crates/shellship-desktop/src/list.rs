@@ -1,0 +1,798 @@
+//! One tab: its folder as rows, and what is selected in them.
+
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+
+use shellship_model::browser::{Browser, Event};
+use shellship_model::history::{self, Narrow, TypeAhead};
+use shellship_model::jobs::Item;
+use shellship_model::marks::Mark;
+use shellship_model::settings;
+use shellship_model::tablook::Look;
+use shellship_model::vfs::{self, FileEntry, Location};
+use shellship_model::views::{self, Group, Groups, Header, View};
+use shellship_model::{fmt, tags};
+use slint::Color;
+
+use crate::app::{PANES, app};
+use crate::models::{Lazy, colour, model, texts};
+use crate::ui;
+
+/// A row: an entry of the folder, or one that the list adds.
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    Up,
+    Header(Header),
+    Entry(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    List,
+    Loading,
+    /// It cannot be shown, and why.
+    Message(String),
+}
+
+/// A folder beside the one of the tab, in the view with columns.
+#[derive(Default)]
+struct Beside {
+    loc: RefCell<Option<Location>>,
+    rows: RefCell<Vec<FileEntry>>,
+}
+
+pub struct Tab {
+    pub browser: Rc<Browser>,
+    look: RefCell<Look>,
+    own: RefCell<views::Tab>,
+    pub view: RefCell<View>,
+    pub narrow: RefCell<Narrow>,
+    pub filtering: Cell<bool>,
+    pub editing: Cell<bool>,
+    pub state: RefCell<State>,
+    rows: RefCell<Vec<Shown>>,
+    selected: RefCell<HashSet<String>>,
+    current: Cell<usize>,
+    anchor: Cell<usize>,
+    marks: RefCell<HashMap<String, Mark>>,
+    /// Where it was before the last step.
+    was: RefCell<Location>,
+    /// The folder that is in the rows.
+    listed: RefCell<Option<Location>>,
+    free: Cell<Option<u64>>,
+    ahead: RefCell<TypeAhead>,
+    before: Beside,
+    after: Beside,
+    pub lines: Rc<Lazy<ui::Entry>>,
+    /// The columns that are shown now, in order.
+    pub columns: RefCell<Vec<String>>,
+    pub name_width: Cell<f32>,
+    /// It has to show the current row, or the top.
+    pub scroll: Cell<bool>,
+}
+
+/// The tags' colours, as the other front ends draw them.
+pub const TAGS: [(&str, u32); 7] = [("red", 0xf0565b), ("orange", 0xf28c28), ("yellow", 0xe8c33a), ("green", 0x3cc76b), ("blue", 0x4d8ff7), ("purple", 0xa66ee0), ("grey", 0x8e8e93)];
+
+#[must_use]
+pub fn tag_colour(id: &str) -> Color {
+    let rgb = TAGS.iter().find(|t| t.0 == id).map_or(0x8e8e93, |t| t.1);
+    Color::from_argb_encoded(0xff00_0000 | rgb)
+}
+
+fn mark_colour(m: Mark) -> Color {
+    colour(match m {
+        Mark::Only => "#57ab5a",
+        Mark::Newer => "#539bf5",
+        Mark::Older => "#e0823d",
+        Mark::Size => "#d4a72c",
+    })
+}
+
+#[must_use]
+pub fn icon_of(e: &FileEntry) -> &'static str {
+    match () {
+        () if e.is_parent_row() => "folder-up",
+        () if e.is_dir => "folder",
+        () => shellship_model::filekind::icon(&e.name).unwrap_or(if e.executable() { "shellship-executable" } else { "shellship-file" }),
+    }
+}
+
+fn extension(e: &FileEntry) -> String {
+    if e.is_dir { String::new() } else { std::path::Path::new(&e.name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() }
+}
+
+/// "PNG image", "Folder".
+#[must_use]
+pub fn kind_of(e: &FileEntry) -> String {
+    if e.is_dir {
+        return "Folder".into();
+    }
+    let what = match icon_of(e) {
+        "shellship-archive" => "archive",
+        "shellship-audio" => "audio",
+        "shellship-code" => "source code",
+        "shellship-config" => "Configuration",
+        "shellship-database" => "database",
+        "shellship-diskimage" => "disk image",
+        "shellship-executable" => "Program",
+        "shellship-font" => "font",
+        "shellship-image" => "image",
+        "shellship-log" => "Log",
+        "shellship-pdf" => "PDF document",
+        "shellship-script" => "script",
+        "shellship-spreadsheet" => "spreadsheet",
+        "shellship-text" => "Text document",
+        "shellship-video" => "video",
+        _ => "Document",
+    };
+    let ext = extension(e);
+    if what.starts_with(char::is_uppercase) || ext.is_empty() { fmt_first(what) } else { format!("{} {what}", ext.to_uppercase()) }
+}
+
+fn fmt_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn owner_group(e: &FileEntry) -> String {
+    match (&e.owner, &e.group) {
+        (None, None) => String::new(),
+        (o, g) => format!("{}:{}", o.as_deref().unwrap_or(""), g.as_deref().unwrap_or("")),
+    }
+}
+
+fn octal(e: &FileEntry) -> String {
+    e.mode.map(|m| format!("{:03o}", m & 0o7777)).unwrap_or_default()
+}
+
+/// The text of a column.
+fn cell(e: &FileEntry, column: &str) -> String {
+    match column {
+        "size" => e.size_text(),
+        "modified" => fmt::time(e.mtime),
+        "created" => fmt::time(e.created),
+        "accessed" => fmt::time(e.accessed),
+        "kind" => kind_of(e),
+        "extension" => extension(e),
+        "permissions" => e.perms(),
+        "octal" => octal(e),
+        "owner" => e.owner.clone().unwrap_or_default(),
+        "group" => e.group.clone().unwrap_or_default(),
+        "owner-group" => owner_group(e),
+        _ => String::new(),
+    }
+}
+
+fn by_column(column: &str, a: &FileEntry, b: &FileEntry) -> Ordering {
+    match column {
+        "size" => a.size.cmp(&b.size),
+        "modified" => a.mtime.cmp(&b.mtime),
+        "created" => a.created.cmp(&b.created),
+        "accessed" => a.accessed.cmp(&b.accessed),
+        "kind" => kind_of(a).cmp(&kind_of(b)),
+        "extension" => extension(a).cmp(&extension(b)),
+        "tags" => a.tags.cmp(&b.tags),
+        "permissions" | "octal" => a.mode.cmp(&b.mode),
+        "owner" => a.owner.cmp(&b.owner),
+        "group" => a.group.cmp(&b.group),
+        "owner-group" => owner_group(a).cmp(&owner_group(b)),
+        _ => Ordering::Equal,
+    }
+}
+
+/// The rows for these entries: the parent, the groups with their titles, and what the view shows.
+fn arrange(loc: &Location, entries: &[FileEntry], view: &View, narrow: &Narrow, parent: bool) -> Vec<Shown> {
+    let groups = Groups::new(view);
+    let seen: Vec<usize> = (0..entries.len()).filter(|i| history::visible(&entries[*i], view.show_hidden, narrow)).collect();
+    let headers = groups.headers(loc, seen.iter().map(|i| &entries[*i]));
+    let closed: HashSet<u32> = headers.iter().filter(|h| !h.open).map(|h| h.place).collect();
+    let mut order: Vec<(u32, usize)> = seen.into_iter().map(|i| (if view.group == Group::None { 0 } else { groups.place(&entries[i]) }, i)).filter(|(p, _)| !closed.contains(p) || headers.is_empty()).collect();
+    order.sort_by(|(pa, a), (pb, b)| {
+        let (a, b) = (&entries[*a], &entries[*b]);
+        let names = || fmt::natural(&a.name, &b.name);
+        let by = by_column(&view.sort, a, b).then_with(names);
+        pa.cmp(pb).then_with(|| history::folder_order(a.is_dir, b.is_dir, view.folders_first)).then(if view.descending { by.reverse() } else { by })
+    });
+    let mut out = Vec::with_capacity(order.len() + headers.len() + 1);
+    if parent && loc.parent().is_some() && *narrow == Narrow::default() {
+        out.push(Shown::Up);
+    }
+    if headers.is_empty() {
+        out.extend(order.into_iter().map(|(_, i)| Shown::Entry(i)));
+        return out;
+    }
+    let mut rest = order.into_iter().peekable();
+    for h in headers {
+        let place = h.place;
+        out.push(Shown::Header(h));
+        while let Some((_, i)) = rest.next_if(|(p, _)| *p == place) {
+            out.push(Shown::Entry(i));
+        }
+    }
+    out
+}
+
+impl Tab {
+    pub fn new(loc: Location, look: Look) -> Rc<Tab> {
+        let tab = Rc::new_cyclic(|weak: &Weak<Tab>| {
+            let w = weak.clone();
+            Tab {
+                was: RefCell::new(loc.clone()),
+                browser: Browser::new(loc),
+                look: RefCell::new(look),
+                own: RefCell::default(),
+                view: RefCell::default(),
+                narrow: RefCell::default(),
+                filtering: Cell::new(false),
+                editing: Cell::new(false),
+                state: RefCell::new(State::Loading),
+                rows: RefCell::default(),
+                selected: RefCell::default(),
+                current: Cell::new(0),
+                anchor: Cell::new(0),
+                marks: RefCell::default(),
+                listed: RefCell::default(),
+                free: Cell::new(None),
+                ahead: RefCell::default(),
+                before: Beside::default(),
+                after: Beside::default(),
+                lines: Lazy::new(move |n| w.upgrade()?.row(n)),
+                columns: RefCell::default(),
+                name_width: Cell::new(0.0),
+                scroll: Cell::new(false),
+            }
+        });
+        let w = Rc::downgrade(&tab);
+        tab.browser.listen(move |e| {
+            if let Some(t) = w.upgrade() {
+                t.heard(e);
+            }
+        });
+        tab.reload_view();
+        tab.browser.reload();
+        tab
+    }
+
+    #[must_use]
+    pub fn loc(&self) -> Location {
+        self.browser.location()
+    }
+    #[must_use]
+    pub fn look(&self) -> Look {
+        self.look.borrow().clone()
+    }
+    pub fn set_look(&self, look: Look) {
+        self.look.replace(look);
+        app().change(PANES);
+    }
+
+    fn heard(self: &Rc<Self>, e: Event) {
+        match e {
+            Event::Moved => {
+                if self.listed.borrow().as_ref() != Some(&self.loc()) {
+                    self.narrow.replace(Narrow::default());
+                    self.filtering.set(false);
+                }
+                self.reload_view();
+                let from = self.was.replace(self.loc());
+                app().stepped(self, &from);
+            }
+            Event::Loading => {
+                if self.listed.borrow().as_ref() != Some(&self.loc()) {
+                    self.state.replace(State::Loading);
+                }
+            }
+            Event::Loaded { select } => {
+                let here = self.loc();
+                let same = self.listed.replace(Some(here.clone())).as_ref() == Some(&here);
+                self.state.replace(State::List);
+                if !same {
+                    self.selected.borrow_mut().clear();
+                    self.current.set(0);
+                    self.anchor.set(0);
+                }
+                self.arrange();
+                if let Some(name) = select {
+                    self.select_name(&name);
+                } else if !same {
+                    self.scroll.set(true);
+                }
+                self.after_listing();
+                self.count_free();
+            }
+            Event::Changed => {
+                self.arrange();
+                self.after_listing();
+            }
+            Event::Sizes => {
+                if self.view.borrow().sort == "size" || self.view.borrow().group == Group::Size {
+                    self.arrange();
+                } else {
+                    self.redraw();
+                }
+            }
+            Event::Failed { message, .. } => {
+                self.state.replace(State::Message(message));
+                self.listed.replace(None);
+            }
+        }
+        app().compare();
+        app().change(PANES);
+    }
+
+    fn after_listing(self: &Rc<Self>) {
+        self.browser.count_sizes(self.view.borrow().counts(self.loc().server().is_some()), false);
+        self.look_beside();
+    }
+
+    fn count_free(self: &Rc<Self>) {
+        let (weak, loc) = (Rc::downgrade(self), self.loc());
+        shellship_model::exec::spawn_local(async move {
+            let free = vfs::free_space(&loc).await;
+            if let Some(t) = weak.upgrade().filter(|t| t.loc() == loc) {
+                t.free.set(free);
+                app().change(PANES);
+            }
+        });
+    }
+
+    #[must_use]
+    pub fn is_listed(&self) -> bool {
+        *self.state.borrow() == State::List && self.listed.borrow().is_some()
+    }
+
+    // ---- the rows -------------------------------------------------------------------------------
+
+    /// The options of the folder, or the settings, are different.
+    pub fn reload_view(self: &Rc<Self>) {
+        let view = self.own.borrow().view(&self.loc());
+        let counts = view.counts(self.loc().server().is_some());
+        let old = self.view.replace(view);
+        if self.is_listed() {
+            self.arrange();
+            if counts != old.counts(self.loc().server().is_some()) {
+                self.browser.count_sizes(counts, false);
+            }
+            self.look_beside();
+        }
+        app().change(PANES);
+    }
+
+    /// Bring the entries into their order; what is selected stays so.
+    pub fn arrange(&self) {
+        let name = self.name_at(self.current.get());
+        let parent = settings::peek(|s| s.parent_row) && self.view.borrow().mode != "columns";
+        let rows = arrange(&self.loc(), &self.browser.entries(), &self.view.borrow(), &self.narrow.borrow(), parent);
+        let same = rows.len() == self.rows.borrow().len();
+        self.rows.replace(rows);
+        let there: HashSet<String> = (0..self.count()).filter_map(|i| self.name_at(i)).collect();
+        self.selected.borrow_mut().retain(|n| there.contains(n));
+        let at = name.and_then(|n| self.row_of(&n)).unwrap_or(self.current.get());
+        self.current.set(at.min(self.count().saturating_sub(1)));
+        self.anchor.set(self.current.get());
+        if same {
+            self.lines.refresh(self.count());
+        } else {
+            self.lines.reset(self.count());
+        }
+    }
+
+    pub fn redraw(&self) {
+        self.lines.refresh(self.count());
+    }
+
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.rows.borrow().len()
+    }
+
+    /// The name of a file or folder; ".." and titles have none here.
+    fn name_at(&self, row: usize) -> Option<String> {
+        match self.rows.borrow().get(row)? {
+            Shown::Entry(i) => self.browser.entries().get(*i).map(|e| e.name.clone()),
+            _ => None,
+        }
+    }
+
+    fn row_of(&self, name: &str) -> Option<usize> {
+        (0..self.count()).find(|r| self.name_at(*r).as_deref() == Some(name))
+    }
+
+    #[must_use]
+    pub fn entry(&self, row: usize) -> Option<FileEntry> {
+        match self.rows.borrow().get(row)? {
+            Shown::Entry(i) => self.browser.entries().get(*i).cloned(),
+            Shown::Up => Some(FileEntry::parent_row()),
+            Shown::Header(_) => None,
+        }
+    }
+
+    fn row(&self, n: usize) -> Option<ui::Entry> {
+        let rows = self.rows.borrow();
+        let current = n == self.current.get();
+        let columns = self.columns.borrow();
+        Some(match rows.get(n)? {
+            Shown::Header(h) => ui::Entry { name: h.text().into(), icon: if h.open { "down" } else { "right" }.into(), header: true, open: h.open, current, cells: texts::<&str>(&[]), ..Default::default() },
+            Shown::Up => ui::Entry { name: "..".into(), icon: "folder-up".into(), current, selected: false, tip: "Enclosing Folder".into(), ..Default::default() },
+            Shown::Entry(i) => {
+                let entries = self.browser.entries();
+                let e = entries.get(*i)?;
+                let mark = self.marks.borrow().get(&e.name).copied();
+                let long = e.name.chars().count() as f32 * 7.0 + 44.0 > self.name_width.get();
+                let tip = match mark {
+                    Some(m) => format!("{}\n{}", e.name, m.text()),
+                    None if long => e.name.clone(),
+                    None => String::new(),
+                };
+                ui::Entry {
+                    name: e.name.as_str().into(),
+                    icon: icon_of(e).into(),
+                    cells: texts(&columns.iter().map(|c| cell(e, c)).collect::<Vec<_>>()),
+                    tags: model(e.tags.iter().map(|t| tag_colour(t)).collect()),
+                    sign: mark.map_or("", Mark::sign).into(),
+                    sign_colour: mark.map(mark_colour).unwrap_or_default(),
+                    tip: tip.into(),
+                    header: false,
+                    open: false,
+                    selected: self.selected.borrow().contains(&e.name),
+                    current,
+                    dim: e.is_hidden(),
+                }
+            }
+        })
+    }
+
+    // ---- what is selected -----------------------------------------------------------------------
+
+    /// In the order of the list.
+    #[must_use]
+    pub fn chosen(&self) -> Vec<FileEntry> {
+        let selected = self.selected.borrow();
+        if selected.is_empty() {
+            return Vec::new();
+        }
+        let entries = self.browser.entries();
+        let rows = self.rows.borrow();
+        rows.iter().filter_map(|r| if let Shown::Entry(i) = r { entries.get(*i) } else { None }).filter(|e| selected.contains(&e.name)).cloned().collect()
+    }
+
+    #[must_use]
+    pub fn items(&self) -> Vec<Item> {
+        shellship_model::fileops::items_in(&self.loc(), &self.chosen())
+    }
+
+    /// Of the whole folder, also what the list does not show.
+    #[must_use]
+    pub fn all_names(&self) -> HashSet<String> {
+        self.browser.entries().iter().map(|e| e.name.clone()).collect()
+    }
+
+    pub fn set_chosen(&self, names: impl IntoIterator<Item = String>) {
+        *self.selected.borrow_mut() = names.into_iter().collect();
+        // The keyboard goes on from there.
+        let first = self.browser.entries().iter().find(|e| self.selected.borrow().contains(&e.name)).map(|e| e.name.clone());
+        if let Some(row) = first.and_then(|n| self.row_of(&n)) {
+            self.current.set(row);
+            self.anchor.set(row);
+        }
+        self.chosen_changed();
+    }
+
+    fn chosen_changed(&self) {
+        self.redraw();
+        if self.view.borrow().mode == "columns"
+            && let Some(t) = app().tabs().into_iter().find(|t| std::ptr::eq(&**t, self))
+        {
+            t.look_beside();
+        }
+        app().change(PANES);
+    }
+
+    pub fn select_name(&self, name: &str) {
+        if let Some(row) = self.row_of(name) {
+            self.go_to(row, false);
+        }
+    }
+
+    fn go_to(&self, row: usize, extend: bool) {
+        self.current.set(row);
+        if extend {
+            let a = self.anchor.get();
+            let names = (a.min(row)..=a.max(row)).filter_map(|r| self.name_at(r)).collect();
+            self.selected.replace(names);
+        } else {
+            self.anchor.set(row);
+            self.selected.replace(self.name_at(row).into_iter().collect());
+        }
+        self.scroll.set(true);
+        self.chosen_changed();
+    }
+
+    /// Move with the keyboard; from a fresh list the first step selects the first row.
+    pub fn step(&self, by: isize, extend: bool) {
+        let count = self.count();
+        if count == 0 {
+            return;
+        }
+        let now = self.current.get();
+        let fresh = !extend && self.selected.borrow().is_empty() && self.name_at(now).is_some() && by.abs() == 1 && now == 0;
+        self.go_to(if fresh { 0 } else { now.saturating_add_signed(by).min(count - 1) }, extend);
+    }
+
+    pub fn pressed(self: &Rc<Self>, row: Option<usize>, ctrl: bool, shift: bool) {
+        let Some(row) = row.filter(|r| *r < self.count()) else {
+            if !ctrl && !shift {
+                self.selected.borrow_mut().clear();
+                self.chosen_changed();
+            }
+            return;
+        };
+        let header = if let Some(Shown::Header(h)) = self.rows.borrow().get(row) { Some(h.place) } else { None };
+        if let Some(place) = header {
+            self.current.set(row);
+            return self.toggle(place);
+        }
+        let name = self.name_at(row);
+        if shift {
+            return self.go_to_quiet(row);
+        }
+        self.current.set(row);
+        self.anchor.set(row);
+        {
+            let mut s = self.selected.borrow_mut();
+            match name {
+                Some(n) if ctrl => {
+                    if !s.remove(&n) {
+                        s.insert(n);
+                    }
+                }
+                // It can be the start of a drag of all that are selected.
+                Some(n) if s.contains(&n) => {}
+                n => *s = n.into_iter().collect(),
+            }
+        }
+        self.chosen_changed();
+    }
+
+    /// Up to a row that is on the screen.
+    fn go_to_quiet(&self, row: usize) {
+        self.go_to(row, true);
+        self.scroll.set(false);
+    }
+
+    /// The button is up again, without a drag.
+    pub fn released(&self, row: usize, ctrl: bool, shift: bool) {
+        if !ctrl && !shift && self.selected.borrow().len() > 1 {
+            self.selected.replace(self.name_at(row).into_iter().collect());
+            self.chosen_changed();
+        }
+    }
+
+    fn toggle(self: &Rc<Self>, place: u32) {
+        Groups::new(&self.view.borrow()).toggle(&self.loc(), place);
+        self.arrange();
+        app().change(PANES);
+    }
+
+    /// Space or Enter on the title of a group.
+    pub fn toggle_current(self: &Rc<Self>) -> bool {
+        let place = if let Some(Shown::Header(h)) = self.rows.borrow().get(self.current.get()) { h.place } else { return false };
+        self.toggle(place);
+        true
+    }
+
+    #[must_use]
+    pub fn current(&self) -> usize {
+        self.current.get()
+    }
+
+    pub fn select_all(&self) {
+        self.set_chosen((0..self.count()).filter_map(|r| self.name_at(r)));
+    }
+
+    pub fn invert(&self) {
+        let old = self.selected.borrow().clone();
+        self.set_chosen((0..self.count()).filter_map(|r| self.name_at(r)).filter(|n| !old.contains(n)));
+    }
+
+    /// A letter was typed: go to the name.
+    pub fn typed(&self, c: char) {
+        let names: Vec<String> = (0..self.count()).map(|r| self.name_at(r).unwrap_or_default()).collect();
+        let now = Some(self.current.get()).filter(|_| !self.selected.borrow().is_empty());
+        let hit = self.ahead.borrow_mut().typed(c, &names, now);
+        if let Some(r) = hit {
+            self.go_to(r, false);
+        }
+    }
+
+    pub fn filter(&self, text: &str) {
+        self.narrow.borrow_mut().text = text.into();
+        self.arrange();
+        self.scroll.set(true);
+        app().change(PANES);
+    }
+
+    pub fn set_tag(&self, tag: Option<String>) {
+        self.narrow.borrow_mut().tag = tag;
+        self.arrange();
+        app().change(PANES);
+    }
+
+    pub fn end_filter(&self) {
+        self.filtering.set(false);
+        self.filter("");
+    }
+
+    pub fn set_marks(&self, marks: HashMap<String, Mark>) {
+        if *self.marks.borrow() != marks {
+            self.marks.replace(marks);
+            self.redraw();
+        }
+    }
+
+    pub fn sort_by(self: &Rc<Self>, column: &str, descending: bool) {
+        let loc = self.loc();
+        self.own.borrow_mut().sort_by(&loc, column, descending);
+        self.reload_view();
+    }
+
+    #[must_use]
+    pub fn form(&self) -> views::Form {
+        views::Form::new(&self.loc(), &self.own.borrow())
+    }
+
+    // ---- the view with columns ------------------------------------------------------------------
+
+    /// Read the enclosing folder and the selected one, which stand beside this one.
+    fn look_beside(self: &Rc<Self>) {
+        if self.view.borrow().mode != "columns" {
+            return;
+        }
+        let here = self.loc();
+        let one = match self.chosen().as_slice() {
+            [e] if e.is_dir => Some(here.join(&e.name)),
+            _ => None,
+        };
+        for (after, wanted) in [(false, here.parent()), (true, one)] {
+            let side = if after { &self.after } else { &self.before };
+            if *side.loc.borrow() == wanted {
+                continue;
+            }
+            side.loc.replace(wanted.clone());
+            side.rows.borrow_mut().clear();
+            let Some(wanted) = wanted else { continue };
+            let weak = Rc::downgrade(self);
+            shellship_model::exec::spawn_local(async move {
+                let list = vfs::list(&wanted).await.unwrap_or_default();
+                let Some(t) = weak.upgrade() else { return };
+                let side = if after { &t.after } else { &t.before };
+                if side.loc.borrow().as_ref() == Some(&wanted) {
+                    let view = View { group: Group::None, ..t.view.borrow().clone() };
+                    let rows = arrange(&wanted, &list, &view, &Narrow::default(), false);
+                    side.rows.replace(rows.into_iter().filter_map(|r| if let Shown::Entry(i) = r { Some(list[i].clone()) } else { None }).collect());
+                    app().change(PANES);
+                }
+            });
+        }
+    }
+
+    #[must_use]
+    pub fn beside(&self, after: bool) -> Vec<ui::Entry> {
+        if self.view.borrow().mode != "columns" {
+            return Vec::new();
+        }
+        let here = self.loc().name();
+        let side = if after { &self.after } else { &self.before };
+        side.rows.borrow().iter().map(|e| ui::Entry { name: e.name.as_str().into(), icon: icon_of(e).into(), selected: !after && e.name == here, ..Default::default() }).collect()
+    }
+
+    pub fn open_beside(&self, after: bool, n: usize) {
+        let side = if after { &self.after } else { &self.before };
+        let Some(dir) = side.loc.borrow().clone() else { return };
+        let Some(e) = side.rows.borrow().get(n).cloned() else { return };
+        if !after && e.is_dir {
+            self.browser.navigate(dir.join(&e.name));
+        } else {
+            self.browser.navigate_selecting(dir, &e.name);
+        }
+    }
+
+    // ---- texts ----------------------------------------------------------------------------------
+
+    /// "12 items (3 hidden), 2 selected (4 KB) — 10 GB available".
+    #[must_use]
+    pub fn status(&self) -> String {
+        if !self.is_listed() {
+            return String::new();
+        }
+        let rows = self.rows.borrow();
+        let closed: u32 = rows.iter().filter_map(|r| if let Shown::Header(h) = r { Some(h).filter(|h| !h.open).map(|h| h.count) } else { None }).sum();
+        let shown = rows.iter().filter(|r| matches!(r, Shown::Entry(_))).count() + closed as usize;
+        let mut text = format!("{shown} item{}", if shown == 1 { "" } else { "s" });
+        let hidden = self.hidden();
+        if hidden > 0 {
+            text += &format!(" ({hidden} hidden)");
+        }
+        let chosen = self.chosen();
+        if !chosen.is_empty() {
+            let known = chosen.iter().filter(|e| !e.is_dir || e.counted).map(|e| e.size).sum::<u64>();
+            text += &format!(", {} selected", chosen.len());
+            if chosen.iter().any(|e| !e.is_dir || e.counted) {
+                text += &format!(" ({})", fmt::human_size(known));
+            }
+        }
+        if let Some(free) = self.free.get() {
+            text += &format!(" — {} available", fmt::human_size(free));
+        }
+        text
+    }
+
+    fn hidden(&self) -> usize {
+        if self.view.borrow().show_hidden { 0 } else { self.browser.entries().iter().filter(|e| e.is_hidden()).count() }
+    }
+
+    /// What an empty list says.
+    #[must_use]
+    pub fn empty(&self) -> String {
+        if !self.is_listed() || self.rows.borrow().iter().any(|r| *r != Shown::Up) {
+            return String::new();
+        }
+        if *self.narrow.borrow() != Narrow::default() {
+            return "Nothing found\nEscape shows everything again.".into();
+        }
+        match self.hidden() {
+            0 => "Empty folder".into(),
+            n => format!("Empty folder\n{}", crate::menus::keys(&shellship_model::actions::hidden_items(n as u32))),
+        }
+    }
+}
+
+/// The names of a file's tags.
+#[must_use]
+pub fn tag_label(id: &str) -> &'static str {
+    tags::COLOURS.iter().find(|(i, _)| *i == id).map_or("", |(_, l)| l)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(name: &str, dir: bool, size: u64) -> FileEntry {
+        FileEntry { name: name.into(), is_dir: dir, size, ..Default::default() }
+    }
+
+    fn names(all: &[FileEntry], rows: &[Shown]) -> Vec<String> {
+        rows.iter().map(|r| match r {
+            Shown::Up => "..".into(),
+            Shown::Header(h) => h.text(),
+            Shown::Entry(i) => all[*i].name.clone(),
+        }).collect()
+    }
+
+    #[test]
+    fn order_and_groups() {
+        let all = [e("b10.txt", false, 5), e("sub", true, 0), e("b2.txt", false, 900), e(".git", true, 0), e("a.png", false, 7)];
+        let loc = Location::Remote { server: shellship_model::vfs::Server::new("box"), path: "/srv".into() };
+        let mut v = View { show_hidden: false, ..View::default() };
+        let now = |v: &View, n: &Narrow| names(&all, &arrange(&loc, &all, v, n, true));
+        assert_eq!(now(&v, &Narrow::default()), ["..", "sub", "a.png", "b2.txt", "b10.txt"]);
+        v.sort = "size".into();
+        v.descending = true;
+        assert_eq!(now(&v, &Narrow::default()), ["..", "sub", "b2.txt", "a.png", "b10.txt"]);
+        v.group = Group::Kind;
+        v.show_hidden = true;
+        assert_eq!(now(&v, &Narrow::default()), ["..", "Folders (2)", "sub", ".git", "Documents (2)", "b2.txt", "b10.txt", "Images (1)", "a.png"]);
+        v.group = Group::None;
+        assert_eq!(now(&v, &Narrow { text: "b".into(), tag: None }), ["sub", "b2.txt", "b10.txt"]);
+    }
+
+    #[test]
+    fn kinds() {
+        for (name, kind) in [("a.png", "PNG image"), ("notes.txt", "Text document"), ("x", "Document"), ("a.tar.gz", "GZ archive"), ("Makefile", "Source code")] {
+            assert_eq!(kind_of(&e(name, false, 0)), kind);
+        }
+    }
+}

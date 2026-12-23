@@ -24,9 +24,19 @@ pub struct Watch(#[allow(dead_code)] RecommendedWatcher);
 pub fn folder(root: &Path, each: impl Fn(Change) + Send + 'static) -> Result<Watch> {
     let root = root.canonicalize().with_context(|| root.display().to_string())?;
     let at = root.clone();
+    // Windows tells of a new name in two events, one right after the other.
+    let mut old = None;
     let heard = move |e: notify::Result<Event>| match e {
         Ok(e) if e.need_rescan() => each(Change::Lost),
-        Ok(e) => changes(&at, &e).into_iter().for_each(&each),
+        Ok(e) if cfg!(windows) && e.kind == EventKind::Modify(ModifyKind::Name(RenameMode::From)) => old = changes(&at, &e).pop(),
+        Ok(e) => {
+            let mut all = changes(&at, &e);
+            match (old.take(), all.as_slice()) {
+                (Some(Change::At(from)), [Change::At(to)]) if e.kind == EventKind::Modify(ModifyKind::Name(RenameMode::To)) => all = vec![Change::Renamed(from, to.clone())],
+                (before, _) => all.splice(0..0, before).for_each(drop),
+            }
+            all.into_iter().for_each(&each);
+        }
         Err(_) => each(Change::Lost),
     };
     let mut w = RecommendedWatcher::new(heard, config())?;
@@ -66,7 +76,7 @@ fn changes(root: &Path, e: &Event) -> Vec<Change> {
         }
         // A file is complete when it is closed. One with a second name has no such event.
         EventKind::Create(CreateKind::File) | EventKind::Modify(ModifyKind::Data(_)) if cfg!(target_os = "linux") => {
-            let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1);
+            let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| crate::os::names(p, &m) > 1);
             if !matches!(e.kind, EventKind::Create(_)) || !e.paths.iter().any(|p| linked(p)) {
                 return Vec::new();
             }
@@ -102,8 +112,10 @@ mod tests {
         };
         std::fs::write(base.join("old/a.txt"), "x").unwrap();
         next(Change::At("old/a.txt".into()));
-        std::fs::rename(base.join("old/a.txt"), base.join("b.txt")).unwrap();
-        next(Change::Renamed("old/a.txt".into(), "b.txt".into()));
+        std::fs::rename(base.join("old/a.txt"), base.join("old/b.txt")).unwrap();
+        next(if cfg!(target_os = "macos") { Change::At("old/b.txt".into()) } else { Change::Renamed("old/a.txt".into(), "old/b.txt".into()) });
+        std::fs::rename(base.join("old/b.txt"), base.join("b.txt")).unwrap();
+        next(if cfg!(target_os = "linux") { Change::Renamed("old/b.txt".into(), "b.txt".into()) } else { Change::At("b.txt".into()) });
         std::fs::create_dir(base.join("new")).unwrap();
         next(Change::At("new".into()));
         std::fs::remove_file(base.join("b.txt")).unwrap();
@@ -114,7 +126,8 @@ mod tests {
         std::fs::write(base.join("last"), "x").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Change::At("last".into())));
         drop(w);
-        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err());
+        let end = std::iter::repeat_with(|| rx.recv_timeout(Duration::from_secs(5))).find_map(Result::err);
+        assert_eq!(end, Some(mpsc::RecvTimeoutError::Disconnected));
         assert!(folder(&base.join("missing"), |_| ()).is_err());
         std::fs::remove_dir_all(base).unwrap();
     }
