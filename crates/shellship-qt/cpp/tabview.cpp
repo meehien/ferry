@@ -1,5 +1,6 @@
 #include "tabview.h"
 
+#include <QApplication>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QEvent>
@@ -30,6 +31,7 @@
 #include "bridge.h"
 #include "hub.h"
 #include "layout.h"
+#include "look.h"
 #include "style.h"
 
 QHash<quint64, TabView *> TabView::s_tabs;
@@ -530,8 +532,8 @@ void TabView::setViewMode(ViewMode mode) {
 // current folder in it; the other pane's is plain, its crumbs dimmed.
 void TabView::setActive(bool active) {
     m_active = active;
-    const QColor window = palette().color(QPalette::Window);
-    const QColor highlight = palette().color(QPalette::Highlight);
+    const QColor window = look::colour("bars", palette().color(QPalette::Window));
+    const QColor highlight = palette().color(QPalette::Active, QPalette::Highlight);
     const QColor line = palette().color(QPalette::Mid);
     if (active) {
         const qreal t = 0.18;
@@ -552,7 +554,7 @@ void TabView::rebuildPathBar() {
     }
     const quint32 n = shellship_browser_crumb_count(m_id);
     const QColor dim = palette().color(QPalette::Disabled, QPalette::WindowText);
-    const QColor accent = palette().color(QPalette::Highlight);
+    const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
     for (quint32 i = 0; i < n; ++i) {
         char *label = nullptr;
         char *target = nullptr;
@@ -595,7 +597,7 @@ void TabView::rebuildPathBar() {
 void TabView::applyColumns() {
     m_applying = true;
     QHeaderView *h = m_view->header();
-    const int cw = fontMetrics().averageCharWidth();
+    const int cw = m_view->fontMetrics().averageCharWidth();
     int visual = 0;
     for (const QString &line : take(shellship_columns(m_id, remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QLatin1Char('\t'));
@@ -680,6 +682,19 @@ void TabView::applyLook() {
                                  static_cast<QAbstractItemView *>(m_childList)})
         v->setIconSize(QSize(icon, icon));
     m_view->setAlternatingRowColors(zebra);
+    QFont f = QApplication::font("QAbstractItemView");
+    const int percent = take(shellship_setting("list-text")).toInt();
+    if (f.pointSizeF() > 0)
+        f.setPointSizeF(f.pointSizeF() * percent / 100);
+    else
+        f.setPixelSize(qMax(1, f.pixelSize() * percent / 100));
+    if (f != m_view->font()) {
+        for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_view), static_cast<QAbstractItemView *>(m_parentList), static_cast<QAbstractItemView *>(m_currentList),
+                                     static_cast<QAbstractItemView *>(m_childList)})
+            v->setFont(f);
+        applyColumns();
+    }
+    setActive(m_active);
 }
 
 void TabView::listInto(QListWidget *list, const QString &encoded, const QString &select) {
@@ -693,7 +708,7 @@ void TabView::listInto(QListWidget *list, const QString &encoded, const QString 
             if (f.size() < 3 || (!hidden && f[2] == QLatin1String("1")))
                 continue;
             const bool dir = f[1] == QLatin1String("1");
-            auto *i = new QListWidgetItem(QIcon::fromTheme(dir ? QStringLiteral("folder") : QStringLiteral("text-x-generic")), f[0], list);
+            auto *i = new QListWidgetItem(dir ? look::folder() : QIcon::fromTheme(QStringLiteral("text-x-generic")), f[0], list);
             i->setData(NameRole, f[0]);
             i->setData(DirRole, dir);
             if (f[0] == select)

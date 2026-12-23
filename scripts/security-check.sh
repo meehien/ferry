@@ -24,7 +24,7 @@ result() { # name, 0 = passed, log
 # blocks are counted in each file. Test code is left out.
 reviewed() {
     local f
-    find crates \( -name '*.rs' -o -name '*.cpp' \) ! -path '*/tests/*' | LC_ALL=C sort | while read -r f; do
+    find crates \( -name '*.rs' -o -name '*.cpp' \) ! -path '*/tests/*' ! -path '*/examples/*' | LC_ALL=C sort | while read -r f; do
         sed -E '/^#\[cfg\((all\()?test[,)]/,$d' "$f" | awk -v f="$f" '
             /^[ \t]*\/\// { next }
             /(^|[^a-z_])unsafe([^a-z_]|$)/ { n++ }

@@ -10,6 +10,9 @@ mod own;
 #[path = "other.rs"]
 mod own;
 
+#[cfg(target_os = "macos")]
+mod mac_window;
+
 pub use own::*;
 
 /// "user@computer", as ssh-keygen writes it into a new key.

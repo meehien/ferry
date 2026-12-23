@@ -101,6 +101,7 @@ impl App {
             due: Cell::new(false),
             focus: Cell::new(0),
         });
+        app.ui.set_mac(cfg!(target_os = "macos"));
         APP.with(|a| a.replace(Some(app.clone())));
         app
     }
@@ -269,6 +270,11 @@ impl App {
         self.change(LAYOUT);
     }
 
+    /// The menus are where macOS has them.
+    pub fn mac(&self) -> bool {
+        self.ui.get_mac()
+    }
+
     /// The size of the window.
     pub fn room(&self) -> (f32, f32) {
         let w = self.ui.window();
@@ -382,7 +388,8 @@ impl App {
             self.bottom.show(ui);
         }
         if has(SHEETS) {
-            ui.set_sheets(reuse(Some(&ui.get_sheets()), self.sheets.show(self.room())));
+            let (w, h) = self.room();
+            ui.set_sheets(reuse(Some(&ui.get_sheets()), self.sheets.show((w, h - ui.get_title_height()))));
         }
         if has(MENUS) {
             ui.set_menu_open(self.bar_menu.get());
@@ -429,6 +436,7 @@ impl App {
         c.set_trough(of("--shellship-trough"));
         c.set_folder(colour(&theme::palette(&s).1["folder"].hex()));
         self.ui.set_dark(dark);
+        self.ui.global::<ui::M>().set_list(s.list_text as f32 / 100.0);
         self.ui.global::<ui::M>().set_mono(crate::system::MONO.into());
     }
 

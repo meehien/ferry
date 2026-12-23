@@ -19,6 +19,7 @@ pub mod sheets;
 pub mod stage;
 pub mod start;
 pub mod system;
+pub mod top;
 pub mod wire;
 
 /// What `ui/app.slint` gives.

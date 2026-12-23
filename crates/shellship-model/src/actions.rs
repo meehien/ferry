@@ -73,7 +73,7 @@ pub const ACTIONS: &[Action] = &[
     a(VIEW, "view-mode::list", "List", "Ctrl+1"),
     a(VIEW, "view-mode::icons", "Icons", "Ctrl+2"),
     a(VIEW, "view-mode::columns", "Columns", "Ctrl+3"),
-    a(VIEW, "show-hidden", "Show Hidden Files", "Ctrl+H"),
+    a(VIEW, "show-hidden", "Show Hidden Files", if cfg!(target_os = "macos") { "Ctrl+>" } else { "Ctrl+H" }),
     a(VIEW, "view-options", "View Options…", "Ctrl+J"),
     a(VIEW, "filter", "Filter Names", "Ctrl+Shift+F"),
     a(VIEW, "show-sidebar", "Show Sidebar", "F9"),
@@ -107,6 +107,7 @@ pub const ACTIONS: &[Action] = &[
     a(SERVERS, "edit-commands", "Edit Commands…", ""),
     a(APP, "show-menu-bar", "Show Menu Bar", "Ctrl+M"),
     a(APP, "show-toolbar", "Show Toolbar", ""),
+    a(APP, "show-status-bar", "Show Status Bar", ""),
     a(APP, "customize-toolbar", "Customize Toolbar…", ""),
     a(APP, "preferences", "Settings…", "Ctrl+,"),
     a(APP, "shortcuts", "Keyboard Shortcuts", "Ctrl+?"),
@@ -199,10 +200,14 @@ pub fn hidden_items(n: u32) -> String {
     }
 }
 
-/// GTK has no menu bar here, and its toolbar is the title bar.
+/// Whether this front end has the action.
 #[must_use]
 pub fn is_in(front: FrontEnd, id: &str) -> bool {
-    front != FrontEnd::Gtk || !["show-menu-bar", "show-toolbar"].contains(&id)
+    match id {
+        // It is at the top of the screen there.
+        "show-menu-bar" => !(front == FrontEnd::Desktop && cfg!(target_os = "macos")),
+        _ => true,
+    }
 }
 
 // ---- other keys ---------------------------------------------------------------------------------
@@ -394,7 +399,7 @@ pub fn main_menu() -> Vec<Entry> {
     tools.push(Entry::Own("commands"));
     m.push(Entry::Sub("Tools", tools));
     m.push(Entry::Sub("Server", acts(&["connection-settings", "server-information", "ssh-keys", "disconnect"])));
-    m.extend(acts(&["-", "show-menu-bar", "show-toolbar", "customize-toolbar", "preferences", "-", "shortcuts", "about", "quit"]));
+    m.extend(acts(&["-", "show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "preferences", "-", "shortcuts", "about", "quit"]));
     m
 }
 
@@ -423,7 +428,7 @@ pub fn menu_bar() -> Vec<Entry> {
         Entry::Sub("View", look),
         Entry::Sub("Go", go),
         Entry::Sub("Tools", tools),
-        Entry::Sub("Settings", acts(&["show-menu-bar", "show-toolbar", "customize-toolbar", "-", "preferences"])),
+        Entry::Sub("Settings", acts(&["show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "-", "preferences"])),
         Entry::Sub("Help", acts(&["shortcuts", "about"])),
     ]
 }

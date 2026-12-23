@@ -8,6 +8,6 @@ fn main() {
         println!("cargo:rerun-if-changed={file}");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_resource::compile("app.rc", embed_resource::NONE).manifest_required().expect("the icon and the manifest");
+        embed_resource::compile("app.rc", ["MAJOR", "MINOR", "PATCH"].map(|n| format!("{n}={}", std::env::var(format!("CARGO_PKG_VERSION_{n}")).expect("cargo sets it")))).manifest_required().expect("the icon and the manifest");
     }
 }

@@ -20,6 +20,7 @@
 #include "commands.h"
 #include "hub.h"
 #include "keyring.h"
+#include "look.h"
 #include "mainwindow.h"
 #include "prompts.h"
 #include "settingsdialog.h"
@@ -166,7 +167,7 @@ int main(int argc, char **argv) {
     static const ShellShipHost host{wake, timer, trash, prompt, event, toast, openDefault, secretAvailable, secretLookup, secretStore};
     shellship_init(&host);
     shellship_apply_settings();
-    applyHighlight();
+    look::apply();
 
     QStringList open;
     for (const QString &u : uris) {

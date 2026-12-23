@@ -58,7 +58,7 @@ A security bug gets a check that fails with the bug and passes without it, befor
 ## What is not checked
 
 - The cryptography. It comes from OpenSSH, or from the library `russh` for the built-in engine, and only its published vulnerabilities are looked up.
-- Windows and macOS, by `scripts/security-check.sh`, which runs on Linux only. The attacks of the hostile server were also run by hand with `shellship-cli.exe` on Windows 11, and not yet on a Mac.
+- Windows and macOS, by `scripts/security-check.sh`, which runs on Linux only. The attacks of the hostile server were also run by hand with `shellship-cli` on Windows 11 and on macOS 15.
 - The windows. That they show names from a server as plain text was read in the code, no test covers it.
 - The `unsafe` code between Rust and Qt or GTK is counted and read, and no tool looks for memory errors in it.
 - A hostile server that speaks SCP. The attack server speaks SFTP only, and for SCP the unit tests damage the listings.

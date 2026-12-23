@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
-#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -15,10 +14,12 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <functional>
+#include <utility>
 
 #include "bridge.h"
 #include "commands.h"
@@ -26,7 +27,6 @@
 #include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
-#include "style.h"
 
 namespace {
 
@@ -58,6 +58,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const QString &page) : QDialog(p
     m_stack = new QStackedWidget(this);
     sides->addWidget(m_stack, 1);
 
+    m_ownTheme = take(shellship_setting("qt-theme")) != QLatin1String("desktop");
     fillPages();
     const int wide = m_list->sizeHintForColumn(0) + 2 * m_list->frameWidth() + m_list->verticalScrollBar()->sizeHint().width() + 2 * ui::unit();
     m_list->setFixedWidth(qMax(ui::chars(26), wide));
@@ -111,6 +112,11 @@ void SettingsDialog::fillPages() {
         if (id == QLatin1String("commands")) {
             l->addWidget(ui::heading(tr("Your Commands"), content));
             l->addWidget(new CommandList("commands", content), 8);
+        }
+        if (id == QLatin1String("appearance") && take(shellship_setting("qt-theme")) != QLatin1String("desktop")) {
+            auto *b = ui::button("edit-undo", tr("Reset All Colors"), content);
+            l->addWidget(b, 0, Qt::AlignLeft);
+            connect(b, &QPushButton::clicked, this, [] { shellship_theme_reset(); });
         }
         if (id == QLatin1String("toolbar")) {
             l->addWidget(ui::heading(tr("Items"), content));
@@ -191,6 +197,17 @@ void SettingsDialog::search() {
 }
 
 void SettingsDialog::refresh() {
+    // The colours of a theme come and go with it. Later: a row of the page can be the one that changed.
+    if (const bool own = take(shellship_setting("qt-theme")) != QLatin1String("desktop"); own != std::exchange(m_ownTheme, own)) {
+        QTimer::singleShot(0, this, [this] {
+            fillPages();
+            if (m_search->text().trimmed().isEmpty())
+                m_list->setCurrentRow(m_page);
+            else
+                search();
+        });
+        return;
+    }
     for (OptionRow *r : findChildren<OptionRow *>())
         r->reload();
 }
@@ -276,38 +293,4 @@ void SettingsDialog::importSettings() {
     }
     fillPages();
     m_list->setCurrentRow(0);
-}
-
-void applyHighlight() {
-    // Only the highlight roles are set: every other colour still resolves to
-    // the desktop's palette, and with nothing chosen the palette is all the
-    // desktop's (including later colour-scheme changes).
-    QPalette p;
-    const QColor c(take(shellship_setting("highlight")));
-    if (c.isValid()) {
-        const QColor text = c.lightnessF() > 0.6 ? QColor(Qt::black) : QColor(Qt::white);
-        for (const auto group : {QPalette::Active, QPalette::Inactive}) {
-            p.setColor(group, QPalette::Highlight, c);
-            p.setColor(group, QPalette::HighlightedText, text);
-            p.setColor(group, QPalette::Accent, c);
-        }
-        p.setColor(QPalette::Disabled, QPalette::Highlight, c.darker(140));
-    }
-    ShellShipStyle::setHighlight(c);
-    QApplication::setPalette(p);
-    // Menus and the menu bar have their own palettes from the desktop's
-    // theme: the same highlight over their originals.
-    static QHash<QByteArray, QPalette> original;
-    for (const char *cls : {"QMenuBar", "QMenu"}) {
-        if (!original.contains(cls))
-            original.insert(cls, QApplication::palette(cls));
-        QPalette q = original.value(cls);
-        if (c.isValid()) {
-            for (const auto group : {QPalette::Active, QPalette::Inactive}) {
-                q.setColor(group, QPalette::Highlight, p.color(group, QPalette::Highlight));
-                q.setColor(group, QPalette::HighlightedText, p.color(group, QPalette::HighlightedText));
-            }
-        }
-        QApplication::setPalette(q, cls);
-    }
 }

@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets DBus)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets DBus Svg)
 
 # The cargo workspace is three levels up; its target directory can be moved
 # with CARGO_TARGET_DIR, as cargo allows.
@@ -32,8 +32,8 @@ add_custom_target(shellship_rust
     BYPRODUCTS "${SHELLSHIP_RUST_LIB}"
     USES_TERMINAL)
 
-add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp mainwindow.cpp messagebox.cpp commands.cpp logwindow.cpp checksums.cpp toolwindow.cpp afterwards.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp layout.cpp)
+add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp mainwindow.cpp windowtop.cpp messagebox.cpp commands.cpp logwindow.cpp checksums.cpp toolwindow.cpp afterwards.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp look.cpp layout.cpp)
 add_dependencies(shellship-qt shellship_rust)
-target_link_libraries(shellship-qt PRIVATE Qt6::Widgets Qt6::DBus "${SHELLSHIP_RUST_LIB}" pthread dl m)
+target_link_libraries(shellship-qt PRIVATE Qt6::Widgets Qt6::DBus Qt6::Svg "${SHELLSHIP_RUST_LIB}" pthread dl m)
 
 install(TARGETS shellship-qt RUNTIME DESTINATION bin)

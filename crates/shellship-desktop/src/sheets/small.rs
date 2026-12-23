@@ -463,9 +463,29 @@ pub fn preview() {
     });
 }
 
+struct About;
+
+impl Sheet for About {
+    fn size(&self) -> &'static str {
+        "answer"
+    }
+    fn view(&self) -> View {
+        use shellship_model::about;
+        let text = format!("Version {}\n{}\n\n{}\n{}\n{}", about::VERSION, about::WHAT, about::COPYRIGHT, about::home(), about::LICENSE);
+        View { title: about::NAME.into(), text: Some(text), icon: "shellship", left: vec![btn("home", "GitHub")], right: vec![btn("close", "Close").primary()], ..View::default() }
+    }
+    fn button(self: Rc<Self>, id: &str, _at: At) {
+        if id == "home"
+            && let Err(e) = crate::system::open(std::path::Path::new(shellship_model::about::HOME))
+        {
+            return app().toast(&format!("Can't open the page: {e}"));
+        }
+        close(&self);
+    }
+}
+
 pub fn about() {
-    let text = format!("Version {}\nDual-pane SFTP and SCP file manager\nGNU General Public License, version 3 or later", env!("CARGO_PKG_VERSION"));
-    super::show(Rc::new(Page { title: "ShellShip".into(), size: "answer", text: Some(text), mono: false, icon: "shellship", picture: None, status: String::new(), copy: false }), "");
+    super::show(Rc::new(About), "");
 }
 
 // ---- options for one copy -----------------------------------------------------------------------------

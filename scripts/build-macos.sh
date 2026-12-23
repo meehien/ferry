@@ -41,7 +41,9 @@ if [ "$("$P" run --rm $L -v shellship-mac-sdk:/sdk:ro shellship-mac-build cat /s
   COPYFILE_DISABLE=1 tar -C "$SDK" -cf - . | "$P" run --rm -i $L -v shellship-mac-sdk:/sdk shellship-mac-build \
     sh -c "find /sdk -mindepth 1 -delete; tar -xf - -C /sdk 2>/dev/null; echo '$SDK' > /sdk/.from"
 fi
-"$P" run --rm -i $L -v shellship-mac-src:/src shellship-mac-build sh -c 'find /src -mindepth 1 -delete; tar -xf - -C /src' < "$tmp/src.tar"
+# The files get new times (-m). Cargo compares only these, so it could take what it made from other sources for new.
+"$P" run --rm -i $L -v shellship-mac-src:/src shellship-mac-build \
+  sh -c 'find /src -mindepth 1 -delete; tar -xmf - -C /src' < "$tmp/src.tar"
 mkdir "$tmp/app"
 "$P" run --rm $L -v shellship-mac-src:/src -v shellship-mac-sdk:/sdk:ro -v shellship-mac-cargo:/usr/local/cargo/registry -v shellship-mac-target:/target shellship-mac-build sh -c '
     set -e

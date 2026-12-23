@@ -1,5 +1,4 @@
-// The toolbar's items (the same ids as the GTK version's, so both read one
-// layout from the settings) and Customize Toolbar: drag items into the left,
+// The toolbar's items (toolbar.rs of shellship-model) and Customize Toolbar: drag items into the left,
 // centre and right zones, around in them, or back out; spacers (fixed and
 // flexible) and separators can be added any number of times.
 #pragma once
@@ -16,12 +15,13 @@ struct ToolItem {
     enum Kind { Action, BackForward, Views, Favorites, Search, Space, FlexSpace, Separator };
     QByteArray id;
     QByteArray label;
+    // A name for look::tool().
     QByteArray icon;
     QByteArray tooltip;
     Kind kind;
     // The window's QAction (object name) for Action items.
     QByteArray action;
-    // Labelled under "Icons, Labels on Actions".
+    // Labelled under "Icons, Text on Main Buttons".
     bool actionLabel;
 
     QString text() const;
@@ -39,6 +39,8 @@ struct ToolLayout {
     QString position;
     bool visible = true;
     bool menuBar = true;
+    // The bars are the title bar.
+    bool blend = true;
     static ToolLayout load();
 };
 extern const char *const ZONE_IDS[3];

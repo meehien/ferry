@@ -10,11 +10,12 @@ E=${ENGINE:-podman}
 $E build -q $BUILD_OPTIONS -t shellship-windows-build -f packaging/windows/Containerfile packaging/windows >&2
 mkdir -p "$OUT"
 # The sources and the result go through a pipe, so that the container needs no folder of this computer.
+# The files get new times (-m). Cargo compares only these, so it could take what it made from other sources for new.
 # shellcheck disable=SC2086
 git ls-files -co --exclude-standard | while read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done | tar -cf - -T - |
   $E run --rm -i $RUN_OPTIONS -v shellship-windows-cargo:/usr/local/cargo/registry -v shellship-windows-target:/target shellship-windows-build sh -c '
     set -e
-    tar -xf - -C /src
+    tar -xmf - -C /src
     cargo build --locked --release --target x86_64-pc-windows-gnu -p shellship-desktop -p shellship-cli >&2
     cd /target/x86_64-pc-windows-gnu/release
     mkdir -p out && cp shellship-desktop.exe out/shellship.exe && cp shellship-cli.exe out/

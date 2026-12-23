@@ -313,6 +313,7 @@ export component SheetView inherits Rectangle {
     in property <Sheet> s;
     in property <length> room-width;
     in property <length> room-height;
+    property <length> head-height: 42px;
 
     property <length> side-width: s.has-side ? s.side-width : 0;
     property <length> pad: 3 * M.unit;
@@ -321,6 +322,13 @@ export component SheetView inherits Rectangle {
     property <length> form-height: s.rows.length > 0 ? form-size : 0;
     property <length> form-size;
     property <length> bar: 12px;
+    // Where the user has moved it, from the middle. Enough of its title stays to take it back.
+    property <length> dx;
+    property <length> dy;
+    property <length> most-x: (room-width + self.width) / 2 - 90px;
+    property <length> free-y: (room-height - self.height) / 2;
+    x: round((min(max(dx, -most-x), most-x) + (room-width - self.width) / 2) / 1px) * 1px;
+    y: round((min(max(dy, -free-y), room-height - free-y - head.height) + free-y) / 1px) * 1px;
 
     width: min(max(s.width, side-width + buttons.preferred-width), room-width - 4 * M.unit);
     height: min(s.height > 0 ? s.height : head.height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height, room-height - 4 * M.unit);
@@ -338,6 +346,16 @@ export component SheetView inherits Rectangle {
     head := Rectangle {
         y: 0;
         height: 42px;
+        TouchArea {
+            // It goes with the pointer, so that this is always what is left to go.
+            moved => {
+                if (self.pressed) {
+                    root.dx = min(max(root.dx + self.mouse-x - self.pressed-x, -root.most-x), root.most-x);
+                    root.dy = min(max(root.dy + self.mouse-y - self.pressed-y, -root.free-y), root.room-height - root.free-y - root.head-height);
+                }
+            }
+            double-clicked => { root.dx = 0; root.dy = 0; }
+        }
         HorizontalLayout {
             padding-left: root.pad;
             padding-right: M.unit;

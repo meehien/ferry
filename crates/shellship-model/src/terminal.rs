@@ -136,7 +136,7 @@ fn arguments(v: &Values) -> Result<Vec<String>, String> {
 
 /// What starts for an example on a server.
 pub(crate) fn example() -> String {
-    let v = Values { cmd: ["ssh", "-t", "web"].map(String::from).into(), dir: crate::places::home().display().to_string(), files: Vec::new(), script: "/tmp/ShellShip.command".into(), ..cmdline::example(true) };
+    let v = Values { cmd: [vec!["ssh".into()], more_options().unwrap_or_default(), ["-t", "web"].map(String::from).into()].concat(), dir: crate::places::home().display().to_string(), files: Vec::new(), script: "/tmp/ShellShip.command".into(), ..cmdline::example(true) };
     // It is shown in these settings.
     arguments(&v).map_or_else(|e| e.replace(" in Settings > Editor and Terminal", ""), |a| cmdline::shown(&a))
 }
@@ -180,6 +180,7 @@ pub fn open(loc: &Location) -> Result<(), String> {
                 };
                 let mut cmd = vec!["ssh".to_string()];
                 cmd.extend(master.ssh_args());
+                cmd.extend(more_options()?);
                 // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
                 cmd.extend(["-t".into(), "--".into(), server.host.clone()]);
                 cmd.push(remote);
@@ -189,6 +190,12 @@ pub fn open(loc: &Location) -> Result<(), String> {
         }
     };
     start(loc, &dir, cmd)
+}
+
+/// What the user adds for ssh in Settings.
+fn more_options() -> Result<Vec<String>, String> {
+    let line = settings::peek(|s| s.terminal_ssh.clone());
+    if line.trim().is_empty() { Ok(Vec::new()) } else { crate::util::shell_split(&line).map_err(|e| format!("The options for ssh: {e}")) }
 }
 
 /// Terminals of Windows read the command again, each in its own way.
@@ -256,7 +263,7 @@ mod tests {
     #[test]
     fn as_a_file() {
         let dir = shellship_core::private::new_temp_dir("shellship it's").unwrap();
-        let file = script(&dir, &["sh".into(), "-c".into(), "pwd; echo \"$1\"".into(), "x".into(), "a 'b; c".into()]).unwrap();
+        let file = script(&dir, &["sh".into(), "-c".into(), "pwd -P; echo \"$1\"".into(), "x".into(), "a 'b; c".into()]).unwrap();
         let out = std::process::Command::new(&file).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}\na 'b; c\n", dir.canonicalize().unwrap().display()));
         assert!(!file.parent().unwrap().exists());

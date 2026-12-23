@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 use shellship_model::actions::{self, Entry};
 use shellship_model::afterwards::{self, Then};
-use shellship_model::commands::{self, List};
 use shellship_model::conn::{self, Status};
 use shellship_model::jobs::{self, Job, State};
 use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, ToolbarStyle, Zone};
 use shellship_model::vfs::{Location, Server};
-use shellship_model::{places, tags};
+use shellship_model::toolbar::{self, Kind as Shape};
+use shellship_model::{options, places, tags};
 use slint::{Model, ModelRc};
 
 use crate::act;
@@ -57,107 +57,25 @@ pub fn beside(step: i32) {
 
 // ---- the toolbar -------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    Action,
-    BackForward,
-    Views,
-    Favorites,
-    Search,
-    Space,
-    Flexible,
-    Separator,
-}
-
-/// What can be on the toolbar.
-#[derive(Clone)]
-pub struct Piece {
-    pub id: String,
-    pub label: String,
-    pub icon: &'static str,
-    pub tip: String,
-    pub action: String,
-    pub kind: Shape,
-    /// Its text is beside the icon unless the user chose otherwise.
-    pub labelled: bool,
-    /// It can have a text at all.
-    pub has_text: bool,
-}
-
-#[must_use]
-pub fn pieces() -> Vec<Piece> {
-    use Shape::{Action, BackForward, Favorites, Flexible, Search, Separator, Space, Views};
-    let own = [
-        ("sidebar", "Sidebar", "sidebar", "Show the sidebar", Action, "show-sidebar", false),
-        ("back-forward", "Back/Forward", "back", "Back and forward", BackForward, "", false),
-        ("up", "Enclosing Folder", "up", "Enclosing folder", Action, "go-up", false),
-        ("views", "View", "view-list", "List, icons or columns", Views, "", false),
-        ("search", "Search", "search", "Search or jump to…", Search, "quick-open", false),
-        ("favorites", "Favorites", "star", "Favorites", Favorites, "", true),
-        ("connect", "Connect", "connect", "Connect to a server", Action, "connect", true),
-        ("terminal", "Terminal", "terminal", "Open a terminal here", Action, "terminal", true),
-        ("edit", "Edit", "edit", "Edit in your editor", Action, "edit", true),
-        ("vscode", "VS Code", "code", "Open this folder in VS Code", Action, "open-vscode", true),
-        ("sync", "Sync", "sync", "Compare and sync the panes", Action, "sync", true),
-        ("copy", "Copy", "copy", "Copy to the other pane", Action, "copy-to-other", true),
-        ("move", "Move", "move", "Move to the other pane", Action, "move-to-other", true),
-        ("new-folder", "New Folder", "new-folder", "New folder", Action, "new-folder", false),
-        ("delete", "Delete", "trash", "Delete", Action, "delete", false),
-        ("info", "Get Info", "info", "Get info", Action, "get-info", false),
-        ("hidden", "Hidden Files", "eye", "Show hidden files", Action, "show-hidden", false),
-        ("sync-browsing", "Sync Browsing", "link", "Sync Browsing: steps repeat in the other pane", Action, "sync-browsing", false),
-        ("mark-differences", "Differences", "differences", "Mark what differs between the panes", Action, "mark-differences", false),
-        ("swap-panes", "Swap Panes", "swap", "Swap the panes", Action, "swap-panes", false),
-        ("filter", "Filter", "filter", "Filter names", Action, "filter", false),
-        ("reload", "Reload", "reload", "Reload", Action, "reload", false),
-        ("new-tab", "New Tab", "add", "New tab", Action, "new-tab", false),
-        ("transfers", "Transfers", "transfers", "Transfers", Action, "show-transfers", false),
-        ("keys", "SSH Keys", "key", "SSH keys and known hosts", Action, "ssh-keys", false),
-        ("preferences", "Settings", "settings", "Settings", Action, "preferences", false),
-        ("space", "Space", "space", "Space", Space, "", false),
-        ("flex-space", "Flexible Space", "flex-space", "Space that takes the free width", Flexible, "", false),
-        ("separator", "Separator", "separator", "Line", Separator, "", false),
-    ];
-    let mut all: Vec<Piece> = own
-        .into_iter()
-        .map(|(id, label, icon, tip, kind, action, text)| Piece {
-            id: id.into(),
-            label: label.into(),
-            icon,
-            tip: crate::menus::keys(&actions::tip(tip, action)),
-            action: action.into(),
-            kind,
-            labelled: text,
-            has_text: text,
-        })
-        .collect();
-    for c in commands::all(List::Commands) {
-        let id = commands::toolbar_id(&c.id);
-        let tip = if c.shortcut.is_empty() { c.line.clone() } else { format!("{} ({})", c.line, crate::menus::keys(&c.shortcut)) };
-        all.push(Piece { action: id.clone(), id, label: c.title, icon: "terminal", tip, kind: Shape::Action, labelled: true, has_text: true });
-    }
-    all
-}
-
 fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
     let (enabled, on) = act::state(id);
     ui::Tool { id: id.into(), label: label.into(), icon: icon.into(), tip: tip.into(), shown: false, on: on == Some(true), enabled, kind: "".into() }
 }
 
-fn zone(z: Zone, all: &[Piece]) -> Vec<ui::Tool> {
+fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<ui::Tool> {
     let l = settings::peek(|s| s.toolbar.clone());
     let mut out = Vec::new();
     for p in l.zone(z).iter().filter_map(|id| all.iter().find(|p| p.id == *id)) {
         let with_keys = |label: &str, id: &str| crate::menus::keys(&actions::tip(label, id));
         match p.kind {
-            Shape::Action => out.push(ui::Tool { shown: p.has_text && l.shows_label(&p.id, p.labelled), ..tool(&p.action, &p.label, p.icon, &p.tip) }),
-            Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.labelled), ..tool("favorites", &p.label, p.icon, &p.tip) }),
+            Shape::Action | Shape::Toggle => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
+            Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("favorites", &p.label, p.icon, &p.tip) }),
             Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
                 tool(&action, label, &format!("view-{id}"), &with_keys(label, &action))
             })),
-            Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &p.tip, "search", "") }),
+            Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &crate::menus::keys(&p.tip), "search", "") }),
             Shape::Separator => out.push(ui::Tool { kind: "separator".into(), ..ui::Tool::default() }),
             Shape::Space | Shape::Flexible => out.push(ui::Tool { kind: "space".into(), ..ui::Tool::default() }),
         }
@@ -169,16 +87,21 @@ fn zone(z: Zone, all: &[Piece]) -> Vec<ui::Tool> {
 pub fn bar_menu(x: f32, y: f32) {
     let now = settings::peek(|s| s.toolbar.style);
     let styles = move || {
-        ToolbarStyle::ALL.iter().map(|s| Item::new(s.label(), move || settings::update(settings::Change::Toolbar, |t| t.toolbar.style = *s)).radio(*s == now)).collect()
+        ToolbarStyle::ALL.iter().map(|s| Item::new(s.label(), move || settings::update(settings::Change::Toolbar, |t| t.toolbar.set_style(*s))).radio(*s == now)).collect()
     };
-    let mut menu = vec![Item::sub("Text Position", styles), Item::line()];
-    menu.extend(["show-menu-bar", "show-toolbar", "customize-toolbar"].map(act::item));
+    let at = settings::peek(|s| s.toolbar.position.clone());
+    let places = move || {
+        let all = [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")];
+        all.into_iter().map(|(id, label)| Item::new(label, move || drop(options::set("toolbar-position", id))).radio(id == at)).collect()
+    };
+    let mut menu = vec![Item::sub("Text Position", styles), Item::sub("Toolbar Position", places), Item::line()];
+    menu.extend(["show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar"].into_iter().filter(|id| act::is_here(id)).map(act::item));
     app().menus.open(menu, (x, y), 0.0, 0.0);
 }
 
 /// The buttons that have no room, from number `from`.
 pub fn rest_menu(from: usize, x: f32, y: f32) {
-    let all = pieces();
+    let all = toolbar::items();
     let rest = [Zone::Start, Zone::Center, Zone::End].into_iter().flat_map(|z| zone(z, &all)).skip(from);
     let items = rest.map(|t| match t.kind.as_str() {
         "separator" => Item::line(),
@@ -246,14 +169,16 @@ pub struct Bars {
 impl Bars {
     pub fn show_tools(&self, ui: &ui::AppWindow) {
         let l = settings::peek(|s| s.toolbar.clone());
-        ui.set_menu_bar(l.menu_bar);
+        ui.set_blend(l.blend);
+        ui.set_tools_at(l.position.as_str().into());
+        ui.set_menu_bar(l.menu_bar && !app().mac());
         ui.set_menu_titles(crate::app::titles(&menu_titles()));
         ui.set_tools(l.visible);
         ui.set_tools_under(l.style == ToolbarStyle::TextUnderIcons);
         ui.set_tools_pictures(l.style != ToolbarStyle::TextOnly);
         // One of the two always has every menu.
-        ui.set_tools_more(!l.menu_bar);
-        let all = pieces();
+        ui.set_tools_more(!l.menu_bar && !app().mac());
+        let all = toolbar::items();
         ui.set_tools_start(reuse(Some(&ui.get_tools_start()), zone(Zone::Start, &all)));
         ui.set_tools_center(reuse(Some(&ui.get_tools_center()), zone(Zone::Center, &all)));
         ui.set_tools_end(reuse(Some(&ui.get_tools_end()), zone(Zone::End, &all)));

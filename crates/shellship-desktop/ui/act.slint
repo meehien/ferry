@@ -10,6 +10,9 @@ export global Act {
     callback tab-close(int, int);
     callback tab-menu(int, int, length, length);
     callback tab-moved(int, int, int);
+    // To the other pane. Dropped elsewhere it is not taken.
+    callback tab-drag(int, int, length, length);
+    callback tab-drop(int, int, length, length) -> bool;
     callback tab-add(int, length, length);
     callback crumb(int, int);
     callback path-edit(int, bool);
@@ -51,6 +54,12 @@ export global Act {
     callback panel-close(int);
     callback panel-button(string, length, length);
     callback job(int, string, length, length);
+
+    // ---- the title bar, where it is ours
+    callback window-drag();
+    callback window-zoom();
+    // 0: minimize, 1: maximize or back, 2: close
+    callback window-button(int);
 
     // ---- menus
     callback menu-title(int, length, length, bool);

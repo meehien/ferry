@@ -4,21 +4,25 @@
 
 use std::ffi::c_char;
 
-use shellship_model::settings::{self, Change, ToolbarLayout, ToolbarStyle, Zone};
-use shellship_model::toolbar::{Payload, apply_drop, parse_payload};
+use shellship_model::options::show_bars;
+use shellship_model::settings::{self, Change, ToolbarStyle, Zone};
+use shellship_model::theme::{self, Rgb};
+use shellship_model::toolbar::{self, Kind, Payload, apply_drop, parse_payload};
+use shellship_model::icons;
 
 use crate::ffi::{arg, out};
+use crate::options::{FIELD, ROW};
 
 /// The layout as lines: start, center, end (ids joined with ';'), style,
-/// position, toolbar shown (1/0), menu bar shown (1/0).
+/// position, toolbar shown (1/0), menu bar shown (1/0), the bars are the title bar (1/0).
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_toolbar() -> *mut c_char {
     let t = settings::get().toolbar;
     let b = |v: bool| if v { "1" } else { "0" };
-    out([t.start.join(";"), t.center.join(";"), t.end.join(";"), t.style.id().into(), t.position.clone(), b(t.visible).into(), b(t.menu_bar).into()].join("\n"))
+    out([t.start.join(";"), t.center.join(";"), t.end.join(";"), t.style.id().into(), t.position.clone(), b(t.visible).into(), b(t.menu_bar).into(), b(t.blend).into()].join("\n"))
 }
 
-/// Whether item `id` shows its label (`action_label`: labelled under "Icons, Labels on Actions").
+/// Whether item `id` shows its label (`action_label`: labelled under "Icons, Text on Main Buttons").
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_toolbar_shows_label(id: *const c_char, action_label: bool) -> bool {
     settings::get().toolbar.shows_label(&unsafe { arg(id) }, action_label)
@@ -43,12 +47,15 @@ pub unsafe extern "C" fn shellship_toolbar_set_label(id: *const c_char, shown: i
 pub unsafe extern "C" fn shellship_toolbar_set(name: *const c_char, value: *const c_char) {
     let (name, value) = unsafe { (arg(name), arg(value)) };
     settings::update(Change::Toolbar, |s| {
+        match name.as_str() {
+            "visible" => return show_bars(s, Some(value == "true"), None),
+            "menu-bar" => return show_bars(s, None, Some(value == "true")),
+            _ => {}
+        }
         let t = &mut s.toolbar;
         match name.as_str() {
-            "style" => t.style = ToolbarStyle::parse(&value),
+            "style" => t.set_style(ToolbarStyle::parse(&value)),
             "position" if ["top", "bottom", "left", "right"].contains(&value.as_str()) => t.position = value.clone(),
-            "visible" => t.visible = value == "true",
-            "menu-bar" => t.menu_bar = value == "true",
             _ => {}
         }
     });
@@ -79,16 +86,76 @@ pub unsafe extern "C" fn shellship_toolbar_drop(payload: *const c_char, zone: *c
 /// sits and whether the bars show are kept.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_toolbar_reset() {
-    settings::update(Change::Toolbar, |s| {
-        let keep = s.toolbar.clone();
-        s.toolbar = ToolbarLayout { visible: keep.visible, position: keep.position, menu_bar: keep.menu_bar, ..ToolbarLayout::default() };
-    });
+    settings::update(Change::Toolbar, |s| s.toolbar = s.toolbar.with_usual_items());
 }
 
-/// The highlight colour swatches (as the GTK version's accent swatches): "name\t#rrggbb" per line.
+/// The items (toolbar.rs of shellship-model): id, label, icon, tip, kind, action, main button.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_accents() -> *mut c_char {
-    out(shellship_model::theme::ACCENTS.iter().map(|(n, h)| format!("{n}\t{h}")).collect::<Vec<_>>().join("\n"))
+pub extern "C" fn shellship_toolbar_items() -> *mut c_char {
+    let line = |i: toolbar::Item| {
+        let kind = match i.kind {
+            Kind::Action | Kind::Toggle => "action",
+            Kind::BackForward => "back-forward",
+            Kind::Views => "views",
+            Kind::Favorites => "favorites",
+            Kind::Search => "search",
+            Kind::Space => "space",
+            Kind::Flexible => "flexible",
+            Kind::Separator => "separator",
+        };
+        [i.id.as_str(), &i.label, i.icon, &i.tip, kind, &i.action, if i.main { "1" } else { "0" }].join(FIELD)
+    };
+    out(toolbar::items().into_iter().map(line).collect::<Vec<_>>().join(ROW))
+}
+
+/// What the buttons show: "id\tlabel" per line.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_toolbar_styles() -> *mut c_char {
+    out(ToolbarStyle::ALL.iter().map(|s| format!("{}\t{}", s.id(), s.label())).collect::<Vec<_>>().join("\n"))
+}
+
+/// The colours of the theme, those that are derived from them too: "name\t#rrggbb" per line. Empty: the desktop's.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_theme() -> *mut c_char {
+    theme::for_qt();
+    let s = settings::get();
+    if s.qt_theme == "desktop" {
+        return out(String::new());
+    }
+    let own = theme::palette(&s).1.into_iter().map(|(k, c)| (k, c.hex()));
+    out(own.chain(theme::variables(&s)).map(|(k, c)| format!("{k}\t{c}")).collect::<Vec<_>>().join("\n"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_theme_reset() {
+    theme::reset_colors();
+}
+
+/// Colours to choose from for an option: "name\t#rrggbb" per line.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_colour_choices(id: *const c_char) -> *mut c_char {
+    let id = unsafe { arg(id) };
+    let all = theme::choices(id.strip_prefix("colour:").unwrap_or("accent"));
+    out(all.iter().map(|(hex, name)| format!("{name}\t{hex}")).collect::<Vec<_>>().join("\n"))
+}
+
+/// An icon of icons.rs as SVG.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_icon_svg(name: *const c_char, colour: *const c_char) -> *mut c_char {
+    let (name, colour) = unsafe { (arg(name), arg(colour)) };
+    out(icons::svg(&name, &colour).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_folder_svg(colour: *const c_char) -> *mut c_char {
+    out(Rgb::parse(&unsafe { arg(colour) }).map(theme::folder_svg).unwrap_or_default())
+}
+
+/// What About ShellShip says: name, version, what it is, copyright, address, licence; one per line.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_about() -> *mut c_char {
+    use shellship_model::about;
+    out([about::NAME, about::VERSION, about::WHAT, about::COPYRIGHT, about::HOME, about::home(), about::LICENSE].join("\n"))
 }
 
 /// The main window as last closed: size and maximized state into the

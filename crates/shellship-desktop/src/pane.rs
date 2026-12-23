@@ -29,6 +29,11 @@ pub struct Pane {
     last: RefCell<ui::Pane>,
 }
 
+/// Of the names in the lists
+fn text_size() -> f32 {
+    13.0 * settings::peek(|s| s.list_text) as f32 / 100.0
+}
+
 /// The name is never narrower.
 const NAME: f32 = 16.0;
 
@@ -95,6 +100,22 @@ impl Pane {
         self.select(at);
     }
 
+    /// A tab goes to another pane, beside the one in front. The only one stays here as well.
+    pub fn give(&self, n: usize, to: &Pane) {
+        let Some(tab) = self.tabs.borrow().get(n).cloned() else { return };
+        if self.tabs.borrow().len() == 1 {
+            to.open_as(tab.look(), tab.loc());
+        } else {
+            self.tabs.borrow_mut().remove(n);
+            let at = self.at.get();
+            self.select(if at > n || at == self.tabs.borrow().len() { at - 1 } else { at });
+            let at = to.at.get() + 1;
+            to.tabs.borrow_mut().insert(at, tab);
+            to.select(at);
+        }
+        app().activate(usize::from(std::ptr::eq(to, &*app().panes()[1])));
+    }
+
     pub fn move_tab(&self, from: usize, to: usize) {
         let mut tabs = self.tabs.borrow_mut();
         if from < tabs.len() && to < tabs.len() {
@@ -131,7 +152,7 @@ impl Pane {
     /// Rows that fit, for the keys that go by pages.
     #[must_use]
     pub fn page(&self) -> isize {
-        let row = self.tab().view.borrow().density.row_height() as f32;
+        let row = self.tab().view.borrow().density.height_for(text_size());
         ((self.size.get().1 - 24.0) / row).max(2.0) as isize - 1
     }
 
@@ -183,7 +204,7 @@ impl Pane {
         let mut out = Vec::new();
         for id in std::iter::once("name".to_string()).chain(c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote))) {
             let now = self.widening.borrow().as_ref().filter(|w| w.0 == id).map(|w| w.1);
-            let width = now.unwrap_or_else(|| c.widths.get(&id).map_or_else(|| usual_width(&id), |w| *w as f32)).clamp(NARROW, WIDE);
+            let width = now.unwrap_or_else(|| c.widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).clamp(NARROW, WIDE);
             // Those at the end give way first.
             if id != "name" {
                 if left - width < NAME * CHARACTER {
@@ -251,9 +272,10 @@ impl Pane {
             rows: ModelRc::from(t.lines.clone() as Rc<dyn Model<Data = ui::Entry>>),
             active,
             mode: view.mode.as_str().into(),
-            row_height: view.density.row_height() as f32,
+            row_height: view.density.height_for(text_size()),
             icon_size: 16.0,
             zebra: settings::peek(|s| s.zebra),
+            status_bar: settings::peek(|s| s.status_bar),
             name_width: t.name_width.get(),
             state: state.into(),
             message: message.into(),

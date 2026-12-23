@@ -121,6 +121,7 @@ impl Ctx {
         self.split.set_orientation(if how == "stacked" { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
         for (i, p) in panes.iter().enumerate() {
             p.root.set_visible(how != "one" || i == self.active.get());
+            p.status.set_visible(settings::get().status_bar);
         }
     }
 
@@ -353,6 +354,30 @@ impl Pane {
             }
             glib::Propagation::Stop
         });
+        // The bar of a pane takes the tabs of the other one: here the tab follows its page.
+        let weak = Rc::downgrade(&pane);
+        pane.view.connect_page_attached(move |_, page, _| {
+            let Some(p) = weak.upgrade() else { return };
+            let Some(c) = p.ctx.upgrade() else { return };
+            let from = c.panes.borrow().iter().find(|o| !Rc::ptr_eq(o, &p) && o.tab_of(page).is_some()).cloned();
+            if let Some(from) = from
+                && let Some(t) = from.tab_of(page)
+            {
+                from.tabs.borrow_mut().retain(|o| !Rc::ptr_eq(o, &t));
+                t.pane.replace(Rc::downgrade(&p));
+                *t.page.borrow_mut() = Some(page.clone());
+                p.tabs.borrow_mut().push(t.clone());
+                // A pane keeps one tab: the only one is opened there again.
+                if from.tabs.borrow().is_empty() {
+                    let loc = t.loc.borrow().clone();
+                    from.open_tab_as(t.tab_look(), loc);
+                }
+                glib::idle_add_local_once(move || {
+                    p.activate();
+                    t.update_status();
+                });
+            }
+        });
         ctx.panes.borrow_mut().push(pane.clone());
         pane
     }
@@ -513,7 +538,8 @@ pub struct Tab {
     /// Contents of the selected subfolder (column view's last column).
     preview_store: gio::ListStore,
     page: RefCell<Option<adw::TabPage>>,
-    pane: Weak<Pane>,
+    /// Another one after its page was dragged there.
+    pane: RefCell<Weak<Pane>>,
 }
 
 /// Cells of a list whose content can change while they are shown.
@@ -658,14 +684,14 @@ impl Tab {
             current_column,
             preview_store,
             page: RefCell::default(),
-            pane: Rc::downgrade(pane),
+            pane: RefCell::new(Rc::downgrade(pane)),
         });
         tab.wire();
         tab
     }
 
     fn ctx(&self) -> Option<Rc<Ctx>> {
-        self.pane.upgrade().and_then(|p| p.ctx.upgrade())
+        self.pane.borrow().upgrade().and_then(|p| p.ctx.upgrade())
     }
 
     fn wire(self: &Rc<Self>) {
@@ -754,7 +780,7 @@ impl Tab {
         let focus = gtk::EventControllerFocus::new();
         let weak = Rc::downgrade(self);
         focus.connect_enter(move |_| {
-            if let Some(p) = weak.upgrade().and_then(|t| t.pane.upgrade()) {
+            if let Some(p) = weak.upgrade().and_then(|t| t.pane.borrow().upgrade()) {
                 p.activate();
             }
         });
@@ -805,7 +831,7 @@ impl Tab {
         click.connect_pressed(move |gesture, _, x, y| {
             let Some(t) = weak.upgrade() else { return };
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            if let Some(p) = t.pane.upgrade() {
+            if let Some(p) = t.pane.borrow().upgrade() {
                 p.activate();
             }
             let pos = gesture.widget().and_then(|v| row_at(&v, x, y)).filter(|p| t.header_at(*p).is_none());
@@ -895,7 +921,7 @@ impl Tab {
     /// Sync Browsing: repeat a step into a subfolder, or up, in the other pane.
     fn mirror(self: &Rc<Self>, from: &Location) {
         use shellship_model::history::{Mirror, mirror_step};
-        let (Some(ctx), Some(pane)) = (self.ctx(), self.pane.upgrade()) else { return };
+        let (Some(ctx), Some(pane)) = (self.ctx(), self.pane.borrow().upgrade()) else { return };
         if !ctx.sync_browsing.get() || ctx.active_index() != pane.index() {
             return;
         }
@@ -1863,7 +1889,7 @@ impl Tab {
 
     /// The pane's status line: counts, selection size, free space.
     pub fn update_status(&self) {
-        let Some(pane) = self.pane.upgrade() else { return };
+        let Some(pane) = self.pane.borrow().upgrade() else { return };
         if pane.current().map(|t| std::ptr::eq(&*t, self)) != Some(true) {
             return;
         }

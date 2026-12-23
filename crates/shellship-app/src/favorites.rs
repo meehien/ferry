@@ -175,15 +175,8 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
     popover
 }
 
-pub fn button(labelled: bool) -> gtk::MenuButton {
-    let b = gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover(false)).css_classes(["flat"]).build();
-    if labelled {
-        b.set_child(Some(&adw::ButtonContent::builder().icon_name("starred-symbolic").label("Favorites").build()));
-        b.add_css_class("shellship-action");
-    } else {
-        b.set_icon_name("starred-symbolic");
-    }
-    b
+pub fn button() -> gtk::MenuButton {
+    gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover(false)).css_classes(["flat"]).build()
 }
 
 /// The Edit Favorite dialog: name, computer or server, folder.

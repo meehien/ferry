@@ -23,15 +23,22 @@ component TabHead inherits Rectangle {
     accessible-action-default => { Act.tab(pane, n); }
     if t.coloured: Rectangle { y: 0; height: 2px; background: t.colour; }
     ta := TouchArea {
-        property <length> from;
+        property <bool> drags;
         pointer-event(e) => {
+            if (e.kind == PointerEventKind.move && self.pressed) {
+                if (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) { self.drags = true; }
+                if (self.drags) { Act.tab-drag(pane, n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+            if (e.kind == PointerEventKind.cancel) { self.drags = false; Act.tab-drop(pane, n, -1px, -1px); }
             if (e.kind == PointerEventKind.down) {
-                self.from = self.mouse-x;
+                self.drags = false;
                 if (e.button == PointerEventButton.left) { Act.tab(pane, n); }
                 if (e.button == PointerEventButton.right) { Act.tab-menu(pane, n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { Act.tab-close(pane, n); }
-            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.drags) {
+                self.drags = false;
+                if (Act.tab-drop(pane, n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y)) { return; }
                 if (self.mouse-x < 0 && n > 0) { Act.tab-moved(pane, n, max(0, n + ceil((self.mouse-x) / root.width) - 1)); }
                 if (self.mouse-x > root.width && n + 1 < count) { Act.tab-moved(pane, n, min(count - 1, n + floor(self.mouse-x / root.width))); }
             }
@@ -144,12 +151,13 @@ component FileRow inherits Rectangle {
                 VerticalLayout { alignment: center; Picture { name: e.icon; size: icon-size; tone: e.selected && active ? C.on-accent : C.icon; } }
                 Label {
                     text: e.name;
+                    font-size: M.font * M.list;
                     color: e.sign != "" && !(e.selected && active) ? e.sign-colour : fg;
                     overflow: elide;
                     may-elide: true;
                     min-width: 0;
                 }
-                if e.sign != "": Label { text: e.sign; color: e.selected && active ? C.on-accent : e.sign-colour; horizontal-stretch: 0; }
+                if e.sign != "": Label { text: e.sign; font-size: M.font * M.list; color: e.selected && active ? C.on-accent : e.sign-colour; horizontal-stretch: 0; }
                 if e.tags.length > 0: Tags { colours: e.tags; horizontal-stretch: 0; }
                 Rectangle { horizontal-stretch: 1; min-width: 0; }
             }
@@ -165,7 +173,7 @@ component FileRow inherits Rectangle {
                 text: e.cells[i];
                 color: e.selected && active ? C.on-accent : C.secondary;
                 font-family: c.mono ? M.mono : "";
-                font-size: M.small;
+                font-size: M.small * M.list;
                 horizontal-alignment: c.right ? right : left;
                 overflow: elide;
                 may-elide: true;
@@ -249,7 +257,7 @@ component SideList inherits Rectangle {
                 padding-right: M.unit;
                 spacing: M.unit;
                 VerticalLayout { alignment: center; Picture { name: e.icon; } }
-                Label { text: e.name; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
+                Label { text: e.name; font-size: M.font * M.list; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
             }
             ta := TouchArea {
                 clicked => { Act.side-row(pane, after, i, false); }
@@ -444,7 +452,7 @@ export component PaneView inherits Rectangle {
                                         width: parent.width - 8px;
                                         height: 28px;
                                         text: e.name;
-                                        font-size: 11px;
+                                        font-size: 11px * min(1.15, M.list);
                                         wrap: char-wrap;
                                         overflow: elide;
                                         may-elide: true;
@@ -498,7 +506,7 @@ export component PaneView inherits Rectangle {
                 }
             }
         }
-        Rectangle {
+        if p.status-bar: Rectangle {
             height: 24px;
             background: C.window;
             Rectangle { y: 0; height: 1px; background: C.border; }

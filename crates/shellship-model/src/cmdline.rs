@@ -26,9 +26,11 @@ pub struct Values {
     pub cmd: Vec<String>,
     /// {script}: a file that runs the command, for a terminal that only opens files.
     pub script: String,
+    /// {uri}: the folder as VS Code names it, also on a server.
+    pub uri: String,
 }
 
-const NAMES: [&str; 10] = ["{script}", "{files}", "{file}", "{dir}", "{server}", "{user}", "{port}", "{path}", "{cmdline}", "{cmd}"];
+const NAMES: [&str; 11] = ["{uri}", "{script}", "{files}", "{file}", "{dir}", "{server}", "{user}", "{port}", "{path}", "{cmdline}", "{cmd}"];
 
 /// It has this placeholder.
 pub fn has(line: &str, name: &str) -> bool {
@@ -91,6 +93,7 @@ impl Values {
             "{path}" => one(&self.path),
             "{cmdline}" => one(&shown(&self.cmd)),
             "{script}" => one(&self.script),
+            "{uri}" => one(&self.uri),
             _ => self.cmd.clone(),
         }
     }
@@ -448,7 +451,7 @@ mod tests {
 
     fn values(name: &str) -> Values {
         let file = format!("/d/{name}");
-        Values { files: vec![file.clone(), "/d/two".into()], dir: "/d".into(), server: "box".into(), user: "me".into(), port: "22".into(), path: file, cmd: vec!["ls".into(), "a b".into()], script: String::new() }
+        Values { uri: "file:///d".into(), files: vec![file.clone(), "/d/two".into()], dir: "/d".into(), server: "box".into(), user: "me".into(), port: "22".into(), path: file, cmd: vec!["ls".into(), "a b".into()], script: String::new() }
     }
 
     /// PowerShell itself is the judge, once for all texts.

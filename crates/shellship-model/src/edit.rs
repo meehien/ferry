@@ -67,9 +67,39 @@ pub(crate) fn with_file(line: &str) -> String {
 /// application).
 fn editor_for(name: &str) -> Option<String> {
     let own = crate::commands::all(crate::commands::List::Editors).into_iter().find(|e| crate::quickopen::matches(&e.title, name)).map(|e| e.line);
-    own.or_else(|| Some(settings::peek(|s| s.editor.trim().to_string())).filter(|s| !s.is_empty() && s != "auto"))
-        .or_else(|| ["code", "codium", "code-oss"].into_iter().find(|c| crate::util::find_program(c).is_some()).map(String::from))
-        .map(|l| with_file(&l))
+    own.or_else(|| Some(settings::peek(|s| if is_own(&s.editor) { s.editor.clone() } else { ready_editor() })).filter(|l| !l.is_empty())).map(|l| with_file(&l))
+}
+
+/// A command line from the settings is the user's own.
+pub(crate) fn is_own(line: &str) -> bool {
+    !line.trim().is_empty() && line.trim() != "auto"
+}
+
+/// VS Code or what is built from it, as a command.
+fn vscode() -> Option<&'static str> {
+    ["code", "codium", "code-oss"].into_iter().find(|c| crate::util::find_program(c).is_some())
+}
+
+/// What opens something in VS Code. On macOS it starts as from the Finder: its own command would hand on the
+/// environment of ShellShip, and VS Code then leaves out that of the user's shell.
+fn in_vscode(what: &str) -> String {
+    const APP: &str = "Visual Studio Code";
+    if cfg!(target_os = "macos") && Path::new(&format!("/Applications/{APP}.app")).is_dir() {
+        return format!("open -a \"{APP}\" {what}");
+    }
+    vscode().map(|c| format!("{c} {what}")).unwrap_or_default()
+}
+
+// The lines that ShellShip has for this computer, or "".
+
+pub(crate) fn ready_editor() -> String {
+    in_vscode("{files}")
+}
+pub(crate) fn ready_folder() -> String {
+    in_vscode("{dir}")
+}
+pub(crate) fn ready_server_folder() -> String {
+    vscode().map(|c| format!("{c} --folder-uri {{uri}}")).unwrap_or_default()
 }
 
 /// What starts for an example, or why nothing can.
@@ -92,16 +122,14 @@ pub enum With {
     Program { line: String, terminal: bool },
 }
 
-pub(crate) const COMPARE_HELP: &str = "For example code --diff {files}";
-
 /// What compares two files: from the settings, or the first that is installed.
 fn comparer() -> Option<String> {
-    let own = settings::peek(|s| s.compare.trim().to_string());
-    if !own.is_empty() && own != "auto" {
-        return Some(with_file(&own));
-    }
+    Some(settings::peek(|s| if is_own(&s.compare) { with_file(&s.compare) } else { ready_comparer() })).filter(|l| !l.is_empty())
+}
+
+pub(crate) fn ready_comparer() -> String {
     let known = ["meld", "WinMergeU", "kdiff3", "kompare", "bcompare", "code --diff", "codium --diff", "code-oss --diff"];
-    known.into_iter().find(|l| crate::util::find_program(l.split(' ').next().unwrap_or(l)).is_some()).map(with_file)
+    known.into_iter().find(|l| crate::util::find_program(l.split(' ').next().unwrap_or(l)).is_some()).map(with_file).unwrap_or_default()
 }
 
 /// The two files to compare: both of `here`, or one of `here` with the one
@@ -414,14 +442,27 @@ pub fn remote_authority(server: &Server) -> String {
 
 /// "Open in VS Code": the current folder; on servers with Remote-SSH.
 pub fn open_folder_in_vscode(loc: &Location) -> Result<(), String> {
-    let Some(code) = ["code", "codium", "code-oss"].into_iter().find(|c| crate::util::find_program(c).is_some()) else {
-        return Err("VS Code was not found (code, codium or code-oss in PATH)".into());
+    let argv = folder_command(loc)?;
+    crate::util::start(&argv, None)
+}
+
+fn folder_command(loc: &Location) -> Result<Vec<String>, String> {
+    let (own, ready): (_, fn() -> String) = match loc {
+        Location::Local(_) => (settings::peek(|s| s.vscode.clone()), ready_folder),
+        Location::Remote { .. } => (settings::peek(|s| s.vscode_server.clone()), ready_server_folder),
     };
-    let args: Vec<String> = match loc {
-        Location::Local(p) => vec![p.display().to_string()],
-        Location::Remote { server, path } => vec!["--folder-uri".into(), format!("vscode-remote://{}{}", remote_authority(server), path)],
+    let line = if is_own(&own) { own } else { ready() };
+    if line.is_empty() {
+        return Err("VS Code was not found. Enter its command in Settings, Editor and Terminal".into());
+    }
+    let mut v = crate::commands::for_place(loc)?;
+    v.uri = match loc {
+        Location::Local(_) => loc.uri(),
+        Location::Remote { server, path } => format!("vscode-remote://{}{path}", remote_authority(server)),
     };
-    crate::util::start(&[vec![code.to_string()], args].concat(), None)
+    let needed = if loc.server().is_some() { ["{uri}", "{path}"] } else { ["{dir}", "{uri}"] };
+    let line = if needed.iter().any(|n| cmdline::has(&line, n)) { line } else { format!("{line} {}", needed[0]) };
+    cmdline::arguments(&line, &v).map_err(|e| format!("The command for VS Code: {e}"))
 }
 
 #[cfg(test)]
@@ -435,6 +476,31 @@ mod tests {
         let hex = remote_authority(&s);
         let json: Vec<u8> = (0..hex.len() - 11).step_by(2).map(|i| u8::from_str_radix(&hex[11 + i..13 + i], 16).unwrap()).collect();
         assert_eq!(String::from_utf8(json).unwrap(), r#"{"hostName":"10.0.0.5","port":2222,"user":"deploy"}"#);
+    }
+
+    #[test]
+    fn folders_in_vscode() {
+        crate::options::tests::in_a_file(|_| {
+            use crate::options::{get, set};
+            let there = Location::Remote { server: Server::new("web"), path: "/srv/a b".into() };
+            let here = Location::Local(if cfg!(windows) { r"C:\a b" } else { "/a b" }.into());
+            // An option of the user's own, and the folder where the line does not name it.
+            set("vscode-command", "code --profile Work {dir}").unwrap();
+            assert_eq!(folder_command(&here).unwrap(), ["code", "--profile", "Work", if cfg!(windows) { r"C:\a b" } else { "/a b" }]);
+            set("vscode-server-command", "code -n --folder-uri {uri}").unwrap();
+            assert_eq!(folder_command(&there).unwrap(), ["code", "-n", "--folder-uri", "vscode-remote://ssh-remote+web/srv/a b"]);
+            set("vscode-server-command", "code --folder-uri").unwrap();
+            assert_eq!(folder_command(&there).unwrap()[2], "vscode-remote://ssh-remote+web/srv/a b");
+            settings::forget();
+            assert_eq!(get("vscode-command").unwrap(), "code --profile Work {dir}");
+            // An empty line is the ready one again.
+            for id in ["editor", "compare-command", "vscode-command", "vscode-server-command"] {
+                set(id, "x {files}").unwrap();
+                set(id, "").unwrap();
+                assert!(!crate::options::row_of(id).unwrap().changed, "{id}");
+            }
+            assert_eq!(settings::peek(|s| s.vscode.clone()), "auto");
+        });
     }
 
     #[test]

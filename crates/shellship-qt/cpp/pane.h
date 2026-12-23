@@ -7,6 +7,7 @@
 #include "tabview.h"
 
 class QLabel;
+class QRubberBand;
 class QMenu;
 class QStackedWidget;
 class QTabBar;
@@ -25,6 +26,7 @@ public:
     // All but the one in front and those that are pinned.
     void closeOthers();
     void setActive(bool active);
+    void showStatus(bool on);
     bool isActive() const { return m_active; }
     // Open `encoded` here: in the current tab when it is on the same device,
     // otherwise in a new tab (so open connections stay).
@@ -52,10 +54,18 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    // A tab of the other pane.
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void showEvent(QShowEvent *event) override;
 
 private:
     void updateTab(TabView *view);
+    // The tab bar has it at `index` from now on.
+    void adopt(TabView *view, int index);
+    void dragTab(int index);
+    void showDrop(bool on);
     void updateStatus();
     void fillPlacesMenu(QMenu *menu);
     void popupPlaces(const QPoint &globalPos);
@@ -65,4 +75,7 @@ private:
     QStackedWidget *m_stack;
     QLabel *m_status;
     bool m_active = false;
+    // The tab that is pressed.
+    int m_pressed = -1;
+    QRubberBand *m_drop = nullptr;
 };

@@ -63,6 +63,11 @@ impl Density {
             Density::Large => 33,
         }
     }
+    /// The height for a text of this size in pixels, which the user can have larger.
+    #[must_use]
+    pub fn height_for(self, text: f32) -> f32 {
+        (self.row_height() as f32).max((text * 1.6).ceil())
+    }
     /// Of the lists with such rows, in the GTK version.
     pub fn css_class(self) -> &'static str {
         match self {
@@ -91,7 +96,7 @@ pub enum ToolbarStyle {
 }
 
 impl ToolbarStyle {
-    pub const ALL: [ToolbarStyle; 5] = [ToolbarStyle::ActionLabels, ToolbarStyle::IconsAndLabels, ToolbarStyle::TextUnderIcons, ToolbarStyle::IconsOnly, ToolbarStyle::TextOnly];
+    pub const ALL: [ToolbarStyle; 5] = [ToolbarStyle::IconsOnly, ToolbarStyle::ActionLabels, ToolbarStyle::IconsAndLabels, ToolbarStyle::TextUnderIcons, ToolbarStyle::TextOnly];
     pub fn id(self) -> &'static str {
         match self {
             ToolbarStyle::ActionLabels => "action-labels",
@@ -103,7 +108,7 @@ impl ToolbarStyle {
     }
     pub fn label(self) -> &'static str {
         match self {
-            ToolbarStyle::ActionLabels => "Icons, Labels on Actions",
+            ToolbarStyle::ActionLabels => "Icons, Text on Main Buttons",
             ToolbarStyle::IconsAndLabels => "Text Beside Icons",
             ToolbarStyle::TextUnderIcons => "Text Under Icons",
             ToolbarStyle::IconsOnly => "Icons Only",
@@ -124,11 +129,26 @@ pub struct ToolbarLayout {
     pub style: ToolbarStyle,
     /// Per-item label choices that override the style: id → label shown.
     pub labels: BTreeMap<String, bool>,
-    /// Qt: the toolbar is shown, and on which edge ("top", "bottom", "left", "right").
+    /// It is shown, and on which edge ("top", "bottom", "left", "right").
     pub visible: bool,
     pub position: String,
-    /// Qt: the menu bar is shown (else its menus are under ☰ in the toolbar).
+    /// Its icons are the desktop's, not ShellShip's (GTK and Qt).
+    pub desktop_icons: bool,
+    /// The menu bar is shown (else its menus are under ☰ in the toolbar).
     pub menu_bar: bool,
+    /// The same in GTK, whose programs have none unless one asks for it.
+    pub gtk_menu_bar: bool,
+    /// The bars are the title bar, and the buttons of the window are in them.
+    pub blend: bool,
+}
+
+impl ToolbarLayout {
+    /// The usual items and texts. Where the bars are stays as it is.
+    #[must_use]
+    pub fn with_usual_items(&self) -> ToolbarLayout {
+        let new = ToolbarLayout::default();
+        ToolbarLayout { start: new.start, center: new.center, end: new.end, style: new.style, labels: new.labels, ..self.clone() }
+    }
 }
 
 impl Default for ToolbarLayout {
@@ -136,13 +156,16 @@ impl Default for ToolbarLayout {
         let v = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
         ToolbarLayout {
             start: v(&["sidebar", "back-forward", "views"]),
-            center: v(&["search"]),
-            end: v(&["favorites", "connect", "terminal", "edit", "vscode", "sync"]),
+            center: Vec::new(),
+            end: v(&["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"]),
             style: ToolbarStyle::default(),
             labels: BTreeMap::new(),
             visible: true,
             position: "top".into(),
+            desktop_icons: false,
             menu_bar: true,
+            gtk_menu_bar: false,
+            blend: true,
         }
     }
 }
@@ -162,8 +185,14 @@ impl ToolbarLayout {
             Zone::End => &mut self.end,
         }
     }
+    /// For all buttons: what was chosen for single ones is over.
+    pub fn set_style(&mut self, style: ToolbarStyle) {
+        self.style = style;
+        self.labels.clear();
+    }
+
     /// Whether item `id` shows its label: its own choice, else the style's
-    /// (`action_label`: labelled under "Icons, Labels on Actions").
+    /// (`action_label`: labelled under "Icons, Text on Main Buttons").
     pub fn shows_label(&self, id: &str, action_label: bool) -> bool {
         self.labels.get(id).copied().unwrap_or(match self.style {
             ToolbarStyle::IconsOnly => false,
@@ -332,7 +361,9 @@ pub struct Workspace {
 pub struct Settings {
     /// Theme id, see `theme::PRESETS`, or "system" (ShellShip Dark or Light).
     pub theme: String,
-    /// Qt version: the highlight (selection) colour as #rrggbb, or empty for the desktop's.
+    /// Qt version: one of the themes, or "desktop" for the colours that the desktop gives.
+    pub qt_theme: String,
+    /// Qt version, with the desktop's colours: the highlight (selection) colour as #rrggbb, or empty for the desktop's.
     pub highlight: String,
     /// The main window: size and maximized state (both front ends), and Qt's
     /// saveGeometry() record as base64 (also holds the position, which only X11 honours).
@@ -342,6 +373,8 @@ pub struct Settings {
     /// Per-theme colour overrides from the colour editor: theme id → key → #rrggbb.
     pub colors: BTreeMap<String, BTreeMap<String, String>>,
     pub zebra: bool,
+    /// The line under each pane; without it one only shows while something runs.
+    pub status_bar: bool,
     /// File-list text size, percent of the UI font.
     pub list_text: u32,
     pub toolbar: ToolbarLayout,
@@ -422,6 +455,11 @@ pub struct Settings {
     pub editor: String,
     /// The command that compares two files; "auto": the first that is installed.
     pub compare: String,
+    /// The commands of Open in VS Code, for a folder here and one on a server; "auto": edit::ready_folder.
+    pub vscode: String,
+    pub vscode_server: String,
+    /// More options for the ssh of a terminal.
+    pub terminal_ssh: String,
     pub upload_on_save: bool,
     /// Double-click on a file: "edit" (the editor above) or "open" (the default application).
     pub double_click: String,
@@ -436,8 +474,10 @@ impl Default for Settings {
             window_maximized: false,
             qt_geometry: String::new(),
             colors: BTreeMap::new(),
-            zebra: true,
-            list_text: 95,
+            zebra: false,
+            status_bar: true,
+            list_text: 100,
+            qt_theme: "desktop".into(),
             toolbar: ToolbarLayout::default(),
             favorites: Vec::new(),
             favorite_names: BTreeMap::new(),
@@ -479,6 +519,9 @@ impl Default for Settings {
             editors: Vec::new(),
             editor: "auto".into(),
             compare: "auto".into(),
+            vscode: "auto".into(),
+            vscode_server: "auto".into(),
+            terminal_ssh: String::new(),
             upload_on_save: true,
             double_click: "edit".into(),
         }
@@ -486,7 +529,7 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 4;
+const SETTINGS_VERSION: i32 = 5;
 
 /// Groups with a number each: command:1, command:2, …
 const LISTS: [(&str, List); 2] = [("command", List::Commands), ("editor", List::Editors)];
@@ -563,6 +606,11 @@ impl Settings {
         // files saved before then had it off by default, so turn it on once.
         if kf.integer("general", "settings-version").unwrap_or(1) < 2 {
             s.view.show_hidden = true;
+        }
+        for (key, line) in s.programs_mut() {
+            if let Some(v) = get("editing", key).filter(|v| !v.trim().is_empty()) {
+                *line = v;
+            }
         }
         for pane in 0..2 {
             if let Ok(list) = kf.string_list("session", &format!("pane{pane}")) {
@@ -649,14 +697,26 @@ impl Settings {
             if let Some(v) = get("toolbar", "visible") {
                 t.visible = v != "false";
             }
-            if let Some(v) = get("toolbar", "position") {
-                t.position = if ["bottom", "left", "right"].contains(&v.as_str()) { v } else { "top".into() };
-            }
             if let Some(v) = get("toolbar", "menu-bar") {
                 t.menu_bar = v != "false";
             }
         }
+        // Until version 5 rows had two colours, and the search was in the middle of the toolbar.
+        if kf.integer("general", "settings-version").unwrap_or(1) < 5 {
+            s.zebra = false;
+            // 95 % of the desktop's text was what is 100 % now.
+            s.list_text = ((s.list_text as f32 / 0.95 / 5.0).round() as u32 * 5).clamp(70, 160);
+            let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
+            if t.start == new.start && t.center == ["search"] && t.end.as_slice() == new.end.split_last().map_or(&[][..], |(_, before)| before) {
+                (t.center, t.end) = (new.center, new.end);
+            }
+        }
         s
+    }
+
+    /// The command lines of the programs that ShellShip starts, as they are stored.
+    fn programs_mut(&mut self) -> [(&'static str, &mut String); 4] {
+        [("editor", &mut self.editor), ("compare", &mut self.compare), ("vscode", &mut self.vscode), ("vscode-server", &mut self.vscode_server)]
     }
 
     fn write(&self) -> KeyFile {
@@ -673,6 +733,9 @@ impl Settings {
                 kf.set_string(&format!("colors:{theme}"), k, v);
             }
         }
+        for (key, line) in self.clone().programs_mut() {
+            kf.set_string("editing", key, line);
+        }
         let t = &self.toolbar;
         kf.set_string("toolbar", "start", &t.start.join(";"));
         kf.set_string("toolbar", "center", &t.center.join(";"));
@@ -680,7 +743,6 @@ impl Settings {
         let labels: Vec<String> = t.labels.iter().map(|(id, on)| format!("{id}:{}", u8::from(*on))).collect();
         kf.set_string("toolbar", "labels", &labels.join(";"));
         kf.set_boolean("toolbar", "visible", t.visible);
-        kf.set_string("toolbar", "position", &t.position);
         kf.set_boolean("toolbar", "menu-bar", t.menu_bar);
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
@@ -882,7 +944,7 @@ mod tests {
         let mut s = Settings::default();
         s.theme = "midnight".into();
         s.view.density = Density::Compact;
-        s.zebra = false;
+        s.zebra = true;
         s.colors.entry("midnight".into()).or_default().insert("folder".into(), "#e0761b".into());
         s.toolbar.end = vec!["terminal".into(), "space".into(), "terminal".into()];
         s.toolbar.style = ToolbarStyle::IconsOnly;
@@ -890,6 +952,7 @@ mod tests {
         s.toolbar.labels.insert("connect".into(), false);
         s.toolbar.visible = false;
         s.toolbar.menu_bar = false;
+        s.toolbar.blend = false;
         s.toolbar.position = "left".into();
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
@@ -905,13 +968,13 @@ mod tests {
         let t = Settings::load();
         assert_eq!(t.theme, "midnight");
         assert_eq!(t.view.density, Density::Compact);
-        assert!(!t.zebra);
+        assert!(t.zebra);
         assert_eq!(t.colors["midnight"]["folder"], "#e0761b");
         assert_eq!(t.toolbar.end, s.toolbar.end);
         assert_eq!(t.toolbar.start, s.toolbar.start);
         assert_eq!(t.toolbar.style, ToolbarStyle::IconsOnly);
         assert_eq!(t.toolbar.labels, s.toolbar.labels);
-        assert!(!t.toolbar.visible && !t.toolbar.menu_bar && t.toolbar.position == "left");
+        assert!(!t.toolbar.visible && !t.toolbar.menu_bar && !t.toolbar.blend && t.toolbar.position == "left");
         assert!(!t.toolbar.shows_label("connect", true) && t.toolbar.shows_label("sync", false));
         assert_eq!(t.favorites, s.favorites);
         assert_eq!(t.favorite_names, s.favorite_names);

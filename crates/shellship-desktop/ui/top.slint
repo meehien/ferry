@@ -1,0 +1,41 @@
+// The title bar, where ShellShip draws it: what moves the window, and the buttons of the window.
+import { C, Picture } from "theme.slint";
+import { Act } from "act.slint";
+
+// An empty place of a bar: it moves the window, and a double click makes it large.
+export component Grip inherits TouchArea {
+    in property <bool> on;
+    // Only down to here
+    in property <length> reach: self.height;
+    property <bool> away: abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px;
+    moved => { if (root.on && self.pressed && self.away && self.pressed-y < root.reach) { Act.window-drag(); } }
+    double-clicked => { if (root.on && self.mouse-y < root.reach) { Act.window-zoom(); } }
+}
+
+component WindowButton inherits Rectangle {
+    in property <string> sign;
+    in property <string> label;
+    in property <bool> closes;
+    // Windows itself has the pointer there.
+    in property <bool> under-pointer;
+    callback clicked;
+    property <bool> hover: ta.has-hover || under-pointer;
+    background: !hover ? transparent : closes ? C.danger : C.tint-strong;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Picture { name: root.sign; tone: root.hover && root.closes ? white : C.text; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// As Windows has them: at the end, as high as the bar.
+export component WindowButtons inherits Rectangle {
+    in property <bool> filled;
+    in property <bool> zoom-hover;
+    width: 3 * 46px;
+    HorizontalLayout {
+        WindowButton { sign: "window-minimize"; label: "Minimize"; clicked => { Act.window-button(0); } }
+        WindowButton { sign: root.filled ? "window-restore" : "window-maximize"; label: root.filled ? "Restore" : "Maximize"; under-pointer: root.zoom-hover; clicked => { Act.window-button(1); } }
+        WindowButton { sign: "window-close"; label: "Close ShellShip"; closes: true; clicked => { Act.window-button(2); } }
+    }
+}

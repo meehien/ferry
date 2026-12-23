@@ -1,11 +1,18 @@
 #include "pane.h"
 
+#include <QApplication>
+#include <QDrag>
+#include <QDragEnterEvent>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
+#include <QPointer>
+#include <QRubberBand>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTabBar>
@@ -17,7 +24,17 @@
 #include "layout.h"
 #include "tabview.h"
 
+namespace {
+const QString TabMime = QStringLiteral("application/x-shellship-tab");
+// The tab that is being dragged, and where it is from.
+struct {
+    QPointer<Pane> pane;
+    QPointer<TabView> view;
+} dragged;
+} // namespace
+
 Pane::Pane(QWidget *parent) : QWidget(parent) {
+    setAcceptDrops(true);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -86,8 +103,14 @@ TabView *Pane::current() const { return qobject_cast<TabView *>(m_stack->current
 
 TabView *Pane::openTab(const QString &encoded) {
     auto *v = new TabView(encoded, m_stack);
+    adopt(v, m_tabs->count());
+    emit tabCreated(v);
+    return v;
+}
+
+void Pane::adopt(TabView *v, int index) {
     m_stack->addWidget(v);
-    const int i = m_tabs->addTab(QString());
+    const int i = m_tabs->insertTab(index, QString());
     m_tabs->setTabData(i, QVariant::fromValue<QObject *>(v));
     connect(v, &TabView::changed, this, [this, v] {
         updateTab(v);
@@ -96,7 +119,6 @@ TabView *Pane::openTab(const QString &encoded) {
     });
     connect(v, &TabView::activated, this, [this] { emit activated(this); });
     connect(v, &TabView::fileOpened, this, &Pane::fileOpened);
-    emit tabCreated(v);
     updateTab(v);
     m_tabs->setCurrentIndex(i);
     m_stack->setCurrentWidget(v);
@@ -104,7 +126,81 @@ TabView *Pane::openTab(const QString &encoded) {
     // The new tab takes the focus (and so its pane becomes the active one), once
     // the menu or dialog that opened it has closed.
     QTimer::singleShot(0, v, [v] { v->focusList(); });
-    return v;
+}
+
+// The tab under the pointer goes with it, to the other pane.
+void Pane::dragTab(int index) {
+    auto *v = qobject_cast<TabView *>(m_tabs->tabData(index).value<QObject *>());
+    if (!v)
+        return;
+    dragged = {this, v};
+    auto *drag = new QDrag(this);
+    auto *data = new QMimeData;
+    data->setData(TabMime, "tab");
+    drag->setMimeData(data);
+    // Drawn here: the tab in the bar may still be on its way back.
+    const QString text = fontMetrics().elidedText(take(shellship_tab_title(v->id())), Qt::ElideMiddle, ui::chars(30));
+    const int gap = ui::unit(), size = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    const QSize all(3 * gap + size + fontMetrics().horizontalAdvance(text), size + 2 * gap);
+    QPixmap picture(all * devicePixelRatioF());
+    picture.setDevicePixelRatio(devicePixelRatioF());
+    picture.fill(palette().color(QPalette::Window));
+    QPainter p(&picture);
+    p.setPen(palette().color(QPalette::Mid));
+    p.drawRect(QRect(QPoint(), all).adjusted(0, 0, -1, -1));
+    m_tabs->tabIcon(index).paint(&p, gap, gap, size, size);
+    p.setPen(palette().color(QPalette::WindowText));
+    p.drawText(QRect(2 * gap + size, 0, all.width(), all.height()), Qt::AlignVCenter, text);
+    p.end();
+    drag->setPixmap(picture);
+    drag->setHotSpot(QPoint(all.width() / 2, all.height() / 2));
+    drag->exec(Qt::MoveAction);
+    dragged = {};
+}
+
+void Pane::showDrop(bool on) {
+    if (on && !m_drop)
+        m_drop = new QRubberBand(QRubberBand::Rectangle, this);
+    if (m_drop) {
+        m_drop->setGeometry(rect());
+        m_drop->setVisible(on);
+    }
+}
+
+void Pane::dragEnterEvent(QDragEnterEvent *event) {
+    if (!dragged.view || dragged.pane == this || !event->mimeData()->hasFormat(TabMime))
+        return;
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+    showDrop(true);
+}
+
+void Pane::dragLeaveEvent(QDragLeaveEvent *) { showDrop(false); }
+
+void Pane::dropEvent(QDropEvent *event) {
+    showDrop(false);
+    TabView *v = dragged.view;
+    Pane *from = dragged.pane;
+    if (!v || !from || from == this)
+        return;
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+    const int over = m_tabs->tabAt(m_tabs->mapFrom(this, event->position().toPoint()));
+    const int at = over < 0 ? m_tabs->count() : over;
+    if (from->m_tabs->count() == 1) {
+        // A pane keeps one: the only one is opened here as well.
+        openTab(take(shellship_tab_stored(v->id())));
+        m_tabs->moveTab(m_tabs->count() - 1, at);
+    } else {
+        disconnect(v, nullptr, from, nullptr);
+        for (int i = 0; i < from->m_tabs->count(); ++i)
+            if (from->m_tabs->tabData(i).value<QObject *>() == v) {
+                from->m_tabs->removeTab(i);
+                break;
+            }
+        from->m_stack->removeWidget(v);
+        adopt(v, at);
+    }
 }
 
 void Pane::closeTab(int index) {
@@ -149,6 +245,8 @@ void Pane::updateTab(TabView *view) {
         m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
     }
 }
+
+void Pane::showStatus(bool on) { m_status->setVisible(on); }
 
 void Pane::updateStatus() {
     if (TabView *v = current())
@@ -217,6 +315,24 @@ void Pane::popupPlaces(const QPoint &globalPos) {
 bool Pane::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_tabs && event->type() == QEvent::MouseButtonPress)
         emit activated(this);
+    if (watched == m_tabs && event->type() == QEvent::MouseButtonPress) {
+        auto *e = static_cast<QMouseEvent *>(event);
+        m_pressed = e->button() == Qt::LeftButton ? m_tabs->tabAt(e->position().toPoint()) : -1;
+    } else if (watched == m_tabs && event->type() == QEvent::MouseButtonRelease) {
+        m_pressed = -1;
+    } else if (watched == m_tabs && event->type() == QEvent::MouseMove && m_pressed >= 0) {
+        // Along the bar it only changes its place there.
+        auto *e = static_cast<QMouseEvent *>(event);
+        const int far = 2 * QApplication::startDragDistance();
+        if (!m_tabs->rect().adjusted(-far, -far, far, far).contains(e->position().toPoint())) {
+            m_pressed = -1;
+            // The bar lets go of it first.
+            QMouseEvent up(QEvent::MouseButtonRelease, e->position(), e->globalPosition(), Qt::LeftButton, Qt::NoButton, e->modifiers());
+            QApplication::sendEvent(m_tabs, &up);
+            dragTab(m_tabs->currentIndex());
+            return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 

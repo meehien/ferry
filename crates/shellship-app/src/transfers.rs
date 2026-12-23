@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use shellship_model::afterwards::{self, Then};
+use shellship_model::settings::{self, Change};
 use gtk::{gio, glib};
 
 use crate::layout;
@@ -330,9 +331,7 @@ pub fn activity_bar() -> gtk::Box {
 
     let weak = b.downgrade();
     let update = move || -> bool {
-        if weak.upgrade().is_none() {
-            return false;
-        }
+        let Some(b) = weak.upgrade() else { return false };
         let (text, wrong) = shellship_model::keeping::summary();
         kept.set_visible(!text.is_empty());
         kept.set_label(&text);
@@ -348,6 +347,8 @@ pub fn activity_bar() -> gtk::Box {
             (w, f) => format!("{w} queued · {f} failed"),
         });
         pause.set_visible(!active.is_empty());
+        // Hidden by the user it still shows what runs and what went wrong.
+        b.set_visible(settings::get().status_bar || !active.is_empty() || waiting + failed > 0 || !text.is_empty());
         match active.first() {
             Some(j) => {
                 let running = *j.state.borrow() == State::Running;
@@ -392,6 +393,9 @@ pub fn activity_bar() -> gtk::Box {
         true
     };
     update();
-    jobs::listen(update);
+    let update = std::rc::Rc::new(update);
+    let u = update.clone();
+    jobs::listen(move || u());
+    settings::listen(move |change| if change == Change::Layout { update() } else { true });
     b
 }

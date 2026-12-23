@@ -36,7 +36,7 @@ pub fn css(s: &Settings) -> String {
     for d in settings::Density::ALL {
         let _ = writeln!(out, ".{} columnview > listview > row {{ min-height: {}px; }}", d.css_class(), d.row_height());
     }
-    let _ = writeln!(out, "columnview {{ font-size: {:.2}em; }}", s.list_text as f32 / 100.0);
+    let _ = writeln!(out, "columnview {{ font-size: {:.2}em; }}", s.list_text as f32 * 0.95 / 100.0);
     out
 }
 

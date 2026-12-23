@@ -6,7 +6,7 @@ use std::path::Path;
 use shellship_core::os;
 
 /// The colour tags, in menu order: (id, label).
-pub const COLOURS: &[(&str, &str)] = &[("red", "Red"), ("orange", "Orange"), ("yellow", "Yellow"), ("green", "Green"), ("blue", "Blue"), ("purple", "Purple"), ("grey", "Grey")];
+pub const COLOURS: &[(&str, &str)] = &[("red", "Red"), ("orange", "Orange"), ("yellow", "Yellow"), ("green", "Green"), ("blue", "Blue"), ("purple", "Purple"), ("grey", "Gray")];
 
 pub fn parse(value: &str) -> Vec<String> {
     value.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()

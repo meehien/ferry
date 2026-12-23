@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use crate::settings::Settings;
+use crate::settings::{self, Change, Settings};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rgb(pub f32, pub f32, pub f32);
@@ -52,12 +52,12 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("sidebar", "Sidebar", "Window"),
     ("text", "Text", "Window"),
     ("secondary", "Secondary text", "Window"),
-    ("list", "Background", "File list"),
-    ("alternate", "Alternate rows", "File list"),
-    ("inactive-selection", "Selection in the other pane", "File list"),
-    ("bars", "Path bar and column headers", "File list"),
-    ("lines", "Separator lines", "File list"),
-    ("folder", "Folder icons", "File list"),
+    ("list", "Background", "File List"),
+    ("alternate", "Alternate rows", "File List"),
+    ("inactive-selection", "Selection in the other pane", "File List"),
+    ("bars", "Path bar and column headers", "File List"),
+    ("lines", "Separator lines", "File List"),
+    ("folder", "Folder icons", "File List"),
 ];
 
 pub struct Preset {
@@ -71,6 +71,8 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
     // Neutral greys after macOS dark mode, as ForkLift draws them.
     Preset { id: "shellship-dark", name: "ShellShip Dark", dark: true, colors: ["#0058d0", "#282828", "#323232", "#2a2a2a", "#dedede", "#9b9b9b", "#1e1e1e", "#262626", "#464646", "#262626", "#141414", "#4a9bec"] },
+    // One grey for the whole window, only lines between its parts.
+    Preset { id: "flat", name: "Flat", dark: true, colors: ["#0a6cf0", "#2a2829", "#2a2829", "#2a2829", "#e0dfdf", "#9c9a9b", "#2a2829", "#302e2f", "#494647", "#2a2829", "#3c393a", "#08a6eb"] },
     // Near-black, for OLED panels and dim rooms.
     Preset { id: "midnight", name: "Midnight", dark: true, colors: ["#0a64d8", "#181818", "#202020", "#1a1a1a", "#e2e2e2", "#8f8f8f", "#0e0e0e", "#141414", "#383838", "#151515", "#000000", "#4a9bec"] },
     // Light, after macOS light mode.
@@ -95,8 +97,12 @@ pub fn preset(id: &str) -> &'static Preset {
     PRESETS.iter().find(|p| p.id == id).unwrap_or(&PRESETS[0])
 }
 
-/// The preset in use: "system" follows the desktop's dark/light preference.
+/// The preset in use: "system" follows the desktop's dark/light preference. Qt has its own choice, which can also be
+/// no theme at all ([`for_qt`]).
 pub fn active_preset(s: &Settings) -> &'static Preset {
+    if QT.with(Cell::get) {
+        return preset(&s.qt_theme);
+    }
     if s.theme == "system" {
         let dark = system_prefers_dark();
         return preset(if dark { "shellship-dark" } else { "light" });
@@ -104,7 +110,55 @@ pub fn active_preset(s: &Settings) -> &'static Preset {
     preset(&s.theme)
 }
 
+/// This is the Qt front end.
+pub fn for_qt() {
+    QT.with(|q| q.set(true));
+}
+
+/// Change a colour of the theme in use. None: the theme's own.
+pub fn edit(key: &str, value: Option<&str>) -> Result<(), String> {
+    let new = value.map(|v| Rgb::parse(v).ok_or("Enter a color like #1e90ff")).transpose()?;
+    if !KEYS.iter().any(|(k, _, _)| *k == key) {
+        return Err(format!("Unknown color “{key}”"));
+    }
+    settings::update(Change::Theme, |s| {
+        let p = active_preset(s);
+        let edits = s.colors.entry(p.id.to_string()).or_default();
+        match new.filter(|c| c.hex() != preset_color(p, key).hex()) {
+            Some(c) => drop(edits.insert(key.to_string(), c.hex())),
+            None => drop(edits.remove(key)),
+        }
+        if edits.is_empty() {
+            s.colors.remove(p.id);
+        }
+    });
+    Ok(())
+}
+
+/// Colours to choose from for `key`, with their names: the accents, or what each theme has.
+pub fn choices(key: &str) -> Vec<(String, String)> {
+    if key == "accent" {
+        let mut all: Vec<(String, String)> = ACCENTS.iter().map(|(n, c)| ((*c).into(), (*n).into())).collect();
+        let own = settings::peek(active_preset);
+        let hex = preset_color(own, key).hex();
+        if !all.iter().any(|(c, _)| *c == hex) {
+            all.insert(0, (hex, own.name.into()));
+        }
+        return all;
+    }
+    PRESETS.iter().map(|p| (preset_color(p, key).hex(), p.name.into())).collect()
+}
+
+/// All colours of the theme in use are its own again.
+pub fn reset_colors() {
+    settings::update(Change::Theme, |s| {
+        let id = active_preset(s).id;
+        s.colors.remove(id);
+    });
+}
+
 thread_local! {
+    static QT: Cell<bool> = const { Cell::new(false) };
     static SYSTEM_DARK: Cell<bool> = const { Cell::new(true) };
 }
 

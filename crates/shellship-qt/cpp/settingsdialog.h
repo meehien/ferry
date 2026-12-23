@@ -1,8 +1,7 @@
 // Settings (Ctrl+,): the pages at the left, a search over all of them, and
 // the options as shellship-model describes them (options.rs), so a new option
 // needs nothing here. Changes apply at once and are shared with the GTK
-// version (same settings file). Colours and fonts come from the desktop;
-// only the highlight colour can be chosen.
+// version (same settings file).
 #pragma once
 
 #include <QDialog>
@@ -36,10 +35,8 @@ private:
     QStackedWidget *m_stack = nullptr;
     // The page to return to after a search.
     int m_page = 0;
+    // A theme is chosen, and the page has its colours.
+    bool m_ownTheme = false;
     // What the search found: the last page, not in the list.
     QWidget *m_found = nullptr;
 };
-
-// The highlight colour from the settings over the desktop's palette (or the
-// desktop's own when none is chosen). At start and after a change.
-void applyHighlight();

@@ -366,21 +366,6 @@ struct ColourRow {
     reset: gtk::Button,
 }
 
-fn set_colour(key: &'static str, value: Rgb) {
-    settings::update(Change::Theme, |s| {
-        let p = theme::active_preset(s);
-        let edits = s.colors.entry(p.id.to_string()).or_default();
-        if value.hex() == theme::preset_color(p, key).hex() {
-            edits.remove(key);
-        } else {
-            edits.insert(key.to_string(), value.hex());
-        }
-        if edits.is_empty() {
-            s.colors.remove(p.id);
-        }
-    });
-}
-
 /// `more`: the options of the page besides the theme's own editor.
 fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
@@ -414,7 +399,7 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
 
     // Accent: swatches plus a custom colour.
     let accent_group = adw::PreferencesGroup::new();
-    let accent_row = adw::ActionRow::builder().title("Accent colour").build();
+    let accent_row = adw::ActionRow::builder().title("Accent color").build();
     let swatches_box = gtk::Box::builder().spacing(layout::units(1)).valign(gtk::Align::Center).build();
     let mut swatches: Vec<(Rgb, gtk::ToggleButton)> = Vec::new();
     for (name, hex) in theme::ACCENTS {
@@ -423,18 +408,18 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
         let sync = syncing.clone();
         b.connect_clicked(move |b| {
             if !sync.get() {
-                set_colour("accent", c);
+                let _ = theme::edit("accent", Some(&c.hex()));
                 b.set_active(true);
             }
         });
         swatches_box.append(&b);
         swatches.push((c, b));
     }
-    let accent_custom = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).title("Accent colour").build()).valign(gtk::Align::Center).tooltip_text("Custom colour").build();
+    let accent_custom = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).title("Accent color").build()).valign(gtk::Align::Center).tooltip_text("Custom color").build();
     let sync = syncing.clone();
     accent_custom.connect_rgba_notify(move |b| {
         if !sync.get() {
-            set_colour("accent", theme::from_rgba(&b.rgba()));
+            let _ = theme::edit("accent", Some(&theme::from_rgba(&b.rgba()).hex()));
         }
     });
     swatches_box.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(layout::half()).margin_end(layout::half()).build());
@@ -457,30 +442,22 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
         }
         let row = adw::ActionRow::builder().title(*label).build();
         let button = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).title(*label).build()).valign(gtk::Align::Center).build();
-        let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the theme's colour").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+        let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the theme’s color").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
         let key: &'static str = key;
         let sync = syncing.clone();
         button.connect_rgba_notify(move |b| {
             if !sync.get() {
-                set_colour(key, theme::from_rgba(&b.rgba()));
+                let _ = theme::edit(key, Some(&theme::from_rgba(&b.rgba()).hex()));
             }
         });
-        reset.connect_clicked(move |_| {
-            let p = theme::active_preset(&settings::get());
-            set_colour(key, theme::preset_color(p, key));
-        });
+        reset.connect_clicked(move |_| drop(theme::edit(key, None)));
         row.add_suffix(&reset);
         row.add_suffix(&button);
         groups.last().unwrap().add(&row);
         rows.push(ColourRow { key, button, reset });
     }
     let reset_all = gtk::Button::builder().label("Reset All").valign(gtk::Align::Center).css_classes(["flat"]).build();
-    reset_all.connect_clicked(|_| {
-        settings::update(Change::Theme, |s| {
-            let id = theme::active_preset(s).id;
-            s.colors.remove(id);
-        })
-    });
+    reset_all.connect_clicked(|_| theme::reset_colors());
     groups[0].set_header_suffix(Some(&reset_all));
 
     // Show the settings in the widgets, now and after every change.
@@ -503,7 +480,7 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
                 b.set_active(on);
             }
             accent_custom.set_rgba(&accent.to_rgba());
-            accent_custom.set_tooltip_text(Some(if matched { "Custom colour" } else { "Custom colour (in use)" }));
+            accent_custom.set_tooltip_text(Some(if matched { "Custom color" } else { "Custom color (in use)" }));
             let edits = s.colors.get(preset.id);
             for r in &rows {
                 r.button.set_rgba(&colours[r.key].to_rgba());

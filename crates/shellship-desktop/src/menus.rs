@@ -97,7 +97,12 @@ struct Level {
 #[derive(Default)]
 pub struct Menus {
     levels: RefCell<Vec<Level>>,
+    /// The pointer is on another entry than the one whose menu is open.
+    away: slint::Timer,
 }
+
+/// The way to a menu beside an entry leads over its neighbours: so long they do not take its place.
+const ON_THE_WAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 const ROW: f32 = 26.0;
 const LINE: f32 = 9.0;
@@ -119,12 +124,14 @@ impl Menus {
             return self.close();
         }
         let current = if width > 0.0 { items.iter().position(|i| i.on == Some(true)) } else { None };
+        self.away.stop();
         *self.levels.borrow_mut() = vec![Level { items, at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
         app().change(MENUS);
     }
 
     pub fn close(&self) {
         app().bar_menu.set(-1);
+        self.away.stop();
         if !self.levels.borrow().is_empty() {
             self.levels.borrow_mut().clear();
         }
@@ -149,7 +156,21 @@ impl Menus {
         }
     }
 
+    /// The pointer is on an entry.
     pub fn hover(&self, level: usize, n: usize) {
+        self.away.stop();
+        let (open, here) = {
+            let all = self.levels.borrow();
+            (all.len() > level + 1, all.get(level).is_some_and(|l| l.current == Some(n)))
+        };
+        if open && !here {
+            self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || app().menus.go(level, n));
+        } else {
+            self.go(level, n);
+        }
+    }
+
+    fn go(&self, level: usize, n: usize) {
         {
             let mut all = self.levels.borrow_mut();
             let Some(l) = all.get_mut(level) else { return };
@@ -187,7 +208,8 @@ impl Menus {
                 f();
             }
             Some(What::Sub(_)) => {
-                self.hover(level, n);
+                self.away.stop();
+                self.go(level, n);
             }
             _ => {}
         }
@@ -195,6 +217,7 @@ impl Menus {
 
     /// All keys are for the menu while one is open.
     pub fn key(&self, key: &str) {
+        self.away.stop();
         let level = self.levels.borrow().len().saturating_sub(1);
         match key {
             "Down" => self.step(level, 1),

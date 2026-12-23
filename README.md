@@ -4,15 +4,17 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 
 **Status: M0–M8 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, an Arch package, and build scripts for Windows and macOS. See Install below and the roadmap.
 
-**Front ends.** On Linux `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The GTK version has its own colour themes and text size; the Qt version takes its look (Breeze style, colours, icons) from the desktop and also has a menu bar (Ctrl+M; ☰ in the toolbar while it is hidden) and a toolbar that can sit on any edge. The version for Windows and macOS (`crates/shellship-desktop`) has the same features and draws all its windows itself.
+**Front ends.** On Linux `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The Qt version takes its colours from the desktop until you choose a theme in Settings > Appearance; the GTK version always has a theme. The version for Windows and macOS (`crates/shellship-desktop`) has the same features and draws all its windows itself. `crates/shellship-model/tests/same_in_all_front_ends.rs` compares the options and actions of all of them.
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views, with a ".." row for the enclosing folder) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
 - **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
 - **Groups:** a list can be grouped by kind, date or size (View > Group By). A click on the title of a group closes or opens it, as well as Space on the keyboard.
 - **View options (Ctrl+J):** view, order, groups, folders first, hidden files, sizes of folders, row height and columns. They are the same for all folders until a folder gets its own, with or without its subfolders. A button returns it to the general options, and Apply to All Folders makes the options of this folder the general ones. A click on a header changes the order only in that tab.
-- **Look:** dark by default, with themes (ShellShip Dark, Midnight, Light, Nord, Automatic), an accent colour and a colour editor (GTK).
-- **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). Both front ends share the layout.
+- **Look:** dark by default, with themes (ShellShip Dark, Flat, Midnight, Light, Nord, Automatic), an accent colour, a colour for each part of the window and a text size for the lists.
+- **Top of the window:** the toolbar or the menu bar is also the title bar. Settings > Toolbar brings the desktop's title bar back, and hides the toolbar or the menu bar (Ctrl+M; ☰ in the toolbar has the menus while it is hidden). The status bar can be hidden too.
+- **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). It can be at any edge of the window.
+- **Tabs** can be dragged to another place or into the other pane.
 - **Panes and tabs:**
   - the panes are side by side, one above the other, or only one is shown (View > Panes, or Settings > Appearance). Swap Panes (Ctrl+U) exchanges them;
   - a tab can have a name, a colour and a pin (right-click on it), and the session and workspaces keep them. A pinned tab can't be closed;
@@ -70,7 +72,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - it can be limited to files that exist on both sides, or to what is selected in the pane.
 - **Saved syncs and searches** (Ctrl+Alt+S) have a name and run again with their folders and options. A sync from a folder of this computer can also be kept going: the system tells ShellShip what changed, and only that is copied, renamed or deleted on the other side. The status bar shows whether it is in sync.
 - **Terminal button:** opens in the current folder, already logged in. **Edit** server files in VS Code or any editor; every save is uploaded, with a check that the server copy hasn't changed. Double-click a file to edit it (or, in Settings > Editor and Terminal, to open it with the default application). **Open in VS Code** uses Remote-SSH.
-  - The editor and each terminal have a complete command line with options, for example `kate -n {files}` or `konsole --profile Work --workdir {dir} -e {cmd}`. Settings shows what it becomes. File types can have an editor of their own (`*.md *.txt`).
+  - The editor, each terminal, the comparison and VS Code have a complete command line with options, for example `kate -n {files}`, `konsole --profile Work --workdir {dir} -e {cmd}` or `code --profile Work {dir}`. Options for `ssh` in the terminal have their own field. Settings shows what it becomes. File types can have an editor of their own (`*.md *.txt`).
 - **Your own commands** run on this computer or on the server, for each selected file (`{file}`) or once for all (`{files}`). `{dir}`, `{path}`, `{server}`, `{user}` and `{port}` are the folder, the path on the server and its login. The output can open in a window with Stop, and each command can have a shortcut and a toolbar button. Names are quoted for the shell, whatever is in them. Where that is not possible (for example `tmux new "vi {file}"`), a command does not start with a name that has special characters.
 - **SSH keys:** create keys, add them to the agent, change passphrases, install them on servers; manage known_hosts and forget changed host keys.
 - **Encrypted key store (optional):** private keys under one master password, set up in the SSH Keys window. They are ordinary OpenSSH key files in `~/.ssh/shellship` and the master password is their passphrase, so `ssh`, `ssh-add` and `ssh-keygen` can use them too.
@@ -87,7 +89,7 @@ Arch Linux:
     curl -LO https://raw.githubusercontent.com/meehien/shellship/main/arch/PKGBUILD
     makepkg -si
 
-Other Linux distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5), CMake and Ninja, then:
+Other Linux distributions: install Rust, GTK 4 (≥ 4.20) and libadwaita (≥ 1.7) development files, and for the Qt version Qt 6 (≥ 6.5) with Qt SVG, CMake and Ninja, then:
 
     cargo build --release -p shellship-app
     cmake -S crates/shellship-qt/cpp -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-qt
@@ -159,7 +161,7 @@ The default direction is to the server (`--direction to-local` and `both` are th
 - Without a terminal nothing is ever asked: a login that needs a password ends with 3. `--batch` does the same in a terminal.
 
 ## Tests and benchmarks
-    cargo test -p shellship-desktop --features shots      # the windows for Windows and macOS
+    cargo test -p shellship-desktop --features shots      # the windows for Windows and macOS: their layout, and clicks on them
     docker build -t shellship-dev docker/
     docker run --rm -v "$PWD:/src" -w /src shellship-dev scripts/test-integration.sh
     docker run --rm --cap-add NET_ADMIN -v "$PWD:/src" -w /src shellship-dev scripts/bench.sh [local lan wan50 wan150]
@@ -182,9 +184,9 @@ Benchmark results are in `docs/bench/`. If the processors at both ends have AES 
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
 | M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
-| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done), syncs, JSON and exit codes in `shellship-cli` (done), a client for Windows and macOS (done, not tried on a Mac yet) |
+| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done), syncs, JSON and exit codes in `shellship-cli` (done), a client for Windows and macOS (done) |
 
 ## License
-GPL-3.0-or-later (see `LICENSE`).
+Copyright © 2026 Mihai Ordean. GPL-3.0-or-later (see `LICENSE`).
 
-The window-button glyphs in `crates/shellship-app/data/window-controls/` come from KDE's [breeze-gtk](https://invent.kde.org/plasma/breeze-gtk) (`src/assets`), which is licensed under BSD-3-Clause and CC0-1.0.
+The window-button glyphs in `crates/shellship-app/data/window-controls/` come from KDE's [breeze-gtk](https://invent.kde.org/plasma/breeze-gtk) (`src/assets`), which is licensed under BSD-3-Clause and CC0-1.0. Most icons in `crates/shellship-model/src/icons.rs` come from [Lucide](https://lucide.dev), which is licensed under ISC (see `scripts/icons/`).

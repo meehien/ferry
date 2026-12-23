@@ -12,13 +12,14 @@
 #include <QUrl>
 
 #include "bridge.h"
+#include "look.h"
 
 namespace {
 const char *const IDS[] = {"name", "size", "modified", "created", "accessed", "kind", "extension", "tags", "permissions", "octal", "owner", "group", "owner-group"};
 
 QIcon iconFor(const QMimeType &mime, bool isDir) {
     if (isDir)
-        return QIcon::fromTheme(QStringLiteral("folder"));
+        return look::folder();
     QIcon icon = QIcon::fromTheme(mime.iconName());
     if (icon.isNull())
         icon = QIcon::fromTheme(mime.genericIconName(), QIcon::fromTheme(QStringLiteral("text-x-generic")));

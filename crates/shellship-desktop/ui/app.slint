@@ -4,7 +4,8 @@ import { Button, Divider, Press, Bar } from "widgets.slint";
 import { Btn, Pane, Tab, Crumb, Column, Entry, Sheet, Row, Cell, Line, Side, Menu, MenuEntry, Tool, Place, Job, Panel } from "types.slint";
 import { Act } from "act.slint";
 import { MenuPanel, MenuBar } from "menu.slint";
-import { Toolbar, Sidebar, Bottom } from "bars.slint";
+import { Toolbar, SideTools, Sidebar, Bottom } from "bars.slint";
+import { Grip, WindowButtons } from "top.slint";
 import { PaneView } from "pane.slint";
 import { SheetView } from "sheet.slint";
 
@@ -21,10 +22,27 @@ export component AppWindow inherits Window {
     background: C.window;
     default-font-size: M.font;
 
+    // The bars are the title bar; on macOS the system draws the buttons of the window there.
+    in property <bool> blend;
+    in property <bool> mac;
+    in property <bool> filled;
+    in property <bool> whole-screen;
+    // The pointer is on the button that makes the window large, where Windows keeps it for itself.
+    in property <bool> zoom-hover;
+    property <bool> buttons: blend && !mac;
+    // How far down the title bar goes.
+    out property <length> title-height: !blend ? 0 : mac ? (whole-screen ? 0 : tools-top ? 52px : 28px) : !menu-bar && tools-top ? 42px : 32px;
+    no-frame: buttons;
+    resize-border-width: buttons && !filled ? 5px : 0;
+
     in property <bool> menu-bar;
     in property <[string]> menu-titles;
     in property <int> menu-open: -1;
     in property <bool> tools;
+    // "top", "bottom", "left" or "right"
+    in property <string> tools-at: "top";
+    property <bool> tools-top: tools && tools-at == "top";
+    property <bool> tools-side: tools && (tools-at == "left" || tools-at == "right");
     in property <[Tool]> tools-start;
     in property <[Tool]> tools-center;
     in property <[Tool]> tools-end;
@@ -96,17 +114,24 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
-            if root.menu-bar: MenuBar { titles: root.menu-titles; open: root.menu-open; }
-            if root.tools: Toolbar {
+            if root.menu-bar: MenuBar { titles: root.menu-titles; open: root.menu-open; blend: root.blend; end: root.buttons ? 3 * 46px : 0; }
+            // Without a bar on top there is still something to move the window by.
+            if root.blend && !root.menu-bar && !root.tools-top: Rectangle { height: root.title-height; background: C.toolbar; Grip { on: true; } }
+            if root.tools-top: Toolbar {
                 first: root.tools-start;
                 middle: root.tools-center;
                 last: root.tools-end;
                 under: root.tools-under;
                 pictures: root.tools-pictures;
                 more: root.tools-more;
+                blend: root.blend;
+                before: root.mac ? (root.title-height > 0 ? 76px : 0) : 0;
+                after: root.buttons && !root.menu-bar ? 3 * 46px : 0;
+                least: root.mac && root.title-height > 0 ? root.title-height : 42px;
             }
             HorizontalLayout {
                 vertical-stretch: 1;
+                if root.tools-side && root.tools-at == "left": SideTools { first: root.tools-start; middle: root.tools-center; last: root.tools-end; more: root.tools-more; line-at-end: true; }
                 if root.sidebar: Sidebar { width: root.sidebar-width; places: root.places; }
                 if root.sidebar: Divider {
                     width: 1px;
@@ -147,6 +172,7 @@ export component AppWindow inherits Window {
                         reset => { Act.split-reset(); }
                     }
                 }
+                if root.tools-side && root.tools-at == "right": SideTools { first: root.tools-start; middle: root.tools-center; last: root.tools-end; more: root.tools-more; }
             }
             if root.bottom: Divider {
                 upright: false;
@@ -164,6 +190,15 @@ export component AppWindow inherits Window {
                 lines: root.log;
                 empty: root.panel-empty;
                 tick: root.log-tick;
+            }
+            if root.tools && root.tools-at == "bottom": Toolbar {
+                first: root.tools-start;
+                middle: root.tools-center;
+                last: root.tools-end;
+                under: root.tools-under;
+                pictures: root.tools-pictures;
+                more: root.tools-more;
+                line-above: true;
             }
             // What runs now; without anything there is no line.
             if root.summary != "" || root.keeping != "": Rectangle {
@@ -206,8 +241,20 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             background: #00000059;
-            TouchArea { }
-            SheetView { s: s; room-width: root.width; room-height: root.height; }
+            Grip { on: root.blend; reach: root.title-height; }
+            Rectangle {
+                y: root.title-height;
+                height: root.height - self.y;
+                SheetView { s: s; room-width: parent.width; room-height: parent.height; }
+            }
+        }
+
+        if root.buttons: WindowButtons {
+            x: root.width - self.width;
+            y: 0;
+            height: root.title-height;
+            filled: root.filled;
+            zoom-hover: root.zoom-hover;
         }
 
         if root.toast != "": Rectangle {
@@ -229,7 +276,7 @@ export component AppWindow inherits Window {
 
         if root.menus.length > 0: TouchArea {
             x: 0;
-            y: root.menu-bar && root.menu-open >= 0 ? 28px : 0;
+            y: root.menu-bar && root.menu-open >= 0 ? (root.blend ? 32px : 28px) : 0;
             width: root.width;
             height: root.height - self.y;
             pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.menu-close(); } }

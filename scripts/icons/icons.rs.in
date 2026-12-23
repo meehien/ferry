@@ -1,0 +1,38 @@
+//! The icons of ShellShip: lines on a grid of 24 x 24 that take the colour of the text beside them. All front ends draw
+//! these. Made by scripts/icons/make-icons.py from Lucide @VERSION@ (https://lucide.dev, ISC licence, see
+//! scripts/icons/LICENSE), so changes belong there.
+
+/// The name of an icon, and its lines as the path of an SVG.
+pub const LINES: &[(&str, &str)] = &[
+@ROWS@
+];
+
+/// The width of the lines on the grid.
+pub const WIDTH: f32 = 1.75;
+
+#[must_use]
+pub fn path(name: &str) -> Option<&'static str> {
+    LINES.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
+}
+
+/// A picture of it. `color` is as in "#ffffff".
+#[must_use]
+pub fn svg(name: &str, color: &str) -> Option<String> {
+    let d = path(name)?;
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="{d}" fill="none" stroke="{color}" stroke-width="{WIDTH}" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_has_a_name_of_its_own() {
+        let names: std::collections::HashSet<_> = LINES.iter().map(|(n, _)| n).collect();
+        assert_eq!(names.len(), LINES.len());
+        assert!(LINES.iter().all(|(_, d)| d.starts_with('M')));
+        assert!(svg("sync", "#ffffff").unwrap().contains("stroke=\"#ffffff\"") && svg("none", "").is_none());
+    }
+}

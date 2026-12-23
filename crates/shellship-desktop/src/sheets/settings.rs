@@ -48,34 +48,12 @@ fn colours() -> Vec<Row> {
             last = group;
             out.push(Row::heading(&if *key == "accent" { "Colors".into() } else { format!("{group} Colors") }));
         }
-        let choices = if *key == "accent" {
-            theme::ACCENTS.iter().map(|(n, c)| (c.to_string(), n.to_string())).collect()
-        } else {
-            theme::PRESETS.iter().map(|p| (theme::preset_color(p, key).hex(), p.name.to_string())).collect()
-        };
-        let mut r = Row::new("colour", &format!("colour:{key}"), label).value(now[key].hex()).choices(choices);
+        let mut r = Row::new("colour", &format!("colour:{key}"), label).value(now[key].hex()).choices(theme::choices(key));
         r.changed = edits.is_some_and(|e| e.contains_key(*key));
         out.push(r);
     }
     out.push(Row::new("buttons", "colours", "").buttons(vec![btn("reset", "Reset All Colors").when(edits.is_some())]));
     out
-}
-
-/// None: the theme's own.
-fn set_colour(key: &str, value: Option<&str>) -> Result<(), String> {
-    let new = value.map(|v| theme::Rgb::parse(v.trim()).ok_or("Enter a color like #1e90ff")).transpose()?;
-    settings::update(Change::Theme, |s| {
-        let p = theme::active_preset(s);
-        let edits = s.colors.entry(p.id.to_string()).or_default();
-        match new.filter(|c| c.hex() != theme::preset_color(p, key).hex()) {
-            Some(c) => drop(edits.insert(key.to_string(), c.hex())),
-            None => drop(edits.remove(key)),
-        }
-        if edits.is_empty() {
-            s.colors.remove(p.id);
-        }
-    });
-    Ok(())
 }
 
 // ---- columns -----------------------------------------------------------------------------------------
@@ -109,7 +87,7 @@ const ZONES: [(Zone, &str); 3] = [(Zone::Start, "Items at the Left"), (Zone::Cen
 
 fn tools() -> Vec<Row> {
     let l = settings::peek(|s| s.toolbar.clone());
-    let all = crate::bars::pieces();
+    let all = toolbar::items();
     let mut out = Vec::new();
     for (zone, title) in ZONES {
         out.push(Row::heading(title));
@@ -135,7 +113,7 @@ fn change_tools(f: impl FnOnce(&mut ToolbarLayout)) {
 /// To put something on the toolbar that is not there.
 fn new_tools(zone: Zone) -> Vec<Item> {
     let l = settings::peek(|s| s.toolbar.clone());
-    let there = crate::bars::pieces().into_iter().filter(|p| toolbar::repeatable(&p.id) || !l.contains(&p.id));
+    let there = toolbar::items().into_iter().filter(|p| toolbar::repeatable(&p.id) || !l.contains(&p.id));
     there
         .map(|p| {
             let id = p.id.clone();
@@ -148,7 +126,7 @@ fn tool_menu(zone: Zone, at: usize) -> Vec<Item> {
     let l = settings::peek(|s| s.toolbar.clone());
     let Some(id) = l.zone(zone).get(at).cloned() else { return Vec::new() };
     let mut m = Vec::new();
-    if crate::bars::pieces().iter().any(|p| p.id == id && p.has_text) {
+    if toolbar::items().iter().any(|p| p.id == id && p.has_text()) {
         let now = l.labels.get(&id).copied();
         for (label, to) in [("Text as Set for the Whole Toolbar", None), ("Show Text", Some(true)), ("Hide Text", Some(false))] {
             let id = id.clone();
@@ -303,7 +281,7 @@ impl Sheet for Window {
 
     fn set(self: Rc<Self>, id: &str, value: &str) {
         if let Some(key) = id.strip_prefix("colour:") {
-            return self.tell(set_colour(key, Some(value)));
+            return self.tell(theme::edit(key, Some(value)));
         }
         let Some(row) = options::row_of(id) else { return };
         if row.kind == options::Shape::Keys {
@@ -317,7 +295,7 @@ impl Sheet for Window {
     }
     fn reset(self: Rc<Self>, id: &str) {
         match id.strip_prefix("colour:") {
-            Some(key) => self.tell(set_colour(key, None)),
+            Some(key) => self.tell(theme::edit(key, None)),
             None if options::row_of(id).is_some_and(|r| r.kind == options::Shape::Keys) => self.with_keys(id.into(), None),
             None => self.tell(options::reset(id)),
         }
@@ -335,10 +313,7 @@ impl Sheet for Window {
                 self.search.borrow_mut().clear();
                 self.page.set(options::PAGES.iter().position(|p| p.id == page).unwrap_or(0));
             }
-            ("colours", _) => settings::update(Change::Theme, |s| {
-                let id = theme::active_preset(s).id;
-                s.colors.remove(id);
-            }),
+            ("colours", _) => theme::reset_colors(),
             ("columns", "reset") => change_columns(|c| *c = ColumnLayout::default()),
             ("columns", _) => {
                 let remote = parts[1] == "server";
@@ -350,10 +325,7 @@ impl Sheet for Window {
                 let (remote, id) = (parts[1] == "server", parts[2]);
                 change_columns(|c| if what == "hide" { c.set_shown(id, remote, false) } else { c.move_shown(id, remote, step) });
             }
-            ("tools", "reset") => change_tools(|l| {
-                let new = ToolbarLayout::default();
-                (l.start, l.center, l.end, l.labels) = (new.start, new.center, new.end, new.labels);
-            }),
+            ("tools", "reset") => change_tools(|l| *l = l.with_usual_items()),
             ("tools", _) => menu(new_tools(zone())),
             ("tool", what) if parts.len() == 3 => {
                 let (z, at) = (zone(), parts[2].parse::<usize>().unwrap_or(0));

@@ -1,9 +1,101 @@
-//! Editing the toolbar layout (`settings::ToolbarLayout`), shared by both
-//! front ends' Customize Toolbar: dropping items into the three zones, moving
-//! them, removing them. Each front end has its own catalogue of items; spacers
-//! and separators are the items that may appear more than once.
+//! What can be on the toolbar, and editing its layout (`settings::ToolbarLayout`)
+//! in Customize Toolbar: dropping items into the three zones, moving them,
+//! removing them. Spacers and separators may appear more than once.
 
+use crate::commands::{self, List};
 use crate::settings::{ToolbarLayout, Zone};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Action,
+    /// An action that is on or off.
+    Toggle,
+    BackForward,
+    Views,
+    Favorites,
+    Search,
+    Space,
+    Flexible,
+    Separator,
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub id: String,
+    pub label: String,
+    /// One of icons.rs
+    pub icon: &'static str,
+    /// With the keys that it has now.
+    pub tip: String,
+    /// The one that a button starts (actions.rs), or "".
+    pub action: String,
+    pub kind: Kind,
+    /// One of the main buttons: these have their text unless the user chose otherwise.
+    pub main: bool,
+}
+
+impl Item {
+    /// It can have a text beside its icon.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        matches!(self.kind, Kind::Action | Kind::Toggle | Kind::Favorites)
+    }
+}
+
+/// ShellShip's items, then the user's commands.
+#[must_use]
+pub fn items() -> Vec<Item> {
+    use Kind::{Action, BackForward, Favorites, Flexible, Search, Separator, Space, Toggle, Views};
+    let own = [
+        ("sidebar", "Sidebar", "sidebar", "Show the sidebar", Toggle, "show-sidebar", false),
+        ("back-forward", "Back/Forward", "back", "Back and forward", BackForward, "", false),
+        ("up", "Enclosing Folder", "folder-up", "Enclosing folder", Action, "go-up", false),
+        ("views", "View", "view-list", "List, icons or columns", Views, "", false),
+        ("search", "Search", "search", "Search or jump to…", Search, "quick-open", false),
+        ("favorites", "Favorites", "star", "Favorites", Favorites, "", true),
+        ("connect", "Connect", "connect", "Connect to a server", Action, "connect", true),
+        ("disconnect", "Disconnect", "disconnect", "Disconnect from this server", Action, "disconnect", true),
+        ("terminal", "Terminal", "terminal", "Open a terminal here", Action, "terminal", true),
+        ("edit", "Edit", "edit-file", "Edit in your editor", Action, "edit", true),
+        ("vscode", "VS Code", "code", "Open this folder in VS Code", Action, "open-vscode", true),
+        ("sync", "Sync", "sync", "Compare and sync the panes", Action, "sync", true),
+        ("copy", "Copy", "copy", "Copy to the other pane", Action, "copy-to-other", true),
+        ("move", "Move", "move", "Move to the other pane", Action, "move-to-other", true),
+        ("new-folder", "New Folder", "new-folder", "New folder", Action, "new-folder", false),
+        ("delete", "Delete", "trash", "Delete", Action, "delete", false),
+        ("info", "Get Info", "info", "Get info", Action, "get-info", false),
+        ("hidden", "Hidden Files", "eye", "Show hidden files", Toggle, "show-hidden", false),
+        ("sync-browsing", "Sync Browsing", "link", "Sync Browsing: steps repeat in the other pane", Toggle, "sync-browsing", false),
+        ("mark-differences", "Differences", "differences", "Mark what differs between the panes", Toggle, "mark-differences", false),
+        ("swap-panes", "Swap Panes", "swap", "Swap the panes", Action, "swap-panes", false),
+        ("filter", "Filter", "filter", "Filter names", Action, "filter", false),
+        ("reload", "Reload", "reload", "Reload", Action, "reload", false),
+        ("new-tab", "New Tab", "add", "New tab", Action, "new-tab", false),
+        ("transfers", "Transfers", "transfers", "Transfers", Toggle, "show-transfers", false),
+        ("keys", "SSH Keys", "key", "SSH keys and known hosts", Action, "ssh-keys", false),
+        ("preferences", "Settings", "settings", "Settings", Action, "preferences", false),
+        ("space", "Space", "space", "Space", Space, "", false),
+        ("flex-space", "Flexible Space", "flex-space", "Space that takes the free width", Flexible, "", false),
+        ("separator", "Separator", "separator", "Line", Separator, "", false),
+    ];
+    let own = own.into_iter().map(|(id, label, icon, tip, kind, action, main)| Item {
+        id: id.into(),
+        label: label.into(),
+        icon,
+        tip: crate::actions::tip(tip, action),
+        action: action.into(),
+        kind,
+        main,
+    });
+    own.chain(commands::all(List::Commands).into_iter().map(command)).collect()
+}
+
+/// The button of one of the user's commands.
+fn command(e: commands::Entry) -> Item {
+    let id = commands::toolbar_id(&e.id);
+    let tip = if e.shortcut.is_empty() { e.line } else { format!("{} ({})", e.line, e.shortcut) };
+    Item { action: id.clone(), id, label: e.title, icon: "run", tip, kind: Kind::Action, main: true }
+}
 
 /// Fixed space, flexible space (takes the free width) and a separator line.
 pub const SPACERS: [&str; 3] = ["space", "flex-space", "separator"];
@@ -73,12 +165,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_item_has_its_picture_and_action() {
+        for i in items() {
+            assert!(crate::icons::path(i.icon).is_some(), "{}", i.id);
+            assert_eq!(matches!(i.kind, Kind::Action | Kind::Toggle | Kind::Search), !i.action.is_empty(), "{}", i.id);
+            assert!(i.action.is_empty() || crate::actions::ACTIONS.iter().any(|a| a.id == i.action), "{}", i.action);
+        }
+        let l = ToolbarLayout::default();
+        assert!(Zone::ALL.iter().flat_map(|z| l.zone(*z)).all(|id| items().iter().any(|i| i.id == *id)));
+    }
+
+    #[test]
+    fn a_style_is_for_all() {
+        let mut l = ToolbarLayout::default();
+        l.labels.insert("sync".into(), true);
+        l.set_style(crate::settings::ToolbarStyle::IconsOnly);
+        assert!(items().iter().all(|i| !l.shows_label(&i.id, i.main)));
+    }
+
+    #[test]
     fn move_within_zone() {
-        let mut l = ToolbarLayout::default(); // end: favorites connect terminal edit vscode sync
+        let mut l = ToolbarLayout::default(); // end: favorites connect terminal edit vscode sync search
         apply_drop(&mut l, Payload::Placed(Zone::End, 0), Some((Zone::End, 3)));
-        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "vscode", "sync"]);
+        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "vscode", "sync", "search"]);
         apply_drop(&mut l, Payload::Placed(Zone::End, 4), Some((Zone::End, 0)));
-        assert_eq!(l.end, ["vscode", "connect", "terminal", "favorites", "edit", "sync"]);
+        assert_eq!(l.end, ["vscode", "connect", "terminal", "favorites", "edit", "sync", "search"]);
     }
 
     #[test]

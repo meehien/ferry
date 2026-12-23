@@ -296,8 +296,11 @@ void OptionRow::fillColours() {
     const QSignalBlocker block(c);
     c->clear();
     const QString current = m_row.value(Value);
-    c->addItem(QIcon::fromTheme(QStringLiteral("preferences-desktop-color")), tr("The desktop's accent colour"), QString());
-    for (const QString &line : take(shellship_accents()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+    const QByteArray id = m_row.value(Id).toUtf8();
+    // Those of a theme always have a colour.
+    if (!id.startsWith("colour:"))
+        c->addItem(QIcon::fromTheme(QStringLiteral("preferences-desktop-color")), tr("The desktop’s"), QString());
+    for (const QString &line : take(shellship_colour_choices(id.constData())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QString hex = line.section(QLatin1Char('\t'), 1);
         c->addItem(swatch(QColor(hex)), QCoreApplication::translate("Accent", line.section(QLatin1Char('\t'), 0, 0).toUtf8().constData()), hex);
     }

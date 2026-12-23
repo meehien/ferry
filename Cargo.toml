@@ -6,6 +6,7 @@ members = ["crates/shellship-core", "crates/shellship-model", "crates/shellship-
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+authors = ["Mihai Ordean"]
 rust-version = "1.90"
 
 [workspace.dependencies]

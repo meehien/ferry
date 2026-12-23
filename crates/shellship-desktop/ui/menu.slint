@@ -1,6 +1,7 @@
 import { C, M, Label, Picture } from "theme.slint";
 import { Menu, MenuEntry } from "types.slint";
 import { Act } from "act.slint";
+import { Grip } from "top.slint";
 
 component EntryRow inherits Rectangle {
     in property <MenuEntry> e;
@@ -90,9 +91,17 @@ export component MenuPanel inherits Rectangle {
 export component MenuBar inherits Rectangle {
     in property <[string]> titles;
     in property <int> open: -1;
-    height: 28px;
-    background: C.window;
+    // It is the title bar, with this much room for the buttons of the window.
+    in property <bool> blend;
+    in property <length> end;
+    height: blend ? 32px : 28px;
+    background: C.toolbar;
+    Grip {
+        on: root.blend;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.menu-close(); } }
+    }
     HorizontalLayout {
+        padding-right: root.end;
         padding-left: M.unit;
         alignment: start;
         for t[i] in titles: Rectangle {
@@ -103,7 +112,7 @@ export component MenuBar inherits Rectangle {
             changed on => { if (self.on) { Act.menu-title(i, self.absolute-position.x, self.absolute-position.y + self.height, false); } }
             border-radius: 4px;
             height: 24px;
-            y: 2px;
+            y: (root.height - self.height) / 2;
             accessible-role: button;
             accessible-label: t;
             accessible-action-default => { Act.menu-title(i, self.absolute-position.x, self.absolute-position.y + self.height, true); }

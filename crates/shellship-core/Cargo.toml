@@ -4,6 +4,7 @@ description = "ShellShip's engine: SFTP/SCP client over OpenSSH or built-in SSH,
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]

@@ -13,7 +13,7 @@ use crate::app::{PANES, SHEETS, app};
 use crate::menus::Item;
 use crate::models::colour;
 use crate::sheet::{Open, Sheet};
-use crate::{act, bars, files, icons, ui};
+use crate::{act, bars, files, icons, top, ui};
 
 /// Further than any list goes.
 const FAR: isize = 1 << 40;
@@ -62,6 +62,8 @@ fn panes(a: &ui::Act) {
         app().menus.open(act::entries(shellship_model::actions::tab_menu()), (x, y), 0.0, 0.0);
     });
     a.on_tab_moved(|p, from, to| app().panes()[n(p)].move_tab(n(from), n(to)));
+    a.on_tab_drag(|p, i, x, y| files::tab_dragged(n(p), n(i), x, y));
+    a.on_tab_drop(|p, i, x, y| files::tab_dropped(n(p), n(i), x, y));
     a.on_tab_add(|p, x, y| {
         touch(p);
         app().menus.open(bars::new_tab_menu(), (x, y), 0.0, 0.0);
@@ -179,6 +181,9 @@ fn around(a: &ui::Act) {
     a.on_tool(|id, x, y| bars::tool_pressed(&id, x, y));
     a.on_bar_menu(bars::bar_menu);
     a.on_tools_rest(|from, x, y| bars::rest_menu(n(from), x, y));
+    a.on_window_drag(top::drag);
+    a.on_window_zoom(top::zoom);
+    a.on_window_button(top::button);
     a.on_crumbs(|p, x, y| {
         touch(p);
         let t = app().tab();
@@ -474,6 +479,9 @@ fn list_key(key: &str, held: Held) -> bool {
         "Menu" => list_menu(),
         "F10" if held.shift => list_menu(),
         "F10" => {
+            if a.mac() {
+                return false;
+            }
             if settings::peek(|s| s.toolbar.menu_bar) {
                 a.bar_menu.set(0);
                 a.change(crate::app::MENUS);

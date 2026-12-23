@@ -33,6 +33,7 @@
 #include "connectionwindow.h"
 #include "hub.h"
 #include "layout.h"
+#include "look.h"
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "logwindow.h"
@@ -47,6 +48,7 @@
 #include "toolbar.h"
 #include "toolwindow.h"
 #include "transfers.h"
+#include "windowtop.h"
 
 namespace {
 QByteArray utf8(const QString &s) { return s.toUtf8(); }
@@ -121,7 +123,10 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         if (!summary.isEmpty() && percent >= 0)
             text += QStringLiteral(" · %1%").arg(percent);
         m_transfersButton->setText(text);
+        m_summary = summary;
+        showStatus();
     });
+    connect(statusBar(), &QStatusBar::messageChanged, this, &MainWindow::showStatus);
 
     buildActions();
     buildToolbar();
@@ -152,6 +157,15 @@ void MainWindow::showKept() {
     m_kept->setIcon(QIcon::fromTheme(wrong ? QStringLiteral("dialog-warning") : QStringLiteral("folder-sync")));
     m_kept->setText(wrong ? text.mid(1) : text);
     m_kept->setVisible(!text.isEmpty());
+    showStatus();
+}
+
+void MainWindow::showStatus() {
+    // Called first while the window is still being made.
+    const bool on = !m_statusAction || m_statusAction->isChecked();
+    statusBar()->setVisible(on || !m_summary.isEmpty() || !m_kept->text().isEmpty() || !statusBar()->currentMessage().isEmpty());
+    for (Pane *p : m_panes)
+        p->showStatus(on);
 }
 
 void MainWindow::folderChanged(const QString &encoded) {
@@ -361,15 +375,23 @@ void MainWindow::buildActions() {
     connect(m_toolbarAction, &QAction::toggled, this, [this](bool on) {
         shellship_toolbar_set("visible", on ? "true" : "false");
         m_toolbar->setVisible(on);
+        dressTop();
         if (!on)
-            toast(m_menuBarAction->isChecked() ? tr("Toolbar hidden: Settings › Show Toolbar shows it again")
-                                               : tr("Toolbar hidden: right-click the file list to show it again"));
+            toast(tr("Toolbar hidden: Settings › Show Toolbar shows it again"));
+    });
+    m_statusAction = act("kt-show-statusbar", "show-status-bar", [] {});
+    m_statusAction->setCheckable(true);
+    m_statusAction->setChecked(shellship_setting_bool("status-bar"));
+    connect(m_statusAction, &QAction::toggled, this, [this](bool on) {
+        shellship_set_setting_bool("status-bar", on);
+        showStatus();
     });
     act("configure-toolbars", "customize-toolbar", [this] { customizeToolbar(); });
     act("system-run", "edit-commands", [this] { showSettings(QStringLiteral("commands")); });
     act("help-about", "about", [this] {
-        MessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
-                               .arg(QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
+        const QStringList f = take(shellship_about()).split(QLatin1Char('\n'));
+        MessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), QStringLiteral("<h3>%1 %2</h3><p>%3</p><p>%4<br><a href=\"%5\">%6</a></p><p>%7<br>Qt %8</p>")
+                               .arg(f.value(0), f.value(1), f.value(2), f.value(3), f.value(4), f.value(5), f.value(6), QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
         box.setTextFormat(Qt::RichText);
         box.setIconPixmap(windowIcon().pixmap(64));
         box.exec();
@@ -501,10 +523,10 @@ void MainWindow::rebuildToolbar() {
             w->setFixedSize(14, 14);
         return w;
     };
-    auto button = [this](QAction *a, const QString &text, const QString &tip, Qt::ToolButtonStyle style) {
+    auto button = [this](QAction *a, const QByteArray &icon, const QString &text, const QString &tip, Qt::ToolButtonStyle style) {
         auto *b = new QToolButton(m_toolbar);
         b->setAutoRaise(true);
-        b->setIcon(a->icon());
+        b->setIcon(look::tool(icon));
         b->setText(text);
         b->setToolTip(tip);
         b->setToolButtonStyle(style);
@@ -537,7 +559,7 @@ void MainWindow::rebuildToolbar() {
                 QAction *a = findChild<QAction *>(QString::fromLatin1(it->action));
                 if (!a)
                     break;
-                QToolButton *b = button(a, it->text(), QString::fromUtf8(it->tooltip), ::toolButtonStyle(*it, l.style));
+                QToolButton *b = button(a, it->icon, it->text(), QString::fromUtf8(it->tooltip), vertical ? Qt::ToolButtonIconOnly : ::toolButtonStyle(*it, l.style));
                 tag(b, it->id, z, i);
                 m_toolbar->addWidget(b);
                 break;
@@ -545,14 +567,16 @@ void MainWindow::rebuildToolbar() {
             case ToolItem::BackForward:
                 for (const char *name : {"back", "forward"}) {
                     QAction *a = findChild<QAction *>(QString::fromLatin1(name));
-                    QToolButton *b = button(a, a->text(), a->text(), Qt::ToolButtonIconOnly);
+                    QToolButton *b = button(a, name, a->text(), a->text(), Qt::ToolButtonIconOnly);
                     tag(b, it->id, z, i);
                     m_toolbar->addWidget(b);
                 }
                 break;
             case ToolItem::Views:
-                for (QAction *a : m_viewActions) {
-                    QToolButton *b = button(a, a->text(), a->text() + QStringLiteral(" (") + a->shortcut().toString(QKeySequence::NativeText) + QLatin1Char(')'),
+                for (int v = 0; v < 3; ++v) {
+                    QAction *a = m_viewActions[v];
+                    static const char *const icons[] = {"view-list", "view-icons", "view-columns"};
+                    QToolButton *b = button(a, icons[v], a->text(), a->text() + QStringLiteral(" (") + a->shortcut().toString(QKeySequence::NativeText) + QLatin1Char(')'),
                                             Qt::ToolButtonIconOnly);
                     tag(b, it->id, z, i);
                     m_toolbar->addWidget(b);
@@ -561,11 +585,11 @@ void MainWindow::rebuildToolbar() {
             case ToolItem::Favorites: {
                 auto *b = new QToolButton(m_toolbar);
                 b->setAutoRaise(true);
-                b->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
+                b->setIcon(look::tool(it->icon));
                 b->setText(it->text());
                 b->setToolTip(QString::fromUtf8(it->tooltip));
                 b->setPopupMode(QToolButton::InstantPopup);
-                b->setToolButtonStyle(::toolButtonStyle(*it, l.style));
+                b->setToolButtonStyle(vertical ? Qt::ToolButtonIconOnly : ::toolButtonStyle(*it, l.style));
                 b->setIconSize(m_toolbar->iconSize());
                 b->setMenu(m_favorites);
                 tag(b, it->id, z, i);
@@ -573,15 +597,22 @@ void MainWindow::rebuildToolbar() {
                 break;
             }
             case ToolItem::Search: {
+                // At the side there is only room for the icons.
+                if (vertical) {
+                    QToolButton *b = button(findChild<QAction *>(QStringLiteral("quick-open")), it->icon, it->text(), QString::fromUtf8(it->tooltip), Qt::ToolButtonIconOnly);
+                    tag(b, it->id, z, i);
+                    m_toolbar->addWidget(b);
+                    break;
+                }
                 // Typing here opens Quick Open with what was typed.
                 auto *e = new QLineEdit(m_toolbar);
                 e->setPlaceholderText(take(shellship_tip(tr("Search or jump to… ").toUtf8().constData(), "quick-open")));
                 e->setClearButtonEnabled(false);
-                e->addAction(QIcon::fromTheme(QStringLiteral("search")), QLineEdit::LeadingPosition);
+                e->addAction(look::tool(it->icon), QLineEdit::LeadingPosition);
                 // The hint and the icon fit.
                 const int all = e->fontMetrics().horizontalAdvance(e->placeholderText()) + 2 * ui::icon() + 2 * ui::unit();
-                e->setMinimumWidth(vertical ? 0 : all);
-                e->setMaximumWidth(vertical ? all : ui::chars(55));
+                e->setMinimumWidth(all);
+                e->setMaximumWidth(ui::chars(55));
                 e->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
                 connect(e, &QLineEdit::textEdited, this, [this, e](const QString &text) {
                     if (text.isEmpty())
@@ -612,7 +643,7 @@ void MainWindow::rebuildToolbar() {
     if (!m_menuBarAction->isChecked()) {
         auto *menuButton = new QToolButton(m_toolbar);
         menuButton->setProperty("tbOwned", true);
-        menuButton->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+        menuButton->setIcon(look::tool("menu"));
         menuButton->setToolTip(tr("Menu"));
         menuButton->setPopupMode(QToolButton::InstantPopup);
         menuButton->setMenu(m_appMenu);
@@ -621,6 +652,18 @@ void MainWindow::rebuildToolbar() {
         m_toolbar->addWidget(menuButton);
     }
     m_toolbar->setVisible(m_toolbarAction->isChecked());
+    dressTop();
+}
+
+// The bar on top has the window's buttons, and the window is moved by it.
+void MainWindow::dressTop() {
+    const bool blend = ToolLayout::load().blend;
+    if (blend && !m_top)
+        m_top = new WindowTop(this);
+    else if (!blend && m_top)
+        delete std::exchange(m_top, nullptr);
+    if (m_top)
+        m_top->place(menuBar(), m_menuBarAction->isChecked(), m_toolbar, m_toolbarAction->isChecked() && toolBarArea(m_toolbar) == Qt::TopToolBarArea);
 }
 
 QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int index) {
@@ -643,15 +686,11 @@ QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int ind
         menu->addSeparator();
     }
     const ToolLayout l = ToolLayout::load();
-    QMenu *text = menu->addMenu(tr("Text Position"));
+    QMenu *text = menu->addMenu(tr("Icons and Text"));
     auto *styles = new QActionGroup(text);
-    const QList<QPair<QString, QString>> options{
-        {QStringLiteral("action-labels"), tr("Icons, Labels on Actions")}, {QStringLiteral("icons-and-labels"), tr("Text Beside Icons")},
-        {QStringLiteral("text-under-icons"), tr("Text Under Icons")},      {QStringLiteral("icons"), tr("Icons Only")},
-        {QStringLiteral("text"), tr("Text Only")},
-    };
-    for (const auto &[id, label] : options) {
-        QAction *a = text->addAction(label);
+    for (const QString &style : take(shellship_toolbar_styles()).split(QLatin1Char('\n'))) {
+        const QString id = style.section(QLatin1Char('\t'), 0, 0);
+        QAction *a = text->addAction(style.section(QLatin1Char('\t'), 1));
         a->setCheckable(true);
         a->setChecked(l.style == id);
         styles->addAction(a);
@@ -678,6 +717,7 @@ QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int ind
     menu->addSeparator();
     menu->addAction(m_menuBarAction);
     menu->addAction(m_toolbarAction);
+    menu->addAction(m_statusAction);
     menu->addAction(findChild<QAction *>(QStringLiteral("customize-toolbar")));
     return menu;
 }
@@ -901,7 +941,7 @@ void MainWindow::showSettings(const QString &page) {
 // Settings changed, in the Settings window, a menu or an import.
 void MainWindow::settingsChanged(const QString &kind) {
     if (kind == QLatin1String("Theme")) {
-        applyHighlight();
+        look::apply();
         for (TabView *t : TabView::all())
             t->applyLook();
     } else if (kind == QLatin1String("Toolbar")) {
@@ -1112,6 +1152,8 @@ void MainWindow::arrange() {
     if (m_active)
         m_active->show();
     otherPane()->setVisible(how != QLatin1String("one"));
+    m_statusAction->setChecked(shellship_setting_bool("status-bar"));
+    showStatus();
 }
 
 void MainWindow::swapPanes() {

@@ -17,7 +17,7 @@ pub struct Shortcut {
 const NAMED: &[(&str, &str)] = &[
     ("Insert", "Insert"), ("Home", "Home"), ("End", "End"), ("PgUp", "Page_Up"), ("PgDown", "Page_Down"), ("Up", "Up"), ("Down", "Down"), ("Left", "Left"), ("Right", "Right"),
     ("Space", "space"), ("Return", "Return"), ("Backspace", "BackSpace"), ("Del", "Delete"), ("Pause", "Pause"), (",", "comma"), (".", "period"), ("-", "minus"), ("=", "equal"),
-    ("/", "slash"), ("\\", "backslash"), (";", "semicolon"), ("'", "apostrophe"), ("[", "bracketleft"), ("]", "bracketright"), ("`", "grave"), ("?", "question"), ("#", "numbersign"),
+    ("/", "slash"), ("\\", "backslash"), (";", "semicolon"), ("'", "apostrophe"), ("[", "bracketleft"), ("]", "bracketright"), ("`", "grave"), ("?", "question"), ("#", "numbersign"), (">", "greater"), ("<", "less"),
 ];
 
 const OTHER_NAMES: &[(&str, &str)] = &[("Delete", "Del"), ("PageUp", "PgUp"), ("PageDown", "PgDown"), ("Enter", "Return"), ("Ins", "Insert")];
@@ -35,7 +35,8 @@ impl Shortcut {
     /// Also a key alone, as "Space".
     pub fn any(text: &str) -> Result<Shortcut, String> {
         let wrong = || "Enter keys like Ctrl+Alt+M or Ctrl+Shift+F9.".to_string();
-        let text = text.trim().replace('<', "").replace('>', "+");
+        let text = text.trim();
+        let text = if text.starts_with('<') && text.len() > 1 { text.replace('<', "").replace('>', "+") } else { text.into() };
         let mut s = Shortcut::default();
         let mut rest = text.as_str();
         // A modifier is followed by a +, and the key itself can be one.
@@ -96,6 +97,8 @@ mod tests {
             ("Alt+PageUp", "Alt+PgUp", "<Alt>Page_Up"),
             ("Ctrl+,", "Ctrl+,", "<Control>comma"),
             ("super+1", "Meta+1", "<Super>1"),
+            ("Ctrl+>", "Ctrl+>", "<Control>greater"),
+            ("Ctrl+<", "Ctrl+<", "<Control>less"),
         ] {
             let s = Shortcut::parse(typed).unwrap();
             assert_eq!((s.to_string(), s.for_gtk()), (text.to_string(), gtk.to_string()));

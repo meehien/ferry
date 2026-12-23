@@ -9,6 +9,7 @@ crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).
 crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
 crates/shellship-app/src/toolbar.rs	let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
+crates/shellship-app/src/toolbar.rs	let bar = gtk::PopoverMenuBar::from_model(Some(&crate::actions::menu(shellship_model::actions::menu_bar())));
 crates/shellship-app/src/transfers.rs	b.set_popover(Some(&gtk::PopoverMenu::from_model(Some(&menu))));
 crates/shellship-app/src/window.rs	unsafe: 3
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
@@ -73,9 +74,9 @@ crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.u
 crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
 crates/shellship-desktop/build.rs	println!("cargo:rerun-if-changed={file}");
 crates/shellship-desktop/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
-crates/shellship-desktop/src/bars.rs	Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.labelled), ..tool("favorites", &p.label, p.icon, &p.tip) }),
+crates/shellship-desktop/src/bars.rs	Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("favorites", &p.label, p.icon, &p.tip) }),
 crates/shellship-desktop/src/bars.rs	Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
-crates/shellship-desktop/src/bars.rs	Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &p.tip, "search", "") }),
+crates/shellship-desktop/src/bars.rs	Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &crate::menus::keys(&p.tip), "search", "") }),
 crates/shellship-desktop/src/files.rs	if sure(&title, &text, btn("delete", button).danger()).await {
 crates/shellship-desktop/src/host.rs	let q = Ask::new(&format!("“{name}” Changed on {server}"), text, vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()]);
 crates/shellship-desktop/src/sheet.rs	pub fn danger(mut self) -> Btn {
@@ -94,13 +95,14 @@ crates/shellship-desktop/src/shots.rs	println!("{}", file.display());
 crates/shellship-desktop/src/stage.rs	let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "me@computer", "-f"]).arg(home.join(".ssh/id_ed25519")).stdin(std::process::Stdio::null()).status();
 crates/shellship-desktop/src/stage.rs	let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
 crates/shellship-desktop/src/stage.rs	unsafe: 1
+crates/shellship-desktop/src/system/mac_window.rs	unsafe: 18
 crates/shellship-desktop/src/system/macos.rs	let out = Command::new("/usr/bin/open").arg(path).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
 crates/shellship-desktop/src/system/macos.rs	Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).stdin(Stdio::null()).output().is_ok_and(|o| o.stdout.starts_with(b"Dark"))
 crates/shellship-desktop/src/system/macos.rs	let _ = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).status();
 crates/shellship-desktop/src/system/macos.rs	unsafe: 1
 crates/shellship-desktop/src/system/mod.rs	let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
 crates/shellship-desktop/src/system/other.rs	eprintln!("{text}");
-crates/shellship-desktop/src/system/windows.rs	unsafe: 14
+crates/shellship-desktop/src/system/windows.rs	unsafe: 19
 crates/shellship-model/src/afterwards.rs	let out = crate::rt::blocking(move || crate::util::tool(program).args(args).stdin(std::process::Stdio::null()).output()).await;
 crates/shellship-model/src/askpass.rs	println!("{answer}");
 crates/shellship-model/src/askpass.rs	eprintln!("shellship askpass: {e}");
@@ -136,8 +138,14 @@ crates/shellship-model/src/terminal_relay.rs	match std::process::Command::new(pr
 crates/shellship-model/src/terminal_relay.rs	Err(e) => return eprintln!("shellship: terminal socket {}: {e}", path.display()),
 crates/shellship-qt/cpp/dialogs.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/dialogs.cpp	n->setTextFormat(Qt::RichText);
+crates/shellship-qt/cpp/look.cpp	QIcon tool(const QByteArray &name) {
 crates/shellship-qt/cpp/mainwindow.cpp	box.setTextFormat(Qt::RichText);
+crates/shellship-qt/cpp/mainwindow.cpp	b->setIcon(look::tool(icon));
+crates/shellship-qt/cpp/mainwindow.cpp	b->setIcon(look::tool(it->icon));
+crates/shellship-qt/cpp/mainwindow.cpp	e->addAction(look::tool(it->icon), QLineEdit::LeadingPosition);
+crates/shellship-qt/cpp/mainwindow.cpp	menuButton->setIcon(look::tool("menu"));
 crates/shellship-qt/cpp/messagebox.cpp	setTextFormat(Qt::RichText);
+crates/shellship-qt/cpp/toolbar.cpp	return look::tool(it.icon);
 crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/src/actions.rs	unsafe: 11
 crates/shellship-qt/src/commands.rs	unsafe: 28
@@ -151,7 +159,7 @@ crates/shellship-qt/src/ops.rs	unsafe: 134
 crates/shellship-qt/src/options.rs	unsafe: 63
 crates/shellship-qt/src/sums.rs	unsafe: 18
 crates/shellship-qt/src/tabs.rs	unsafe: 23
-crates/shellship-qt/src/toolbar.rs	unsafe: 21
+crates/shellship-qt/src/toolbar.rs	unsafe: 34
 crates/shellship-qt/src/tools.rs	unsafe: 56
 crates/shellship-qt/src/views.rs	unsafe: 26
 crates/shellship-qt/src/watch.rs	unsafe: 7

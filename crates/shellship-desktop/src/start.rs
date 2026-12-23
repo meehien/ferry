@@ -16,7 +16,7 @@ use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle};
 
 use crate::app::{App, JOBS, THEME, app};
-use crate::{files, host, system, ui, wire};
+use crate::{files, host, system, top, ui, wire};
 
 /// The window with its model, and nothing that runs beside it: also for pictures and tests.
 pub fn window(executor: impl Executor + 'static, open: Vec<Location>) -> Result<Rc<App>, slint::PlatformError> {
@@ -38,6 +38,7 @@ pub fn window(executor: impl Executor + 'static, open: Vec<Location>) -> Result<
 pub fn program(open: Vec<Location>) -> Result<(), slint::PlatformError> {
     system::start();
     theme::set_system_dark(system::dark());
+    system::backend()?;
     let a = window(host::Loop, open)?;
     a.ui.window().on_close_requested(|| {
         crate::sheets::small::quit();
@@ -59,6 +60,17 @@ pub fn program(open: Vec<Location>) -> Result<(), slint::PlatformError> {
 }
 
 fn services() {
+    top::dress();
+    system::menus();
+    settings::listen(|c| {
+        match c {
+            // The interface says first how high its bar is.
+            Change::Toolbar => shellship_model::exec::after(Duration::ZERO, top::dress),
+            Change::Keys => system::menus(),
+            _ => {}
+        }
+        true
+    });
     askpass::start(host::Questions, host::Store);
     conn::watch(|server, status| {
         app().connection_changed(server, status);
@@ -98,6 +110,7 @@ fn heard(e: &WindowEvent) {
             app().change(THEME);
             app().settings_changed(Change::Theme);
         }
+        WindowEvent::Resized(_) => shellship_model::exec::after(Duration::ZERO, top::dress),
         WindowEvent::CursorMoved { position, .. } => POINTER.set((position.x, position.y)),
         WindowEvent::DroppedFile(path) => {
             let first = DROPPED.with_borrow_mut(|d| {

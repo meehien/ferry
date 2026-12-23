@@ -7,7 +7,7 @@ use shellship_model::shortcut::Shortcut;
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::vfs::Location;
 use shellship_model::views::{self, Group};
-use shellship_model::{places, tags};
+use shellship_model::{options, places, tags};
 
 use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
@@ -159,20 +159,16 @@ pub fn run(id: &str) {
         "edit-commands" => sheets::settings::open("commands"),
         "show-menu-bar" => {
             let on = !settings::peek(|s| s.toolbar.menu_bar);
-            settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = on);
+            settings::update(Change::Toolbar, |s| options::show_bars(s, None, Some(on)));
             if !on {
                 a.toast(&format!("The menus are at the end of the toolbar now{}", with_keys("show-menu-bar")));
-                settings::update(Change::Toolbar, |s| s.toolbar.visible = true);
             }
         }
         "show-toolbar" => {
             let on = !settings::peek(|s| s.toolbar.visible);
-            settings::update(Change::Toolbar, |s| {
-                s.toolbar.visible = on;
-                // One of the two always has every menu.
-                s.toolbar.menu_bar |= !on;
-            });
+            settings::update(Change::Toolbar, |s| options::show_bars(s, Some(on), None));
         }
+        "show-status-bar" => settings::update(Change::Layout, |s| s.status_bar = !s.status_bar),
         "customize-toolbar" => sheets::settings::open("toolbar"),
         "preferences" => sheets::settings::open(""),
         "shortcuts" => sheets::small::shortcuts(),
@@ -213,6 +209,7 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "filter" => t.filtering.get(),
         "show-menu-bar" => bar(|b| b.menu_bar),
         "show-toolbar" => bar(|b| b.visible),
+        "show-status-bar" => settings::peek(|s| s.status_bar),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
         "go-up" => return (t.loc().parent().is_some(), None),
@@ -244,10 +241,16 @@ fn named(id: &'static str, label: &str) -> Item {
     }
 }
 
+/// macOS always shows the menus.
+#[must_use]
+pub fn is_here(id: &str) -> bool {
+    !app().mac() || id != "show-menu-bar"
+}
+
 /// A menu of shellship-model.
 #[must_use]
 pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
-    menu.into_iter()
+    actions::only(menu, &is_here).into_iter()
         .filter_map(|e| {
             Some(match e {
                 Entry::Do { id, label } => named(id, label),
@@ -344,7 +347,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
         f.favorite = settings::peek(|s| s.favorites.contains(&loc.encode()));
         let mut m = entries(actions::folder_menu(f));
         // A way back while a bar is hidden.
-        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar, s.toolbar.visible));
+        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.mac(), s.toolbar.visible));
         if !bar || !tools {
             m.push(Item::line());
         }

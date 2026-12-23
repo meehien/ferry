@@ -21,6 +21,7 @@ class Pane;
 class Sidebar;
 
 class TransfersPanel;
+class WindowTop;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -136,6 +137,13 @@ private:
     Sidebar *m_sidebar;
     TransfersPanel *m_transfers;
     void showKept();
+    // Hidden by the user it still shows what runs and what has to be said.
+    void showStatus();
+    QAction *m_statusAction = nullptr;
+    QString m_summary;
+    // The bars as the title bar; null while the desktop draws one.
+    WindowTop *m_top = nullptr;
+    void dressTop();
     QToolButton *m_kept = nullptr;
     QToolButton *m_transfersButton;
     QMenu *m_favorites;

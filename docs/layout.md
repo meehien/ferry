@@ -14,6 +14,8 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 
 `crates/shellship-model/src/actions.rs` has the name, the keys and the menus of each action, for all front ends. What is used every day is in the menu itself, the rest is in a submenu.
 
+`toolbar.rs` beside it has the items of the toolbar and `icons.rs` their icons, which are drawn as lines in the colour of the text at any size. `scripts/icons/` makes `icons.rs`. `options.rs` has every option with its page, and says which front ends have it.
+
 ## Texts
 
 - A window does not explain what its names already say.

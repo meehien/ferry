@@ -428,7 +428,9 @@ mod tests {
             extract(None, &file, &out, "stem", format, &progress).await.unwrap();
             assert_eq!(list(&out), ["stem", "stem 2"], "{format:?}");
             assert_eq!(list(&out.join("stem")), ["-dash", "@at", "a b"], "{format:?}");
-            assert_eq!(list(&out.join("stem/a b")), [".hidden", "link", "ü.txt"], "{format:?}");
+            // Some programs of macOS write the letter in two parts, which is the same name there.
+            let names: Vec<String> = list(&out.join("stem/a b")).iter().map(|n| n.replace("u\u{308}", "ü")).collect();
+            assert_eq!(names, [".hidden", "link", "ü.txt"], "{format:?}");
             assert_eq!(std::fs::read_link(out.join("stem/a b/link")).unwrap(), Path::new("/etc"));
             std::fs::remove_dir_all(&out).unwrap();
             std::fs::remove_file(&file).unwrap();

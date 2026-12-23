@@ -513,6 +513,30 @@ pub fn is_dragging() -> bool {
     DRAG.with_borrow(Option::is_some)
 }
 
+/// A tab is on its way to the other pane.
+pub fn tab_dragged(from: usize, n: usize, x: f32, y: f32) {
+    let a = app();
+    let Some(t) = a.panes()[from].tabs.borrow().get(n).cloned() else { return };
+    let over = pane_at(x, y).filter(|p| *p != from);
+    if a.over.replace(over) != over {
+        a.change(PANES);
+    }
+    a.ui.set_drag_text(t.look().title(&t.loc()).into());
+    a.ui.set_drag_x(x);
+    a.ui.set_drag_y(y);
+    a.ui.set_dragging(over.is_some());
+}
+
+/// True: the other pane has it now.
+pub fn tab_dropped(from: usize, n: usize, x: f32, y: f32) -> bool {
+    end_drag();
+    let Some(to) = pane_at(x, y).filter(|p| *p != from) else { return false };
+    let a = app();
+    let [from, to] = [from, to].map(|p| a.panes()[p].clone());
+    from.give(n, &to);
+    true
+}
+
 /// To other programs, once the pointer has left the window.
 #[cfg(any(windows, target_os = "macos"))]
 fn give_away(files: Vec<std::path::PathBuf>) {

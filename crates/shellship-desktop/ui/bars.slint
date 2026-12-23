@@ -3,6 +3,7 @@ import { C, M, Label, Picture, TipOn } from "theme.slint";
 import { Press, Button, Bar } from "widgets.slint";
 import { Tool, Place, Job, Panel, Btn, Line } from "types.slint";
 import { Act } from "act.slint";
+import { Grip } from "top.slint";
 
 component ToolButton inherits Rectangle {
     in property <Tool> t;
@@ -13,7 +14,7 @@ component ToolButton inherits Rectangle {
     property <bool> seeks: t.kind == "search" && !compact;
     property <bool> item: t.kind == "" || (t.kind == "search" && compact);
     width: t.kind == "space" ? 4 * M.unit : t.kind == "separator" ? 2 * M.unit + 1px : seeks ? seek.preferred-width : lay.preferred-width;
-    height: under && !compact ? 46px : 32px;
+    height: under && !compact ? 48px : 32px;
     border-radius: M.radius;
     background: item && (p.down || t.on) ? C.tint-strong : item && p.hover ? C.tint-strong : transparent;
     opacity: t.enabled ? 1 : 0.45;
@@ -43,7 +44,7 @@ component ToolButton inherits Rectangle {
         padding: 4px;
         spacing: 2px;
         alignment: center;
-        Rectangle { height: M.icon; Picture { name: t.icon; tone: t.on ? C.accent-text : C.icon; } }
+        Rectangle { height: M.tool; Picture { name: t.icon; size: M.tool; tone: t.on ? C.accent-text : C.icon; } }
         Label { text: t.label; font-size: 11px; horizontal-alignment: center; }
     }
     lay := HorizontalLayout {
@@ -51,7 +52,7 @@ component ToolButton inherits Rectangle {
         padding-left: 1.5 * M.unit;
         padding-right: 1.5 * M.unit;
         spacing: M.unit;
-        if item && (compact || (!under && root.pictures)): VerticalLayout { alignment: center; Picture { name: t.icon; tone: t.on ? C.accent-text : C.icon; } }
+        if item && (compact || (!under && root.pictures)): VerticalLayout { alignment: center; Picture { name: t.icon; size: M.tool; tone: t.on ? C.accent-text : C.icon; } }
         if item && !compact && (t.shown || under || !root.pictures): Label { text: t.label; color: t.on ? C.accent-text : C.text; font-size: under ? 11px : M.font; }
     }
     p := Press {
@@ -81,9 +82,17 @@ export component Toolbar inherits Rectangle {
     in property <bool> under;
     in property <bool> pictures: true;
     in property <bool> more;
-    height: under && !compact ? 54px : 42px;
+    // It is the title bar, with this much room for the buttons of the window.
+    in property <bool> blend;
+    in property <length> before;
+    in property <length> after;
+    in property <length> least: 42px;
+    in property <bool> line-above;
+    property <length> room: self.width - before - after - 6 * M.unit;
+    height: max(least, under && !compact ? 56px : 42px);
     background: C.toolbar;
-    TouchArea {
+    Grip {
+        on: root.blend;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
         }
@@ -101,9 +110,9 @@ export component Toolbar inherits Rectangle {
         }
     }
     property <int> count: first.length + middle.length + last.length;
-    property <bool> compact: full.preferred-width + root.count * 2px + (more ? 34px : 0) + 6 * M.unit > self.width;
+    property <bool> compact: full.preferred-width + root.count * 2px + (more ? 38px : 0) > room;
     // Without room for all icons, the last ones are in a menu.
-    property <int> slots: floor((self.width - 6 * M.unit) / 34px) - (more ? 1 : 0);
+    property <int> slots: floor(room / 38px) - (more ? 1 : 0);
     property <int> fit: !compact || count <= slots ? count : slots - 1;
     HorizontalLayout {
         // With a place of its own it does not ask for room, but takes what there is.
@@ -111,8 +120,8 @@ export component Toolbar inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.height;
-        padding-left: M.unit;
-        padding-right: M.unit;
+        padding-left: M.unit + root.before;
+        padding-right: M.unit + root.after;
         spacing: 2 * M.unit;
         // The outer zones are equal, so that the one between them is in the middle while there is room.
         HorizontalLayout {
@@ -137,7 +146,63 @@ export component Toolbar inherits Rectangle {
             if more: VerticalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
         }
     }
-    Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
+    if !root.blend: Rectangle { y: root.line-above ? 0 : parent.height - 1px; height: 1px; background: C.line; }
+}
+
+component SideSlot inherits HorizontalLayout {
+    in property <Tool> t;
+    in property <bool> shown;
+    alignment: center;
+    padding-bottom: shown ? 2px : 0;
+    if shown && t.kind == "separator": Rectangle { height: 2 * M.unit; Rectangle { width: 24px; height: 1px; background: C.border; } }
+    if shown && t.kind == "space": Rectangle { height: 2 * M.unit; }
+    if shown && t.kind != "separator" && t.kind != "space": ToolButton { t: t; compact: true; }
+}
+
+// The toolbar at an edge of the window: only its icons.
+export component SideTools inherits Rectangle {
+    in property <[Tool]> first;
+    in property <[Tool]> middle;
+    in property <[Tool]> last;
+    in property <bool> more;
+    in property <bool> line-at-end;
+    property <int> count: first.length + middle.length + last.length;
+    property <int> slots: floor((self.height - 2 * M.unit) / 34px) - (more ? 1 : 0);
+    property <int> fit: count <= slots ? count : slots - 1;
+    width: 48px;
+    background: C.toolbar;
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding-top: M.unit;
+        padding-bottom: M.unit;
+        VerticalLayout {
+            vertical-stretch: 1;
+            preferred-height: 0;
+            alignment: start;
+            for t[i] in first: SideSlot { t: t; shown: i < root.fit; }
+            for t[i] in middle: SideSlot { t: t; shown: first.length + i < root.fit; }
+        }
+        VerticalLayout {
+            vertical-stretch: 1;
+            preferred-height: 0;
+            alignment: end;
+            for t[i] in last: SideSlot { t: t; shown: first.length + middle.length + i < root.fit; }
+            if fit < count: HorizontalLayout {
+                alignment: center;
+                Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
+            }
+            if more: HorizontalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
+        }
+    }
+    Rectangle { x: root.line-at-end ? parent.width - 1px : 0; width: 1px; background: C.line; }
 }
 
 export component Sidebar inherits Rectangle {

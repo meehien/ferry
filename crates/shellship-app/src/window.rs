@@ -27,7 +27,6 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .build();
 
     let toolbar = adw::ToolbarView::new();
-    crate::toolbar::install(&window, &toolbar);
 
     let toasts = adw::ToastOverlay::new();
     let ctx = Ctx::new(&toasts);
@@ -59,7 +58,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     body.append(&main);
     body.append(&transfers);
     toasts.set_child(Some(&body));
-    toolbar.set_content(Some(&toasts));
+    let (content, edges) = crate::toolbar::around(&toasts);
+    toolbar.set_content(Some(&content));
+    crate::toolbar::install(&window, &toolbar, edges);
     toolbar.add_bottom_bar(&crate::transfers::activity_bar());
     window.set_content(Some(&toolbar));
 
@@ -293,6 +294,13 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let w = window.clone();
     add(window, ctx, "view-options", with_tab(move |t| crate::viewoptions::dialog(t).present(Some(&w))));
 
+    let status = toggle_action("show-status-bar", settings::get().status_bar, |on| {
+        if settings::get().status_bar != on {
+            settings::update(Change::Layout, |s| s.status_bar = on);
+        }
+    });
+    window.add_action(&status);
+
     // Where the panes are.
     let layout = choice("panes", |_, id| {
         if settings::get().panes != id {
@@ -303,6 +311,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     settings::listen(move |change| {
         if change == Change::Layout {
             layout.set_state(&settings::get().panes.to_variant());
+            status.set_state(&settings::get().status_bar.to_variant());
         }
         true
     });
@@ -318,7 +327,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             a.set_state(&id.to_variant());
             let want = ToolbarStyle::parse(&id);
             if settings::get().toolbar.style != want {
-                settings::update(Change::Toolbar, |s| s.toolbar.style = want);
+                settings::update(Change::Toolbar, |s| s.toolbar.set_style(want));
             }
         }
     });
@@ -331,6 +340,41 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         true
     });
     window.add_action(&style);
+
+    // Which bars there are, and where the toolbar is.
+    let on = |id: &'static str, option: &'static str| {
+        let now = move || shellship_model::options::get(option).unwrap_or_default();
+        let a = toggle_action(id, now() == "true", move |on| drop(shellship_model::options::set(option, if on { "true" } else { "false" })));
+        window.add_action(&a);
+        let weak = a.downgrade();
+        settings::listen(move |change| {
+            let Some(a) = weak.upgrade() else { return false };
+            if change == Change::Toolbar {
+                a.set_state(&(now() == "true").to_variant());
+            }
+            true
+        });
+    };
+    on("show-toolbar", "toolbar-shown");
+    on("show-menu-bar", "gtk-menu-bar");
+    let place = gio::SimpleAction::new_stateful("toolbar-position", Some(glib::VariantTy::STRING), &settings::get().toolbar.position.to_variant());
+    place.connect_change_state(|_, v| {
+        if let Some(id) = v.and_then(|v| v.str()) {
+            settings::update(Change::Toolbar, |s| {
+                s.toolbar.position = id.into();
+                s.toolbar.visible = true;
+            });
+        }
+    });
+    let weak = place.downgrade();
+    settings::listen(move |change| {
+        let Some(a) = weak.upgrade() else { return false };
+        if change == Change::Toolbar {
+            a.set_state(&settings::get().toolbar.position.to_variant());
+        }
+        true
+    });
+    window.add_action(&place);
 
     // Navigation.
     add(window, ctx, "back", with_tab(|t| t.go_back()));
@@ -472,11 +516,15 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "customize-toolbar", move |_| crate::toolbar::customize_dialog().present(Some(&w)));
     let w = window.clone();
     add(window, ctx, "about", move |_| {
+        use shellship_model::about;
         adw::AboutDialog::builder()
             .application_name("ShellShip")
             .application_icon("io.github.meehien.ShellShip")
-            .version(env!("CARGO_PKG_VERSION"))
-            .comments("Dual-pane SFTP and SCP file manager")
+            .version(about::VERSION)
+            .comments(about::WHAT)
+            .developer_name(about::AUTHOR)
+            .copyright(about::COPYRIGHT)
+            .website(about::HOME)
             .license_type(gtk::License::Gpl30)
             .build()
             .present(Some(&w));

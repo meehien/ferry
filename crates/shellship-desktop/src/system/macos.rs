@@ -1,13 +1,24 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
 use shellship_model::platform::App;
 
+pub use super::mac_window::{dress, menus, zoomed};
 pub use super::store::{keep_secret, secret};
 
 /// Where passwords go, in the text of a checkbox.
 pub const STORE: &str = "the keychain";
 pub const MONO: &str = "Menlo";
+
+/// As Slint makes it, but without its menus, and with a window that has our title bar from the start.
+pub fn backend() -> Result<(), slint::PlatformError> {
+    let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_window_attributes_hook(|a| {
+        let ours = shellship_model::settings::peek(|s| s.toolbar.blend);
+        a.with_titlebar_transparent(ours).with_title_hidden(ours).with_fullsize_content_view(ours)
+    });
+    slint::platform::set_platform(Box::new(backend.build()?)).map_err(|e| slint::PlatformError::Other(e.to_string()))
+}
 
 pub fn start() {
     if let Ok(s) = apple_native_keyring_store::keychain::Store::new() {

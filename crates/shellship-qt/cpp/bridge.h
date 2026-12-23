@@ -366,7 +366,16 @@ void shellship_toolbar_set_label(const char *id, int32_t shown);
 void shellship_toolbar_set(const char *name, const char *value);
 bool shellship_toolbar_drop(const char *payload, const char *zone, uint32_t index);
 void shellship_toolbar_reset(void);
-char *shellship_accents(void);
+char *shellship_toolbar_items(void); // id, label, icon, tip, kind, action, main button (1/0); fields and rows as in options.rs
+char *shellship_toolbar_styles(void); // id \t label per line
+// The colours of the theme: name \t #rrggbb per line; empty: the desktop's.
+char *shellship_theme(void);
+void shellship_theme_reset(void);
+char *shellship_colour_choices(const char *id); // for an option that is a colour: name \t #rrggbb per line
+char *shellship_icon_svg(const char *name, const char *colour);
+char *shellship_folder_svg(const char *colour);
+// About ShellShip: name, version, what it is, copyright, address, address as it is read, licence; one per line.
+char *shellship_about(void);
 char *shellship_window(int32_t *width, int32_t *height, bool *maximized);
 void shellship_save_window(int32_t width, int32_t height, bool maximized, const char *geometry);
 

@@ -11,6 +11,7 @@ mod decor;
 mod favorites;
 mod fileops;
 mod filetype;
+mod icons;
 mod info;
 mod keyring;
 mod keysui;

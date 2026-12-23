@@ -399,6 +399,34 @@ pub fn scenes() -> Vec<Scene> {
         sheets::ended::done(&Ended { text: String::new(), failed: false, then: Then::Sleep });
     }));
     add("message", Box::new(|_| ask::say("Can't Connect", "ssh: connect to host web.example.org port 22: Connection timed out")));
+    add("flat", Box::new(|_| setting("theme", "flat")));
+    add("one-bar", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = false)));
+    add("without-status-bar", run("show-status-bar"));
+    add("as-on-macos", Box::new(|a| {
+        act::run("show-status-bar");
+        a.ui.set_mac(true);
+        a.change(crate::app::TOOLS);
+    }));
+    add("settings-on-macos", run("preferences"));
+    add("no-toolbar-on-macos", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.visible = false)));
+    add("title-bar-of-the-system", Box::new(|a| {
+        a.ui.set_mac(false);
+        settings::update(Change::Toolbar, |s| {
+            s.toolbar.visible = true;
+            s.toolbar.menu_bar = true;
+            s.toolbar.blend = false;
+        });
+    }));
+    for at in ["left", "right", "bottom"] {
+        add(&format!("toolbar-at-the-{at}"), Box::new(move |_| {
+            setting("toolbar-position", at);
+            settings::update(Change::Toolbar, |s| (s.toolbar.blend, s.toolbar.menu_bar) = (true, at == "bottom"));
+        }));
+    }
+    add("large-text", Box::new(|_| {
+        setting("toolbar-position", "top");
+        setting("list-text", "150");
+    }));
     add("light", Box::new(|_| setting("theme", "light")));
     all
 }

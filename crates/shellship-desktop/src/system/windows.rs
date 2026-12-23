@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -5,19 +6,35 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use shellship_model::platform::App;
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, POINT};
+use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::winit::window::Window;
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW};
-use windows_sys::Win32::UI::Shell::{SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW, ShellExecuteW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW, ShellExecuteW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetCursorPos, HTMAXBUTTON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+};
+
+use crate::top::Bar;
 
 pub use super::store::{keep_secret, secret};
 
 /// Where passwords go, in the text of a checkbox.
 pub const STORE: &str = "Credential Manager";
 pub const MONO: &str = "Consolas";
+
+pub fn backend() -> Result<(), slint::PlatformError> {
+    Ok(())
+}
+
+/// They are in the window.
+pub fn menus() {}
 
 pub fn start() {
     if let Ok(s) = windows_native_keyring_store::Store::new() {
@@ -96,6 +113,85 @@ pub fn dark() -> bool {
     // SAFETY: it writes at most the 4 bytes of `light`.
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut light).cast(), &mut size) };
     r == ERROR_SUCCESS && light == 0
+}
+
+// ---- the title bar ----------------------------------------------------------------------------
+
+/// How wide a button of the window is (ui/top.slint), and what is left to the edge that changes the size.
+const BUTTON: f32 = 46.0;
+const EDGE: f32 = 5.0;
+
+thread_local! {
+    /// How high our title bar is in pixels, or 0, and how large a pixel of the interface is.
+    static TITLE: Cell<(f32, f32)> = const { Cell::new((0.0, 1.0)) };
+}
+
+pub fn dress(window: &Window, bar: Bar) {
+    let ours = matches!(bar, Bar::Ours(_));
+    window.set_undecorated_shadow(ours);
+    window.set_corner_preference(CornerPreference::Round);
+    let scale = window.scale_factor() as f32;
+    TITLE.set((if let Bar::Ours(h) = bar { h * scale } else { 0.0 }, scale));
+    if let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
+        // SAFETY: the window is of this thread. A second call changes nothing.
+        unsafe { SetWindowSubclass(h.hwnd.get() as HWND, Some(title), 1, 0) };
+    }
+}
+
+/// Windows 11 shows its layouts beside a button only if it knows that this one makes the window large.
+/// It then has the pointer for itself, so that the button hears from here what happens to it.
+unsafe extern "system" fn title(window: HWND, message: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    let on_button = w as u32 == HTMAXBUTTON;
+    match message {
+        WM_NCHITTEST if is_zoom(window, l) => return HTMAXBUTTON as LRESULT,
+        WM_NCMOUSEMOVE => {
+            hover(on_button);
+            if on_button {
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: window, dwHoverTime: 0 };
+                // SAFETY: it reads only `t`.
+                unsafe { TrackMouseEvent(&mut t) };
+                return 0;
+            }
+        }
+        WM_NCMOUSELEAVE => hover(false),
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if on_button => return 0,
+        WM_NCLBUTTONUP if on_button => {
+            let _ = slint::invoke_from_event_loop(|| crate::top::button(1));
+            return 0;
+        }
+        _ => {}
+    }
+    // SAFETY: what came in goes on.
+    unsafe { DefSubclassProc(window, message, w, l) }
+}
+
+fn is_zoom(window: HWND, at: LPARAM) -> bool {
+    let (height, scale) = TITLE.get();
+    let mut p = POINT { x: i32::from(at as i16), y: i32::from((at >> 16) as i16) };
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: both write only what is passed.
+    let large = unsafe {
+        ScreenToClient(window, &mut p);
+        GetClientRect(window, &mut r);
+        IsZoomed(window) != 0
+    };
+    in_zoom(p.x as f32, p.y as f32, r.right as f32, height, scale, large)
+}
+
+fn in_zoom(x: f32, y: f32, width: f32, height: f32, scale: f32, large: bool) -> bool {
+    let top = if large { 0.0 } else { EDGE * scale };
+    (top..height).contains(&y) && (width - 2.0 * BUTTON * scale..width - BUTTON * scale).contains(&x)
+}
+
+fn hover(on: bool) {
+    thread_local! { static NOW: Cell<bool> = const { Cell::new(false) }; }
+    if NOW.replace(on) != on {
+        let _ = slint::invoke_from_event_loop(move || crate::app::app().ui.set_zoom_hover(on));
+    }
+}
+
+pub fn zoomed(_window: &Window) -> bool {
+    false
 }
 
 // ---- programs -------------------------------------------------------------------------------
@@ -321,6 +417,15 @@ pub fn devices() -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_button_that_makes_the_window_large() {
+        // A window of 1000 x 800 at 125 %, whose title bar has 40 pixels.
+        let on = |x, y, large| in_zoom(x, y, 1000.0, 40.0, 1.25, large);
+        assert!(on(900.0, 20.0, false) && !on(884.0, 20.0, false) && !on(943.0, 20.0, false));
+        assert!(!on(900.0, 3.0, false) && on(900.0, 3.0, true) && !on(900.0, 40.0, true));
+        assert!(!in_zoom(900.0, 0.0, 1000.0, 0.0, 1.25, true), "the title bar of Windows");
+    }
 
     #[test]
     fn commands_of_the_registry() {

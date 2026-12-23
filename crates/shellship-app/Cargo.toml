@@ -4,6 +4,7 @@ description = "ShellShip: dual-pane SFTP/SCP file manager (GTK4 + libadwaita)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 rust-version.workspace = true
 
 [[bin]]

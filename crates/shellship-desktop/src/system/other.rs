@@ -8,6 +8,14 @@ pub const STORE: &str = "the keyring";
 pub const MONO: &str = "Noto Sans Mono";
 
 pub fn start() {}
+pub fn backend() -> Result<(), slint::PlatformError> {
+    Ok(())
+}
+pub fn menus() {}
+pub fn dress(_window: &slint::winit_030::winit::window::Window, _bar: crate::top::Bar) {}
+pub fn zoomed(_window: &slint::winit_030::winit::window::Window) -> bool {
+    false
+}
 
 pub fn trash(_path: &Path) -> Result<(), String> {
     Err("There is no trash here.".into())

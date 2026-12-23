@@ -157,7 +157,7 @@ mod tests {
     fn server_copies_stay_in_the_cache() {
         let base = cache_dir().join("shellship").join("edit");
         assert_eq!(server_copy("edit", "host:2222", "/etc/a b"), base.join(if cfg!(windows) { "host%3A2222/etc/a b" } else { "host:2222/etc/a b" }));
-        assert_eq!(server_copy("edit", "h", r"/x/..\..\C:\y").starts_with(base.join("h").join("x")), cfg!(not(windows)));
+        assert!(server_copy("edit", "h", r"/x/..\..\c:\y").starts_with(base.join("h").join("x")));
         assert_ne!(server_copy("edit", "h", "/A"), server_copy("edit", "h", "/a"));
         if os::FOLDS_CASE {
             assert_ne!(server_copy("edit", "h", "/A").to_string_lossy().to_lowercase(), server_copy("edit", "h", "/a").to_string_lossy().to_lowercase());
@@ -237,7 +237,13 @@ pub fn start(argv: &[String], dir: Option<&Path>) -> Result<(), String> {
     if let Some(d) = dir {
         c.current_dir(if d.is_dir() { d.into() } else { os::home() });
     }
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::null());
+    if cfg!(target_os = "macos") && program == "open" {
+        // It ends when the program has started, and says why when it has not.
+        let out = c.stderr(Stdio::piped()).output().map_err(|e| format!("Can't start {program}: {e}"))?;
+        return if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) };
+    }
+    c.stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Can't start {program}: {e}"))
 }
 
 /// ShellShip as a program that runs in a terminal. The one with windows can't on

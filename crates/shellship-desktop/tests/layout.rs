@@ -120,9 +120,13 @@ fn faults(layer: &ElementHandle, window: Area) -> Vec<String> {
         .filter(|e| e.computed_opacity() > 0.01)
         .map(|e| (e.accessible_label().unwrap_or_default().to_string(), Area::of(e)))
         .collect();
+    let touched: Vec<Area> = below(layer, "TouchArea").iter().map(Area::of).collect();
     for (i, (name, at)) in buttons.iter().enumerate() {
         if at.w < 1.0 || at.h < 1.0 {
             continue;
+        }
+        if !touched.iter().any(|t| t.both(*at).w > at.w - 1.0 && t.both(*at).h > at.h - 1.0 && t.w < at.w + 9.0 && t.h < at.h + 9.0) {
+            out.push(format!("nothing takes the pointer: “{name}” {at:?}"));
         }
         if at.w < 23.5 || at.h < 23.5 {
             out.push(format!("small button: “{name}” {at:?}"));

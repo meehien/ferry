@@ -7,6 +7,7 @@
 //! loop) and a [`platform::Platform`] (desktop services such as the trash).
 //! Model state lives on that UI thread; network and disk work runs on [`rt`].
 
+pub mod about;
 pub mod actions;
 pub mod afterwards;
 pub mod archives;
@@ -29,6 +30,7 @@ pub mod finder;
 pub mod fmt;
 pub mod frontend;
 pub mod history;
+pub mod icons;
 pub mod jobs;
 pub mod keeping;
 pub mod keyfile;

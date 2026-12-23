@@ -6,6 +6,7 @@
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
@@ -16,6 +17,7 @@
 
 #include "bridge.h"
 #include "layout.h"
+#include "look.h"
 
 namespace {
 const char *const MIME = "application/x-shellship-toolbar";
@@ -51,7 +53,7 @@ QIcon itemIcon(const ToolItem &it) {
     case ToolItem::Separator:
         return spacerIcon(it.kind);
     default:
-        return QIcon::fromTheme(QString::fromLatin1(it.icon));
+        return look::tool(it.icon);
     }
 }
 } // namespace
@@ -61,47 +63,15 @@ const char *const ZONE_IDS[3] = {"start", "center", "end"};
 QString ToolItem::text() const { return QCoreApplication::translate("Toolbar", label); }
 
 QVector<ToolItem> toolItems() {
-    static const QVector<ToolItem> own{
-        {"sidebar", "Sidebar", "sidebar-expand-left", "Show sidebar", ToolItem::Action, "show-sidebar", false},
-        {"back-forward", "Back/Forward", "go-previous", "Back and forward", ToolItem::BackForward, {}, false},
-        {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder", ToolItem::Action, "go-up", false},
-        {"views", "View", "view-list-details", "List, icons or columns", ToolItem::Views, {}, false},
-        {"search", "Search", "search", "Search or jump to", ToolItem::Search, {}, false},
-        {"favorites", "Favorites", "starred", "Favorites", ToolItem::Favorites, {}, true},
-        {"connect", "Connect", "network-connect", "Connect to a server", ToolItem::Action, "connect", true},
-        {"terminal", "Terminal", "utilities-terminal", "Open a terminal here, already logged in", ToolItem::Action, "terminal", true},
-        {"edit", "Edit", "document-edit", "Edit in your editor; saves are uploaded automatically", ToolItem::Action, "edit", true},
-        {"vscode", "VS Code", "code-context", "Open this folder in VS Code (Remote-SSH on servers)", ToolItem::Action, "open-vscode", true},
-        {"sync", "Sync", "folder-sync", "Compare and sync the two panes", ToolItem::Action, "sync", true},
-        {"copy", "Copy", "edit-copy", "Copy the selection to the other pane", ToolItem::Action, "copy-to-other", true},
-        {"move", "Move", "edit-cut", "Move the selection to the other pane", ToolItem::Action, "move-to-other", true},
-        {"new-folder", "New Folder", "folder-new", "New folder", ToolItem::Action, "new-folder", false},
-        {"delete", "Delete", "edit-delete", "Delete the selection", ToolItem::Action, "delete", false},
-        {"info", "Get Info", "document-properties", "Size, permissions and owner", ToolItem::Action, "get-info", false},
-        {"hidden", "Hidden Files", "view-hidden", "Show hidden files", ToolItem::Action, "show-hidden", false},
-        {"sync-browsing", "Sync Browsing", "view-split-left-right", "Sync Browsing: enter folders in both panes at once", ToolItem::Action, "sync-browsing", false},
-        {"mark-differences", "Differences", "vcs-diff", "Mark what differs between the panes", ToolItem::Action, "mark-differences", false},
-        {"swap-panes", "Swap Panes", "object-flip-horizontal", "Swap the panes", ToolItem::Action, "swap-panes", false},
-        {"filter", "Filter", "view-filter", "Show only names with a text", ToolItem::Action, "filter", false},
-        {"reload", "Reload", "view-refresh", "Reload", ToolItem::Action, "reload", false},
-        {"new-tab", "New Tab", "tab-new", "New tab", ToolItem::Action, "new-tab", false},
-        {"transfers", "Transfers", "folder-download", "Transfers", ToolItem::Action, "show-transfers", false},
-        {"keys", "SSH Keys", "dialog-password", "SSH keys and known hosts", ToolItem::Action, "ssh-keys", false},
-        {"preferences", "Settings", "configure", "Settings", ToolItem::Action, "preferences", false},
-        {"space", "Space", "", "Fixed space", ToolItem::Space, {}, false},
-        {"flex-space", "Flexible Space", "", "Space that takes up the free width", ToolItem::FlexSpace, {}, false},
-        {"separator", "Separator", "", "Separator line", ToolItem::Separator, {}, false},
+    static const QHash<QString, ToolItem::Kind> kinds{
+        {QStringLiteral("action"), ToolItem::Action},       {QStringLiteral("back-forward"), ToolItem::BackForward}, {QStringLiteral("views"), ToolItem::Views},
+        {QStringLiteral("favorites"), ToolItem::Favorites}, {QStringLiteral("search"), ToolItem::Search},            {QStringLiteral("space"), ToolItem::Space},
+        {QStringLiteral("flexible"), ToolItem::FlexSpace},  {QStringLiteral("separator"), ToolItem::Separator},
     };
-    QVector<ToolItem> items = own;
-    // The keys that the actions have now.
-    for (ToolItem &it : items)
-        if (const QByteArray action = it.kind == ToolItem::Search ? QByteArray("quick-open") : it.action; !action.isEmpty())
-            it.tooltip = take(shellship_tip(it.tooltip, action)).toUtf8();
-    for (const QString &line : take(shellship_commands("commands")).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+    QVector<ToolItem> items;
+    for (const QString &line : take(shellship_toolbar_items()).split(QChar(0x1e), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QChar(0x1f));
-        const QByteArray id = "command:" + f.value(0).toUtf8();
-        const QString tip = f.value(3).isEmpty() ? f.value(2) : QStringLiteral("%1 (%2)").arg(f.value(2), f.value(3));
-        items.append({id, f.value(1).toUtf8(), "system-run", tip.toUtf8(), ToolItem::Action, id, true});
+        items.append({f.value(0).toUtf8(), f.value(1).toUtf8(), f.value(2).toUtf8(), f.value(3).toUtf8(), kinds.value(f.value(4)), f.value(5).toUtf8(), f.value(6) == QLatin1String("1")});
     }
     return items;
 }
@@ -123,6 +93,7 @@ ToolLayout ToolLayout::load() {
     l.position = lines.value(4);
     l.visible = lines.value(5) != QLatin1String("0");
     l.menuBar = lines.value(6) != QLatin1String("0");
+    l.blend = lines.value(7) != QLatin1String("0");
     return l;
 }
 
@@ -226,7 +197,7 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Customize Toolbar"));
     auto *layout = new QVBoxLayout(this);
     auto *row = new QHBoxLayout();
-    const QString titles[3] = {tr("Left"), tr("Centre"), tr("Right")};
+    const QString titles[3] = {tr("Left"), tr("Center"), tr("Right")};
     for (int z = 0; z < 3; ++z) {
         auto *col = new QVBoxLayout();
         col->addWidget(ui::heading(titles[z], this));
@@ -251,15 +222,10 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     });
 
     auto *bottom = new QHBoxLayout();
-    bottom->addWidget(new QLabel(tr("Text:"), this));
+    bottom->addWidget(new QLabel(tr("Show:"), this));
     m_style = new QComboBox(this);
-    const QList<QPair<QString, QString>> styles{
-        {QStringLiteral("action-labels"), tr("Icons, Labels on Actions")}, {QStringLiteral("icons-and-labels"), tr("Text Beside Icons")},
-        {QStringLiteral("text-under-icons"), tr("Text Under Icons")},      {QStringLiteral("icons"), tr("Icons Only")},
-        {QStringLiteral("text"), tr("Text Only")},
-    };
-    for (const auto &[id, label] : styles)
-        m_style->addItem(label, id);
+    for (const QString &line : take(shellship_toolbar_styles()).split(QLatin1Char('\n')))
+        m_style->addItem(line.section(QLatin1Char('\t'), 1), line.section(QLatin1Char('\t'), 0, 0));
     bottom->addWidget(m_style);
     bottom->addSpacing(2 * ui::unit());
     bottom->addWidget(new QLabel(tr("Position:"), this));

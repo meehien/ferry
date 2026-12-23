@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use crate::actions;
+use crate::theme;
 use crate::settings::{self, Change, Density, Settings, ToolbarStyle};
 use crate::vfs::Server;
 use crate::views::{self, Group, View};
@@ -91,8 +92,8 @@ macro_rules! opt {
     }};
 }
 macro_rules! switch {
-    ($id:literal, $group:literal, $page:literal / $section:literal, $title:expr, $help:expr, $change:ident, $($field:ident).+) => {
-        opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$($field).+.to_string(), |s, v| s.$($field).+ = v == "true")
+    ($id:literal, $group:literal, $page:literal / $section:literal, $title:expr, $help:expr, $change:ident, $($field:ident).+ $(, $extra:ident = $value:expr)*) => {
+        opt!($id, ($group, $id), $page / $section, $title, $help, Kind::Switch, $change, |s| s.$($field).+.to_string(), |s, v| s.$($field).+ = v == "true" $(, $extra = $value)*)
     };
 }
 macro_rules! number {
@@ -120,14 +121,18 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
               Kind::Choice(|| pairs(&[("ask", "Ask"), ("replace", "Replace"), ("older", "Replace older"), ("keep", "Keep both"), ("skip", "Skip")])), Transfers, taken_names),
         text!("theme", ("appearance", "theme"), "appearance" / "Theme", "Theme", "",
               Kind::Choice(|| crate::theme::PRESETS.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain([("system".to_string(), "Automatic".to_string())]).collect()),
-              Theme, theme, only = FrontEnd::Gtk),
-        text!("highlight", ("appearance", "highlight"), "appearance" / "Colors", "Highlight color", "", Kind::Colour, Theme, highlight, only = FrontEnd::Qt),
+              Theme, theme),
+        text!("qt-theme", ("appearance", "qt-theme"), "appearance" / "Theme", "Theme", "",
+              Kind::Choice(|| [("desktop".to_string(), "As the desktop".to_string())].into_iter().chain(crate::theme::PRESETS.iter().map(|p| (p.id.to_string(), p.name.to_string()))).collect()),
+              Theme, qt_theme, only = FrontEnd::Qt),
+        text!("highlight", ("appearance", "highlight"), "appearance" / "Colors", "Highlight color", "", Kind::Colour, Theme, highlight, only = FrontEnd::Qt, needs = ("qt-theme", "desktop")),
         opt!("density", ("appearance", "density"), "appearance" / "File Lists", "Row height", "", Kind::Choice(|| Density::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
              Views, |s| s.view.density.id().to_string(), |s, v| s.view.density = Density::parse(v)),
         opt!("list-text", ("appearance", "list-text"), "appearance" / "File Lists", "Text size", "",
-             Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }, only = FrontEnd::Gtk),
+             Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }),
         switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colors", "", Theme, zebra),
         text!("panes", ("window", "panes"), "appearance" / "Window", "Panes", "", Kind::Choice(|| pairs(&[("side", "Side by side"), ("stacked", "One above the other"), ("one", "Only one")])), Layout, panes),
+        switch!("status-bar", "window", "appearance" / "Window", "Status bar", "", Layout, status_bar),
         text!("view-mode", ("places", "view"), "files" / "File Lists", "View", "", Kind::Choice(|| pairs(&[("list", "List"), ("icons", "Icons"), ("columns", "Columns")])), Views, view.mode),
         text!("sort", ("files", "sort"), "files" / "File Lists", "Sort by", "", Kind::Choice(|| pairs(settings::ColumnLayout::ALL)), Views, view.sort),
         opt!("sort-order", ("files", "sort-order"), "files" / "File Lists", "Order", "", Kind::Choice(|| pairs(&[("ascending", "Ascending"), ("descending", "Descending")])),
@@ -143,7 +148,15 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         opt!("binary-sizes", ("files", "binary-sizes"), "files" / "Dates and Sizes", "Size units", "", Kind::Choice(|| pairs(&[("false", "KB, MB (1000)"), ("true", "KiB, MiB (1024)")])),
              Browsing, |s| s.binary_sizes.to_string(), |s, v| s.binary_sizes = v == "true"),
         opt!("toolbar-style", ("toolbar", "style"), "toolbar" / "Buttons", "Show", "", Kind::Choice(|| ToolbarStyle::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
-             Toolbar, |s| s.toolbar.style.id().to_string(), |s, v| s.toolbar.style = ToolbarStyle::parse(v)),
+             Toolbar, |s| s.toolbar.style.id().to_string(), |s, v| s.toolbar.set_style(ToolbarStyle::parse(v))),
+        opt!("toolbar-icons", ("toolbar", "icons"), "toolbar" / "Buttons", "Icons", "", Kind::Choice(|| pairs(&[("shellship", "ShellShip’s"), ("desktop", "The desktop’s")])),
+             Toolbar, |s| if s.toolbar.desktop_icons { "desktop" } else { "shellship" }.into(), |s, v| s.toolbar.desktop_icons = v == "desktop"),
+        opt!("toolbar-shown", ("", ""), "toolbar" / "Window", "Toolbar", "", Kind::Switch, Toolbar, |s| s.toolbar.visible.to_string(), |s, v| show_bars(s, Some(v == "true"), None)),
+        text!("toolbar-position", ("toolbar", "position"), "toolbar" / "Window", "Position", "",
+              Kind::Choice(|| pairs(&[("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")])), Toolbar, toolbar.position, needs = ("toolbar-shown", "true")),
+        opt!("menu-bar", ("", ""), "toolbar" / "Window", "Menu bar", "", Kind::Switch, Toolbar, |s| s.toolbar.menu_bar.to_string(), |s, v| show_bars(s, None, Some(v == "true"))),
+        switch!("gtk-menu-bar", "toolbar", "toolbar" / "Window", "Menu bar", "", Toolbar, toolbar.gtk_menu_bar, only = FrontEnd::Gtk),
+        switch!("title-bar", "toolbar", "toolbar" / "Window", "Title bar in the toolbar", "", Toolbar, toolbar.blend),
         text!("ssh-engine", ("general", "ssh-engine"), "connections" / "SSH", "SSH", crate::engine::HINT, Kind::Choice(|| pairs(crate::engine::CHOICES)), Session, ssh_engine),
         text!("log-level", ("general", "log-level"), "connections" / "Log", "Write down", "",
               Kind::Choice(|| pairs(crate::log::LEVELS)), Session, log_level),
@@ -168,20 +181,47 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("upload-file-mode", ("transfers", "upload-file-mode"), "transfers" / "At the Target", "Permissions of uploaded files", "", Kind::Choice(|| modes(&["644", "664", "640", "600"])), Transfers, copying.file_mode),
         text!("upload-folder-mode", ("transfers", "upload-folder-mode"), "transfers" / "At the Target", "Permissions of uploaded folders", "", Kind::Choice(|| modes(&["755", "775", "750", "700"])), Transfers, copying.folder_mode),
         switch!("safe-names", "transfers", "transfers" / "At the Target", "Names that Windows can store", "A downloaded “a:b” becomes “a%3Ab”", Transfers, copying.safe_names),
-        text!("editor", ("editing", "editor"), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
-              Kind::Text { hint: "VS Code or the default application", empty: "auto" }, Editing, editor),
+        opt!("editor", ("", ""), "editing" / "Editor", "Editor command", crate::edit::EDITOR_HELP,
+             Kind::Text { hint: "The default application", empty: "" }, Editing, |s| own_or(&s.editor, crate::edit::ready_editor), |s, v| s.editor = own_line(v, crate::edit::ready_editor)),
         opt!("editor-example", ("", ""), "editing" / "Editor", "Example", "", Kind::Example, Editing, |_| crate::edit::example(), |_, _| ()),
-        text!("compare-command", ("editing", "compare"), "editing" / "Editor", "Program to compare two files", crate::edit::COMPARE_HELP,
-              Kind::Text { hint: if cfg!(windows) { "Meld, WinMerge, KDiff3 or VS Code" } else if cfg!(target_os = "macos") { "Meld, KDiff3 or VS Code" } else { "Meld, KDiff3, Kompare or VS Code" }, empty: "auto" }, Editing, compare),
+        opt!("compare-command", ("", ""), "editing" / "Editor", "Command to compare two files", "",
+             Kind::Text { hint: "code --diff {files}", empty: "" }, Editing, |s| own_or(&s.compare, crate::edit::ready_comparer), |s, v| s.compare = own_line(v, crate::edit::ready_comparer)),
         text!("double-click", ("editing", "double-click"), "editing" / "Editor", "Double-click on a file", "",
               Kind::Choice(|| pairs(&[("edit", "Edit in the editor"), ("open", "Open with the default application")])), Editing, double_click),
         switch!("upload-on-save", "editing", "editing" / "Editor", "Upload server files when saved", "", Editing, upload_on_save),
+        opt!("vscode-command", ("", ""), "editing" / "Open in VS Code", "Folder on this computer", "{dir} is the folder. An option such as --profile Work can go in front of it",
+             Kind::Text { hint: "code {dir}", empty: "" }, Editing, |s| own_or(&s.vscode, crate::edit::ready_folder), |s, v| s.vscode = own_line(v, crate::edit::ready_folder)),
+        opt!("vscode-server-command", ("", ""), "editing" / "Open in VS Code", "Folder on a server", "{uri} is the folder for Remote-SSH",
+             Kind::Text { hint: "code --folder-uri {uri}", empty: "" }, Editing, |s| own_or(&s.vscode_server, crate::edit::ready_server_folder), |s, v| s.vscode_server = own_line(v, crate::edit::ready_server_folder)),
         text!("terminal", ("editing", "terminal"), "editing" / "Terminal", "Terminal", "", Kind::Choice(terminals), Editing, terminal),
         opt!("terminal-command", ("", ""), "editing" / "Terminal", "Command line", "{dir} is the folder and {cmd} the command to run. {server}, {user}, {port} and {path} are those of the tab",
              Kind::Text { hint: crate::terminal::HINT, empty: "" }, Editing, crate::terminal::line, crate::terminal::set_line),
+        text!("terminal-ssh", ("editing", "terminal-ssh"), "editing" / "Terminal", "More options for ssh", "Only with OpenSSH, not with the built-in SSH",
+              Kind::Text { hint: "-A -L 8080:localhost:80", empty: "" }, Editing, terminal_ssh),
         opt!("terminal-example", ("", ""), "editing" / "Terminal", "Example", "", Kind::Example, Editing, |_| crate::terminal::example(), |_, _| ()),
     ]
 });
+
+/// The menus are in the menu bar or at the end of the toolbar, so one of the two is always there. macOS has them at
+/// the top of the screen.
+pub fn show_bars(s: &mut Settings, tools: Option<bool>, menus: Option<bool>) {
+    let t = &mut s.toolbar;
+    t.visible = tools.unwrap_or(t.visible);
+    t.menu_bar = menus.unwrap_or(t.menu_bar);
+    if !cfg!(target_os = "macos") && !t.visible && !t.menu_bar {
+        if tools.is_some() { t.menu_bar = true } else { t.visible = true }
+    }
+}
+
+/// The command line of a program: the user's own, or the one that ShellShip has for this computer.
+fn own_or(own: &str, ready: fn() -> String) -> String {
+    if crate::edit::is_own(own) { own.into() } else { ready() }
+}
+
+/// As it is stored: the one that ShellShip has can be another on the next computer.
+fn own_line(line: &str, ready: fn() -> String) -> String {
+    if line.trim().is_empty() || line == ready() { "auto".into() } else { line.into() }
+}
 
 /// Permissions to choose from, with what they allow.
 fn modes(all: &[&str]) -> Pairs {
@@ -257,6 +297,9 @@ pub fn get(id: &str) -> Option<String> {
     if let Some(action) = id.strip_prefix(actions::OPTION) {
         return Some(actions::keys(action).join(" "));
     }
+    if let Some(key) = id.strip_prefix(COLOUR) {
+        return colour_rows().find(|r| r.id[COLOUR.len()..] == *key).map(|r| r.value);
+    }
     find(id).map(|o| settings::peek(o.get))
 }
 
@@ -264,6 +307,9 @@ pub fn get(id: &str) -> Option<String> {
 pub fn set(id: &str, value: &str) -> Result<(), String> {
     if let Some(action) = id.strip_prefix(actions::OPTION) {
         return actions::set_keys(action, value);
+    }
+    if let Some(key) = id.strip_prefix(COLOUR) {
+        return theme::edit(key, Some(value));
     }
     let o = find(id).ok_or_else(|| format!("Unknown option “{id}”"))?;
     let v = o.accept(value).ok_or_else(|| format!("“{value}” is not possible for {}", o.title))?;
@@ -283,11 +329,36 @@ pub fn reset(id: &str) -> Result<(), String> {
     if id.starts_with(actions::OPTION) {
         return set(id, &default_keys(id));
     }
+    if let Some(key) = id.strip_prefix(COLOUR) {
+        return theme::edit(key, None);
+    }
     if id == "terminal-command" {
         crate::terminal::reset_line();
         return Ok(());
     }
     set(id, &default_of(find(id).ok_or("Unknown option")?))
+}
+
+// ---- the colours of the theme (Qt; the other front ends have an editor of their own) -------------
+
+const COLOUR: &str = "colour:";
+
+fn colour_rows() -> impl Iterator<Item = Row> {
+    let s = settings::get();
+    let there = s.qt_theme != "desktop";
+    let preset = theme::active_preset(&s);
+    let now = theme::colors_of(&s, preset);
+    theme::KEYS.iter().filter(move |_| there).map(move |(key, label, group)| Row {
+        id: format!("{COLOUR}{key}"),
+        page: "appearance".into(),
+        section: if *key == "accent" { "Colors".into() } else { format!("{group} Colors") },
+        title: (*label).into(),
+        help: String::new(),
+        kind: Shape::Colour,
+        value: now[key].hex(),
+        changed: now[key].hex() != theme::preset_color(preset, key).hex(),
+        enabled: true,
+    })
 }
 
 fn default_keys(id: &str) -> String {
@@ -369,7 +440,9 @@ fn row(o: &Opt) -> Row {
 fn is_in(o: &Opt, front: FrontEnd) -> bool {
     // On Windows itself all names are such.
     let there = match front {
-        FrontEnd::Desktop => o.only != Some(FrontEnd::Qt) && !["front-end", "list-text"].contains(&o.id),
+        FrontEnd::Desktop => o.only.is_none_or(|f| f == front) && !["front-end", "toolbar-icons"].contains(&o.id) && !(cfg!(target_os = "macos") && o.id == "menu-bar"),
+        FrontEnd::Qt if o.id == "theme" => false,
+        FrontEnd::Gtk if o.id == "menu-bar" => false,
         _ => o.only.is_none_or(|f| f == front),
     };
     there && !(cfg!(windows) && o.id == "safe-names")
@@ -380,7 +453,14 @@ pub fn rows(page: &str, front: FrontEnd) -> Vec<Row> {
     if page == "shortcuts" {
         return key_rows(front).collect();
     }
-    OPTIONS.iter().filter(|o| o.page == page && is_in(o, front)).map(row).collect()
+    let mut all: Vec<Row> = OPTIONS.iter().filter(|o| o.page == page && is_in(o, front)).map(row).collect();
+    if front == FrontEnd::Qt && page == "appearance" {
+        let at = all.iter().position(|r| r.section != "Theme").unwrap_or(all.len());
+        all.splice(at..at, colour_rows());
+        // The theme has it as its accent.
+        all.retain(|r| r.id != "highlight" || r.enabled);
+    }
+    all
 }
 
 fn key_rows(front: FrontEnd) -> impl Iterator<Item = Row> {
@@ -391,6 +471,7 @@ fn key_rows(front: FrontEnd) -> impl Iterator<Item = Row> {
 pub fn row_of(id: &str) -> Option<Row> {
     match id.strip_prefix(actions::OPTION) {
         Some(action) => actions::find(action).map(actions::row),
+        None if id.starts_with(COLOUR) => colour_rows().find(|r| r.id == id),
         None => find(id).map(row),
     }
 }
@@ -405,7 +486,7 @@ pub fn search(text: &str, front: FrontEnd) -> Vec<Row> {
         let hay = hay.to_lowercase();
         words.iter().all(|w| hay.contains(w.as_str()))
     };
-    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && is_in(o, front)).map(row).chain(key_rows(front)).filter(|r| {
+    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && is_in(o, front)).map(row).chain(key_rows(front)).chain(colour_rows().filter(|_| front == FrontEnd::Qt)).filter(|r| {
         let page = page_title(&r.page);
         let choices = match &r.kind {
             Shape::Choice(all) => all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(" "),
@@ -610,7 +691,7 @@ pub(crate) mod tests {
     fn export_and_import() {
         in_a_file(|dir| {
             let file = dir.join("exported.ini");
-            set("zebra", "false").unwrap();
+            set("zebra", "true").unwrap();
             set("editor", "kate {file}").unwrap();
             own("box", "ssh-engine", "openssh");
             settings::update(Change::Session, |s| {
@@ -627,14 +708,14 @@ pub(crate) mod tests {
             own("box", "ssh-engine", "");
             settings::import(&file).unwrap();
             settings::forget();
-            assert_eq!((get("zebra").unwrap(), get("editor").unwrap(), for_server("box", "ssh-engine")), ("false".into(), "kate {file}".into(), "openssh".into()));
+            assert_eq!((get("zebra").unwrap(), get("editor").unwrap(), for_server("box", "ssh-engine")), ("true".into(), "kate {file}".into(), "openssh".into()));
             assert_eq!(settings::get().window_size, (900, 700));
             assert_eq!(settings::get().recent, ["local|/private"]);
             // The settings before the import are kept.
-            assert!(std::fs::read_to_string(dir.join("settings.before-import.ini")).unwrap().contains("zebra=true"));
+            assert!(std::fs::read_to_string(dir.join("settings.before-import.ini")).unwrap().contains("zebra=false"));
             std::fs::write(&file, "just text\n[other]\nprogram=1\n").unwrap();
             assert!(settings::import(&file).is_err());
-            assert_eq!(get("zebra").unwrap(), "false");
+            assert_eq!(get("zebra").unwrap(), "true");
         });
     }
 }

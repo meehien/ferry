@@ -1,2 +1,26 @@
 1 ICON "icon.ico"
 1 24 "app.manifest"
+#pragma code_page(65001)
+#define QUOTED(x) #x
+#define TEXT(x) QUOTED(x)
+1 VERSIONINFO
+FILEVERSION MAJOR,MINOR,PATCH,0
+PRODUCTVERSION MAJOR,MINOR,PATCH,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "ShellShip"
+      VALUE "FileVersion", TEXT(MAJOR.MINOR.PATCH)
+      VALUE "ProductName", "ShellShip"
+      VALUE "ProductVersion", TEXT(MAJOR.MINOR.PATCH)
+      VALUE "CompanyName", "Mihai Ordean"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Mihai Ordean"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
