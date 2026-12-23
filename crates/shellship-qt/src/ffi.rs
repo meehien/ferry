@@ -92,7 +92,11 @@ impl shellship_model::platform::Platform for QtPlatform {
 /// -1 for a normal start. Call first, before Qt.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_askpass_main() -> i32 {
-    shellship_model::askpass::client_main().unwrap_or(-1)
+    shellship_model::askpass::client_main().unwrap_or_else(|| {
+        // Before anything reads a setting.
+        shellship_core::renamed::take_over();
+        -1
+    })
 }
 
 /// Install the host, the executor and the platform; start the askpass listener.
@@ -190,8 +194,8 @@ thread_local! {
     static SECRET_REPLIES: RefCell<HashMap<u64, oneshot::Sender<(bool, String)>>> = RefCell::new(HashMap::new());
 }
 
-fn attributes(owner: &Owner) -> CString {
-    let joined = owner.attributes().into_iter().map(|(k, v)| format!("{k}\u{1f}{v}")).collect::<Vec<_>>().join("\u{1e}");
+fn joined(attributes: HashMap<String, String>) -> CString {
+    let joined = attributes.into_iter().map(|(k, v)| format!("{k}\u{1f}{v}")).collect::<Vec<_>>().join("\u{1e}");
     CString::new(joined.replace('\0', "")).unwrap_or_default()
 }
 
@@ -217,15 +221,22 @@ pub unsafe extern "C" fn shellship_secret_reply(req: u64, ok: bool, text: *const
 
 impl SecretStore for HostKeyring {
     fn lookup(&self, owner: Owner) -> LocalFuture<Option<String>> {
-        let (req, rx) = secret_request();
-        (host().secret_lookup)(req, attributes(&owner).as_ptr());
-        Box::pin(async move { rx.await.ok().filter(|r| r.0).map(|r| r.1) })
+        Box::pin(async move {
+            for attributes in [owner.attributes(), owner.old_attributes()] {
+                let (req, rx) = secret_request();
+                (host().secret_lookup)(req, joined(attributes).as_ptr());
+                if let Ok((true, secret)) = rx.await {
+                    return Some(secret);
+                }
+            }
+            None
+        })
     }
     fn store(&self, owner: Owner, secret: String) -> LocalFuture<Result<(), String>> {
         let (req, rx) = secret_request();
         let label = CString::new(owner.label()).unwrap_or_default();
         let secret = CString::new(secret).unwrap_or_default();
-        (host().secret_store)(req, label.as_ptr(), attributes(&owner).as_ptr(), secret.as_ptr());
+        (host().secret_store)(req, label.as_ptr(), joined(owner.attributes()).as_ptr(), secret.as_ptr());
         Box::pin(async move {
             match rx.await {
                 Ok((true, _)) => Ok(()),

@@ -67,6 +67,9 @@ crates/shellship-core/src/private.rs	os::make_private_dir(&dir)?;
 crates/shellship-core/src/private.rs	match os::make_private_dir(dir) {
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
 crates/shellship-core/src/private.rs	match os::make_private_dir(&dir) {
+crates/shellship-core/src/renamed.rs	eprintln!("shellship: {} can't get its new name: {e}", old.display());
+crates/shellship-core/src/renamed.rs	let moved = keys.parent().map_or(Ok(()), os::make_private_dirs).and_then(|()| std::fs::rename(&old, keys).or_else(|_| {
+crates/shellship-core/src/renamed.rs	eprintln!("shellship: the keys in {} can't be moved to {}: {e}", old.display(), keys.display());
 crates/shellship-core/src/serverinfo.rs	let mut cmd = tokio::process::Command::new("ssh");
 crates/shellship-core/src/shell.rs	let mut c = std::process::Command::new("sh");
 crates/shellship-core/src/ssh.rs	let mut cmd = std::process::Command::new("ssh");
@@ -127,7 +130,7 @@ crates/shellship-model/src/keys.rs	let mut cmd = tool("ssh-keygen");
 crates/shellship-model/src/keys.rs	cmd.args(["-t", "ed25519-sk", "-q", "-f"]).arg(path).arg("-C").arg(comment).args(["-N", ""]);
 crates/shellship-model/src/keys.rs	return run(tool("ssh-keygen").args(["-p", "-q", "-f"]).arg(key).envs(crate::askpass::env("ssh-keygen"))).map(|_| ());
 crates/shellship-model/src/keystore.rs	let mut f = os::create(Path::new(&tmp), os::How::New, mode)?;
-crates/shellship-model/src/keystore.rs	os::make_private_dirs(&beside_ssh())?;
+crates/shellship-model/src/keystore.rs	os::make_private_dirs(&own_folder())?;
 crates/shellship-model/src/keystore.rs	eprintln!("shellship: {e}");
 crates/shellship-model/src/keystore.rs	Err(e) => eprintln!("shellship: {}: {e}", path.display()),
 crates/shellship-model/src/log.rs	let made = shellship_core::os::create(file, shellship_core::os::How::Empty, 0o600);

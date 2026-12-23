@@ -200,7 +200,7 @@ impl Location {
             let (host, path) = rest.split_at(rest.find('/')?);
             return percent_decode(path).filter(|b| !b.contains(&0)).map(|b| Location::Local(local_path(host, b)));
         }
-        let rest = ["sftp://", "ssh://", "shellship://"].iter().find_map(|p| s.strip_prefix(p))?;
+        let rest = ["sftp://", "ssh://", "shellship://", "shellship://"].iter().find_map(|p| s.strip_prefix(p))?;
         let (authority, path) = match rest.find('/') {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),

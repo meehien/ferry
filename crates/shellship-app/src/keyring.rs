@@ -82,9 +82,16 @@ async fn run_prompt(conn: &gio::DBusConnection, prompt: &str) -> Res<()> {
 
 /// The saved secret for an owner, if any.
 pub async fn lookup(owner: &Owner) -> Option<String> {
+    match find(owner.attributes()).await {
+        None => find(owner.old_attributes()).await,
+        found => found,
+    }
+}
+
+async fn find(attributes: HashMap<String, String>) -> Option<String> {
     let r: Res<Option<String>> = async {
         let (conn, session) = open().await?;
-        let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (owner.attributes(),).to_variant(), "(aoao)").await?;
+        let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (attributes,).to_variant(), "(aoao)").await?;
         let list = |i: usize| -> Vec<String> { found.child_value(i).iter().filter_map(|v| v.str().map(String::from)).collect() };
         let (mut unlocked, locked) = (list(0), list(1));
         if unlocked.is_empty() && !locked.is_empty() {
@@ -148,15 +155,22 @@ pub async fn forget(host: &str) -> Res<usize> {
 
 /// Forget a key's saved passphrase.
 pub async fn forget_key(path: &str) -> Res<usize> {
-    delete_matching(Owner::Key(path.to_string()).attributes()).await
+    let owner = Owner::Key(path.to_string());
+    Ok(delete_matching(owner.attributes()).await? + delete_matching(owner.old_attributes()).await?)
 }
 
 /// Whether a passphrase is saved for this key.
 pub async fn has_key(path: &str) -> bool {
     let r: Res<bool> = async {
         let (conn, _) = open().await?;
-        let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (Owner::Key(path.to_string()).attributes(),).to_variant(), "(aoao)").await?;
-        Ok((0..2).any(|i| found.child_value(i).n_children() > 0))
+        let owner = Owner::Key(path.to_string());
+        for attributes in [owner.attributes(), owner.old_attributes()] {
+            let found = call(&conn, SERVICE, "org.freedesktop.Secret.Service", "SearchItems", (attributes,).to_variant(), "(aoao)").await?;
+            if (0..2).any(|i| found.child_value(i).n_children() > 0) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     .await;
     r.unwrap_or(false)

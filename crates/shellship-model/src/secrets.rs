@@ -37,6 +37,16 @@ impl Owner {
         a
     }
 
+    /// Those of a secret from when ShellShip was called ShellShip. They are only read and forgotten.
+    pub fn old_attributes(&self) -> HashMap<String, String> {
+        let mut a = self.attributes();
+        a.insert("application".into(), "shellship".into());
+        if let Some(path) = a.get_mut("ssh-key") {
+            *path = shellship_core::renamed::old_place(path);
+        }
+        a
+    }
+
     /// The label the keyring shows.
     pub fn label(&self) -> String {
         match self {

@@ -3,7 +3,7 @@
 //! ShellShip's own ssh-agent (`shellship_core::agent`), whichever engine they use.
 //!
 //! So does every other `ssh` of the user (a terminal, VS Code): `~/.ssh/config`
-//! includes `~/.ssh/shellship/config`, wherever the keys are. It names the agent while
+//! includes the file `ssh-config` in ShellShip's own folder, wherever the keys are. It names the agent while
 //! ShellShip runs, and otherwise the key files, for which `ssh` asks for the passphrase itself.
 
 use std::collections::HashMap;
@@ -41,21 +41,25 @@ pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let own = settings::peek(|s| s.key_store_folder.clone());
+        shellship_core::renamed::take_keys(&crate::keys::ssh_dir(), &usual_folder());
         let store = Store::new(if own.is_empty() { usual_folder() } else { places::expand(&own) });
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
 }
 
-/// The folder for `~/.ssh/config`, and the store's when ShellShip is not portable.
-fn beside_ssh() -> PathBuf {
-    crate::keys::ssh_dir().join("shellship")
+/// ShellShip's own folder. It has the part of ssh's configuration, and the store when the user has not chosen a folder.
+fn own_folder() -> PathBuf {
+    portable_dir().map_or_else(|| os::data_dir().join("shellship"), PathBuf::from)
 }
 
-/// Where the store is when the user has not chosen a folder. One that was made before ShellShip became portable stays in use.
+/// Where the store is when the user has not chosen a folder.
 fn usual_folder() -> PathBuf {
-    let there = |d: &Path| Store::new(d.into()).exists();
-    let old = beside_ssh();
-    portable_dir().map(|d| d.join("keys")).filter(|d| there(d) || !there(&old)).unwrap_or(old)
+    own_folder().join("keys")
+}
+
+/// The same for the settings: in portable mode it goes along with the program.
+pub(crate) fn usual_text() -> String {
+    if portable_dir().is_some() { "shellship-data/keys".into() } else { places::tilde(&usual_folder()) }
 }
 
 /// Shown while no folder is chosen.
@@ -65,7 +69,7 @@ pub(crate) fn folder_hint() -> String {
 
 /// Take the store to another folder ("": the usual one).
 pub(crate) fn move_to(folder: &str) -> Result<(), String> {
-    let to = if folder.is_empty() { portable_dir().map_or_else(beside_ssh, |d| d.join("keys")) } else { places::expand(folder) };
+    let to = if folder.is_empty() { usual_folder() } else { places::expand(folder) };
     let from: Vec<PathBuf> = store().list().unwrap_or_default().into_iter().map(|e| e.path).collect();
     let now = text(store().move_to(&to))?;
     settings::update(Change::Session, |s| s.key_store_folder = if folder.is_empty() && now == to { String::new() } else { places::shorten(&now) });
@@ -253,17 +257,33 @@ fn shared_socket() -> PathBuf {
 }
 
 /// At the end of `~/.ssh/config`: ssh takes the first value it finds, so the
-/// user's own settings come first.
-const INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude shellship/config\n";
+/// user's own settings come first. The name of our file is in the last line.
+const INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude ";
+/// The same from when ShellShip was called ShellShip.
+const OLD_INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude ";
 
-/// `~/.ssh/config` with or without the lines above. None: nothing to change.
-fn with_include(text: &str, on: bool) -> Option<String> {
-    let has = text.contains(INCLUDE);
-    if on && !has && !text.lines().any(|l| l.trim() == "Include shellship/config") {
-        let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-        return Some(format!("{text}{end}{INCLUDE}"));
+/// The file as ssh reads it in an Include, also on Windows.
+fn included(file: &Path) -> String {
+    let text = file.display().to_string();
+    format!("\"{}\"", if cfg!(windows) { text.replace('\\', "/") } else { text })
+}
+
+/// `~/.ssh/config` with the lines above for `file`, or without any. None: nothing to change.
+fn with_include(before: &str, file: Option<&Path>) -> Option<String> {
+    let mut text = before.to_string();
+    for start in [INCLUDE, OLD_INCLUDE] {
+        while let Some(at) = text.find(start) {
+            let end = text[at + start.len()..].find('\n').map_or(text.len(), |n| at + start.len() + n + 1);
+            text.replace_range(at..end, "");
+        }
     }
-    (!on && has).then(|| text.replacen(INCLUDE, "", 1))
+    if let Some(name) = file.map(included)
+        && !text.lines().any(|l| l.trim() == format!("Include {name}"))
+    {
+        let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+        text = format!("{text}{end}{INCLUDE}{name}\n");
+    }
+    (text != before).then_some(text)
 }
 
 /// A path between the quotes of `ssh`'s configuration.
@@ -272,7 +292,7 @@ fn quoted(p: &Path) -> String {
     if cfg!(windows) { text.replace('\\', "\\\\") } else { text }
 }
 
-/// `~/.ssh/shellship/config`. `files`: the store's keys, then those ssh would try
+/// The file `ssh-config`. `files`: the store's keys, then those ssh would try
 /// without this list, as it replaces ssh's own.
 fn ssh_config(socket: &Path, files: &[PathBuf]) -> String {
     let sock = quoted(socket);
@@ -321,7 +341,7 @@ fn share() -> Result<(), String> {
         return Ok(());
     }
     let ssh = crate::keys::ssh_dir();
-    let (config, own) = (ssh.join("config"), beside_ssh().join("config"));
+    let (config, own) = (ssh.join("config"), own_folder().join("ssh-config"));
     let on = in_use();
     let write = || -> std::io::Result<()> {
         if on {
@@ -330,7 +350,7 @@ fn share() -> Result<(), String> {
                 files.extend(native::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).filter(|p| p.exists()));
             }
             let text = ssh_config(&shared_socket(), &files);
-            os::make_private_dirs(&beside_ssh())?;
+            os::make_private_dirs(&own_folder())?;
             if std::fs::read_to_string(&own).ok().as_deref() != Some(&text) {
                 write_whole(&own, &text)?;
             }
@@ -339,7 +359,7 @@ fn share() -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             r => r?,
         };
-        if let Some(t) = with_include(&text, on) {
+        if let Some(t) = with_include(&text, on.then_some(own.as_path())) {
             write_whole(&config, &t)?;
         }
         if !on {
@@ -351,8 +371,8 @@ fn share() -> Result<(), String> {
         crate::rt::spawn(async { listen() });
     }
     write().map_err(|e| match on {
-        true => format!("VS Code and ssh in a terminal can't use the key store, because {} can't be changed ({e}). Add “Include shellship/config” at its end", config.display()),
-        false => format!("{} can't be changed ({e}). Remove “Include shellship/config” from it", config.display()),
+        true => format!("VS Code and ssh in a terminal can't use the key store, because {} can't be changed ({e}). Add “Include {}” at its end", config.display(), included(&own)),
+        false => format!("{} can't be changed ({e}). Remove “Include {}” from it", config.display(), included(&own)),
     })
 }
 
@@ -433,7 +453,7 @@ pub(crate) async fn attach(target: &mut Target) -> std::io::Result<()> {
     let t = target.clone();
     let theirs = tokio::task::spawn_blocking(move || shellship_core::native::config::resolve(&t).map(|c| c.agent)).await?;
     // The option is for this server, the variable for its jump hosts.
-    // `~/.ssh/shellship/config` names ShellShip's own.
+    // The file `ssh-config` names ShellShip's own.
     let theirs = theirs.ok().filter(|a| *a != Some(shared_socket())).unwrap_or_else(|| usual.clone());
     let own = socket(theirs)?;
     target.options.push(identity_agent(&own));
@@ -462,14 +482,34 @@ mod tests {
 
     #[test]
     fn include() {
+        let (file, other) = (Path::new("/d/ShellShip data/ssh-config"), Path::new("/e/ssh-config"));
         for before in ["", "Host a\n  User b\n", "Host a"] {
-            let on = with_include(before, true).unwrap();
-            assert!(on.starts_with(before) && on.ends_with("Match all\nInclude shellship/config\n"));
-            assert_eq!(with_include(&on, true), None);
-            let off = with_include(&on, false).unwrap();
+            let on = with_include(before, Some(file)).unwrap();
+            assert!(on.starts_with(before) && on.ends_with("Match all\nInclude \"/d/ShellShip data/ssh-config\"\n"), "{on}");
+            assert_eq!(with_include(&on, Some(file)), None);
+            let moved = with_include(&on, Some(other)).unwrap();
+            assert!(moved.matches("Include").count() == 1 && moved.ends_with("Include \"/e/ssh-config\"\n"), "{moved}");
+            let off = with_include(&on, None).unwrap();
             assert_eq!(off.trim_end(), before.trim_end());
-            assert_eq!(with_include(&off, false), None);
+            assert_eq!(with_include(&off, None), None);
         }
-        assert_eq!(with_include("  Include shellship/config\n", true), None, "put there by hand");
+        assert_eq!(with_include("  Include \"/e/ssh-config\"\n", Some(other)), None, "put there by hand");
+        // ShellShip's lines are replaced, or go away.
+        let old = format!("Host a\n{OLD_INCLUDE}shellship/config\n");
+        assert_eq!(with_include(&old, Some(other)).unwrap(), format!("Host a\n{INCLUDE}\"/e/ssh-config\"\n"));
+        assert_eq!(with_include(&old, None).unwrap(), "Host a\n");
+    }
+
+    /// The ssh of this computer follows the Include, wherever the file is.
+    #[test]
+    fn ssh_reads_it() {
+        let dir = shellship_core::private::new_temp_dir("shellship include").unwrap();
+        let (config, own) = (dir.join("config"), dir.join("ssh-config"));
+        write_whole(&own, &ssh_config(Path::new("nobody.sock"), &[dir.join("a key")])).unwrap();
+        write_whole(&config, &with_include("Host box\n  User me\n", Some(&own)).unwrap()).unwrap();
+        let Ok(out) = crate::util::tool("ssh").arg("-F").arg(&config).args(["-G", "box"]).stdin(std::process::Stdio::null()).output() else { return };
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        assert!(text.contains("user me") && text.contains("a key"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

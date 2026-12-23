@@ -540,7 +540,7 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 6;
+const SETTINGS_VERSION: i32 = 7;
 
 /// Groups with a number each: command:1, command:2, …
 const LISTS: [(&str, List); 2] = [("command", List::Commands), ("editor", List::Editors)];
@@ -569,6 +569,13 @@ impl Settings {
 
     fn read(kf: &KeyFile) -> Settings {
         let mut s = Settings::default();
+        // Until version 7 ShellShip was called ShellShip.
+        let shellship = kf.integer("general", "settings-version").unwrap_or(1) < 7;
+        for key in ["theme", "qt-theme"] {
+            if shellship && kf.string("appearance", key).is_ok_and(|v| v == "shellship-dark") {
+                kf.set_string("appearance", key, "shellship-dark");
+            }
+        }
         for o in crate::options::OPTIONS.iter() {
             o.load(kf, &mut s);
         }
@@ -740,6 +747,19 @@ impl Settings {
             let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
             if t.start == new.start && t.center == new.center && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"] {
                 t.end = new.end;
+            }
+        }
+        if shellship {
+            if let Some(own) = s.colors.remove("shellship-dark") {
+                s.colors.insert("shellship-dark".into(), own);
+            }
+            let files = s.servers.values_mut().chain(&mut s.saved).filter_map(|v| v.get_mut("key-file"));
+            let keys = crate::keystore::usual_text();
+            for path in files.chain([&mut s.key_store_folder]) {
+                *path = shellship_core::renamed::new_place(path, &keys);
+            }
+            if s.key_store_folder == keys {
+                s.key_store_folder.clear();
             }
         }
         s
@@ -1068,6 +1088,11 @@ mod tests {
         assert!(!old.servers.contains_key("odd"));
         old.save();
         assert_eq!(Settings::load().servers, old.servers);
+        // Version 6 was ShellShip's.
+        std::fs::write(&file, "[general]\nsettings-version=6\nkey-store-folder=~/.ssh/shellship\n[appearance]\ntheme=shellship-dark\nqt-theme=shellship-dark\n[colors:shellship-dark]\nlist=#102030\n[server:box]\nkey-file=~/.ssh/shellship/k\n[saved:1]\nname=n\nhost=h\nkey-file=shellship-data/keys/k\n").unwrap();
+        let old = Settings::load();
+        assert_eq!([&old.theme, &old.qt_theme, &old.key_store_folder], ["shellship-dark", "shellship-dark", ""]);
+        assert_eq!([&old.colors["shellship-dark"]["list"], &old.servers["box"]["key-file"], &old.saved[0]["key-file"]], ["#102030", format!("{}/k", crate::keystore::usual_text()).as_str(), "shellship-data/keys/k"]);
         // Turned off again by the user after the upgrade: stays off.
         let mut s = s;
         s.view.show_hidden = false;

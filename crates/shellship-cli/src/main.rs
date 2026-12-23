@@ -145,6 +145,7 @@ fn main() {
     if let Some(code) = shellship_model::askpass::client_main() {
         std::process::exit(code);
     }
+    shellship_core::renamed::take_over();
     work();
 }
 

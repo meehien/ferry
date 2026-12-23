@@ -1983,108 +1983,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "shellship-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "shellship-core",
- "shellship-model",
- "glib-build-tools",
- "gtk4",
- "libadwaita",
- "tokio",
-]
-
-[[package]]
-name = "shellship-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "shellship-core",
- "shellship-model",
- "libc",
- "tokio",
-]
-
-[[package]]
-name = "shellship-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "bzip2",
- "data-encoding",
- "flate2",
- "hmac",
- "libc",
- "lzma-rust2 0.27.0",
- "md5",
- "memchr",
- "notify",
- "pageant",
- "rand 0.10.5",
- "russh",
- "sha1",
- "sha2",
- "tar",
- "tokio",
- "windows-sys 0.101.0",
- "zeroize",
- "zip",
- "zstd",
-]
-
-[[package]]
-name = "shellship-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "apple-native-keyring-store",
- "arboard",
- "drag",
- "embed-resource",
- "shellship-core",
- "shellship-model",
- "i-slint-backend-testing",
- "i-slint-backend-winit",
- "keyring-core",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "png 0.17.16",
- "rfd",
- "slint",
- "slint-build",
- "tokio",
- "trash",
- "windows-native-keyring-store",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "shellship-model"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "encoding_rs",
- "shellship-core",
- "libc",
- "regex",
- "tokio",
-]
-
-[[package]]
-name = "shellship-qt"
-version = "0.1.0"
-dependencies = [
- "shellship-core",
- "shellship-model",
- "libc",
- "tokio",
-]
-
-[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6406,6 +6304,108 @@ dependencies = [
  "digest",
  "keccak",
  "sponge-cursor",
+]
+
+[[package]]
+name = "shellship-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glib-build-tools",
+ "gtk4",
+ "libadwaita",
+ "shellship-core",
+ "shellship-model",
+ "tokio",
+]
+
+[[package]]
+name = "shellship-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "shellship-core",
+ "shellship-model",
+ "tokio",
+]
+
+[[package]]
+name = "shellship-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "bzip2",
+ "data-encoding",
+ "flate2",
+ "hmac",
+ "libc",
+ "lzma-rust2 0.27.0",
+ "md5",
+ "memchr",
+ "notify",
+ "pageant",
+ "rand 0.10.5",
+ "russh",
+ "sha1",
+ "sha2",
+ "tar",
+ "tokio",
+ "windows-sys 0.101.0",
+ "zeroize",
+ "zip",
+ "zstd",
+]
+
+[[package]]
+name = "shellship-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "apple-native-keyring-store",
+ "arboard",
+ "drag",
+ "embed-resource",
+ "i-slint-backend-testing",
+ "i-slint-backend-winit",
+ "keyring-core",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png 0.17.16",
+ "rfd",
+ "shellship-core",
+ "shellship-model",
+ "slint",
+ "slint-build",
+ "tokio",
+ "trash",
+ "windows-native-keyring-store",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "shellship-model"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "libc",
+ "regex",
+ "shellship-core",
+ "tokio",
+]
+
+[[package]]
+name = "shellship-qt"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "shellship-core",
+ "shellship-model",
+ "tokio",
 ]
 
 [[package]]

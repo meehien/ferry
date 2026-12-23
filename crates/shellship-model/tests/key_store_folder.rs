@@ -24,19 +24,20 @@ fn ssh_finds_the_keys_after_a_move() {
     unsafe {
         std::env::set_var("HOME", &home);
         std::env::set_var("XDG_RUNTIME_DIR", &home);
+        std::env::set_var("XDG_DATA_HOME", home.join("data"));
         std::env::set_var("SHELLSHIP_SETTINGS", home.join("settings.ini"));
     }
     let ssh = home.join(".ssh");
     std::fs::create_dir(&ssh).unwrap();
     rt::block_on(keystore::create("one".into())).unwrap();
     rt::block_on(keystore::generate(KeyType::Ed25519, "me".into())).unwrap();
-    let shared = ssh.join("shellship/config");
+    let (usual, shared) = (home.join("data/shellship/keys"), home.join("data/shellship/ssh-config"));
     let key = |dir: &Path| format!("IdentityFile \"{}/id_ed25519\"", dir.display());
-    assert!(text(&ssh.join("config")).contains("Include shellship/config") && text(&shared).contains(&key(&ssh.join("shellship"))), "{}", text(&shared));
+    assert!(text(&ssh.join("config")).contains(&format!("Include \"{}\"", shared.display())) && text(&shared).contains(&key(&usual)) && !ssh.join("shellship").exists(), "{}", text(&shared));
 
     let new = home.join("my keys");
     // ShellShip's folder is the one with the settings.
-    for (folder, kept, dir) in [("~/my keys", "my keys", &new), ("", "", &ssh.join("shellship"))] {
+    for (folder, kept, dir) in [("~/my keys", "my keys", &new), ("", "", &usual)] {
         let before = keystore::list().len();
         options::set("key-store-folder", folder).unwrap();
         assert_eq!(options::get("key-store-folder").as_deref(), Some(kept));
@@ -49,7 +50,7 @@ fn ssh_finds_the_keys_after_a_move() {
     }
     assert!(!new.exists());
     // Beside the settings, and the connections go along.
-    let key = ssh.join("shellship/id_ed25519");
+    let key = usual.join("id_ed25519");
     sites::set_favorite(&Server::new("box"), true);
     sites::use_key(&key, &["box".into()]);
     options::set("key-store-folder", "keys").unwrap();

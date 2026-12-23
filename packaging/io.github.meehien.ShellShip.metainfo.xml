@@ -16,6 +16,8 @@
       <li>SSH key and known_hosts management</li>
     </ul>
   </description>
+  <provides><id>io.github.meehien.ShellShip</id></provides>
+  <replaces><id>io.github.meehien.ShellShip</id></replaces>
   <launchable type="desktop-id">io.github.meehien.ShellShip.desktop</launchable>
   <url type="homepage">https://github.com/meehien/shellship</url>
   <developer id="io.github.meehien"><name>meehien</name></developer>

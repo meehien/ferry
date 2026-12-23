@@ -73,8 +73,7 @@ impl Store {
         if theirs && crate::os::others_write(to) {
             bail!("Other users can write to {}", to.display());
         }
-        // ShellShip's part of ssh's configuration stays in the usual folder.
-        let others = |dir: &Path| anyhow::Ok(std::fs::read_dir(dir)?.flatten().any(|f| f.file_name() != "config"));
+        let others = |dir: &Path| anyhow::Ok(std::fs::read_dir(dir)?.next().is_some());
         let shared = !theirs && to.is_dir() && (crate::os::others_write(to) || others(to)?);
         let to = if shared && to != from { to.join("shellship-keys") } else { to.to_path_buf() };
         if to == from {

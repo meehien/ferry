@@ -11,6 +11,7 @@
 //! * [`serverinfo`]: ciphers, and the server's key
 //! * [`private`]: folders only for the user
 //! * [`log`]: what happened, for the user to read
+//! * [`renamed`]: what is left from the name before
 //! * [`os`]: what differs between Linux, macOS and Windows
 //! * [`ops`]: recursive delete and size scans
 //! * [`find`]: searches in a folder
@@ -40,6 +41,7 @@ mod parts;
 mod plist;
 pub mod place;
 mod ranges;
+pub mod renamed;
 pub mod serverinfo;
 pub mod ssh;
 pub mod sums;

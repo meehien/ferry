@@ -34,17 +34,29 @@ pub(crate) mod store {
 
     const SERVICE: &str = "ShellShip";
 
+    /// What was saved when ShellShip was called ShellShip.
+    fn old(account: &str) -> Option<Entry> {
+        let account = if account.starts_with("key | ") { shellship_core::renamed::old_place(account) } else { account.into() };
+        Entry::new(shellship_core::renamed::OLD_NAME, &account).ok()
+    }
+
     pub fn secret(account: &str) -> Option<String> {
-        Entry::new(SERVICE, account).ok()?.get_password().ok()
+        let now = Entry::new(SERVICE, account).ok()?;
+        now.get_password().ok().or_else(|| {
+            let secret = old(account)?.get_password().ok()?;
+            // macOS asks the user for each entry of another program: only once.
+            let _ = now.set_password(&secret);
+            Some(secret)
+        })
     }
 
     pub fn keep_secret(account: &str, secret: &str) -> Result<(), String> {
         let e = Entry::new(SERVICE, account).map_err(|e| e.to_string())?;
         if secret.is_empty() {
-            return match e.delete_credential() {
+            return [Some(e), old(account)].into_iter().flatten().try_for_each(|e| match e.delete_credential() {
                 Ok(()) | Err(Error::NoEntry) => Ok(()),
                 Err(e) => Err(e.to_string()),
-            };
+            });
         }
         e.set_password(secret).map_err(|e| e.to_string())
     }
