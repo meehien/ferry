@@ -67,9 +67,6 @@ crates/shellship-core/src/private.rs	os::make_private_dir(&dir)?;
 crates/shellship-core/src/private.rs	match os::make_private_dir(dir) {
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
 crates/shellship-core/src/private.rs	match os::make_private_dir(&dir) {
-crates/shellship-core/src/renamed.rs	eprintln!("shellship: {} can't get its new name: {e}", old.display());
-crates/shellship-core/src/renamed.rs	let moved = keys.parent().map_or(Ok(()), os::make_private_dirs).and_then(|()| std::fs::rename(&old, keys).or_else(|_| {
-crates/shellship-core/src/renamed.rs	eprintln!("shellship: the keys in {} can't be moved to {}: {e}", old.display(), keys.display());
 crates/shellship-core/src/serverinfo.rs	let mut cmd = tokio::process::Command::new("ssh");
 crates/shellship-core/src/shell.rs	let mut c = std::process::Command::new("sh");
 crates/shellship-core/src/ssh.rs	let mut cmd = std::process::Command::new("ssh");

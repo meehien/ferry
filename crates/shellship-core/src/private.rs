@@ -74,7 +74,8 @@ fn move_beside(program: &Path, config: &Path, state: &Path) -> Result<()> {
 }
 
 /// Only for the user, whatever is in it.
-pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<()> {
+#[cfg(any(windows, test))]
+fn copy_all(from: &Path, to: &Path) -> Result<()> {
     match std::fs::symlink_metadata(from) {
         Ok(m) if m.is_dir() => {
             make_dir(to)?;

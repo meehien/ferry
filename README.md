@@ -2,8 +2,6 @@
 
 A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in Rust. On Linux it looks native on your desktop: Qt 6 on KDE Plasma and LXQt, GTK 4 with libadwaita elsewhere. On Windows and macOS its windows are made with [Slint](https://slint.dev). All of them share one model (`crates/shellship-model`).
 
-It was called ShellShip until December 2026. ShellShip takes over ShellShip's settings, connections, queue, key store and saved passwords at its first start. On Arch install `shellship-git`, which replaces `shellship-git`.
-
 **Status: M0–M8 done (version 0.1.0).** Two tabbed panes for local folders and SFTP servers, a transfer queue, compare and sync, terminal and edit-in-VS-Code, SSH key management, an Arch package, and build scripts for Windows and macOS. See Install below and the roadmap.
 
 **Front ends.** On Linux `shellship` starts the Qt version on Plasma and LXQt and the GTK version elsewhere; Settings > General > Interface (or `SHELLSHIP_FRONTEND=gtk|qt`) chooses. Both have the same features, settings, favorites, workspaces and saved passwords. The Qt version takes its colours from the desktop until you choose a theme in Settings > Appearance; the GTK version always has a theme. The version for Windows and macOS (`crates/shellship-desktop`) has the same features and draws all its windows itself. `crates/shellship-model/tests/same_in_all_front_ends.rs` compares the options and actions of all of them.

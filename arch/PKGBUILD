@@ -18,9 +18,7 @@ optdepends=(
     'python-nautilus: "Open in ShellShip" in the Files context menu'
 )
 provides=(shellship)
-# Its name until December 2026.
-conflicts=(shellship shellship)
-replaces=(shellship-git)
+conflicts=(shellship)
 source=("shellship::git+https://github.com/meehien/shellship.git")
 sha256sums=('SKIP')
 

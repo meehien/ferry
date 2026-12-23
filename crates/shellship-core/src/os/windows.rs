@@ -395,36 +395,24 @@ pub mod tags {
     use super::*;
 
     const NAME: &str = ":shellship.tags";
-    /// From when ShellShip was called ShellShip.
-    const OLD: &str = ":shellship.tags";
 
-    fn place(path: &Path, name: &str) -> PathBuf {
+    fn place(path: &Path) -> PathBuf {
         let mut p = path.as_os_str().to_owned();
-        p.push(name);
+        p.push(NAME);
         p.into()
     }
 
-    fn remove(path: &Path, name: &str) -> Result<()> {
-        std::fs::remove_file(place(path, name)).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) })
-    }
-
-    /// Is this stream, as Windows names it, one of tags?
-    pub(super) fn is_stream(name: &str) -> bool {
-        [NAME, OLD].iter().any(|n| name.strip_suffix(":$DATA") == Some(n))
-    }
-
     pub fn read(path: &Path) -> String {
-        std::fs::read_to_string(place(path, NAME)).or_else(|_| std::fs::read_to_string(place(path, OLD))).unwrap_or_default()
+        std::fs::read_to_string(place(path)).unwrap_or_default()
     }
 
     pub fn write(path: &Path, tags: &str) -> Result<()> {
         // The file does not look like a changed one.
         let time = path.metadata()?.modified()?;
         match tags.is_empty() {
-            true => remove(path, NAME),
-            false => std::fs::write(place(path, NAME), tags),
+            true => std::fs::remove_file(place(path)).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+            false => std::fs::write(place(path), tags),
         }?;
-        remove(path, OLD)?;
         let _ = set_folder_time(path, time);
         Ok(())
     }
@@ -607,7 +595,7 @@ fn has_streams(path: &Path) -> bool {
         let more = loop {
             let name = String::from_utf16_lossy(&d.cStreamName);
             let name = name.trim_end_matches('\0');
-            if name != "::$DATA" && !name.eq_ignore_ascii_case(":Zone.Identifier:$DATA") && !tags::is_stream(name) {
+            if name != "::$DATA" && !name.eq_ignore_ascii_case(":Zone.Identifier:$DATA") && name != ":shellship.tags:$DATA" {
                 break true;
             }
             d.cStreamName.fill(0);
@@ -1015,11 +1003,6 @@ mod tests {
         assert!(!take_over(&file, &old, &old.metadata().unwrap()), "it would get lost");
         tags::write(&new, "").unwrap();
         assert!(tags::read(&new).is_empty() && tags::write(&new, "").is_ok());
-        // Tags from the time of the old name.
-        std::fs::write(dir.join("new:shellship.tags"), "blue").unwrap();
-        assert!(tags::read(&new) == "blue" && !has_streams(&new));
-        tags::write(&new, "").unwrap();
-        assert!(tags::read(&new).is_empty());
         drop(file);
         std::fs::remove_dir_all(dir).unwrap();
     }

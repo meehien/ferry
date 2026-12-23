@@ -41,7 +41,6 @@ pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let own = settings::peek(|s| s.key_store_folder.clone());
-        shellship_core::renamed::take_keys(&crate::keys::ssh_dir(), &usual_folder());
         let store = Store::new(if own.is_empty() { usual_folder() } else { places::expand(&own) });
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
@@ -55,11 +54,6 @@ fn own_folder() -> PathBuf {
 /// Where the store is when the user has not chosen a folder.
 fn usual_folder() -> PathBuf {
     own_folder().join("keys")
-}
-
-/// The same for the settings: in portable mode it goes along with the program.
-pub(crate) fn usual_text() -> String {
-    if portable_dir().is_some() { "shellship-data/keys".into() } else { places::tilde(&usual_folder()) }
 }
 
 /// Shown while no folder is chosen.
@@ -259,8 +253,6 @@ fn shared_socket() -> PathBuf {
 /// At the end of `~/.ssh/config`: ssh takes the first value it finds, so the
 /// user's own settings come first. The name of our file is in the last line.
 const INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude ";
-/// The same from when ShellShip was called ShellShip.
-const OLD_INCLUDE: &str = "\n# ShellShip's key store, for ssh in a terminal and in VS Code. Keep it at the end.\nMatch all\nInclude ";
 
 /// The file as ssh reads it in an Include, also on Windows.
 fn included(file: &Path) -> String {
@@ -271,11 +263,9 @@ fn included(file: &Path) -> String {
 /// `~/.ssh/config` with the lines above for `file`, or without any. None: nothing to change.
 fn with_include(before: &str, file: Option<&Path>) -> Option<String> {
     let mut text = before.to_string();
-    for start in [INCLUDE, OLD_INCLUDE] {
-        while let Some(at) = text.find(start) {
-            let end = text[at + start.len()..].find('\n').map_or(text.len(), |n| at + start.len() + n + 1);
-            text.replace_range(at..end, "");
-        }
+    while let Some(at) = text.find(INCLUDE) {
+        let end = text[at + INCLUDE.len()..].find('\n').map_or(text.len(), |n| at + INCLUDE.len() + n + 1);
+        text.replace_range(at..end, "");
     }
     if let Some(name) = file.map(included)
         && !text.lines().any(|l| l.trim() == format!("Include {name}"))
@@ -494,10 +484,6 @@ mod tests {
             assert_eq!(with_include(&off, None), None);
         }
         assert_eq!(with_include("  Include \"/e/ssh-config\"\n", Some(other)), None, "put there by hand");
-        // ShellShip's lines are replaced, or go away.
-        let old = format!("Host a\n{OLD_INCLUDE}shellship/config\n");
-        assert_eq!(with_include(&old, Some(other)).unwrap(), format!("Host a\n{INCLUDE}\"/e/ssh-config\"\n"));
-        assert_eq!(with_include(&old, None).unwrap(), "Host a\n");
     }
 
     /// The ssh of this computer follows the Include, wherever the file is.

@@ -213,38 +213,23 @@ QString keyAttributes(const QString &path) {
     return QStringLiteral("application") + QChar(0x1f) + QStringLiteral("shellship") + QChar(0x1e) + QStringLiteral("ssh-key") + QChar(0x1f) + path;
 }
 
-// What was saved when ShellShip was called ShellShip, see shellship_core::renamed.
-static StringMap olderAttributes(StringMap map) {
-    map[QStringLiteral("application")] = QStringLiteral("shellship");
-    if (map.contains(QStringLiteral("ssh-key")))
-        map[QStringLiteral("ssh-key")].replace(QLatin1String("shellship"), QLatin1String("shellship")).replace(QLatin1String("ShellShip"), QLatin1String("ShellShip"));
-    return map;
-}
-
-// All items with these attributes, open and locked, also the older ones.
-static void find(const QString &attributes, std::function<void(QList<QDBusObjectPath>)> next) {
-    const StringMap now = parseAttributes(attributes);
-    auto search = [](const StringMap &map, std::function<void(QList<QDBusObjectPath>)> found) {
-        call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(map)}, [found](const QDBusMessage &m) {
-            const bool ok = !failed(m) && m.arguments().size() >= 2;
-            found(ok ? paths(m.arguments().at(0)) + paths(m.arguments().at(1)) : QList<QDBusObjectPath>());
-        });
-    };
-    search(now, [=](const QList<QDBusObjectPath> &items) {
-        search(olderAttributes(now), [=](const QList<QDBusObjectPath> &older) { next(items + older); });
-    });
-}
-
 void has(const QString &attributes, std::function<void(bool)> done) {
     registerTypes();
     if (!available())
         return done(false);
-    find(attributes, [done](const QList<QDBusObjectPath> &items) { done(!items.isEmpty()); });
+    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
+        if (failed(m) || m.arguments().size() < 2)
+            return done(false);
+        done(!paths(m.arguments().at(0)).isEmpty() || !paths(m.arguments().at(1)).isEmpty());
+    });
 }
 
 void forget(const QString &attributes, std::function<void(int)> done) {
     registerTypes();
-    find(attributes, [done](const QList<QDBusObjectPath> &items) {
+    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
+        if (failed(m) || m.arguments().size() < 2)
+            return done(0);
+        const QList<QDBusObjectPath> items = paths(m.arguments().at(0)) + paths(m.arguments().at(1));
         if (items.isEmpty())
             return done(0);
         auto remaining = std::make_shared<int>(items.size());

@@ -47,7 +47,6 @@ fn main() -> glib::ExitCode {
     if let Some(code) = askpass::client_main() {
         std::process::exit(code);
     }
-    shellship_core::renamed::take_over();
     // On Plasma and LXQt (or when chosen), the Qt front end, if installed.
     if shellship_model::frontend::current() == shellship_model::frontend::FrontEnd::Qt {
         hand_over_to_qt();

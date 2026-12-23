@@ -8,7 +8,6 @@ fn main() {
     if let Some(code) = shellship_model::askpass::client_main() {
         std::process::exit(code);
     }
-    shellship_core::renamed::take_over();
     #[cfg(windows)]
     if let Some(done) = shellship_desktop::system::opened_with() {
         return done.unwrap_or_else(|e| shellship_desktop::system::complain(&e));
