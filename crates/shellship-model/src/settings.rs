@@ -493,7 +493,7 @@ impl Default for Settings {
             saved: Vec::new(),
             servers: BTreeMap::new(),
             transfers_at_once: 3,
-            transfer_retries: 3,
+            transfer_retries: 10,
             notify_after: true,
             disconnect_after: false,
             log_level: "normal".into(),
@@ -704,6 +704,10 @@ impl Settings {
         // Until version 5 rows had two colours, and the search was in the middle of the toolbar.
         if kf.integer("general", "settings-version").unwrap_or(1) < 5 {
             s.zebra = false;
+            // It was the usual number, and used up in 12 seconds.
+            if s.transfer_retries == 3 {
+                s.transfer_retries = 10;
+            }
             // 95 % of the desktop's text was what is 100 % now.
             s.list_text = ((s.list_text as f32 / 0.95 / 5.0).round() as u32 * 5).clamp(70, 160);
             let (t, new) = (&mut s.toolbar, ToolbarLayout::default());

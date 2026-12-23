@@ -162,7 +162,7 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
               Kind::Choice(|| pairs(crate::log::LEVELS)), Session, log_level),
         switch!("key-store", "general", "connections" / "Keys", "Encrypted key store", crate::keystore::HINT, Session, key_store),
         number!("at-once", "transfers" / "Queue", "Transfers at once", "", 1..=16 step 1, "", "", transfers_at_once),
-        number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=10 step 1, "", "None", transfer_retries),
+        number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=100 step 1, "", "None", transfer_retries),
         switch!("notify", "transfers", "transfers" / "When All Are Done", "Show a notification", "", Transfers, notify_after),
         switch!("disconnect", "transfers", "transfers" / "When All Are Done", "Disconnect from all servers", "", Transfers, disconnect_after),
         number!("upload-limit", "transfers" / "Speed Limits", "Uploads", "", 0..=10_000_000 step 500, "KB/s", "No limit", upload_limit),

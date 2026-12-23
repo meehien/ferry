@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
@@ -50,6 +50,11 @@ impl Engine {
 
 /// OpenSSH has shared connections, except on Windows.
 const SHARED: bool = !cfg!(windows);
+
+/// Seconds without a word from the server until it is asked for one, and how many questions it may leave without an
+/// answer. Then the connection is lost, and the transfer goes on over a new one.
+pub(crate) const ALIVE_INTERVAL: u64 = 20;
+pub(crate) const ALIVE_MAX: usize = 3;
 
 /// Is `ssh` in the PATH?
 pub fn openssh_installed() -> bool {
@@ -124,6 +129,8 @@ pub struct Master {
     native: Option<Arc<Native>>,
     /// Further connections were tried and could not log in.
     no_helpers: Arc<AtomicBool>,
+    /// The user has set how the connection is kept alive.
+    alive_given: Arc<OnceLock<bool>>,
 }
 
 impl Master {
@@ -131,7 +138,7 @@ impl Master {
         let control_dir = crate::private::runtime_dir();
         crate::private::make_dir(&control_dir).with_context(|| format!("creating {}", control_dir.display()))?;
         let native = target.engine.is_built_in().then(|| Arc::new(Native::new(target.clone())));
-        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default() })
+        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default(), alive_given: Default::default() })
     }
 
     /// The same destination over a separate TCP connection (its own
@@ -219,6 +226,11 @@ impl Master {
             ]);
         } else {
             args.extend::<[String; 4]>(["-o".into(), "ControlMaster=no".into(), "-o".into(), "ControlPath=none".into()]);
+        }
+        // A network that goes away says nothing. Without these a download would wait for ever. An option goes before
+        // the user's own config, so that is asked first.
+        if !*self.alive_given.get_or_init(|| crate::native::config::resolve(&self.target).is_ok_and(|c| c.alive_given)) {
+            args.extend::<[String; 4]>(["-o".into(), format!("ServerAliveInterval={ALIVE_INTERVAL}"), "-o".into(), format!("ServerAliveCountMax={ALIVE_MAX}")]);
         }
         args.extend::<[String; 12]>([
             "-o".into(), "ForwardX11=no".into(),
@@ -411,4 +423,20 @@ impl Master {
 /// Quote a string for a POSIX shell on the remote side.
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_network_is_noticed() {
+        let args = |options: &[&str]| {
+            let target = Target { options: options.iter().map(|o| o.to_string()).collect(), engine: Engine::OpenSsh, ..Target::new("shellship-test.invalid") };
+            Master::new(target).unwrap().ssh_args().into_iter().filter(|a| a.starts_with("ServerAlive")).collect::<Vec<_>>()
+        };
+        assert_eq!(args(&[]), ["ServerAliveInterval=20", "ServerAliveCountMax=3"]);
+        assert_eq!(args(&["ServerAliveInterval=300"]), ["ServerAliveInterval=300"]);
+        assert_eq!(args(&["ServerAliveInterval=0"]), ["ServerAliveInterval=0"]);
+    }
 }

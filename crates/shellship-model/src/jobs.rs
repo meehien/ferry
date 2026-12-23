@@ -524,7 +524,7 @@ fn start(job: &Rc<Job>) {
                     log::transfer(true, format!("Lost the connection, and tries again: {}{} {}\n{e}", job.verb(), job.title(), job.route()));
                     *job.state.borrow_mut() = State::Queued;
                     changed();
-                    crate::exec::sleep(Duration::from_secs(2 * job.attempts.get() as u64)).await;
+                    crate::exec::sleep(before_next(job.attempts.get())).await;
                     if *job.state.borrow() == State::Queued {
                         start(&job);
                     }
@@ -932,6 +932,11 @@ impl Drop for Work {
 }
 
 // ---- running a job -------------------------------------------------------------------
+
+/// Before the next try: short at first, and long enough together for a router that restarts.
+fn before_next(attempt: u32) -> Duration {
+    Duration::from_secs(1u64.checked_shl(attempt).unwrap_or(u64::MAX).min(60))
+}
 
 enum Failure {
     Stopped,
@@ -1546,6 +1551,7 @@ mod tests {
 
     #[test]
     fn what_is_tried_again() {
+        assert_eq!([1, 2, 5, 6, 10, 200].map(|n| before_next(n).as_secs()), [2, 4, 32, 60, 60, 60]);
         let again = |e: anyhow::Error| matches!(fail(e), Failure::Error(_, true));
         assert!(again(anyhow::anyhow!("SFTP channel closed: connection closed")));
         assert!(again(anyhow::Error::from(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "early eof")).context("/srv/x")));

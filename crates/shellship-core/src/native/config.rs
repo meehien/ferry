@@ -44,6 +44,8 @@ pub struct HostConfig {
     pub ipv6: Option<bool>,
     pub connect_timeout: Option<Duration>,
     pub alive_interval: Duration,
+    /// The user set it.
+    pub alive_given: bool,
     pub alive_max: usize,
     pub batch: bool,
 
@@ -413,8 +415,9 @@ impl Parser {
             },
             connect_timeout: seconds("connecttimeout").map(Duration::from_secs),
             // Without one, a dead connection would never be noticed.
-            alive_interval: Duration::from_secs(seconds("serveraliveinterval").unwrap_or(60)),
-            alive_max: self.get("serveralivecountmax").and_then(|n| n.parse().ok()).unwrap_or(3),
+            alive_interval: Duration::from_secs(seconds("serveraliveinterval").unwrap_or(crate::ssh::ALIVE_INTERVAL)),
+            alive_given: self.get("serveraliveinterval").is_some(),
+            alive_max: self.get("serveralivecountmax").and_then(|n| n.parse().ok()).unwrap_or(crate::ssh::ALIVE_MAX),
             batch: self.yes("batchmode", false),
             identity_files,
             identities_given: given,
