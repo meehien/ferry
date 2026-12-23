@@ -211,7 +211,8 @@ impl Menus {
         if !on_the_way {
             self.away.stop();
             self.go(level, n);
-        } else if !self.away.running() || self.towards.get() != n {
+        } else if far || !self.away.running() || self.towards.get() != n {
+            // It does not rest while it moves, however slowly.
             self.towards.set(n);
             self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || app().menus.go(level, n));
         }

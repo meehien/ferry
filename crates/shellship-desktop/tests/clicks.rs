@@ -93,6 +93,8 @@ fn everything_is_pressed_where_it_is() {
             let part = f32::from(part) / 10.0;
             stage::point(&s.window, tools.0 + (inside.0 - tools.0) * part, tools.1 + (inside.1 - tools.1) * part);
             let _ = s.draw();
+            // A slow hand: each step is short, all of them take longer than a rest on one entry.
+            stage::settle();
         }
         assert_eq!(marked(), [Some("Tools".into()), Some("Saved Syncs and Searches…".into())], "on the way into the menu beside");
         stage::point(&s.window, tools.0, tools.1);
