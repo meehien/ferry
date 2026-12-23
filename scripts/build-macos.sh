@@ -53,7 +53,9 @@ mkdir "$tmp/app"
     cp /target/aarch64-apple-darwin/release/shellship-desktop $A/MacOS/shellship
     cp /target/aarch64-apple-darwin/release/shellship-cli $A/MacOS/
     llvm-strip -x $A/MacOS/shellship $A/MacOS/shellship-cli
-    draw() { rsvg-convert -w $1 -h $1 packaging/icons/io.github.meehien.ShellShip.svg -o /target/ShellShip.iconset/icon_$2.png; }
+    # The icon on a tile, as macOS has them in the Dock: 824 of 1024 points, in the middle. In the program it stays without.
+    { cat packaging/macos/icon-tile.svg; grep "<path" packaging/icons/io.github.meehien.ShellShip.svg; echo "</g></svg>"; } > /tmp/icon.svg
+    draw() { rsvg-convert -w $1 -h $1 /tmp/icon.svg -o /target/ShellShip.iconset/icon_$2.png; }
     for w in 16 32 128 256 512; do draw $w ${w}x$w; draw $((2 * w)) ${w}x$w@2x; done
     V=$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)
     sed "s/VERSION/$V/" packaging/macos/Info.plist > $A/Info.plist
