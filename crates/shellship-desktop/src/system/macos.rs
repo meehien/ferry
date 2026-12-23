@@ -15,6 +15,34 @@ pub fn start() {
     }
 }
 
+/// A program that the Finder or the Dock starts gets the folders of the system only. This adds those of a terminal,
+/// so that editors and tools of Homebrew are found. Before any other thread runs.
+pub fn find_programs() {
+    let now = std::env::var("PATH").unwrap_or_default();
+    // SAFETY: the program has only this thread.
+    unsafe { std::env::set_var("PATH", with_folders(&now, &listed(), &shellship_model::places::home())) };
+}
+
+/// What macOS adds for a shell: /etc/paths and the files of /etc/paths.d.
+fn listed() -> Vec<String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir("/etc/paths.d").into_iter().flatten().flatten().map(|f| f.path()).collect();
+    files.sort();
+    files.insert(0, "/etc/paths".into());
+    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|t| t.lines().map(str::to_string).collect::<Vec<_>>()).collect()
+}
+
+fn with_folders(now: &str, listed: &[String], home: &Path) -> String {
+    let own = [".local/bin", "bin", ".cargo/bin"].map(|d| home.join(d).display().to_string());
+    let known = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin"].map(String::from);
+    let mut all: Vec<String> = now.split(':').filter(|d| !d.is_empty()).map(String::from).collect();
+    for d in listed.iter().cloned().chain(known).chain(own) {
+        if d.starts_with('/') && !d.contains(':') && !all.contains(&d) && Path::new(&d).is_dir() {
+            all.push(d);
+        }
+    }
+    all.join(":")
+}
+
 pub fn trash(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
 }
@@ -78,4 +106,16 @@ pub fn devices() -> Vec<(PathBuf, String)> {
     }).collect();
     all.sort_by_key(|(p, name)| (p != Path::new("/"), name.to_lowercase()));
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_of_programs() {
+        let home = Path::new("/none");
+        assert_eq!(with_folders("/usr/bin:/bin", &["/usr/bin".into(), "/usr/sbin".into(), "relative".into(), "/not/there".into()], home).split(':').take(3).collect::<Vec<_>>(), ["/usr/bin", "/bin", "/usr/sbin"]);
+        assert!(!with_folders("", &[], home).contains("/none"));
+    }
 }

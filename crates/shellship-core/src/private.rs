@@ -6,16 +6,28 @@ use std::sync::OnceLock;
 
 use crate::os;
 
+/// The longest folder for sockets. The path of a socket has at most 103 bytes on
+/// macOS (107 on Linux), and ssh needs 63 of them: `/cm-`, a hash of 40, the
+/// number of the connection, and 17 for a name that it uses at first.
+const SOCKET_DIR: usize = 103 - 63;
+
 /// Where ShellShip's sockets are: `$XDG_RUNTIME_DIR/shellship`, or a folder of the
 /// user's own in the temporary folder. [`make_dir`] makes it.
 pub fn runtime_dir() -> PathBuf {
     if cfg!(windows) {
         return os::state_dir().join("shellship").join("run");
     }
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+    let own = format!("shellship-{}", os::uid());
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d).join("shellship"),
-        None => std::env::temp_dir().join(format!("shellship-{}", os::uid())),
-    }
+        None => std::env::temp_dir().join(&own),
+    };
+    short_enough(dir, &own)
+}
+
+/// The temporary folder of macOS is too long.
+fn short_enough(dir: PathBuf, own: &str) -> PathBuf {
+    if dir.as_os_str().len() <= SOCKET_DIR { dir } else { Path::new("/tmp").join(own) }
 }
 
 /// Portable mode: the folder `shellship-data` beside the program, if there is one.
@@ -68,6 +80,18 @@ mod tests {
 
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().mode() & 0o777
+    }
+
+    #[test]
+    fn sockets_fit() {
+        let of = |d: &str| short_enough(PathBuf::from(d), "shellship-501");
+        assert_eq!(of("/run/user/1000/shellship"), Path::new("/run/user/1000/shellship"));
+        assert_eq!(of("/var/folders/q0/abcdefghijklmnopqrstuvwxyz0123/T/shellship-501"), Path::new("/tmp/shellship-501"));
+        // The longest name that ssh makes there.
+        let dir = format!("/{}", "d".repeat(SOCKET_DIR - 1));
+        assert_eq!(of(&dir), Path::new(&dir));
+        assert_eq!(format!("{dir}/cm-{}-3.{}", "0".repeat(40), "r".repeat(16)).len(), 103);
+        assert_eq!(of(&format!("{dir}d")), Path::new("/tmp/shellship-501"));
     }
 
     #[test]

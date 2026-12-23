@@ -58,7 +58,7 @@ crates/shellship-core/src/os/windows.rs	unsafe: 46
 crates/shellship-core/src/parts.rs	let mut file = crate::os::create(&path, crate::os::How::Keep, 0o600).ok()?;
 crates/shellship-core/src/place.rs	&& let Ok(file) = os::create(&temp, How::New, mode)
 crates/shellship-core/src/place.rs	let file = os::create(target, How::Empty, mode).or_else(|_| File::create(target));
-crates/shellship-core/src/private.rs	None => std::env::temp_dir().join(format!("shellship-{}", os::uid())),
+crates/shellship-core/src/private.rs	None => std::env::temp_dir().join(&own),
 crates/shellship-core/src/private.rs	match os::make_private_dir(dir) {
 crates/shellship-core/src/private.rs	let dir = std::env::temp_dir().join(format!("{name}-{:016x}", rand::random::<u64>()));
 crates/shellship-core/src/private.rs	match os::make_private_dir(&dir) {
@@ -97,6 +97,7 @@ crates/shellship-desktop/src/stage.rs	unsafe: 1
 crates/shellship-desktop/src/system/macos.rs	let out = Command::new("/usr/bin/open").arg(path).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
 crates/shellship-desktop/src/system/macos.rs	Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).stdin(Stdio::null()).output().is_ok_and(|o| o.stdout.starts_with(b"Dark"))
 crates/shellship-desktop/src/system/macos.rs	let _ = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).status();
+crates/shellship-desktop/src/system/macos.rs	unsafe: 1
 crates/shellship-desktop/src/system/mod.rs	let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
 crates/shellship-desktop/src/system/other.rs	eprintln!("{text}");
 crates/shellship-desktop/src/system/windows.rs	unsafe: 14
