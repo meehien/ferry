@@ -884,6 +884,16 @@ async fn downloads_end_on_the_server() {
         assert!(transfer::is_cancelled(&job.await.unwrap().unwrap_err()));
         ended(if tree { "a stopped tar stream" } else { "a stopped file" }).await;
     }
+    // Stopped at any moment of the start.
+    for n in 0..20 {
+        let p = Arc::new(Progress::default());
+        let to = e.local.join("early");
+        let wait = std::time::Duration::from_micros(n * 700);
+        let _ = tokio::time::timeout(wait, transfer::get_file(&pool, &remote, &to, &Options::default(), &p)).await;
+        let _ = tokio::time::timeout(wait, shellship_core::tarstream::get_tree(&e.master, &e.dir, &e.local.join("early-tree"), false, p.clone())).await;
+        p.cancel();
+    }
+    ended("a stop at the start").await;
     rm_rf(&s, &e.dir).await.unwrap();
 }
 

@@ -149,6 +149,12 @@ impl Drop for Remote {
     }
 }
 
+/// Start a command that has a [`Remote`]. The start goes on when the caller is stopped meanwhile: only then is it known what
+/// has to be ended, and that happens when the result is dropped.
+pub(crate) async fn start<T: Send + 'static>(f: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+    tokio::spawn(f).await?
+}
+
 async fn stop(master: &Master, pid: u32) {
     let _ = run_script(master, format!("p={pid}\n{STOP}").as_bytes()).await;
 }
@@ -459,7 +465,7 @@ pub struct Shell {
     master: Master,
     caps: Arc<Caps>,
     slots: Semaphore,
-    closed: AtomicBool,
+    closed: Arc<AtomicBool>,
 }
 
 /// Joins script pieces and paths.
@@ -491,7 +497,7 @@ impl Shell {
                 Arc::new(Caps::parse(&master.decode(&out.stdout)))
             }
         };
-        Ok(Shell { master: master.clone(), caps, slots: Semaphore::new(PARALLEL), closed: AtomicBool::new(false) })
+        Ok(Shell { master: master.clone(), caps, slots: Semaphore::new(PARALLEL), closed: Arc::default() })
     }
 
     pub(crate) fn caps(&self) -> Arc<Caps> {
@@ -748,7 +754,7 @@ impl Shell {
         // An upload that ends early must not look complete, so its size is checked.
         let body = format!("{LOOK}{}{copy} || {{ [ \"$q\" = \"$p\" ] || rm -f \"$q\"; exit 1; }}; {}exit 0", create(mode), commit(size, mode, mtime));
         let line = command_line_on(&[('p', &self.master.encode(remote)), ('q', &self.master.encode(&q))], &body);
-        let mut t = self.begin(self.master.open_bulk(&line).await?).await?.upload();
+        let mut t = self.begin(line, true, true).await?;
         let r = async {
             if scp {
                 t.status().await?;
@@ -800,28 +806,33 @@ impl Shell {
     }
 
     pub(crate) async fn transfer(&self, path: &str, body: &str) -> Result<Transfer> {
-        let channel = self.master.open_bulk(&command_line(&self.master.encode(path), body)).await?;
-        self.begin(channel).await
+        self.begin(command_line(&self.master.encode(path), body), true, false).await
     }
 
     /// The same on this session's own connection.
     pub(crate) async fn transfer_here(&self, path: &str, body: &str) -> Result<Transfer> {
         let command = command_line(&self.master.encode(path), body);
         self.master.log_command(&command);
-        let channel = self.master.open_exec(&command).await?;
-        self.begin(channel).await
+        self.begin(command, false, false).await
     }
 
-    async fn begin(&self, mut channel: Channel) -> Result<Transfer> {
-        let errors = channel.watch_stderr();
-        let stdin = channel.stdin.take().context("stdin")?;
-        let mut stdout = channel.stdout.take().context("stdout")?;
-        let Some(before) = skip_to_marker(&mut stdout).await? else {
-            let code = channel.wait().await?;
-            self.closed.store(true, Ordering::Relaxed);
-            return Err(not_run(code, &errors.finish().await));
-        };
-        Ok(Transfer { channel, errors, stdin, stdout, buf: Vec::new(), remote: Remote::new(&self.master, &before) })
+    /// With `bulk` on a connection for file data. One that is an `upload` ends with its input.
+    async fn begin(&self, command: Vec<u8>, bulk: bool, upload: bool) -> Result<Transfer> {
+        let (master, closed) = (self.master.clone(), self.closed.clone());
+        start(async move {
+            let mut channel = if bulk { master.open_bulk(&command).await? } else { master.open_exec(&command).await? };
+            let errors = channel.watch_stderr();
+            let stdin = channel.stdin.take().context("stdin")?;
+            let mut stdout = channel.stdout.take().context("stdout")?;
+            let Some(before) = skip_to_marker(&mut stdout).await? else {
+                let code = channel.wait().await?;
+                closed.store(true, Ordering::Relaxed);
+                return Err(not_run(code, &errors.finish().await));
+            };
+            let t = Transfer { channel, errors, stdin, stdout, buf: Vec::new(), remote: Remote::new(&master, &before) };
+            Ok(if upload { t.upload() } else { t })
+        })
+        .await
     }
 }
 

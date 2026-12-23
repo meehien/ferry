@@ -16,7 +16,7 @@ use crate::channel::Channel;
 use crate::links::{self, Link};
 use crate::rules::Rules;
 use crate::sftp::Attrs;
-use crate::shell::{Remote, command_line, not_run, skip_to_marker};
+use crate::shell::{self, Remote, command_line, not_run, skip_to_marker};
 use crate::ssh::Master;
 use crate::transfer::{Cancelled, Progress, join_remote};
 
@@ -83,15 +83,19 @@ async fn finish(mut channel: Channel, errors: crate::channel::Stderr, remote: Op
 /// Download `remote_dir` into `local_dir` as one tar stream. Returns what was
 /// left out, and why. `any_link` is the one of [`crate::transfer::Options`].
 pub async fn get_tree(master: &Master, remote_dir: &str, local_dir: &Path, any_link: bool, progress: Arc<Progress>) -> Result<Vec<String>> {
-    let mut channel = master.open_bulk(&command_line(&master.encode(remote_dir), "exec tar -C \"$p\" -cf - .")).await?;
-    let errors = channel.watch_stderr();
-    drop(channel.stdin.take());
-    let mut stdout = channel.stdout.take().context("ssh stdout")?;
-    let Some(before) = skip_to_marker(&mut stdout).await? else {
-        let code = channel.wait().await?;
-        return Err(not_run(code, &errors.finish().await));
-    };
-    let remote = Remote::new(master, &before);
+    let (master, command) = (master.clone(), command_line(&master.encode(remote_dir), "exec tar -C \"$p\" -cf - ."));
+    let (channel, errors, stdout, remote) = shell::start(async move {
+        let mut channel = master.open_bulk(&command).await?;
+        let errors = channel.watch_stderr();
+        drop(channel.stdin.take());
+        let mut stdout = channel.stdout.take().context("ssh stdout")?;
+        let Some(before) = skip_to_marker(&mut stdout).await? else {
+            let code = channel.wait().await?;
+            return Err(not_run(code, &errors.finish().await));
+        };
+        Ok((channel, errors, stdout, Remote::new(&master, &before)))
+    })
+    .await?;
     let (local_dir, top) = (local_dir.to_owned(), remote_dir.to_owned());
     let stream = Blocking { inner: stdout, runtime: Handle::current(), progress: progress.clone() };
     let unpacked = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {

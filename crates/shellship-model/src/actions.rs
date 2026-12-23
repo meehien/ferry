@@ -520,16 +520,18 @@ mod tests {
 
     #[test]
     fn the_list_of_shortcuts() {
-        for (id, k) in FIXED {
-            let keys = Shortcut::any(k).unwrap();
-            assert_eq!(keys.to_string(), *k);
-            assert_eq!(with_keys(&keys).unwrap().id, *id);
-        }
-        assert_eq!(with_keys(&Shortcut::parse("Ctrl+F").unwrap()).unwrap().label, "Find…");
-        assert!(with_keys(&Shortcut::parse("Ctrl+Alt+F12").unwrap()).is_none());
-        let all = shortcuts();
-        assert!(all[0].1.contains(&("Enclosing Folder".into(), "Alt+Up, Backspace".into())));
-        assert!(all.iter().any(|(g, a)| *g == TABS && a.contains(&("Go to the Other Pane".into(), "Tab".into()))));
+        crate::options::tests::in_a_file(|_| {
+            for (id, k) in FIXED {
+                let keys = Shortcut::any(k).unwrap();
+                assert_eq!(keys.to_string(), *k);
+                assert_eq!(with_keys(&keys).unwrap().id, *id);
+            }
+            assert_eq!(with_keys(&Shortcut::parse("Ctrl+F").unwrap()).unwrap().label, "Find…");
+            assert!(with_keys(&Shortcut::parse("Ctrl+Alt+F12").unwrap()).is_none());
+            let all = shortcuts();
+            assert!(all[0].1.contains(&("Enclosing Folder".into(), "Alt+Up, Backspace".into())));
+            assert!(all.iter().any(|(g, a)| *g == TABS && a.contains(&("Go to the Other Pane".into(), "Tab".into()))));
+        });
     }
 
     // Everything can be reached from the menu bar or the menu of a tab, and by its name.
