@@ -369,7 +369,7 @@ async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: 
 fn set_up_dialog(ui: &Rc<Ui>) {
     let u = ui.clone();
     glib::spawn_future_local(async move {
-        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", keystore::SET_UP, "Set Up", None, false).await else { return };
+        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await else { return };
         change(&u, async move { keystore::create(new).await.map(|_| "The key store is ready".into()) });
     });
 }

@@ -160,16 +160,22 @@ void MainWindow::folderChanged(const QString &encoded) {
             t->refresh();
 }
 
+// The keys that the action has now.
+void MainWindow::setKeys(QAction *action) {
+    QList<QKeySequence> keys;
+    for (const QString &k : take(shellship_action(utf8(action->objectName()).constData())).section(QChar(0x1f), 1, 1).split(QLatin1Char(' '), Qt::SkipEmptyParts))
+        keys << QKeySequence(k, QKeySequence::PortableText);
+    action->setShortcuts(keys + m_fixedKeys.value(action));
+}
+
 void MainWindow::buildActions() {
     // Names and keys are those of all front ends (actions.rs); `fixed` are keys that are the same everywhere.
     auto act = [this](const char *icon, const char *id, auto fn, const QList<QKeySequence> &fixed = {}) {
         const QStringList about = take(shellship_action(id)).split(QChar(0x1f));
         auto *a = new QAction(QIcon::fromTheme(QString::fromLatin1(icon)), about.value(0), this);
         a->setObjectName(QString::fromLatin1(id));
-        QList<QKeySequence> keys;
-        for (const QString &k : about.value(1).split(QLatin1Char(' '), Qt::SkipEmptyParts))
-            keys << QKeySequence(k, QKeySequence::PortableText);
-        a->setShortcuts(keys + fixed);
+        m_fixedKeys.insert(a, fixed);
+        setKeys(a);
         a->setShortcutContext(Qt::WindowShortcut);
         connect(a, &QAction::triggered, this, fn);
         addAction(a);
@@ -266,6 +272,7 @@ void MainWindow::buildActions() {
     act("view-list-text", "show-log", [this] { LogWindow::present(this); });
     act("help-keyboard-shortcuts", "shortcuts", [this] {
         auto *d = new ShortcutsDialog(this);
+        connect(d, &ShortcutsDialog::change, this, [this] { showSettings(QStringLiteral("shortcuts")); });
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->open();
     }, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question)});
@@ -345,7 +352,7 @@ void MainWindow::buildActions() {
         shellship_toolbar_set("menu-bar", on ? "true" : "false");
         menuBar()->setVisible(on);
         if (!on)
-            toast(tr("Menu bar hidden: Ctrl+M or ☰ › Show Menu Bar shows it again"));
+            toast(tr("Menu bar hidden: ☰ › Show Menu Bar shows it again"));
         toolbarChanged();
     });
     m_toolbarAction = act("configure-toolbars", "show-toolbar", [] {});
@@ -356,7 +363,7 @@ void MainWindow::buildActions() {
         m_toolbar->setVisible(on);
         if (!on)
             toast(m_menuBarAction->isChecked() ? tr("Toolbar hidden: Settings › Show Toolbar shows it again")
-                                               : tr("Toolbar hidden: right-click the file list, or Ctrl+M for the menu bar, to show it again"));
+                                               : tr("Toolbar hidden: right-click the file list to show it again"));
     });
     act("configure-toolbars", "customize-toolbar", [this] { customizeToolbar(); });
     act("system-run", "edit-commands", [this] { showSettings(QStringLiteral("commands")); });
@@ -568,7 +575,7 @@ void MainWindow::rebuildToolbar() {
             case ToolItem::Search: {
                 // Typing here opens Quick Open with what was typed.
                 auto *e = new QLineEdit(m_toolbar);
-                e->setPlaceholderText(tr("Search or jump to…  (Ctrl+P)"));
+                e->setPlaceholderText(take(shellship_tip(tr("Search or jump to… ").toUtf8().constData(), "quick-open")));
                 e->setClearButtonEnabled(false);
                 e->addAction(QIcon::fromTheme(QStringLiteral("search")), QLineEdit::LeadingPosition);
                 // The hint and the icon fit.
@@ -904,6 +911,13 @@ void MainWindow::settingsChanged(const QString &kind) {
         toolbarChanged();
     } else if (kind == QLatin1String("Commands")) {
         // Later: this can run from one of the actions.
+        QTimer::singleShot(0, this, [this] {
+            commandsChanged();
+            toolbarChanged();
+        });
+    } else if (kind == QLatin1String("Keys")) {
+        for (auto a = m_fixedKeys.keyBegin(); a != m_fixedKeys.keyEnd(); ++a)
+            setKeys(*a);
         QTimer::singleShot(0, this, [this] {
             commandsChanged();
             toolbarChanged();

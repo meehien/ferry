@@ -14,6 +14,7 @@ use shellship_core::agent::{self, Keys};
 use shellship_core::keystore::{Store, fingerprint};
 use shellship_core::native::keys as native;
 use shellship_core::native::prompt::Prompter;
+use shellship_core::private::portable_dir;
 use shellship_core::ssh::Target;
 
 use crate::keys::{Key, KeyType};
@@ -23,7 +24,13 @@ use crate::settings::{self, Change};
 pub const HINT: &str = "Private keys encrypted under one master password. Set it up in SSH Keys";
 
 /// Shown before the master password is chosen.
-pub const SET_UP: &str = "Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.\n\nThe keys are kept in ~/.ssh/shellship. ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.";
+pub fn set_up() -> String {
+    let place = match portable_dir() {
+        Some(_) => "The keys are kept in the folder shellship-data beside ShellShip.",
+        None => "The keys are kept in ~/.ssh/shellship. ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.",
+    };
+    format!("Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.\n\n{place}")
+}
 
 /// The server name in the store's prompts; the dialogs know it.
 pub const PROMPT_HOST: &str = "Key Store";
@@ -31,7 +38,7 @@ pub const PROMPT_HOST: &str = "Key Store";
 pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let store = Store::new(crate::keys::ssh_dir().join("shellship"));
+        let store = Store::new(portable_dir().map_or_else(|| crate::keys::ssh_dir().join("shellship"), |d| d.join("keys")));
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
 }
@@ -245,6 +252,10 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// Make the store's keys work in every other ssh, or no longer.
 fn share() -> Result<(), String> {
+    // The computer's own ssh is left alone: the store goes away with the disk.
+    if portable_dir().is_some() {
+        return Ok(());
+    }
     let ssh = crate::keys::ssh_dir();
     let (config, own) = (ssh.join("config"), store().dir().join("config"));
     let on = in_use();

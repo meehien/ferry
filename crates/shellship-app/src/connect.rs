@@ -37,6 +37,18 @@ struct Window {
 }
 
 /// `label`: the connection to show, instead of a new one.
+/// Before a connection or a workspace is deleted, unless the settings say otherwise.
+pub async fn confirm_remove(over: &impl IsA<gtk::Widget>, name: &str, text: &str) -> bool {
+    if !shellship_model::settings::peek(|s| s.confirm_remove) {
+        return true;
+    }
+    let ask = adw::AlertDialog::builder().heading(format!("Delete “{name}”?")).body(text).build();
+    ask.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+    ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    ask.set_close_response("cancel");
+    ask.choose_future(Some(over)).await == "delete"
+}
+
 pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
     let button = |text: &str| gtk::Button::builder().label(text).build();
     let (save, delete, connect, copy) = (button("Save"), button("Delete"), button("Connect"), button("Duplicate"));
@@ -328,11 +340,7 @@ impl Window {
         let w = self.clone();
         glib::spawn_future_local(async move {
             let name = w.content.title();
-            let ask = adw::AlertDialog::builder().heading(format!("Delete “{name}”?")).body("Its settings are deleted. Files on the server stay as they are.").build();
-            ask.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
-            ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-            ask.set_close_response("cancel");
-            if ask.choose_future(Some(&w.dialog)).await == "delete" {
+            if confirm_remove(&w.dialog, &name, "Its settings are deleted. Files on the server stay as they are.").await {
                 w.editor.borrow_mut().remove();
                 w.fill();
                 w.form();

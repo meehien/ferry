@@ -3,6 +3,7 @@
 use std::io::{Error, ErrorKind, Result};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Where ShellShip's sockets are: `$XDG_RUNTIME_DIR/shellship`, or a folder of the
 /// user's own in the temporary folder. [`make_dir`] makes it.
@@ -11,6 +12,20 @@ pub fn runtime_dir() -> PathBuf {
         Some(d) => PathBuf::from(d).join("shellship"),
         None => std::env::temp_dir().join(format!("shellship-{}", crate::native::config::uid())),
     }
+}
+
+/// Portable mode: the folder `shellship-data` beside the program, if there is one.
+/// The settings, the key store and the queue are in it.
+pub fn portable_dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| portable_beside(&std::env::current_exe().ok()?)).as_deref()
+}
+
+/// Not one that another user made: the settings name programs that ShellShip starts.
+fn portable_beside(program: &Path) -> Option<PathBuf> {
+    let dir = program.parent()?.join("shellship-data");
+    let m = std::fs::symlink_metadata(&dir).ok()?;
+    (m.is_dir() && m.uid() == crate::native::config::uid()).then_some(dir)
 }
 
 /// Make `dir`, only for the user. An error if it is there and is a link or
@@ -50,6 +65,19 @@ mod tests {
 
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().mode() & 0o777
+    }
+
+    #[test]
+    fn beside_the_program() {
+        let base = new_temp_dir("shellship-private").unwrap();
+        let program = base.join("shellship");
+        assert_eq!(portable_beside(&program), None);
+        std::os::unix::fs::symlink("/tmp", base.join("shellship-data")).unwrap();
+        assert_eq!(portable_beside(&program), None);
+        std::fs::remove_file(base.join("shellship-data")).unwrap();
+        std::fs::create_dir(base.join("shellship-data")).unwrap();
+        assert_eq!(portable_beside(&program), Some(base.join("shellship-data")));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

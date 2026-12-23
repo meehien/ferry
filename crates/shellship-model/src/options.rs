@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use crate::actions;
 use crate::settings::{self, Change, Density, Settings, ToolbarStyle};
 use crate::vfs::Server;
 use crate::views::{self, Group, View};
@@ -68,6 +69,7 @@ pub const PAGES: &[Page] = &[
     page("files", "Files", "folder-symbolic", "folder", ""),
     page("columns", "Columns", "view-list-symbolic", "view-file-columns", "list view columns order name size modified owner permissions"),
     page("toolbar", "Toolbar", "shellship-toolbar-symbolic", "configure-toolbars", "customize toolbar buttons items"),
+    page("shortcuts", "Shortcuts", "input-keyboard-symbolic", "preferences-desktop-keyboard", "keyboard shortcuts keys"),
     page("connections", "Connections", "network-wired-symbolic", "network-connect", ""),
     page("transfers", "Transfers", "shellship-activities-symbolic", "folder-sync", ""),
     page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", "editors for file types"),
@@ -106,9 +108,14 @@ macro_rules! text {
 pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     vec![
         switch!("restore-session", "general", "general" / "Start and Quit", "Reopen the last tabs", "", Session, restore_session),
-        switch!("confirm-quit", "general", "general" / "Start and Quit", "Ask before quitting during transfers", "", Session, confirm_quit),
         text!("front-end", ("general", "front-end"), "general" / "Start and Quit", "Interface", "Takes effect when ShellShip starts again",
               Kind::Choice(|| pairs(&[("auto", "Match the desktop"), ("gtk", "GTK"), ("qt", "Qt")])), Session, front_end),
+        switch!("confirm-quit", "general", "general" / "Questions", "Before quitting during transfers", "", Session, confirm_quit),
+        switch!("confirm-delete", "transfers", "general" / "Questions", "Before moving files to the Trash", "", Transfers, confirm_delete),
+        opt!("confirm-permanent", ("", ""), "general" / "Questions", "Before deleting files permanently", "", Kind::Switch, Session, |_| "true".into(), |_, _| (), needs = ("confirm-permanent", "never")),
+        switch!("confirm-remove", "general", "general" / "Questions", "Before deleting connections and workspaces", "", Session, confirm_remove),
+        text!("taken-names", ("transfers", "taken-names"), "general" / "Questions", "When names exist at the target", "",
+              Kind::Choice(|| pairs(&[("ask", "Ask"), ("replace", "Replace"), ("older", "Replace older"), ("keep", "Keep both"), ("skip", "Skip")])), Transfers, taken_names),
         text!("theme", ("appearance", "theme"), "appearance" / "Theme", "Theme", "",
               Kind::Choice(|| crate::theme::PRESETS.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain([("system".to_string(), "Automatic".to_string())]).collect()),
               Theme, theme, only = FrontEnd::Gtk),
@@ -133,7 +140,6 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         switch!("relative-dates", "files", "files" / "Dates and Sizes", "Relative dates", "", Browsing, relative_dates),
         opt!("binary-sizes", ("files", "binary-sizes"), "files" / "Dates and Sizes", "Size units", "", Kind::Choice(|| pairs(&[("false", "KB, MB (1000)"), ("true", "KiB, MiB (1024)")])),
              Browsing, |s| s.binary_sizes.to_string(), |s, v| s.binary_sizes = v == "true"),
-        switch!("confirm-delete", "transfers", "files" / "Deleting", "Ask before moving to the Trash", "Permanent deletes and deletes on servers always ask", Transfers, confirm_delete),
         opt!("toolbar-style", ("toolbar", "style"), "toolbar" / "Buttons", "Show", "", Kind::Choice(|| ToolbarStyle::ALL.iter().map(|d| (d.id().to_string(), d.label().to_string())).collect()),
              Toolbar, |s| s.toolbar.style.id().to_string(), |s, v| s.toolbar.style = ToolbarStyle::parse(v)),
         text!("ssh-engine", ("general", "ssh-engine"), "connections" / "SSH", "SSH", crate::engine::HINT, Kind::Choice(|| pairs(crate::engine::CHOICES)), Session, ssh_engine),
@@ -246,11 +252,17 @@ fn find(id: &str) -> Option<&'static Opt> {
 
 /// An option's value as text; None if there is no such option.
 pub fn get(id: &str) -> Option<String> {
+    if let Some(action) = id.strip_prefix(actions::OPTION) {
+        return Some(actions::keys(action).join(" "));
+    }
     find(id).map(|o| settings::peek(o.get))
 }
 
 /// Change an option: saved, and active at once. Err says why not.
 pub fn set(id: &str, value: &str) -> Result<(), String> {
+    if let Some(action) = id.strip_prefix(actions::OPTION) {
+        return actions::set_keys(action, value);
+    }
     let o = find(id).ok_or_else(|| format!("Unknown option “{id}”"))?;
     let v = o.accept(value).ok_or_else(|| format!("“{value}” is not possible for {}", o.title))?;
     if matches!(id, "sort" | "sort-order") {
@@ -266,11 +278,29 @@ pub fn set(id: &str, value: &str) -> Result<(), String> {
 }
 
 pub fn reset(id: &str) -> Result<(), String> {
+    if id.starts_with(actions::OPTION) {
+        return set(id, &default_keys(id));
+    }
     if id == "terminal-command" {
         crate::terminal::reset_line();
         return Ok(());
     }
     set(id, &default_of(find(id).ok_or("Unknown option")?))
+}
+
+fn default_keys(id: &str) -> String {
+    id.strip_prefix(actions::OPTION).and_then(actions::find).map_or("", |a| a.keys).into()
+}
+
+/// The question before `id` gets these keys (None: its default), if something
+/// else has them.
+pub fn takes_from(id: &str, keys: Option<&str>) -> Option<(String, String)> {
+    let action = id.strip_prefix(actions::OPTION)?;
+    let keys = keys.map_or_else(|| default_keys(id), str::to_string);
+    let other = actions::taken(action, &keys)?;
+    // GTK says "<Control>r".
+    let keys = crate::shortcut::Shortcut::parse(&keys).map_or(keys, |k| k.to_string());
+    Some((format!("{keys} is used by “{other}”"), format!("Use it for “{}” instead?", actions::label(action).trim_end_matches('…'))))
 }
 
 fn default_of(o: &Opt) -> String {
@@ -303,6 +333,8 @@ pub enum Shape {
     /// A path, with a button to choose one.
     File { hint: String, folder: bool },
     Colour,
+    /// A keyboard shortcut: pressed, not typed.
+    Keys,
     /// Only text: what the rows above it lead to.
     Example,
 }
@@ -334,12 +366,22 @@ fn row(o: &Opt) -> Row {
 
 /// The options of a page, in order.
 pub fn rows(page: &str, front: FrontEnd) -> Vec<Row> {
+    if page == "shortcuts" {
+        return key_rows(front).collect();
+    }
     OPTIONS.iter().filter(|o| o.page == page && o.only.is_none_or(|f| f == front)).map(row).collect()
+}
+
+fn key_rows(front: FrontEnd) -> impl Iterator<Item = Row> {
+    actions::ACTIONS.iter().filter(move |a| actions::is_in(front, a.id)).map(actions::row)
 }
 
 /// One option, to show it again after a change.
 pub fn row_of(id: &str) -> Option<Row> {
-    find(id).map(row)
+    match id.strip_prefix(actions::OPTION) {
+        Some(action) => actions::find(action).map(actions::row),
+        None => find(id).map(row),
+    }
 }
 
 /// Every word of the search is in the option's name, help, section, page or choices.
@@ -352,7 +394,7 @@ pub fn search(text: &str, front: FrontEnd) -> Vec<Row> {
         let hay = hay.to_lowercase();
         words.iter().all(|w| hay.contains(w.as_str()))
     };
-    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && o.only.is_none_or(|f| f == front)).map(row).filter(|r| {
+    let mut found: Vec<Row> = OPTIONS.iter().filter(|o| !matches!(o.kind, Kind::Example) && o.only.is_none_or(|f| f == front)).map(row).chain(key_rows(front)).filter(|r| {
         let page = page_title(&r.page);
         let choices = match &r.kind {
             Shape::Choice(all) => all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(" "),
@@ -478,6 +520,12 @@ pub(crate) mod tests {
                 assert!(!OPTIONS[..i].iter().any(|p| p.id == o.id || o.in_file() && p.file == o.file), "{} is there twice", o.id);
                 assert!(!o.help.ends_with('.') && !o.title.ends_with(':'), "{}: style of the texts", o.id);
                 if matches!(o.kind, Kind::Example) {
+                    continue;
+                }
+                // It cannot be turned off.
+                if o.id == "confirm-permanent" {
+                    set(o.id, "false").unwrap();
+                    assert!(row(o).value == "true" && !row(o).enabled);
                     continue;
                 }
                 assert!(o.accept(&default_of(o)).is_some(), "{}: its default is possible", o.id);

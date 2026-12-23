@@ -258,13 +258,15 @@ void ConnectionWindow::connectNow() {
 }
 
 void ConnectionWindow::remove() {
-    MessageBox ask(QMessageBox::Warning, tr("Delete Connection"), tr("Delete “%1”?").arg(m_title->text()), QMessageBox::Cancel, this);
-    ask.setInformativeText(tr("Its settings are deleted. Files on the server stay as they are."));
-    QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
-    ask.setDefaultButton(QMessageBox::Cancel);
-    ask.exec();
-    if (ask.clickedButton() != yes)
-        return;
+    if (shellship_setting_bool("confirm-remove")) {
+        MessageBox ask(QMessageBox::Warning, tr("Delete Connection"), tr("Delete “%1”?").arg(m_title->text()), QMessageBox::Cancel, this);
+        ask.setInformativeText(tr("Its settings are deleted. Files on the server stay as they are."));
+        QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+        ask.setDefaultButton(QMessageBox::Cancel);
+        ask.exec();
+        if (ask.clickedButton() != yes)
+            return;
+    }
     shellship_site_remove();
     fillList();
     fillForm();

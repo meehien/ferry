@@ -553,7 +553,7 @@ pub extern "C" fn shellship_servers() -> *mut c_char {
 /// What to know before choosing the master password.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keystore_set_up_text() -> *mut c_char {
-    out(shellship_model::keystore::SET_UP)
+    out(shellship_model::keystore::set_up())
 }
 
 /// A location from a command-line argument (path, file://, sftp://…), encoded; null if not one.

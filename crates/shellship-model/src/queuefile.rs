@@ -139,7 +139,7 @@ fn read(f: &KeyFile, g: &str) -> Option<Saved> {
 }
 
 fn folder() -> PathBuf {
-    crate::util::state_dir().join("shellship").join("queue")
+    shellship_core::private::portable_dir().map_or_else(|| crate::util::state_dir().join("shellship"), PathBuf::from).join("queue")
 }
 
 /// Files of a ShellShip that has ended. They stay until [`Left::forget`], so that

@@ -1299,7 +1299,7 @@ impl Tab {
         if let Some(status) = self.stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
             let narrowed = !self.narrow.borrow().text.is_empty();
             status.set_title(if narrowed { "Nothing Found" } else { "Empty Folder" });
-            status.set_description(if narrowed { Some("Escape shows everything again.".to_string()) } else if hidden > 0 { Some(format!("{hidden} hidden item{}. Ctrl+H shows them.", if hidden == 1 { "" } else { "s" })) } else { None }.as_deref());
+            status.set_description(if narrowed { Some("Escape shows everything again.".to_string()) } else if hidden > 0 { Some(actions::hidden_items(hidden)) } else { None }.as_deref());
         }
         self.stack.set_visible_child_name("empty");
     }

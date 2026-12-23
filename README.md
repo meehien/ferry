@@ -21,6 +21,9 @@ A fast, dual-pane SFTP/SCP file manager for Linux, written in Rust, that looks n
   - the line under a pane has the free space, also for servers that can tell it.
 - **Typing in a list** shows only the names with that text (or with a pattern like `*.log`), and Escape shows all of them again. Settings > File Lists can make it jump to the name instead.
 - **Settings (Ctrl+,):** pages at the left with a search over all of them. Each option that differs from its default has a reset button, and changes are active at once. They are the general options and the defaults for all connections. All settings can be exported to a file and imported on another computer.
+- **Shortcuts:** Settings > Shortcuts changes the keys of every action. ShellShip asks before it takes keys from another action or command.
+- **Questions:** Settings > General lists what ShellShip asks before it does something (delete, quit during transfers, names that exist at the target), and each can be turned off. The question before a permanent delete always stays, because that cannot be undone.
+- **Portable mode:** with a folder `shellship-data` beside the program, the settings, the queue and the key store are kept in it. Keys are only stored encrypted there, `~/.ssh/config` is not changed, and saved passwords stay in the computer's own password store.
 - **Connections (Ctrl+K):** one window lists the saved connections, in groups and with colours, and the hosts from `~/.ssh/config`. Everything about a server is set there:
   - name, address, user, key file, note, and the folders that open on the server and in the other pane;
   - protocol, SSH engine, file-name encoding, compression, keepalive, jump host, proxy (SOCKS 5 or HTTP), IPv4 or IPv6, and the command that answers SFTP (for example with `sudo -n`). An option that is not set follows Settings or `~/.ssh/config`;
@@ -137,7 +140,7 @@ Benchmark results are in `docs/bench/`. If the processors at both ends have AES 
 | M6 | Done: arch/PKGBUILD and scripts/install.sh, desktop entry, icon, metainfo, D-Bus activation, `shellship PATH|sftp://|shellship://`, Open in ShellShip (Dolphin, Files), Keyboard Shortcuts window, General settings, quit confirmation, SFTP fallback through sftp-server for servers without the subsystem |
 | M7 | Done: one model (`shellship-model`), a Qt front end for Plasma and LXQt and a GTK one elsewhere with the same features, `shellship` choosing by desktop, one package with both |
 | M8 | Done: SCP for servers without SFTP and a protocol choice per server, a built-in SSH as an alternative to OpenSSH, an optional encrypted key store, faster transfers of large files |
-| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done) |
+| M9 | In work: temporary names and transfers that go on after a break (done), one window for each connection's settings (done), a properties editor (done), command lines for editors and terminals and your own commands (done), groups and view options for each folder (done), rules for what a copy takes (done), a queue that outlives a restart, and a log (done), file tools: renaming many, find, sizes of folders, archives and links (done), saved syncs and folders that are kept in sync (done), your own shortcuts and a portable mode (done) |
 
 ## License
 GPL-3.0-or-later (see `LICENSE`).

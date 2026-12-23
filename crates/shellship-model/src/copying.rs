@@ -160,14 +160,7 @@ impl Form {
 
     /// None: ask when there are any.
     pub(crate) fn existing(&self) -> Option<Resolve> {
-        match self.value("existing").as_str() {
-            "replace" => Some(Resolve::Replace),
-            "older" => Some(Resolve::Older),
-            "different" => Some(Resolve::Different),
-            "skip" => Some(Resolve::Skip),
-            "keep" => Some(Resolve::KeepBoth),
-            _ => None,
-        }
+        Resolve::parse(&self.value("existing"))
     }
 }
 

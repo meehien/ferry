@@ -11,6 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use shellship_model::actions::tip;
 use shellship_model::commands::{self, List};
 
 use crate::layout;
@@ -53,40 +54,50 @@ const fn item(id: &'static str, label: &'static str, icon: &'static str, tooltip
 }
 
 pub static ITEMS: &[Item] = &[
-    item("sidebar", "Sidebar", "sidebar-show-symbolic", "Show sidebar (F9)", Kind::Toggle("show-sidebar"), false),
+    item("sidebar", "Sidebar", "sidebar-show-symbolic", "Show sidebar", Kind::Toggle("show-sidebar"), false),
     item("back-forward", "Back/Forward", "go-previous-symbolic", "Back and forward", Kind::BackForward, false),
-    item("up", "Enclosing Folder", "go-up-symbolic", "Go to the enclosing folder (Alt+Up)", Kind::Action("go-up"), false),
+    item("up", "Enclosing Folder", "go-up-symbolic", "Go to the enclosing folder", Kind::Action("go-up"), false),
     item("views", "View", "view-list-symbolic", "List, icons or columns", Kind::Views, false),
-    item("search", "Search", "system-search-symbolic", "Search or jump to (Ctrl+P)", Kind::Search, false),
+    item("search", "Search", "system-search-symbolic", "Search or jump to", Kind::Search, false),
     item("favorites", "Favorites", "starred-symbolic", "Favorites", Kind::Favorites, true),
-    item("connect", "Connect", "network-server-symbolic", "Connect to a server (Ctrl+K)", Kind::Action("connect"), true),
+    item("connect", "Connect", "network-server-symbolic", "Connect to a server", Kind::Action("connect"), true),
     item("disconnect", "Disconnect", "media-eject-symbolic", "Disconnect this tab's server", Kind::Action("disconnect"), true),
-    item("terminal", "Terminal", "utilities-terminal-symbolic", "Open a terminal here, already logged in (Ctrl+Alt+T)", Kind::Action("terminal"), true),
+    item("terminal", "Terminal", "utilities-terminal-symbolic", "Open a terminal here, already logged in", Kind::Action("terminal"), true),
     item("edit", "Edit", "document-edit-symbolic", "Edit in your editor; saves are uploaded automatically", Kind::Action("edit"), true),
     item("vscode", "VS Code", "shellship-code-symbolic", "Open this folder in VS Code (Remote-SSH on servers)", Kind::Action("open-vscode"), true),
     item("sync", "Sync", "shellship-sync-symbolic", "Compare and sync the two panes", Kind::Action("sync"), true),
-    item("copy", "Copy", "edit-copy-symbolic", "Copy the selection to the other pane (F5)", Kind::Action("copy-to-other"), true),
-    item("move", "Move", "edit-cut-symbolic", "Move the selection to the other pane (F6)", Kind::Action("move-to-other"), true),
-    item("new-folder", "New Folder", "folder-new-symbolic", "New folder (F7)", Kind::Action("new-folder"), false),
-    item("delete", "Delete", "user-trash-symbolic", "Delete the selection (F8)", Kind::Action("delete"), false),
-    item("info", "Get Info", "document-properties-symbolic", "Size, permissions and owner (Ctrl+I)", Kind::Action("get-info"), false),
-    item("hidden", "Hidden Files", "view-reveal-symbolic", "Show hidden files (Ctrl+H)", Kind::Toggle("show-hidden"), false),
+    item("copy", "Copy", "edit-copy-symbolic", "Copy the selection to the other pane", Kind::Action("copy-to-other"), true),
+    item("move", "Move", "edit-cut-symbolic", "Move the selection to the other pane", Kind::Action("move-to-other"), true),
+    item("new-folder", "New Folder", "folder-new-symbolic", "New folder", Kind::Action("new-folder"), false),
+    item("delete", "Delete", "user-trash-symbolic", "Delete the selection", Kind::Action("delete"), false),
+    item("info", "Get Info", "document-properties-symbolic", "Size, permissions and owner", Kind::Action("get-info"), false),
+    item("hidden", "Hidden Files", "view-reveal-symbolic", "Show hidden files", Kind::Toggle("show-hidden"), false),
     item("sync-browsing", "Sync Browsing", "insert-link-symbolic", "Sync Browsing: enter folders in both panes at once", Kind::Toggle("sync-browsing"), false),
-    item("mark-differences", "Differences", "view-dual-symbolic", "Mark what differs between the panes (Ctrl+Shift+M)", Kind::Toggle("mark-differences"), false),
-    item("swap-panes", "Swap Panes", "object-flip-horizontal-symbolic", "Swap the panes (Ctrl+U)", Kind::Action("swap-panes"), false),
-    item("filter", "Filter", "edit-find-symbolic", "Show only names with a text (Ctrl+Shift+F)", Kind::Action("filter"), false),
-    item("reload", "Reload", "view-refresh-symbolic", "Reload (Ctrl+R)", Kind::Action("reload"), false),
-    item("new-tab", "New Tab", "tab-new-symbolic", "New tab (Ctrl+T)", Kind::Action("new-tab"), false),
-    item("transfers", "Transfers", "shellship-activities-symbolic", "Transfers (Ctrl+Shift+T)", Kind::Toggle("show-transfers"), false),
-    item("keys", "SSH Keys", "shellship-key-symbolic", "SSH keys and known hosts (Ctrl+Shift+K)", Kind::Action("ssh-keys"), false),
-    item("preferences", "Settings", "emblem-system-symbolic", "Settings (Ctrl+,)", Kind::Action("preferences"), false),
+    item("mark-differences", "Differences", "view-dual-symbolic", "Mark what differs between the panes", Kind::Toggle("mark-differences"), false),
+    item("swap-panes", "Swap Panes", "object-flip-horizontal-symbolic", "Swap the panes", Kind::Action("swap-panes"), false),
+    item("filter", "Filter", "edit-find-symbolic", "Show only names with a text", Kind::Action("filter"), false),
+    item("reload", "Reload", "view-refresh-symbolic", "Reload", Kind::Action("reload"), false),
+    item("new-tab", "New Tab", "tab-new-symbolic", "New tab", Kind::Action("new-tab"), false),
+    item("transfers", "Transfers", "shellship-activities-symbolic", "Transfers", Kind::Toggle("show-transfers"), false),
+    item("keys", "SSH Keys", "shellship-key-symbolic", "SSH keys and known hosts", Kind::Action("ssh-keys"), false),
+    item("preferences", "Settings", "emblem-system-symbolic", "Settings", Kind::Action("preferences"), false),
     item("space", "Space", "", "Fixed space", Kind::Space, false),
     item("flex-space", "Flexible Space", "", "Space that takes up the free width", Kind::FlexSpace, false),
     item("separator", "Separator", "", "Separator line", Kind::Separator, false),
 ];
 
 pub fn find(id: &str) -> Option<Item> {
-    ITEMS.iter().find(|i| i.id == id).cloned().or_else(|| commands::from_toolbar(id).map(command))
+    ITEMS.iter().find(|i| i.id == id).map(with_keys).or_else(|| commands::from_toolbar(id).map(command))
+}
+
+/// Its tooltip names the keys that it has now.
+fn with_keys(i: &Item) -> Item {
+    let action = match i.kind {
+        Kind::Action(a) | Kind::Toggle(a) => a,
+        Kind::Search => "quick-open",
+        _ => return i.clone(),
+    };
+    Item { tooltip: tip(&i.tooltip, action).into(), ..i.clone() }
 }
 
 /// The button of one of the user's commands.
@@ -97,7 +108,7 @@ fn command(e: commands::Entry) -> Item {
 
 /// What Customize Toolbar offers: ShellShip's items, then the user's commands.
 fn palette() -> Vec<Item> {
-    ITEMS.iter().cloned().chain(commands::all(List::Commands).into_iter().map(command)).collect()
+    ITEMS.iter().map(with_keys).chain(commands::all(List::Commands).into_iter().map(command)).collect()
 }
 
 // ---- building the header bar ---------------------------------------------
@@ -161,18 +172,18 @@ fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
         }
         Kind::BackForward => {
             let nav = gtk::Box::builder().css_classes(["linked"]).build();
-            nav.append(&gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Alt+Left)").action_name("win.back").build());
-            nav.append(&gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Forward (Alt+Right)").action_name("win.forward").build());
+            nav.append(&gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(tip("Back", "back")).action_name("win.back").build());
+            nav.append(&gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text(tip("Forward", "forward")).action_name("win.forward").build());
             nav.upcast()
         }
         Kind::Views => {
             let views = gtk::Box::builder().css_classes(["linked"]).build();
             for (icon, tip, target) in [
-                ("view-list-symbolic", "List (Ctrl+1)", "list"),
-                ("view-grid-symbolic", "Icons (Ctrl+2)", "icons"),
-                ("shellship-view-columns-symbolic", "Columns (Ctrl+3)", "columns"),
+                ("view-list-symbolic", "List", "list"),
+                ("view-grid-symbolic", "Icons", "icons"),
+                ("shellship-view-columns-symbolic", "Columns", "columns"),
             ] {
-                let b = gtk::ToggleButton::builder().icon_name(icon).tooltip_text(tip).action_name("win.view-mode").build();
+                let b = gtk::ToggleButton::builder().icon_name(icon).tooltip_text(self::tip(tip, &format!("view-mode::{target}"))).action_name("win.view-mode").build();
                 b.set_action_target_value(Some(&target.to_variant()));
                 views.append(&b);
             }
@@ -186,7 +197,7 @@ fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
             b.upcast()
         }
         Kind::Search => {
-            let e = gtk::SearchEntry::builder().placeholder_text("Search or jump to…  (Ctrl+P)").max_width_chars(48).css_classes(["shellship-search"]).build();
+            let e = gtk::SearchEntry::builder().placeholder_text(tip("Search or jump to… ", "quick-open")).max_width_chars(48).css_classes(["shellship-search"]).build();
             // Typing here opens Quick Open with what was typed.
             e.connect_search_changed(|e| {
                 let text = e.text().to_string();
@@ -350,7 +361,7 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView) {
         if st.view.upgrade().is_none() {
             return false;
         }
-        if matches!(change, Change::Toolbar | Change::Commands) {
+        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys) {
             rebuild(&st);
         }
         true
@@ -607,7 +618,7 @@ pub fn customize_dialog() -> adw::Dialog {
     let zw = Rc::downgrade(&zones);
     settings::listen(move |change| {
         let (Some(p), Some(s), Some(z)) = (pw.upgrade(), sw.upgrade(), zw.upgrade()) else { return false };
-        if matches!(change, Change::Toolbar | Change::Commands) {
+        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys) {
             fill(&z, &p, &s);
         }
         true

@@ -120,6 +120,9 @@ pub(crate) struct Record {
 }
 
 fn folder() -> Option<PathBuf> {
+    if let Some(d) = crate::private::portable_dir() {
+        return Some(d.join("parts"));
+    }
     let set = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
     Some(set("XDG_STATE_HOME").or_else(|| Some(set("HOME")?.join(".local/state")))?.join("shellship/parts"))
 }

@@ -2,6 +2,8 @@
 // and the actions on files (copy, move, delete, rename, new folder, edit).
 #pragma once
 
+#include <QHash>
+#include <QKeySequence>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -140,6 +142,9 @@ private:
     QMenu *m_commands;
     QMenu *m_tags;
     QList<QAction *> m_ownCommands;
+    // Keys of actions that the user cannot change.
+    QHash<QAction *, QList<QKeySequence>> m_fixedKeys;
+    void setKeys(QAction *action);
     QAction *m_hidden;
     QMenu *m_sortBy = nullptr;
     QMenu *m_groupBy = nullptr;

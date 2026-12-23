@@ -110,6 +110,14 @@ pub fn remove(list: List, id: &str) {
     });
 }
 
+/// No command has these keys any more.
+pub(crate) fn drop_shortcut(keys: &str) {
+    let has = |f: &Fields| !keys.is_empty() && text(f, "shortcut") == keys;
+    if settings::peek(|s| s.commands.iter().any(has)) {
+        settings::update(Change::Commands, |s| s.commands.iter_mut().filter(|f| has(f)).for_each(|f| drop(f.remove("shortcut"))));
+    }
+}
+
 /// Move an entry up (-1) or down (1).
 pub fn shift(list: List, id: &str, step: isize) {
     settings::update(Change::Commands, |s| {
@@ -206,7 +214,7 @@ impl Draft {
                 field("place", "Run it", "", Shape::Choice(vec![("here".into(), "On this computer".into()), ("server".into(), "On the server".into())])),
                 example,
                 field("output", "Show the output in a window", "", Shape::Switch),
-                field("shortcut", "Shortcut", "", hint("Ctrl+Alt+M")),
+                field("shortcut", "Shortcut", "", Shape::Keys),
                 field("toolbar", "Button in the toolbar", "", Shape::Switch),
             ],
         }

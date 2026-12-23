@@ -635,10 +635,10 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     let w = window.clone();
     add(window, ctx, "quit", move |_| w.close());
     let w = window.clone();
-    add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog().present(Some(&w)));
+    add(window, ctx, "shortcuts", move |c| crate::shortcuts::dialog(c).present(Some(&w)));
 
 
-    crate::actions::install_keys(app);
+    crate::actions::follow_keys(app);
     crate::commands::install_shortcuts(app);
 }
 

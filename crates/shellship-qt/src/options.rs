@@ -27,6 +27,7 @@ fn line(r: &Row) -> String {
         Shape::Text { hint, empty } => ("text", [hint.as_str(), empty].join(PART)),
         Shape::File { hint, folder } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }].join(PART)),
         Shape::Colour => ("colour", String::new()),
+        Shape::Keys => ("keys", String::new()),
         Shape::Example => ("example", String::new()),
     };
     let flag = |b: bool| if b { "1" } else { "0" };
@@ -82,6 +83,14 @@ pub unsafe extern "C" fn shellship_option_reset(id: *const c_char) -> *mut c_cha
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_option_set(id: *const c_char, value: *const c_char) -> *mut c_char {
     outcome(options::set(&unsafe { arg(id) }, &unsafe { arg(value) }))
+}
+
+/// Something else has these keys (null: the default ones): the question before
+/// they are taken from it, as a heading and a text. Else null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_option_takes(id: *const c_char, keys: *const c_char) -> *mut c_char {
+    let keys = (!keys.is_null()).then(|| unsafe { arg(keys) });
+    options::takes_from(&unsafe { arg(id) }, keys.as_deref()).map_or(std::ptr::null_mut(), |(heading, text)| out([heading, text].join(FIELD)))
 }
 
 // ---- connections (sites.rs) ------------------------------------------------------------------

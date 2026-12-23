@@ -2,6 +2,8 @@
 //! all front ends. An action has the same name wherever it is offered.
 
 use crate::commands::{self, List};
+use crate::options::{FrontEnd, Row, Shape};
+use crate::settings::{self, Change};
 use crate::shortcut::Shortcut;
 
 /// An action of the window. `id` is its name in the front ends ("win.<id>" in
@@ -171,10 +173,97 @@ pub fn label(id: &str) -> &'static str {
     find(id).map_or("", |a| a.label)
 }
 
-/// The keys of an action, as "Ctrl+Shift+D".
+/// The keys of an action, as "Ctrl+Shift+D": the user's own, or the default.
 #[must_use]
 pub fn keys(id: &str) -> Vec<String> {
-    find(id).map(|a| a.keys.split_whitespace().map(str::to_string).collect()).unwrap_or_default()
+    let own = settings::peek(|s| s.keys.get(id).cloned());
+    own.as_deref().or(find(id).map(|a| a.keys)).unwrap_or("").split_whitespace().map(str::to_string).collect()
+}
+
+/// A tooltip: `text` and the key of the action.
+#[must_use]
+pub fn tip(text: &str, id: &str) -> String {
+    match keys(id).first() {
+        Some(k) => format!("{text} ({k})"),
+        None => text.into(),
+    }
+}
+
+/// What an empty list says about the files that it does not show.
+#[must_use]
+pub fn hidden_items(n: u32) -> String {
+    let what = if n == 1 { "1 hidden item".into() } else { format!("{n} hidden items") };
+    match keys("show-hidden").first() {
+        Some(k) => format!("{what}. {k} shows {}.", if n == 1 { "it" } else { "them" }),
+        None => format!("{what}."),
+    }
+}
+
+/// GTK has no menu bar here, and its toolbar is the title bar.
+#[must_use]
+pub fn is_in(front: FrontEnd, id: &str) -> bool {
+    front != FrontEnd::Gtk || !["show-menu-bar", "show-toolbar"].contains(&id)
+}
+
+// ---- other keys ---------------------------------------------------------------------------------
+
+/// The options of the Shortcuts page are called "key:" and the action.
+pub(crate) const OPTION: &str = "key:";
+
+pub(crate) fn row(a: &Action) -> Row {
+    let value = keys(a.id).join(" ");
+    Row {
+        id: format!("{OPTION}{}", a.id),
+        page: "shortcuts".into(),
+        section: a.group.into(),
+        title: if a.id == "tab-to-other" { "Open Tab in Other Pane".into() } else { a.label.trim_end_matches('…').into() },
+        help: String::new(),
+        kind: Shape::Keys,
+        changed: value != a.keys,
+        enabled: true,
+        value,
+    }
+}
+
+/// What has these keys, besides the action `id`: its name.
+#[must_use]
+pub fn taken(id: &str, keys: &str) -> Option<String> {
+    let wanted = Shortcut::parse(keys).ok()?;
+    let name = |a: &Action| a.label.trim_end_matches('…').to_string();
+    let same = |k: &str| Shortcut::parse(k).as_ref() == Ok(&wanted);
+    let action = ACTIONS.iter().find(|a| a.id != id && self::keys(a.id).iter().any(|k| same(k))).map(name);
+    action.or_else(|| commands::all(List::Commands).into_iter().find(|e| same(&e.shortcut)).map(|e| e.title))
+}
+
+/// Give an action other keys ("": none). Whatever has them now loses them.
+pub fn set_keys(id: &str, keys: &str) -> Result<(), String> {
+    let a = find(id).ok_or("Unknown action")?;
+    let new = match keys.trim() {
+        "" => String::new(),
+        k => {
+            let k = Shortcut::parse(k)?;
+            if let Some((other, _)) = FIXED.iter().find(|(o, f)| *o != id && Shortcut::any(f).as_ref() == Ok(&k)) {
+                return Err(format!("{k} is always “{}”", label(other)));
+            }
+            k.to_string()
+        }
+    };
+    if self::keys(id).join(" ") == new {
+        return Ok(());
+    }
+    let left = |o: &Action| self::keys(o.id).into_iter().filter(|k| *k != new).collect::<Vec<_>>().join(" ");
+    let lose: Vec<(&Action, String)> = ACTIONS.iter().filter(|o| o.id != id && !new.is_empty() && self::keys(o.id).contains(&new)).map(|o| (o, left(o))).collect();
+    commands::drop_shortcut(&new);
+    settings::update(Change::Keys, |s| {
+        for (action, keys) in lose.into_iter().chain([(a, new)]) {
+            if action.keys == keys {
+                s.keys.remove(action.id);
+            } else {
+                s.keys.insert(action.id.into(), keys);
+            }
+        }
+    });
+    Ok(())
 }
 
 /// An entry of a menu.
@@ -388,6 +477,40 @@ mod tests {
                 assert_eq!(keys.insert(k, a.id), None, "{k}");
             }
         }
+    }
+
+    #[test]
+    fn other_keys() {
+        crate::options::tests::in_a_file(|_| {
+            use crate::options::{get, reset, row_of, set, takes_from};
+            set("key:find", "ctrl+alt+j").unwrap();
+            settings::forget();
+            assert_eq!(get("key:find").unwrap(), "Ctrl+Alt+J");
+            assert!(row_of("key:find").unwrap().changed && tip("Find", "find") == "Find (Ctrl+Alt+J)");
+            // Ctrl+R goes from Reload to Find, and back.
+            assert_eq!(takes_from("key:find", Some("Ctrl+R")).unwrap().0, "Ctrl+R is used by “Reload”");
+            assert_eq!(takes_from("key:find", Some("<Control>r")).unwrap().0, "Ctrl+R is used by “Reload”");
+            assert!(takes_from("key:find", Some("Ctrl+Alt+J")).is_none() && takes_from("key:find", Some("")).is_none());
+            set("key:find", "Ctrl+R").unwrap();
+            assert!(keys("reload").is_empty() && tip("Reload", "reload") == "Reload");
+            assert_eq!(takes_from("key:reload", None).unwrap().0, "Ctrl+R is used by “Find”");
+            reset("key:reload").unwrap();
+            assert!(keys("find").is_empty() && keys("reload") == ["Ctrl+R"]);
+            reset("key:find").unwrap();
+            assert!(settings::peek(|s| s.keys.is_empty()));
+            for wrong in ["X", "Ctrl+C", "Ctrl+", "Shift+Del"] {
+                assert!(set("key:find", wrong).is_err(), "{wrong}");
+            }
+            assert!(set("key:nothing", "Ctrl+Alt+J").is_err());
+            // A command loses them as well.
+            settings::update(Change::Commands, |s| s.commands.push([("id", "1"), ("name", "Make"), ("command", "make"), ("shortcut", "Ctrl+Alt+M")].map(|(k, v)| (k.to_string(), v.to_string())).into()));
+            assert_eq!(takes_from("key:find", Some("Ctrl+Alt+M")).unwrap().0, "Ctrl+Alt+M is used by “Make”");
+            set("key:find", "Ctrl+Alt+M").unwrap();
+            assert_eq!(commands::all(List::Commands)[0].shortcut, "");
+            set("key:find", "").unwrap();
+            settings::forget();
+            assert!(keys("find").is_empty());
+        });
     }
 
     #[test]

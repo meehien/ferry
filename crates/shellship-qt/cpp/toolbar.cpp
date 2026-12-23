@@ -62,37 +62,41 @@ QString ToolItem::text() const { return QCoreApplication::translate("Toolbar", l
 
 QVector<ToolItem> toolItems() {
     static const QVector<ToolItem> own{
-        {"sidebar", "Sidebar", "sidebar-expand-left", "Show sidebar (F9)", ToolItem::Action, "show-sidebar", false},
+        {"sidebar", "Sidebar", "sidebar-expand-left", "Show sidebar", ToolItem::Action, "show-sidebar", false},
         {"back-forward", "Back/Forward", "go-previous", "Back and forward", ToolItem::BackForward, {}, false},
-        {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder (Alt+Up)", ToolItem::Action, "go-up", false},
+        {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder", ToolItem::Action, "go-up", false},
         {"views", "View", "view-list-details", "List, icons or columns", ToolItem::Views, {}, false},
-        {"search", "Search", "search", "Search or jump to (Ctrl+P)", ToolItem::Search, {}, false},
+        {"search", "Search", "search", "Search or jump to", ToolItem::Search, {}, false},
         {"favorites", "Favorites", "starred", "Favorites", ToolItem::Favorites, {}, true},
-        {"connect", "Connect", "network-connect", "Connect to a server (Ctrl+K)", ToolItem::Action, "connect", true},
-        {"terminal", "Terminal", "utilities-terminal", "Open a terminal here, already logged in (Ctrl+Alt+T)", ToolItem::Action, "terminal", true},
-        {"edit", "Edit", "document-edit", "Edit in your editor; saves are uploaded automatically (F4)", ToolItem::Action, "edit", true},
+        {"connect", "Connect", "network-connect", "Connect to a server", ToolItem::Action, "connect", true},
+        {"terminal", "Terminal", "utilities-terminal", "Open a terminal here, already logged in", ToolItem::Action, "terminal", true},
+        {"edit", "Edit", "document-edit", "Edit in your editor; saves are uploaded automatically", ToolItem::Action, "edit", true},
         {"vscode", "VS Code", "code-context", "Open this folder in VS Code (Remote-SSH on servers)", ToolItem::Action, "open-vscode", true},
-        {"sync", "Sync", "folder-sync", "Compare and sync the two panes (Ctrl+Shift+Y)", ToolItem::Action, "sync", true},
-        {"copy", "Copy", "edit-copy", "Copy the selection to the other pane (F5)", ToolItem::Action, "copy-to-other", true},
-        {"move", "Move", "edit-cut", "Move the selection to the other pane (F6)", ToolItem::Action, "move-to-other", true},
-        {"new-folder", "New Folder", "folder-new", "New folder (F7)", ToolItem::Action, "new-folder", false},
-        {"delete", "Delete", "edit-delete", "Delete the selection (F8)", ToolItem::Action, "delete", false},
-        {"info", "Get Info", "document-properties", "Size, permissions and owner (Ctrl+I)", ToolItem::Action, "get-info", false},
-        {"hidden", "Hidden Files", "view-hidden", "Show hidden files (Ctrl+H)", ToolItem::Action, "show-hidden", false},
-        {"sync-browsing", "Sync Browsing", "view-split-left-right", "Sync Browsing: enter folders in both panes at once (Ctrl+Shift+B)", ToolItem::Action, "sync-browsing", false},
-        {"mark-differences", "Differences", "vcs-diff", "Mark what differs between the panes (Ctrl+Shift+M)", ToolItem::Action, "mark-differences", false},
-        {"swap-panes", "Swap Panes", "object-flip-horizontal", "Swap the panes (Ctrl+U)", ToolItem::Action, "swap-panes", false},
-        {"filter", "Filter", "view-filter", "Show only names with a text (Ctrl+Shift+F)", ToolItem::Action, "filter", false},
-        {"reload", "Reload", "view-refresh", "Reload (Ctrl+R)", ToolItem::Action, "reload", false},
-        {"new-tab", "New Tab", "tab-new", "New tab (Ctrl+T)", ToolItem::Action, "new-tab", false},
-        {"transfers", "Transfers", "folder-download", "Transfers (Ctrl+Shift+T)", ToolItem::Action, "show-transfers", false},
-        {"keys", "SSH Keys", "dialog-password", "SSH keys and known hosts (Ctrl+Shift+K)", ToolItem::Action, "ssh-keys", false},
-        {"preferences", "Settings", "configure", "Settings (Ctrl+,)", ToolItem::Action, "preferences", false},
+        {"sync", "Sync", "folder-sync", "Compare and sync the two panes", ToolItem::Action, "sync", true},
+        {"copy", "Copy", "edit-copy", "Copy the selection to the other pane", ToolItem::Action, "copy-to-other", true},
+        {"move", "Move", "edit-cut", "Move the selection to the other pane", ToolItem::Action, "move-to-other", true},
+        {"new-folder", "New Folder", "folder-new", "New folder", ToolItem::Action, "new-folder", false},
+        {"delete", "Delete", "edit-delete", "Delete the selection", ToolItem::Action, "delete", false},
+        {"info", "Get Info", "document-properties", "Size, permissions and owner", ToolItem::Action, "get-info", false},
+        {"hidden", "Hidden Files", "view-hidden", "Show hidden files", ToolItem::Action, "show-hidden", false},
+        {"sync-browsing", "Sync Browsing", "view-split-left-right", "Sync Browsing: enter folders in both panes at once", ToolItem::Action, "sync-browsing", false},
+        {"mark-differences", "Differences", "vcs-diff", "Mark what differs between the panes", ToolItem::Action, "mark-differences", false},
+        {"swap-panes", "Swap Panes", "object-flip-horizontal", "Swap the panes", ToolItem::Action, "swap-panes", false},
+        {"filter", "Filter", "view-filter", "Show only names with a text", ToolItem::Action, "filter", false},
+        {"reload", "Reload", "view-refresh", "Reload", ToolItem::Action, "reload", false},
+        {"new-tab", "New Tab", "tab-new", "New tab", ToolItem::Action, "new-tab", false},
+        {"transfers", "Transfers", "folder-download", "Transfers", ToolItem::Action, "show-transfers", false},
+        {"keys", "SSH Keys", "dialog-password", "SSH keys and known hosts", ToolItem::Action, "ssh-keys", false},
+        {"preferences", "Settings", "configure", "Settings", ToolItem::Action, "preferences", false},
         {"space", "Space", "", "Fixed space", ToolItem::Space, {}, false},
         {"flex-space", "Flexible Space", "", "Space that takes up the free width", ToolItem::FlexSpace, {}, false},
         {"separator", "Separator", "", "Separator line", ToolItem::Separator, {}, false},
     };
     QVector<ToolItem> items = own;
+    // The keys that the actions have now.
+    for (ToolItem &it : items)
+        if (const QByteArray action = it.kind == ToolItem::Search ? QByteArray("quick-open") : it.action; !action.isEmpty())
+            it.tooltip = take(shellship_tip(it.tooltip, action)).toUtf8();
     for (const QString &line : take(shellship_commands("commands")).split(QChar(0x1e), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QChar(0x1f));
         const QByteArray id = "command:" + f.value(0).toUtf8();

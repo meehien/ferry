@@ -419,7 +419,7 @@ WorkspacesDialog::WorkspacesDialog(QWidget *parent) : QDialog(parent) {
         QListWidgetItem *i = m_list->currentItem();
         if (!i)
             return;
-        if (MessageBox::question(this, tr("Delete Workspace"), tr("Delete the workspace “%1”?").arg(i->text())) != QMessageBox::Yes)
+        if (shellship_setting_bool("confirm-remove") && MessageBox::question(this, tr("Delete Workspace"), tr("Delete the workspace “%1”?").arg(i->text())) != QMessageBox::Yes)
             return;
         shellship_delete_workspace(u8(i->text()).constData());
         fill();
@@ -461,7 +461,14 @@ ShortcutsDialog::ShortcutsDialog(QWidget *parent) : QDialog(parent) {
         }
     }
     layout->addWidget(tree);
-    layout->addWidget(ui::closing(this));
+    auto *buttons = ui::closing(this);
+    QPushButton *edit = buttons->addButton(tr("Change…"), QDialogButtonBox::ResetRole);
+    edit->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
+    connect(edit, &QPushButton::clicked, this, [this] {
+        accept();
+        emit change();
+    });
+    layout->addWidget(buttons);
     ui::size(this, "shortcuts");
 }
 

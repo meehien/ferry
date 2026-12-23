@@ -139,11 +139,33 @@ impl Rows {
                 (self.toast)("");
             }
             None => {
-                if let Err(e) = value.map_or_else(|| options::reset(id), |v| options::set(id, v)) {
-                    (self.toast)(&e);
+                if let Some((heading, text)) = options::takes_from(id, value) {
+                    return self.take_keys(id, value, heading, text);
                 }
+                self.store_option(id, value);
             }
         }
+    }
+
+    fn store_option(&self, id: &str, value: Option<&str>) {
+        if let Err(e) = value.map_or_else(|| options::reset(id), |v| options::set(id, v)) {
+            (self.toast)(&e);
+        }
+    }
+
+    /// Something else has these keys: ask first.
+    fn take_keys(&self, id: &str, value: Option<&str>, heading: String, text: String) {
+        let row = self.shown.borrow().iter().find(|s| s.id == id).and_then(|s| s.row.upgrade());
+        let (rows, id, value) = (self.clone(), id.to_string(), value.map(str::to_string));
+        glib::spawn_future_local(async move {
+            let ask = adw::AlertDialog::builder().heading(heading).body(text).build();
+            ask.add_responses(&[("cancel", "Cancel"), ("use", "Use Here")]);
+            ask.set_default_response(Some("use"));
+            ask.set_close_response("cancel");
+            if ask.choose_future(row.as_ref()).await == "use" {
+                rows.store_option(&id, value.as_deref());
+            }
+        });
     }
 
     /// Show all rows again, after a change that was not made in them.
@@ -279,6 +301,25 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
                 w.set_selected(new.iter().position(|(v, _)| *v == r.value).unwrap_or(0) as u32);
             }))
         }
+        Shape::Keys => {
+            let row = adw::ActionRow::builder().title(title).focusable(false).build();
+            let clear = gtk::Button::builder().icon_name("edit-clear-symbolic").tooltip_text("No shortcut").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+            let keys = gtk::Button::builder().valign(gtk::Align::Center).width_request(layout::chars(20)).build();
+            let s = set.clone();
+            clear.connect_clicked(move |_| s(""));
+            record_keys(&keys, set);
+            row.add_suffix(&clear);
+            row.add_suffix(&keys);
+            row.set_activatable_widget(Some(&keys));
+            let (keys, clear) = (keys.downgrade(), clear.downgrade());
+            (row.upcast(), Box::new(move |r| {
+                let (Some(keys), Some(clear)) = (keys.upgrade(), clear.upgrade()) else { return };
+                keys.set_label(if r.value.is_empty() { "None" } else { &r.value });
+                if r.value.is_empty() { keys.add_css_class("dim-label") } else { keys.remove_css_class("dim-label") }
+                clear.set_opacity(if r.value.is_empty() { 0.0 } else { 1.0 });
+                clear.set_sensitive(!r.value.is_empty());
+            }))
+        }
         Shape::Example => {
             let row = adw::ActionRow::builder().title(title).subtitle_selectable(true).css_classes(["property"]).build();
             let weak = row.downgrade();
@@ -339,6 +380,53 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
             }))
         }
     }
+}
+
+/// After a click the button takes the next keys. Escape leaves it as it was, Backspace is no shortcut.
+fn record_keys(button: &gtk::Button, set: Rc<dyn Fn(&str)>) {
+    type GiveBack = Box<dyn FnOnce()>;
+    let recording: Rc<RefCell<Option<(String, GiveBack)>>> = Rc::default();
+    // Back to what it showed.
+    let end = |b: &gtk::Button, recording: &RefCell<Option<(String, GiveBack)>>| {
+        let Some((label, give_back)) = recording.take() else { return false };
+        b.set_label(&label);
+        give_back();
+        true
+    };
+    let r = recording.clone();
+    button.connect_clicked(move |b| {
+        let app = b.root().and_downcast::<gtk::Window>().and_then(|w| w.application());
+        if let Some(app) = app.filter(|_| r.borrow().is_none()) {
+            *r.borrow_mut() = Some((b.label().unwrap_or_default().into(), Box::new(crate::actions::without_keys(&app))));
+            b.set_label("Press the keys…");
+        }
+    });
+    let pressed = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+    let (weak, r) = (button.downgrade(), recording.clone());
+    pressed.connect_key_pressed(move |c, key, _, state| {
+        let Some(b) = weak.upgrade().filter(|_| r.borrow().is_some()) else { return glib::Propagation::Proceed };
+        // Ctrl alone is the first half.
+        if c.current_event().and_then(|e| e.downcast::<gtk::gdk::KeyEvent>().ok()).is_some_and(|e| e.is_modifier()) {
+            return glib::Propagation::Stop;
+        }
+        let mods = state & gtk::accelerator_get_default_mod_mask();
+        end(&b, &r);
+        match key {
+            gtk::gdk::Key::Escape if mods.is_empty() => {}
+            gtk::gdk::Key::BackSpace if mods.is_empty() => set(""),
+            _ => set(&gtk::accelerator_name(key.to_lower(), mods)),
+        }
+        glib::Propagation::Stop
+    });
+    button.add_controller(pressed);
+    let focus = gtk::EventControllerFocus::new();
+    let weak = button.downgrade();
+    focus.connect_leave(move |_| {
+        if let Some(b) = weak.upgrade() {
+            end(&b, &recording);
+        }
+    });
+    button.add_controller(focus);
 }
 
 /// A row with its entry below the title. The style classes are those of an ActionRow.

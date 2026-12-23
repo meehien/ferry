@@ -491,7 +491,7 @@ void TabView::showEmpty() {
         if (!m_filter->text().isEmpty())
             text = tr("Nothing found") + QLatin1Char('\n') + tr("Escape shows everything again.");
         else if (hidden > 0)
-            text += QLatin1Char('\n') + (hidden == 1 ? tr("1 hidden item. Ctrl+H shows it.") : tr("%1 hidden items. Ctrl+H shows them.").arg(hidden));
+            text += QLatin1Char('\n') + take(shellship_hidden_items(hidden));
         m_empty->setText(text);
         m_empty->setGeometry(m_views->rect());
         m_empty->raise();

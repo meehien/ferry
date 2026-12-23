@@ -249,6 +249,7 @@ char *shellship_option_search(const char *text);
 char *shellship_option_search_pages(const char *text);
 char *shellship_option_set(const char *id, const char *value);
 char *shellship_option_reset(const char *id);
+char *shellship_option_takes(const char *id, const char *keys); // null, or the question: heading \x1f text; `keys` null: the default
 char *shellship_settings_export(const char *file);
 char *shellship_settings_import(const char *file);
 // Connections, and the one that the connection window shows (see options.rs).
@@ -372,6 +373,8 @@ void shellship_save_window(int32_t width, int32_t height, bool maximized, const 
 // Names, keys and menus (actions.rs). An action: label, keys. A menu ("bar", "main", "selection", "folder"
 // or "tab"): rows of do (id, label), sub (label) up to its end, own (name) and line.
 enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16, SHELLSHIP_MENU_FAVORITE = 32 };
+char *shellship_tip(const char *text, const char *id); // "text (Ctrl+R)"
+char *shellship_hidden_items(uint32_t n);
 char *shellship_action(const char *id);
 // Rows for the list of shortcuts: heading (or empty), action, keys.
 char *shellship_shortcuts(void);

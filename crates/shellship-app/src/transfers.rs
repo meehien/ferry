@@ -197,7 +197,7 @@ fn panel() -> gtk::Box {
     let clear = text_button("edit-clear-all-symbolic", "Clear Finished");
     clear.connect_clicked(|_| jobs::clear_finished());
     let log = text_button("shellship-log-symbolic", "Log");
-    log.set_tooltip_text(Some("Log (Ctrl+Shift+L)"));
+    crate::actions::tooltip(&log, "Log", "show-log");
     log.set_action_name(Some("win.show-log"));
     head.append(&gtk::Label::builder().label("When all are done").css_classes(["meta"]).valign(gtk::Align::Center).build());
     let labels = || gtk::StringList::new(&Then::ALL.map(Then::label));
@@ -324,7 +324,9 @@ pub fn activity_bar() -> gtk::Box {
     b.append(&kept);
     b.append(&queued);
     b.append(&pause);
-    b.append(&gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").tooltip_text("Transfers (Ctrl+Shift+T)").action_name("win.show-transfers").css_classes(["flat"]).build());
+    let list = gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").action_name("win.show-transfers").css_classes(["flat"]).build();
+    crate::actions::tooltip(&list, "Transfers", "show-transfers");
+    b.append(&list);
 
     let weak = b.downgrade();
     let update = move || -> bool {

@@ -10,10 +10,13 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPixmap>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -21,6 +24,9 @@
 
 #include "bridge.h"
 #include "layout.h"
+#include "messagebox.h"
+
+#include <functional>
 
 namespace {
 
@@ -53,6 +59,27 @@ public:
         }
         return QObject::eventFilter(o, e);
     }
+};
+
+// Escape and Backspace alone are no shortcuts: `done` gets whether to clear it.
+class KeysGuard : public QObject {
+public:
+    KeysGuard(QObject *parent, std::function<void(bool)> done) : QObject(parent), m_done(std::move(done)) {}
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::KeyPress) {
+            const auto *k = static_cast<QKeyEvent *>(e);
+            if (k->modifiers() == Qt::NoModifier && (k->key() == Qt::Key_Escape || k->key() == Qt::Key_Backspace)) {
+                m_done(k->key() == Qt::Key_Backspace);
+                return true;
+            }
+        } else if (e->type() == QEvent::FocusOut) {
+            m_done(false);
+        }
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    std::function<void(bool)> m_done;
 };
 
 } // namespace
@@ -97,6 +124,8 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
             static_cast<QLineEdit *>(m_control)->setModified(false);
         if (m_source != Settings)
             return set(QString());
+        if (!mayTakeKeys(nullptr))
+            return;
         report(take(shellship_option_reset(m_row.value(Id).toUtf8().constData())));
         reload();
     });
@@ -152,6 +181,8 @@ void OptionRow::build() {
         t->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_control = t;
         return;
+    } else if (kind == QLatin1String("keys")) {
+        buildKeys();
     } else if (isText()) {
         auto *e = new QLineEdit(this);
         e->setPlaceholderText(detail.value(0));
@@ -192,6 +223,41 @@ void OptionRow::build() {
     }
     m_control->setFocusPolicy(Qt::StrongFocus);
     m_control->installEventFilter(new WheelGuard(m_control));
+}
+
+void OptionRow::buildKeys() {
+    auto *k = new QKeySequenceEdit(this);
+    k->setMaximumSequenceLength(1);
+    // Ctrl alone, or Escape: it shows again what it was.
+    connect(k, &QKeySequenceEdit::editingFinished, this, [this, k] {
+        const QString keys = k->keySequence().toString(QKeySequence::PortableText);
+        if (keys.isEmpty())
+            display(m_row);
+        else if (keys != m_row.value(Value))
+            set(keys);
+    });
+    k->installEventFilter(new KeysGuard(k, [this](bool clear) { clear ? set(QString()) : display(m_row); }));
+    if (auto *e = k->findChild<QLineEdit *>()) {
+        e->setPlaceholderText(tr("None"));
+        QAction *a = e->addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), QLineEdit::TrailingPosition);
+        a->setObjectName(QStringLiteral("no-keys"));
+        a->setToolTip(tr("No shortcut"));
+        connect(a, &QAction::triggered, this, [this] { set(QString()); });
+    }
+    m_control = k;
+}
+
+// Something else has the keys (null: the default ones): ask first.
+bool OptionRow::mayTakeKeys(const char *keys) {
+    const QString question = take(shellship_option_takes(m_row.value(Id).toUtf8().constData(), keys));
+    if (question.isEmpty())
+        return true;
+    MessageBox ask(QMessageBox::Question, tr("Keyboard Shortcut"), question.section(FieldEnd, 0, 0), QMessageBox::Cancel, this);
+    ask.setInformativeText(question.section(FieldEnd, 1));
+    QPushButton *yes = ask.addButton(tr("Use Here"), QMessageBox::AcceptRole);
+    ask.setDefaultButton(yes);
+    ask.exec();
+    return ask.clickedButton() == yes;
 }
 
 bool OptionRow::isText() const {
@@ -261,6 +327,11 @@ void OptionRow::display(const QStringList &row) {
         // Not under the user's cursor.
         if (!e->isModified() || !e->hasFocus())
             e->setText(kind == QLatin1String("text") && value == detail.value(1) ? QString() : value);
+    } else if (kind == QLatin1String("keys")) {
+        auto *k = static_cast<QKeySequenceEdit *>(m_control);
+        k->setKeySequence(QKeySequence(value, QKeySequence::PortableText));
+        if (auto *a = k->findChild<QAction *>(QStringLiteral("no-keys")))
+            a->setVisible(!value.isEmpty());
     } else if (kind == QLatin1String("colour")) {
         fillColours();
     } else {
@@ -292,6 +363,10 @@ void OptionRow::set(const QString &value) {
         write.begin()[m_source - 1](id.constData(), v.constData());
         reload();
         emit edited();
+        return;
+    }
+    if (!mayTakeKeys(v.constData())) {
+        display(m_row);
         return;
     }
     const QString error = take(shellship_option_set(id.constData(), v.constData()));

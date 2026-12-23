@@ -54,17 +54,20 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     whenDone->setBuddy(m_then);
     fillThen();
     connect(m_then, &QComboBox::activated, this, [](int n) { shellship_then_choose(n); });
-    // The first entry tells what the settings say.
-    connect(Hub::instance(), &Hub::settingsChanged, this, [this](const QString &kind) {
-        if (kind == QLatin1String("Transfers"))
-            fillThen();
-    });
     bar->addWidget(m_then);
     auto *log = new QPushButton(QIcon::fromTheme(QStringLiteral("view-list-text")), tr("Log"), this);
     log->setFlat(true);
-    log->setToolTip(tr("Log (Ctrl+Shift+L)"));
+    const auto tip = [log] { log->setToolTip(take(shellship_tip(tr("Log").toUtf8().constData(), "show-log"))); };
+    tip();
     connect(log, &QPushButton::clicked, this, [this] { LogWindow::present(window()); });
     bar->addWidget(log);
+    // The first entry tells what the settings say.
+    connect(Hub::instance(), &Hub::settingsChanged, this, [this, tip](const QString &kind) {
+        if (kind == QLatin1String("Transfers"))
+            fillThen();
+        if (kind == QLatin1String("Keys"))
+            tip();
+    });
     m_pauseAll = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-pause")), tr("Pause All"), this);
     m_pauseAll->setFlat(true);
     connect(m_pauseAll, &QPushButton::clicked, this, [this] {

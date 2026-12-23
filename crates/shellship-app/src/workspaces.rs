@@ -35,8 +35,13 @@ fn fill(ctx: &Rc<Ctx>, group: &adw::PreferencesGroup, dialog: &adw::Dialog, rows
         let name = ws.name.clone();
         let (c, g, d, r) = (ctx.clone(), group.clone(), dialog.clone(), rows.clone());
         del.connect_clicked(move |_| {
-            settings::update(Change::Session, |s| s.workspaces.retain(|w| w.name != name));
-            fill(&c, &g, &d, &r);
+            let (name, c, g, d, r) = (name.clone(), c.clone(), g.clone(), d.clone(), r.clone());
+            glib::spawn_future_local(async move {
+                if crate::connect::confirm_remove(&d, &name, "").await {
+                    settings::update(Change::Session, |s| s.workspaces.retain(|w| w.name != name));
+                    fill(&c, &g, &d, &r);
+                }
+            });
         });
         row.add_suffix(&del);
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));

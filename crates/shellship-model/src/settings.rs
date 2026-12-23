@@ -26,6 +26,8 @@ pub enum Change {
     Layout,
     /// The user's own commands, and editors for file types.
     Commands,
+    /// The keys of actions.
+    Keys,
     /// Open tabs and other window state, saved at close; nothing listens.
     Session,
 }
@@ -378,6 +380,12 @@ pub struct Settings {
     pub copying: crate::copying::Copying,
     /// Ask before deleting.
     pub confirm_delete: bool,
+    /// Ask before a connection or a workspace is deleted.
+    pub confirm_remove: bool,
+    /// Names that exist at the target: "ask", or the answer (see `fileops::Resolve`).
+    pub taken_names: String,
+    /// Keys that the user chose, by action; "": none.
+    pub keys: BTreeMap<String, String>,
     /// Reopen the last tabs at start (else the home folder in both panes).
     pub restore_session: bool,
     /// Ask before quitting while transfers run or wait.
@@ -446,6 +454,9 @@ impl Default for Settings {
             temporary_names: true,
             copying: Default::default(),
             confirm_delete: true,
+            confirm_remove: true,
+            taken_names: "ask".into(),
+            keys: BTreeMap::new(),
             restore_session: true,
             confirm_quit: true,
             front_end: "auto".into(),
@@ -477,7 +488,7 @@ fn path() -> PathBuf {
     if let Ok(p) = std::env::var("SHELLSHIP_SETTINGS") {
         return p.into();
     }
-    crate::util::config_dir().join("shellship").join("settings.ini")
+    shellship_core::private::portable_dir().map_or_else(|| crate::util::config_dir().join("shellship"), PathBuf::from).join("settings.ini")
 }
 
 fn split_list(s: &str) -> Vec<String> {
@@ -590,6 +601,11 @@ impl Settings {
                 }
             }
         }
+        for id in kf.keys("shortcuts").unwrap_or_default() {
+            if let Some(keys) = get("shortcuts", &id).filter(|k| crate::actions::find(&id).is_some() && (k.is_empty() || crate::shortcut::Shortcut::parse(k).is_ok())) {
+                s.keys.insert(id, keys);
+            }
+        }
         for group in kf.groups().iter().filter(|g| g.starts_with("saved:")) {
             let values: BTreeMap<String, String> = kf.keys(group).unwrap_or_default().into_iter().filter_map(|k| Some((k.clone(), get(group, &k)?))).collect();
             if values.get("name").is_some_and(|n| !n.is_empty()) {
@@ -685,6 +701,9 @@ impl Settings {
             kf.set_integer(&group, "active", ws.active as i32);
         }
         kf.set_integer("general", "settings-version", SETTINGS_VERSION);
+        for (id, keys) in &self.keys {
+            kf.set_string("shortcuts", id, keys);
+        }
         for (id, line) in &self.terminal_lines {
             kf.set_string("terminals", id, line);
         }
@@ -738,7 +757,7 @@ pub fn get() -> Settings {
 }
 
 /// Part of the current settings, without a copy of all.
-pub(crate) fn peek<T>(f: impl FnOnce(&Settings) -> T) -> T {
+pub fn peek<T>(f: impl FnOnce(&Settings) -> T) -> T {
     CURRENT.with(|c| {
         if c.borrow().is_none() {
             *c.borrow_mut() = Some(Settings::load());
@@ -795,7 +814,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);
-    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Views, Change::Layout] {
+    for change in [Change::Theme, Change::Toolbar, Change::Favorites, Change::Transfers, Change::Editing, Change::Commands, Change::Browsing, Change::Views, Change::Layout, Change::Keys] {
         update(change, |_| {});
     }
     Ok(())

@@ -4,19 +4,55 @@ use shellship_model::actions::{self, Entry};
 use shellship_model::shortcut::Shortcut;
 use gtk::{gio, prelude::*};
 
-/// GTK has no menu bar here, and its toolbar is the title bar.
-const NOT_HERE: &[&str] = &["show-menu-bar", "show-toolbar"];
+fn is_here(id: &str) -> bool {
+    actions::is_in(shellship_model::options::FrontEnd::Gtk, id)
+}
 
 pub fn install_keys(app: &adw::Application) {
-    for a in actions::ACTIONS.iter().filter(|a| !NOT_HERE.contains(&a.id)) {
+    for a in actions::ACTIONS.iter().filter(|a| is_here(a.id)) {
         let keys: Vec<String> = actions::keys(a.id).iter().filter_map(|k| Shortcut::parse(k).ok()).map(|k| k.for_gtk()).collect();
         app.set_accels_for_action(&format!("win.{}", a.id), &keys.iter().map(String::as_str).collect::<Vec<_>>());
     }
 }
 
+/// The user changes keys in the settings.
+pub fn follow_keys(app: &adw::Application) {
+    install_keys(app);
+    let app = app.clone();
+    shellship_model::settings::listen(move |change| {
+        if change == shellship_model::settings::Change::Keys {
+            install_keys(&app);
+        }
+        true
+    });
+}
+
+/// The tooltip of a widget that stays: its key can change.
+pub fn tooltip(w: &impl IsA<gtk::Widget>, text: &'static str, id: &'static str) {
+    w.set_tooltip_text(Some(&actions::tip(text, id)));
+    let weak = w.upcast_ref::<gtk::Widget>().downgrade();
+    shellship_model::settings::listen(move |change| {
+        let Some(w) = weak.upgrade() else { return false };
+        if change == shellship_model::settings::Change::Keys {
+            w.set_tooltip_text(Some(&actions::tip(text, id)));
+        }
+        true
+    });
+}
+
+/// While keys are recorded none of them does what it does otherwise. Gives them back.
+pub fn without_keys(app: &gtk::Application) -> impl FnOnce() + 'static {
+    let all: Vec<_> = app.list_action_descriptions().into_iter().map(|a| (app.accels_for_action(&a), a)).filter(|(k, _)| !k.is_empty()).collect();
+    for (_, a) in &all {
+        app.set_accels_for_action(a, &[]);
+    }
+    let app = app.clone();
+    move || all.iter().for_each(|(k, a)| app.set_accels_for_action(a, &k.iter().map(|k| k.as_str()).collect::<Vec<_>>()))
+}
+
 pub fn menu(entries: Vec<Entry>) -> gio::Menu {
     let menu = gio::Menu::new();
-    for part in actions::only(entries, &|id| !NOT_HERE.contains(&id)).split(|e| *e == Entry::Line) {
+    for part in actions::only(entries, &is_here).split(|e| *e == Entry::Line) {
         let section = gio::Menu::new();
         for e in part {
             match e {

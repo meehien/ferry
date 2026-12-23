@@ -72,6 +72,20 @@ pub enum Resolve {
     Different,
 }
 
+impl Resolve {
+    /// None: ask.
+    pub(crate) fn parse(id: &str) -> Option<Resolve> {
+        match id {
+            "replace" => Some(Resolve::Replace),
+            "older" => Some(Resolve::Older),
+            "different" => Some(Resolve::Different),
+            "skip" => Some(Resolve::Skip),
+            "keep" => Some(Resolve::KeepBoth),
+            _ => None,
+        }
+    }
+}
+
 /// Apply the answer: the items to queue (possibly none).
 fn resolve(mut items: Vec<Item>, taken: &HashSet<String>, how: Resolve) -> Vec<Item> {
     match how {
@@ -163,7 +177,8 @@ pub fn transfer(mut items: Vec<Item>, dest: &Location, taken: HashSet<String>, i
         text.push_str(" Replace Older does this only for files that are older than the new ones.");
     }
     let q = Question { heading, text, op, items, dest: dest.clone(), taken, rules };
-    match form.and_then(Form::existing) {
+    let answer = form.map_or_else(|| Resolve::parse(&crate::settings::peek(|s| s.taken_names.clone())), Form::existing);
+    match answer.filter(|a| *a != Resolve::Older || q.older()) {
         Some(how) => {
             q.answer(how);
             Start::Queued
@@ -448,6 +463,9 @@ mod tests {
             // A move takes everything.
             let Start::Ask(q) = start(&["a.log", "b"], &["a.log", "b"], true) else { panic!() };
             assert!(q.items.len() == 2 && !q.older() && q.rules.masks.is_empty());
+            // The settings can answer; "older" is no answer for a move.
+            crate::options::set("taken-names", "older").unwrap();
+            assert!(matches!(start(&["b"], &["b"], true), Start::Ask(_)));
         });
     }
 

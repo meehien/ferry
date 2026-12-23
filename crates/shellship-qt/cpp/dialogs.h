@@ -66,6 +66,9 @@ class ShortcutsDialog : public QDialog {
     Q_OBJECT
 public:
     explicit ShortcutsDialog(QWidget *parent = nullptr);
+
+signals:
+    void change();
 };
 
 // Quick Select (Ctrl+Shift+S): select, add or remove items by pattern.

@@ -14,6 +14,17 @@ pub unsafe extern "C" fn shellship_action(id: *const c_char) -> *mut c_char {
     out([actions::label(&id), &actions::keys(&id).join(" ")].join(FIELD))
 }
 
+/// A text with the key of an action, for a tooltip.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tip(text: *const c_char, id: *const c_char) -> *mut c_char {
+    out(actions::tip(&unsafe { arg(text) }, &unsafe { arg(id) }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_hidden_items(n: u32) -> *mut c_char {
+    out(actions::hidden_items(n))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_shortcuts() -> *mut c_char {
     let mut rows = Vec::new();
