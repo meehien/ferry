@@ -4,6 +4,7 @@
 //! still does this itself; the Qt front end uses this.)
 
 use std::cell::{Cell, Ref, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::history::History;
@@ -18,6 +19,8 @@ pub enum Event {
     Loading,
     /// The listing is ready; select `select` if given.
     Loaded { select: Option<String> },
+    /// Something changed in the folder, and this is the new listing.
+    Changed,
     /// There are more sizes of folders in the listing.
     Sizes,
     /// Listing failed.
@@ -34,7 +37,12 @@ pub struct Browser {
     generation: Cell<u64>,
     loading: Cell<bool>,
     listener: RefCell<Option<Listener>>,
+    /// Of the folder that is shown, if it is on this computer.
+    watch: RefCell<Option<(PathBuf, shellship_core::watch::Watch)>>,
 }
+
+/// So long after a change the folder is read again, with all that came since.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Browser {
     pub fn new(loc: Location) -> Rc<Browser> {
@@ -46,6 +54,7 @@ impl Browser {
             generation: Cell::new(0),
             loading: Cell::new(false),
             listener: RefCell::new(None),
+            watch: RefCell::new(None),
         })
     }
 
@@ -151,6 +160,55 @@ impl Browser {
         }
     }
 
+    /// Hear of changes in the folder that is shown from now on.
+    async fn follow(self: &Rc<Self>, loc: &Location) {
+        let Location::Local(path) = loc else {
+            self.watch.take();
+            return;
+        };
+        if self.watch.borrow().as_ref().is_some_and(|(p, _)| p == path) {
+            return;
+        }
+        self.watch.take();
+        let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let (at, path) = (path.clone(), path.clone());
+        // A folder that cannot be watched is shown as it is now.
+        let Ok(watch) = crate::rt::blocking(move || shellship_core::watch::list(&at, move || _ = tx.send(()))).await else { return };
+        if !self.shows(&path) {
+            return;
+        }
+        *self.watch.borrow_mut() = Some((path.clone(), watch));
+        let weak = Rc::downgrade(self);
+        crate::exec::spawn_local(async move {
+            // It ends with the watch.
+            while heard.recv().await.is_some() {
+                crate::exec::sleep(PAUSE).await;
+                while heard.try_recv().is_ok() {}
+                let Some(generation) = weak.upgrade().map(|b| b.generation.get()) else { return };
+                let result = vfs::list(&Location::Local(path.clone())).await;
+                let Some(b) = weak.upgrade() else { return };
+                // The user went elsewhere or reloaded.
+                if b.generation.get() != generation || !b.shows(&path) {
+                    continue;
+                }
+                match result {
+                    Ok(entries) => {
+                        *b.entries.borrow_mut() = entries;
+                        b.emit(Event::Changed);
+                    }
+                    Err(message) => {
+                        b.watch.take();
+                        b.emit(Event::Failed { message, remote: false });
+                    }
+                }
+            }
+        });
+    }
+
+    fn shows(&self, path: &std::path::Path) -> bool {
+        matches!(&*self.loc.borrow(), Location::Local(p) if p == path)
+    }
+
     pub fn load(self: &Rc<Self>, select: Option<String>) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -188,6 +246,10 @@ impl Browser {
                         }
                     }
                 }
+            // First the watch, so that no change is missed.
+            if let Some(b) = weak.upgrade() {
+                b.follow(&loc).await;
+            }
             let result = vfs::list(&loc).await;
             let Some(b) = weak.upgrade() else { return };
             if b.generation.get() != generation {
@@ -218,5 +280,54 @@ pub fn device_name(loc: &Location) -> String {
             let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
             if ok && n > 0 { String::from_utf8_lossy(&buf[..n]).into_owned() } else { "localhost".into() }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct Here;
+
+    impl crate::exec::Executor for Here {
+        fn spawn_local(&self, f: crate::exec::LocalFuture) {
+            tokio::task::spawn_local(f);
+        }
+        fn after(&self, d: Duration, f: Box<dyn FnOnce()>) {
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(d).await;
+                f();
+            });
+        }
+        fn every(&self, _: Duration, _: Box<dyn FnMut() -> bool>) {}
+    }
+
+    #[test]
+    fn follows_the_folder() {
+        crate::options::tests::in_a_file(|_| {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            tokio::task::LocalSet::new().block_on(&rt, async {
+                crate::exec::install(Here);
+                let base = std::env::temp_dir().join(format!("shellship-test-browser-{}", std::process::id()));
+                std::fs::create_dir_all(base.join("in")).unwrap();
+                let b = Browser::new(Location::Local(base.clone()));
+                let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                b.listen(move |e| drop(tx.send(e)));
+                let mut until = async |wanted: fn(&Event) -> bool| {
+                    while !wanted(&tokio::time::timeout(Duration::from_secs(10), events.recv()).await.expect("nothing was heard").unwrap()) {}
+                };
+                let names = || b.entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+                b.reload();
+                until(|e| matches!(e, Event::Loaded { .. })).await;
+                assert_eq!(names(), ["in"]);
+                std::fs::write(base.join("new"), "x").unwrap();
+                until(|e| *e == Event::Changed).await;
+                assert!(names().contains(&"new".to_string()));
+                // The folder is gone.
+                std::fs::remove_dir_all(&base).unwrap();
+                until(|e| matches!(e, Event::Failed { .. })).await;
+            });
+        });
     }
 }

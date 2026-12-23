@@ -107,6 +107,7 @@ private:
     void closeFilter();
     void focusFirst();
     void askFree();
+    void showListing(bool again);
     void onEvent(int kind, const QString &text);
     void rebuildPathBar();
     void setViewMode(ViewMode mode);

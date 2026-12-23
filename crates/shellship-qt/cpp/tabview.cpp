@@ -15,6 +15,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTimer>
@@ -404,6 +405,8 @@ QString TabView::display() const { return take(shellship_browser_display(m_id));
 bool TabView::remote() const { return shellship_browser_remote(m_id); }
 
 QString TabView::status() const {
+    if (m_pages->currentIndex() == MessagePage)
+        return {};
     int shown = 0, hidden = 0;
     for (int r = 0; r < m_model->rowCount(); ++r)
         if (m_model->item(r).isFile())
@@ -702,6 +705,16 @@ void TabView::listInto(QListWidget *list, const QString &encoded, const QString 
     shellship_list(req, u8(encoded).constData());
 }
 
+// What the browser has listed. `again`: count the sizes of folders once more.
+void TabView::showListing(bool again) {
+    m_model->clear();
+    applyView();
+    shellship_view_count_sizes(m_id, again);
+    m_model->load(m_id, remote(), remote() ? QString() : display(), shellship_setting_bool("parent-row") && !take(shellship_location_parent(u8(encoded()).constData())).isEmpty());
+    regroup();
+    m_pages->setCurrentIndex(ListPage);
+}
+
 void TabView::onEvent(int kind, const QString &text) {
     switch (kind) {
     case SHELLSHIP_EVENT_MOVED: {
@@ -722,12 +735,7 @@ void TabView::onEvent(int kind, const QString &text) {
     case SHELLSHIP_EVENT_LOADED: {
         m_listed = true;
         askFree();
-        m_model->clear();
-        applyView();
-        shellship_view_count_sizes(m_id, true);
-        m_model->load(m_id, remote(), remote() ? QString() : display(), shellship_setting_bool("parent-row") && !take(shellship_location_parent(u8(encoded()).constData())).isEmpty());
-        regroup();
-        m_pages->setCurrentIndex(ListPage);
+        showListing(true);
         QModelIndex current;
         // After a refresh: the same items selected again, where still there.
         const QStringList keep = std::exchange(m_keep, {});
@@ -770,12 +778,36 @@ void TabView::onEvent(int kind, const QString &text) {
         emit loaded();
         break;
     }
+    case SHELLSHIP_EVENT_CHANGED: {
+        // The list stays where it is, with the same items selected.
+        const QStringList names = selectedNames();
+        const QModelIndex at = m_view->currentIndex();
+        const QString currentName = at.isValid() ? m_model->item(m_proxy->mapToSource(at).row()).name : QString();
+        QHash<QAbstractItemView *, int> places;
+        for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_view), static_cast<QAbstractItemView *>(m_icons), static_cast<QAbstractItemView *>(m_currentList)})
+            places.insert(v, v->verticalScrollBar()->value());
+        showListing(false);
+        selectNames(names, 0);
+        for (int r = 0; r < m_proxy->rowCount(); ++r) {
+            const QModelIndex i = m_proxy->index(r, 0);
+            if (m_model->item(m_proxy->mapToSource(i).row()).name == currentName) {
+                m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+                break;
+            }
+        }
+        for (auto p = places.cbegin(); p != places.cend(); ++p)
+            p.key()->verticalScrollBar()->setValue(p.value());
+        emit changed();
+        break;
+    }
     case SHELLSHIP_EVENT_SIZES:
         m_model->updateSizes();
         break;
     case SHELLSHIP_EVENT_FAILED:
         m_listed = false;
         m_free.clear();
+        // Nothing of the old list can be selected or counted.
+        m_model->clear();
         m_message->setText(text);
         m_retry->setVisible(true);
         m_pages->setCurrentIndex(MessagePage);

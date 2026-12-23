@@ -29,13 +29,29 @@ pub fn folder(root: &Path, each: impl Fn(Change) + Send + 'static) -> Result<Wat
         Ok(e) => changes(&at, &e).into_iter().for_each(&each),
         Err(_) => each(Change::Lost),
     };
-    let config = Config::default().with_follow_symlinks(false).with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
-    let mut w = RecommendedWatcher::new(heard, config)?;
+    let mut w = RecommendedWatcher::new(heard, config())?;
     w.watch(&root, RecursiveMode::Recursive).map_err(|e| match e.kind {
         ErrorKind::MaxFilesWatch => anyhow::anyhow!("this folder has more folders in it than the system can watch (fs.inotify.max_user_watches)"),
         _ => e.into(),
     })?;
     Ok(Watch(w))
+}
+
+/// Only the folder itself: `each` is called for whatever its list shows, also
+/// new permissions.
+pub fn list(folder: &Path, each: impl Fn() + Send + 'static) -> Result<Watch> {
+    let heard = move |e: notify::Result<Event>| {
+        if !e.is_ok_and(|e| matches!(e.kind, EventKind::Access(_)) && e.kind != EventKind::Access(AccessKind::Close(AccessMode::Write))) {
+            each();
+        }
+    };
+    let mut w = RecommendedWatcher::new(heard, config())?;
+    w.watch(folder, RecursiveMode::NonRecursive)?;
+    Ok(Watch(w))
+}
+
+fn config() -> Config {
+    Config::default().with_follow_symlinks(false).with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE)
 }
 
 fn changes(root: &Path, e: &Event) -> Vec<Change> {

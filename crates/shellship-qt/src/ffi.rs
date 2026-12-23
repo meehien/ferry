@@ -246,6 +246,7 @@ pub const EVENT_FAILED: i32 = 3;
 pub const EVENT_SIZES: i32 = 4;
 /// The name, colour or pin of the tab.
 pub const EVENT_LOOK: i32 = 5;
+pub const EVENT_CHANGED: i32 = 6;
 /// For id 0: the transfer queue changed.
 pub const EVENT_JOBS: i32 = 10;
 /// For id 0: a folder changed (text: its encoded location); reload tabs showing it.
@@ -305,6 +306,7 @@ pub unsafe extern "C" fn shellship_browser_new(encoded: *const c_char) -> u64 {
             Event::Moved => (EVENT_MOVED, None),
             Event::Loading => (EVENT_LOADING, None),
             Event::Loaded { select } => (EVENT_LOADED, select),
+            Event::Changed => (EVENT_CHANGED, None),
             Event::Sizes => (EVENT_SIZES, None),
             Event::Failed { message, .. } => (EVENT_FAILED, Some(message)),
         };
