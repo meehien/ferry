@@ -8,7 +8,8 @@ pkgdesc="Dual-pane SFTP and SCP file manager (Qt 6 on Plasma and LXQt, GTK 4 els
 arch=(x86_64 aarch64)
 url="https://github.com/meehien/shellship"
 license=(GPL-3.0-or-later)
-options=(!debug)
+# makepkg's LTO flags leave the C code of aws-lc-sys (the crypto library of the built-in SSH) without symbols for rustc.
+options=(!debug !lto)
 depends=(gtk4 libadwaita glib2 qt6-base qt6-svg libarchive hicolor-icon-theme)
 makedepends=(git cargo cmake ninja)
 optdepends=(
