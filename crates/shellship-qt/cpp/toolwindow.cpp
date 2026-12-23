@@ -6,7 +6,6 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QStyledItemDelegate>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -14,6 +13,7 @@
 #include "bridge.h"
 #include "dialogs.h"
 #include "hub.h"
+#include "layout.h"
 #include "optionrow.h"
 #include "style.h"
 
@@ -95,7 +95,6 @@ ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
 
     auto *form = new QWidget(this);
     auto *rows = new QVBoxLayout(form);
-    rows->setContentsMargins(0, 0, 0, 0);
     QWidget *first = nullptr;
     for (const QString &line : take(shellship_tool_rows()).split(RowEnd, Qt::SkipEmptyParts)) {
         auto *row = new OptionRow(line.split(FieldEnd), OptionRow::Tool, form);
@@ -109,7 +108,7 @@ ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
         rows->addWidget(row);
     }
     rows->addStretch(1);
-    l->addWidget(form);
+    l->addWidget(ui::scrolled(form, this));
     if (!heads.isEmpty()) {
         m_lines = new LineModel(heads.split(FieldEnd), this);
         auto *view = new QTreeView(this);
@@ -127,25 +126,18 @@ ToolWindow::ToolWindow(QWidget *parent) : QDialog(parent) {
         connect(view, &QTreeView::activated, this, [](const QModelIndex &i) { shellship_tool_open(i.row()); });
         l->addWidget(view, 1);
     }
-    m_status = new QLabel(this);
-    m_status->setWordWrap(true);
+    m_status = ui::note(QString(), this);
     l->addWidget(m_status);
-    auto *bottom = new QHBoxLayout();
-    auto *close = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-close")), tr("Close"), this);
-    close->setAutoDefault(false);
-    m_go = new QPushButton(this);
+    auto *buttons = ui::closing(this);
+    m_go = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
     m_go->setDefault(true);
-    bottom->addStretch(1);
-    bottom->addWidget(m_go);
-    bottom->addWidget(close);
-    l->addLayout(bottom);
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
+    l->addWidget(buttons);
     connect(m_go, &QPushButton::clicked, this, [] { shellship_tool_press(); });
     refresh();
     wait();
     if (first)
         first->setFocus();
-    resize(heads.isEmpty() ? 520 : 760, heads.isEmpty() ? sizeHint().height() : 680);
+    ui::size(this, heads.isEmpty() ? "tool-form" : "tool-list");
 }
 
 ToolWindow::~ToolWindow() { shellship_tool_close(); }

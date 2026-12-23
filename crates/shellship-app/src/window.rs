@@ -6,6 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
@@ -21,8 +22,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .default_height(settings::get().window_size.1)
         .maximized(settings::get().window_maximized)
         // Minimum size, required with breakpoints (see toolbar::install).
-        .width_request(760)
-        .height_request(480)
+        .width_request(layout::chars(90))
+        .height_request(layout::lines(24))
         .build();
 
     let toolbar = adw::ToolbarView::new();
@@ -433,8 +434,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "add-favorite", |c| {
         if let Some(t) = c.active_tab() {
             let loc = t.loc.borrow().clone();
-            crate::favorites::set_favorite(&loc, true);
-            c.toast(&format!("Added “{}” to Favorites", loc.name()));
+            let on = !settings::get().favorites.contains(&loc.encode());
+            crate::favorites::set_favorite(&loc, on);
+            c.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
         }
     });
     let remove = gio::SimpleAction::new("remove-favorite", Some(glib::VariantTy::STRING));
@@ -535,13 +537,8 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // SSH keys.
     let w = window.clone();
-    add(window, ctx, "ssh-keys", move |_| crate::keysui::dialog(None).present(Some(&w)));
-    let w = window.clone();
-    add(window, ctx, "install-key", move |c| {
+    add(window, ctx, "ssh-keys", move |c| {
         let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
-        if server.is_none() {
-            c.toast("Open a server tab first; then pick a key and choose Install on Server");
-        }
         crate::keysui::dialog(server).present(Some(&w));
     });
 
@@ -615,7 +612,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     });
     window.add_action(&filter_tag);
 
-    // Preview, Quick Open, Quick Select, workspaces.
+    // Preview, Quick Open, Select by Pattern, workspaces.
     add(window, ctx, "preview", crate::preview::preview);
     add(window, ctx, "quick-open", |c| crate::quickopen::open(c, ""));
     let qo = gio::SimpleAction::new("quick-open-with", Some(glib::VariantTy::STRING));
@@ -623,68 +620,19 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     qo.connect_activate(move |_, v| crate::quickopen::open(&c, v.and_then(|v| v.str()).unwrap_or("")));
     window.add_action(&qo);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
+    add(window, ctx, "select-all", with_tab(|t| t.select_all()));
+    add(window, ctx, "delete-permanently", |c| crate::fileops::delete(c, true));
     add(window, ctx, "select-invert", with_tab(|t| t.invert_selection()));
     add(window, ctx, "workspaces", crate::workspaces::dialog);
     let w = window.clone();
     add(window, ctx, "show-log", move |_| crate::logwin::show(&w));
     let w = window.clone();
     add(window, ctx, "quit", move |_| w.close());
-    let (w, a) = (window.clone(), app.clone());
-    add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog(&a).present(Some(&w)));
+    let w = window.clone();
+    add(window, ctx, "shortcuts", move |_| crate::shortcuts::dialog().present(Some(&w)));
 
 
-    for (action, accels) in [
-        ("win.show-sidebar", &["F9"][..]),
-        ("win.show-transfers", &["<Control><Shift>t"]),
-        ("win.preferences", &["<Control>comma"]),
-        ("win.show-hidden", &["<Control>h"]),
-        ("win.view-options", &["<Control>j"]),
-        ("win.reload", &["<Control>r"]),
-        ("win.new-tab", &["<Control>t"]),
-        ("win.close-tab", &["<Control>w"]),
-        ("win.open-in-new-tab", &["<Control>Return"]),
-        ("win.open-in-other", &["<Control><Shift>o"]),
-        ("win.swap-panes", &["<Control>u"]),
-        ("win.mark-differences", &["<Control><Shift>m"]),
-        ("win.filter", &["<Control><Shift>f"]),
-        ("win.select-invert", &["<Control><Shift>a"]),
-        ("win.copy-to", &["<Control>F5"]),
-        ("win.move-to", &["<Control>F6"]),
-        ("win.connect", &["<Control>k"]),
-        ("win.ssh-keys", &["<Control><Shift>k"]),
-        ("win.back", &["<Alt>Left"]),
-        ("win.forward", &["<Alt>Right"]),
-        ("win.go-up", &["<Alt>Up"]),
-        ("win.go-home", &["<Alt>Home"]),
-        ("win.add-favorite", &["<Control>d"]),
-        ("win.copy-to-other", &["F5"]),
-        ("win.copy-with-options", &["<Shift>F5"]),
-        ("win.move-to-other", &["F6"]),
-        ("win.new-folder", &["F7"]),
-        ("win.new-file", &["<Shift>F7"]),
-        ("win.new-folder-with", &["<Control><Shift>n"]),
-        ("win.find", &["<Control>f"]),
-        ("win.delete", &["F8"]),
-        ("win.rename", &["F2"]),
-        ("win.duplicate", &["<Control><Shift>d"]),
-        ("win.get-info", &["<Control>i"]),
-        ("win.checksums", &["<Control><Shift>i"]),
-        ("win.sync", &["<Control><Shift>y"]),
-        ("win.shortcuts", &["<Control>question"]),
-        ("win.quit", &["<Control>q"]),
-        ("win.quick-open", &["<Control>p"]),
-        ("win.quick-select", &["<Control><Shift>s"]),
-        ("win.workspaces", &["<Control><Alt>w"]),
-        ("win.show-log", &["<Control><Shift>l"]),
-        ("win.sync-browsing", &["<Control><Shift>b"]),
-        ("win.copy-path", &["<Control><Shift>c"]),
-        ("win.terminal", &["<Control><Alt>t"]),
-        ("win.view-mode::list", &["<Control>1"]),
-        ("win.view-mode::icons", &["<Control>2"]),
-        ("win.view-mode::columns", &["<Control>3"]),
-    ] {
-        app.set_accels_for_action(action, accels);
-    }
+    crate::actions::install_keys(app);
     crate::commands::install_shortcuts(app);
 }
 

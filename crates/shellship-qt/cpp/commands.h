@@ -33,7 +33,6 @@ public:
     CommandForm(const char *list, const QString &id, QWidget *parent);
 
 protected:
-    bool event(QEvent *e) override;
 
 private:
     void save();

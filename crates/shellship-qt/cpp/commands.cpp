@@ -1,7 +1,6 @@
 #include "commands.h"
 
 #include <QClipboard>
-#include <QEvent>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -18,6 +17,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "optionrow.h"
 
 namespace {
@@ -35,15 +35,10 @@ CommandList::CommandList(const char *list, QWidget *parent) : QWidget(parent), m
     const bool editors = qstrcmp(list, "editors") == 0;
     auto *l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
-    auto *about = new QLabel(editors ? tr("The first one that fits a file is used in place of the editor above")
-                                     : tr("They are in the menu Tools › Commands, for the files that are selected"), this);
-    about->setWordWrap(true);
-    about->setForegroundRole(QPalette::PlaceholderText);
-    l->addWidget(about);
     m_tree = new QTreeWidget(this);
     m_tree->setRootIsDecorated(false);
     m_tree->setAllColumnsShowFocus(true);
-    m_tree->setMinimumHeight(140);
+    m_tree->setMinimumHeight(6 * (ui::icon() + ui::unit()));
     QStringList titles{editors ? tr("File Types") : tr("Name"), tr("Command")};
     if (!editors)
         titles << tr("Shortcut");
@@ -56,8 +51,7 @@ CommandList::CommandList(const char *list, QWidget *parent) : QWidget(parent), m
 
     auto *row = new QHBoxLayout();
     auto button = [this, row](const char *icon, const QString &text) {
-        auto *b = new QPushButton(QIcon::fromTheme(QString::fromLatin1(icon)), text, this);
-        b->setAutoDefault(false);
+        auto *b = ui::button(icon, text, this);
         row->addWidget(b);
         return b;
     };
@@ -130,43 +124,27 @@ void CommandList::edit(const QString &id) {
 CommandForm::CommandForm(const char *list, const QString &id, QWidget *parent) : QDialog(parent) {
     setWindowTitle(take(shellship_command_begin(list, u8(id).constData())));
     auto *l = new QVBoxLayout(this);
-    m_message = new QLabel(this);
-    m_message->setWordWrap(true);
-    m_message->hide();
-    QPalette p = m_message->palette();
-    p.setColor(QPalette::WindowText, QColor(0xda, 0x44, 0x53));
-    m_message->setPalette(p);
+    m_message = ui::problem(this);
+    auto *content = new QWidget(this);
+    auto *rows = new QVBoxLayout(content);
     for (const QString &line : take(shellship_command_rows()).split(RowEnd, Qt::SkipEmptyParts)) {
-        auto *row = new OptionRow(line.split(FieldEnd), OptionRow::Command, this);
+        auto *row = new OptionRow(line.split(FieldEnd), OptionRow::Command, content);
         connect(row, &OptionRow::edited, this, [this] {
             m_message->hide();
             for (OptionRow *r : findChildren<OptionRow *>(QStringLiteral("example")))
                 r->reload();
         });
-        l->addWidget(row);
+        rows->addWidget(row);
     }
-    l->addStretch(1);
+    rows->addStretch(1);
+    l->addWidget(ui::scrolled(content, this), 1);
     l->addWidget(m_message);
-    auto *row = new QHBoxLayout();
-    auto *cancel = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), this);
-    auto *save = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Save"), this);
-    cancel->setAutoDefault(false);
-    save->setDefault(true);
-    row->addStretch(1);
-    row->addWidget(cancel);
-    row->addWidget(save);
-    l->addLayout(row);
-    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(save, &QPushButton::clicked, this, &CommandForm::save);
-    resize(680, l->totalHeightForWidth(680));
-}
-
-// Qt does not give a window more height when its texts need more lines.
-bool CommandForm::event(QEvent *e) {
-    const bool done = QDialog::event(e);
-    if ((e->type() == QEvent::LayoutRequest || e->type() == QEvent::Resize) && layout())
-        setMinimumHeight(layout()->totalHeightForWidth(width()));
-    return done;
+    auto *buttons = ui::answer(this, tr("Save"), nullptr, "document-save");
+    // It stays open when something is wrong.
+    disconnect(buttons, &QDialogButtonBox::accepted, nullptr, nullptr);
+    connect(buttons, &QDialogButtonBox::accepted, this, &CommandForm::save);
+    l->addWidget(buttons);
+    ui::size(this, "command");
 }
 
 void CommandForm::save() {
@@ -175,8 +153,7 @@ void CommandForm::save() {
         accept();
         return;
     }
-    m_message->setText(problem.section(FieldEnd, 1));
-    m_message->show();
+    ui::showProblem(m_message, problem.section(FieldEnd, 1));
     for (OptionRow *r : findChildren<OptionRow *>(problem.section(FieldEnd, 0, 0)))
         r->control()->setFocus();
 }
@@ -212,12 +189,10 @@ OutputWindow::OutputWindow(quint64 number, const QString &title, QWidget *parent
     auto *row = new QHBoxLayout();
     m_status = new QLabel(tr("Running…"), this);
     m_status->setWordWrap(true);
-    row->addWidget(m_status, 1);
-    auto *copy = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy All"), this);
-    copy->setAutoDefault(false);
+    auto *copy = ui::button("edit-copy", tr("Copy All"), this);
     row->addWidget(copy);
-    m_stop = new QPushButton(QIcon::fromTheme(QStringLiteral("process-stop")), tr("Stop"), this);
-    m_stop->setAutoDefault(false);
+    row->addWidget(m_status, 1);
+    m_stop = ui::button("process-stop", tr("Stop"), this);
     row->addWidget(m_stop);
     l->addLayout(row);
     connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(m_text->toPlainText()); });
@@ -230,7 +205,7 @@ OutputWindow::OutputWindow(quint64 number, const QString &title, QWidget *parent
         shellship_command_stop(m_number);
     });
     connect(this, &QObject::destroyed, [number] { windows.remove(number); });
-    resize(760, 480);
+    ui::size(this, "output");
 }
 
 // Also the close button of the window: nobody can stop the command once it is gone.

@@ -352,3 +352,7 @@ popover.menu modelbutton,
 popover listview > row,
 popover list > row { border-radius: 6px; }
 popover.menu separator { margin: 4px 0; }
+
+/* The sign with something to know (layout::hint). */
+.shellship-hint { opacity: 0.45; }
+.shellship-hint:hover { opacity: 0.9; }

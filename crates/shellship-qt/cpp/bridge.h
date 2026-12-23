@@ -222,7 +222,6 @@ char *shellship_command_rows(void);
 char *shellship_command_row(const char *id);
 void shellship_command_set(const char *id, const char *value);
 char *shellship_command_save(void);
-void shellship_shortcuts_taken(const char *rows);
 void shellship_command_run(const char *id, uint64_t browser, const uint32_t *idx, uint32_t n);
 void shellship_command_stop(uint64_t window);
 
@@ -253,6 +252,8 @@ void shellship_site_remove(void);
 char *shellship_sites_import(const char *path);
 char *shellship_location_server(const char *encoded);
 void shellship_server_info(uint64_t req, const char *encoded);
+// Close its connection; its tabs say so.
+void shellship_disconnect(const char *server);
 bool shellship_browser_on_server(uint64_t id, const char *server);
 char *shellship_session_tabs(uint32_t pane, uint32_t *selected);
 uint32_t shellship_session_active(void);
@@ -360,6 +361,20 @@ void shellship_toolbar_reset(void);
 char *shellship_accents(void);
 char *shellship_window(int32_t *width, int32_t *height, bool *maximized);
 void shellship_save_window(int32_t width, int32_t height, bool maximized, const char *geometry);
+
+// Names, keys and menus (actions.rs). An action: label, keys. A menu ("bar", "main", "selection", "folder"
+// or "tab"): rows of do (id, label), sub (label) up to its end, own (name) and line.
+enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16, SHELLSHIP_MENU_FAVORITE = 32 };
+char *shellship_action(const char *id);
+// Rows for the list of shortcuts: heading (or empty), action, keys.
+char *shellship_shortcuts(void);
+char *shellship_menu(const char *name, int32_t facts);
+
+// The measures of windows, from the size of a character, a line and the screen (layout.rs).
+// A height of 0: as high as the content.
+void shellship_window_size(const char *name, int32_t character, int32_t line, int32_t room_width, int32_t room_height, int32_t *width, int32_t *height);
+int32_t shellship_window_highest(int32_t room);
+int32_t shellship_layout_unit(int32_t line);
 
 #ifdef __cplusplus
 }

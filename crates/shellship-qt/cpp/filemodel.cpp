@@ -298,7 +298,7 @@ QVariant FileModel::data(const QModelIndex &index, int role) const {
 QVariant FileModel::headerData(int section, Qt::Orientation orientation, int role) const {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return {};
-    static const char *const titles[] = {"Name", "Size", "Modified", "Created", "Accessed", "Type", "Extension", "Tags", "Permissions", "Octal", "Owner", "Group", "Owner:Group"};
+    static const char *const titles[] = {"Name", "Size", "Modified", "Created", "Accessed", "Kind", "Extension", "Tags", "Permissions", "Octal", "Owner", "Group", "Owner:Group"};
     return section >= 0 && section < ColumnCount ? tr(titles[section]) : QVariant();
 }
 

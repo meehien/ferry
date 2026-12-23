@@ -254,8 +254,8 @@ impl Tool for OpenWith {
 
     fn rows(&self) -> Vec<Row> {
         vec![
-            tool::text("find", "Program", "Double-click one in the list", "A part of its name", &self.find.borrow()),
-            tool::text("line", "Or a command", "For example gimp {files}. Without {files}, the files are added at the end", "", &self.line.borrow()),
+            tool::text("find", "Program", "", "A part of its name", &self.find.borrow()),
+            tool::text("line", "Or a command", "", "gimp {files}", &self.line.borrow()),
         ]
     }
 

@@ -25,6 +25,15 @@ const OTHER_NAMES: &[(&str, &str)] = &[("Delete", "Del"), ("PageUp", "PgUp"), ("
 impl Shortcut {
     /// Reads "Ctrl+Alt+M" and "<Control><Alt>m".
     pub fn parse(text: &str) -> Result<Shortcut, String> {
+        let s = Self::any(text)?;
+        if !(s.ctrl || s.alt || s.meta || function_key(&s.key)) {
+            return Err(format!("Add Ctrl or Alt: {} alone is for typing.", s.key));
+        }
+        Ok(s)
+    }
+
+    /// Also a key alone, as "Space".
+    pub fn any(text: &str) -> Result<Shortcut, String> {
         let wrong = || "Enter keys like Ctrl+Alt+M or Ctrl+Shift+F9.".to_string();
         let text = text.trim().replace('<', "").replace('>', "+");
         let mut s = Shortcut::default();
@@ -49,9 +58,6 @@ impl Shortcut {
         } else {
             NAMED.iter().find(|(n, g)| n.eq_ignore_ascii_case(other) || g.eq_ignore_ascii_case(other)).ok_or_else(wrong)?.0.into()
         };
-        if !(s.ctrl || s.alt || s.meta || function_key(&s.key)) {
-            return Err(format!("Add Ctrl or Alt: {} alone is for typing.", s.key));
-        }
         Ok(s)
     }
 

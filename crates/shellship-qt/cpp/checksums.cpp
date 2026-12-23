@@ -14,6 +14,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "tabview.h"
 
 namespace {
@@ -57,7 +58,7 @@ ChecksumsDialog::ChecksumsDialog(quint64 sheet, QWidget *parent) : QDialog(paren
     m_list->setTextElideMode(Qt::ElideMiddle);
     m_list->header()->setStretchLastSection(false);
     m_list->header()->setSectionResizeMode(0, QHeaderView::Interactive);
-    m_list->header()->resizeSection(0, 200);
+    m_list->header()->resizeSection(0, ui::chars(26));
     m_list->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     if (two) {
         m_list->header()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -65,22 +66,19 @@ ChecksumsDialog::ChecksumsDialog(quint64 sheet, QWidget *parent) : QDialog(paren
     }
     l->addWidget(m_list, 1);
 
-    m_status = new QLabel(this);
-    m_status->setWordWrap(true);
+    m_status = ui::note(QString(), this);
     l->addWidget(m_status);
     m_expected = new QLineEdit(this);
     m_expected->setPlaceholderText(tr("Paste a sum to compare with"));
     m_expected->setClearButtonEnabled(true);
     m_expected->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     l->addWidget(m_expected);
-    m_answer = new QLabel(this);
-    m_answer->setWordWrap(true);
+    m_answer = ui::intro(QString(), this);
     l->addWidget(m_answer);
 
     auto *row = new QHBoxLayout();
     const auto button = [this, row](const char *icon, const QString &text, auto fn) {
-        auto *b = new QPushButton(QIcon::fromTheme(QString::fromLatin1(icon)), text, this);
-        b->setAutoDefault(false);
+        auto *b = ui::button(icon, text, this);
         connect(b, &QPushButton::clicked, this, fn);
         row->addWidget(b);
     };
@@ -92,7 +90,7 @@ ChecksumsDialog::ChecksumsDialog(quint64 sheet, QWidget *parent) : QDialog(paren
     });
     button("edit-copy", tr("Copy All"), [this] { QGuiApplication::clipboard()->setText(take(shellship_sums_text(m_sheet))); });
     row->addStretch(1);
-    button("dialog-close", tr("Close"), [this] { close(); });
+    row->addWidget(ui::closing(this));
     l->addLayout(row);
 
     connect(kinds, &QComboBox::currentIndexChanged, this, [this](int kind) {
@@ -104,7 +102,7 @@ ChecksumsDialog::ChecksumsDialog(quint64 sheet, QWidget *parent) : QDialog(paren
     refresh();
     wait();
     m_expected->setFocus();
-    resize(two ? 980 : 760, 420);
+    ui::size(this, two ? "checksums-two" : "checksums");
 }
 
 ChecksumsDialog::~ChecksumsDialog() { shellship_sums_close(m_sheet); }

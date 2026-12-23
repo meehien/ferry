@@ -3,6 +3,7 @@
 use adw::prelude::*;
 use gtk::gio;
 
+use crate::layout;
 use crate::favorites::{self, Place};
 use crate::settings::{self, Change};
 use crate::vfs::Location;
@@ -16,7 +17,7 @@ fn fill(list: &gtk::ListBox) {
         list.append(&gtk::ListBoxRow::builder().child(&label).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
     let item = |icon: &str, name: &str, tooltip: &str, suffix: Option<gtk::Widget>, loc: Location| {
-        let b = gtk::Box::builder().spacing(8).build();
+        let b = layout::line(1);
         b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
         b.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
         if let Some(s) = suffix {
@@ -57,8 +58,8 @@ fn fill(list: &gtk::ListBox) {
     }
     section("TAGS");
     for (id, label) in crate::tags::COLOURS {
-        let b = gtk::Box::builder().spacing(8).build();
-        b.append(&gtk::Box::builder().css_classes(["tag-dot", id]).valign(gtk::Align::Center).margin_start(4).margin_end(3).build());
+        let b = layout::line(1);
+        b.append(&gtk::Box::builder().css_classes(["tag-dot", id]).valign(gtk::Align::Center).margin_start(layout::half()).margin_end(layout::half()).build());
         b.append(&gtk::Label::builder().label(*label).xalign(0.0).hexpand(true).build());
         let row = gtk::ListBoxRow::builder().child(&b).tooltip_text(format!("Show only items tagged {label}")).build();
         // SAFETY: read back with the same type in row-activated.
@@ -110,7 +111,7 @@ pub fn build() -> gtk::Box {
         true
     });
     let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(200).css_classes(["shellship-sidebar"]).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(layout::chars(25)).css_classes(["shellship-sidebar"]).build();
     b.append(&scroll);
     b
 }

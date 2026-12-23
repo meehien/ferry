@@ -1,6 +1,6 @@
 //! Quick Open (Ctrl+P, or typing in the toolbar's search field): fuzzy-find
 //! a folder or file in either pane, a favorite, a server or a recently
-//! visited folder, and go there. Quick Select (Ctrl+Shift+S): select the
+//! visited folder, and go there. Select by Pattern (Ctrl+Shift+S): select the
 //! active pane's items by pattern.
 
 use std::rc::Rc;
@@ -8,6 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::layout;
 use crate::pane::Ctx;
 pub use shellship_model::quickopen::*;
 use crate::vfs::Location;
@@ -40,12 +41,12 @@ pub fn open(ctx: &Rc<Ctx>, initial: &str) {
     let all = Rc::new(candidates(ctx));
     let entry = gtk::SearchEntry::builder().placeholder_text("Folder, file, favorite or server").text(initial).hexpand(true).build();
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).css_classes(["navigation-sidebar"]).build();
-    let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).min_content_height(360).vexpand(true).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(12).margin_end(12).margin_top(12).margin_bottom(12).build();
+    let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(1)).margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(2)).margin_bottom(layout::units(2)).build();
     b.append(&entry);
     b.append(&scroll);
-    b.append(&gtk::Label::builder().label("↑↓ choose · Enter go · Esc close").css_classes(["caption", "dim-label"]).build());
-    let dialog = adw::Dialog::builder().title("Quick Open").content_width(620).content_height(480).child(&b).build();
+    let dialog = adw::Dialog::builder().title("Quick Open").child(&b).build();
+    layout::size(&dialog, "quick-open");
 
     let shown: Rc<std::cell::RefCell<Vec<Cand>>> = Rc::default();
     let refill = {
@@ -58,7 +59,7 @@ pub fn open(ctx: &Rc<Ctx>, initial: &str) {
             let mut sh = shown.borrow_mut();
             sh.clear();
             for c in scored {
-                let row = gtk::Box::builder().spacing(10).margin_top(3).margin_bottom(3).build();
+                let row = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::half()).margin_bottom(layout::half()).build();
                 row.append(&gtk::Image::builder().icon_name(c.icon.as_str()).pixel_size(18).build());
                 let t = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
                 t.append(&gtk::Label::builder().label(&c.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
@@ -122,15 +123,15 @@ pub fn open(ctx: &Rc<Ctx>, initial: &str) {
     });
 }
 
-// ---- Quick Select -------------------------------------------------------------------------
+// ---- Select by Pattern -------------------------------------------------------------------------
 
 pub fn quick_select(ctx: &Rc<Ctx>) {
     let Some(tab) = ctx.active_tab() else { return };
-    let d = adw::AlertDialog::builder().heading("Select by Pattern").body("Patterns like *.php or img-??.jpg; several separated by spaces.").build();
-    let entry = gtk::Entry::builder().placeholder_text("*.log").activates_default(true).build();
+    let d = adw::AlertDialog::builder().heading("Select by Pattern").build();
+    let entry = gtk::Entry::builder().placeholder_text("*.php *.js, README*").activates_default(true).build();
     let mode = gtk::DropDown::from_strings(&["Select only these", "Add to selection", "Remove from selection"]);
     let count = gtk::Label::builder().css_classes(["caption", "dim-label"]).xalign(0.0).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let b = layout::column(1);
     b.append(&entry);
     b.append(&mode);
     b.append(&count);

@@ -29,7 +29,6 @@ signals:
     void queued();
 
 private:
-    void fit();
     void permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, QPushButton *apply);
 };
 
@@ -66,7 +65,7 @@ private:
 class ShortcutsDialog : public QDialog {
     Q_OBJECT
 public:
-    ShortcutsDialog(const QList<QAction *> &actions, QWidget *parent = nullptr);
+    explicit ShortcutsDialog(QWidget *parent = nullptr);
 };
 
 // Quick Select (Ctrl+Shift+S): select, add or remove items by pattern.

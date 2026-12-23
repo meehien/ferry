@@ -58,7 +58,7 @@ pub const ROWS: [(&str, [usize; 4], &str, &str); 3] = [
 pub const COLUMNS: [&str; 3] = ["Read", "Write", "Execute"];
 
 /// How the text of a mode is written.
-pub const MODE_HELP: &str = "755 or u+rwX,go-w. X is Execute for folders, and for files that have it already.";
+pub const MODE_HELP: &str = "For example 755 or u+rwX,go-w. X is Execute for folders, and for files that have it already";
 
 /// The selected items, as they are.
 pub struct Sheet {

@@ -48,7 +48,7 @@ impl Tool for Link {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![tool::text("target", "Leads to", "A path, or one from the folder of the link on", "", &self.target.borrow())];
+        let mut rows = vec![tool::text("target", "Leads to", "", "", &self.target.borrow())];
         if self.old.is_none() {
             rows.push(tool::text("name", "Name", "", "", &self.name.borrow()));
         }

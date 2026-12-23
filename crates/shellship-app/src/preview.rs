@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::layout;
 use crate::pane::Ctx;
 use crate::vfs::FileEntry;
 use shellship_model::preview::{is_image, text_of};
@@ -16,7 +17,7 @@ fn show(ctx: &Rc<Ctx>, path: &Path, e: &FileEntry, place: &str) {
     let body: gtk::Widget = if is_image(&e.name) {
         gtk::Picture::builder().file(&gtk::gio::File::for_path(path)).content_fit(gtk::ContentFit::Contain).can_shrink(true).vexpand(true).build().upcast()
     } else if let Some((text, cut)) = text_of(path) {
-        let view = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).build();
+        let view = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(layout::units(2)).bottom_margin(layout::units(2)).left_margin(layout::units(2)).right_margin(layout::units(2)).build();
         let mut t = text;
         if cut {
             t.push_str("\n… (showing the first 512 KB)");
@@ -35,7 +36,8 @@ fn show(ctx: &Rc<Ctx>, path: &Path, e: &FileEntry, place: &str) {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&body));
-    let dialog = adw::Dialog::builder().title(e.name.as_str()).content_width(900).content_height(680).child(&view).build();
+    let dialog = adw::Dialog::builder().title(e.name.as_str()).child(&view).build();
+    layout::size(&dialog, "preview");
     // Space closes again, as in Finder and ForkLift.
     let keys = gtk::EventControllerKey::new();
     let d = dialog.clone();

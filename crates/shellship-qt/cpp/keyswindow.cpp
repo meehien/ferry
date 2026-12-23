@@ -22,6 +22,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "keyring.h"
 #include "messagebox.h"
 
@@ -32,11 +33,6 @@ constexpr int AgentRole = Qt::UserRole + 3;
 constexpr int LineRole = Qt::UserRole + 4;
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
-
-QPushButton *button(const char *icon, const QString &text, QWidget *parent) {
-    auto *b = new QPushButton(QIcon::fromTheme(QString::fromLatin1(icon)), text, parent);
-    return b;
-}
 
 QLineEdit *passwordField(const QString &placeholder, QWidget *parent) {
     auto *e = new QLineEdit(parent);
@@ -51,11 +47,9 @@ bool askNew(QWidget *parent, const QString &title, const QString &text, const QS
     d.setWindowTitle(title);
     auto *layout = new QVBoxLayout(&d);
     if (!text.isEmpty()) {
-        auto *intro = new QLabel(text, &d);
-        intro->setWordWrap(true);
-        layout->addWidget(intro);
+        layout->addWidget(ui::intro(text, &d));
     }
-    auto *form = new QFormLayout();
+    auto *form = ui::form();
     auto *current = passwordField(QString(), &d);
     auto *first = passwordField(mayBeEmpty ? QObject::tr("recommended") : QString(), &d);
     auto *again = passwordField(QString(), &d);
@@ -66,16 +60,13 @@ bool askNew(QWidget *parent, const QString &title, const QString &text, const QS
     form->addRow(old ? QObject::tr("New:") : mayBeEmpty ? QObject::tr("Passphrase:") : QObject::tr("Master password:"), first);
     form->addRow(QObject::tr("Again:"), again);
     layout->addLayout(form);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *ok = buttons->addButton(action, QDialogButtonBox::AcceptRole);
-    layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QPushButton *ok;
+    layout->addWidget(ui::answer(&d, action, &ok));
     auto check = [&] { ok->setEnabled(first->text() == again->text() && (mayBeEmpty || !first->text().isEmpty())); };
     QObject::connect(first, &QLineEdit::textChanged, &d, check);
     QObject::connect(again, &QLineEdit::textChanged, &d, check);
     check();
-    d.resize(460, d.sizeHint().height());
+    ui::size(&d, "answer");
     if (d.exec() != QDialog::Accepted)
         return false;
     if (old)
@@ -95,46 +86,34 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     // Keys.
     auto *keysPage = new QWidget(tabs);
     auto *kl = new QVBoxLayout(keysPage);
-    auto *intro = new QLabel(tr("Install a key on your servers to log in without a password."), keysPage);
-    intro->setWordWrap(true);
-    kl->addWidget(intro);
     m_keys = new QTreeWidget(keysPage);
     m_keys->setColumnCount(2);
     m_keys->setHeaderLabels({tr("Key"), tr("Status")});
     m_keys->setRootIsDecorated(false);
-    m_keys->setIconSize(QSize(22, 22));
+    m_keys->setIconSize(QSize(ui::icon(), ui::icon()));
     m_keys->setWordWrap(true);
     m_keys->header()->setStretchLastSection(false);
     m_keys->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_keys->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_keys->setContextMenuPolicy(Qt::CustomContextMenu);
     kl->addWidget(m_keys, 1);
-    auto *row1 = new QHBoxLayout();
-    auto *newKey = button("list-add", tr("New Key…"), keysPage);
-    m_copy = button("edit-copy", tr("Copy Public Key"), keysPage);
-    m_install = button("network-server", tr("Install on Server…"), keysPage);
-    m_agentButton = button("dialog-password", tr("Add to Agent"), keysPage);
-    row1->addWidget(newKey);
-    row1->addStretch(1);
-    row1->addWidget(m_copy);
-    row1->addWidget(m_install);
-    row1->addWidget(m_agentButton);
-    kl->addLayout(row1);
-    auto *row2 = new QHBoxLayout();
-    m_passphrase = button("document-encrypt", tr("Change Passphrase…"), keysPage);
-    m_forget = button("edit-clear", tr("Forget Saved Passphrase"), keysPage);
-    m_import = button("document-import", tr("Copy to Key Store"), keysPage);
-    m_trash = button("user-trash", tr("Move to Trash…"), keysPage);
-    row2->addStretch(1);
-    row2->addWidget(m_passphrase);
-    row2->addWidget(m_forget);
-    row2->addWidget(m_import);
-    row2->addWidget(m_trash);
-    kl->addLayout(row2);
+    auto *newKey = ui::button("list-add", tr("New Key…"), keysPage);
+    m_copy = ui::button("edit-copy", tr("Copy Public Key"), keysPage);
+    m_install = ui::button("network-server", tr("Install on Server…"), keysPage);
+    m_more = ui::button("overflow-menu", tr("More"), keysPage);
+    auto *more = new QMenu(m_more);
+    const auto action = [more](const char *icon, const QString &text) { return more->addAction(QIcon::fromTheme(QString::fromLatin1(icon)), text); };
+    m_agentButton = action("dialog-password", tr("Add to Agent"));
+    m_passphrase = action("document-encrypt", tr("Change Passphrase…"));
+    m_forget = action("edit-clear", tr("Forget Saved Passphrase"));
+    m_import = action("document-import", tr("Copy to Key Store"));
+    more->addSeparator();
+    m_trash = action("user-trash", tr("Move to Trash…"));
+    m_more->setMenu(more);
+    kl->addLayout(ui::bottom({newKey, m_copy, m_install, m_more}, nullptr));
     auto *storeBox = new QGroupBox(tr("Encrypted Key Store"), keysPage);
     auto *sl = new QHBoxLayout(storeBox);
-    m_store = new QLabel(storeBox);
-    m_store->setWordWrap(true);
+    m_store = ui::intro(QString(), storeBox);
     sl->addWidget(m_store, 1);
     m_storeButton = new QPushButton(storeBox);
     sl->addWidget(m_storeButton);
@@ -158,17 +137,13 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     sl->addWidget(m_storeMenu);
     connect(m_storeButton, &QPushButton::clicked, this, &KeysWindow::storeButton);
     kl->addWidget(storeBox);
-    m_agent = new QLabel(keysPage);
-    m_agent->setWordWrap(true);
-    m_agent->setEnabled(false);
+    m_agent = ui::note(QString(), keysPage);
     kl->addWidget(m_agent);
     tabs->addTab(keysPage, QIcon::fromTheme(QStringLiteral("dialog-password")), tr("Keys"));
 
     // Known hosts.
     auto *hostsPage = new QWidget(tabs);
     auto *hl = new QVBoxLayout(hostsPage);
-    auto *hintro = new QLabel(tr("Servers whose keys you have trusted, from ~/.ssh/known_hosts."), hostsPage);
-    hl->addWidget(hintro);
     m_filter = new QLineEdit(hostsPage);
     m_filter->setPlaceholderText(tr("Filter by host or fingerprint"));
     m_filter->setClearButtonEnabled(true);
@@ -181,15 +156,13 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     m_hosts->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     hl->addWidget(m_hosts, 1);
     auto *hrow = new QHBoxLayout();
-    hrow->addStretch(1);
-    m_forgetHost = button("edit-delete", tr("Forget This Key…"), hostsPage);
+    m_forgetHost = ui::button("edit-delete", tr("Forget This Key…"), hostsPage);
     hrow->addWidget(m_forgetHost);
+    hrow->addStretch(1);
     hl->addLayout(hrow);
     tabs->addTab(hostsPage, QIcon::fromTheme(QStringLiteral("network-server")), tr("Known Hosts"));
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
-    layout->addWidget(buttons);
+    layout->addWidget(ui::closing(this));
 
     connect(m_keys, &QTreeWidget::itemSelectionChanged, this, &KeysWindow::updateButtons);
     connect(newKey, &QPushButton::clicked, this, &KeysWindow::newKey);
@@ -197,27 +170,28 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         QApplication::clipboard()->setText(take(shellship_key_public(u8(selectedPath()).constData())));
     });
     connect(m_install, &QPushButton::clicked, this, &KeysWindow::install);
-    connect(m_agentButton, &QPushButton::clicked, this, [this] {
+    connect(m_agentButton, &QAction::triggered, this, [this] {
         QTreeWidgetItem *i = m_keys->currentItem();
         if (i)
             shellship_key_agent(u8(selectedPath()).constData(), !i->data(0, AgentRole).toBool());
     });
-    connect(m_passphrase, &QPushButton::clicked, this, [this] { storeKey() ? exportKey() : changePassphrase(); });
-    connect(m_import, &QPushButton::clicked, this, [this] { shellship_keystore_import(u8(selectedPath()).constData()); });
-    connect(m_forget, &QPushButton::clicked, this, [this] {
+    connect(m_passphrase, &QAction::triggered, this, [this] { storeKey() ? exportKey() : changePassphrase(); });
+    connect(m_import, &QAction::triggered, this, [this] { shellship_keystore_import(u8(selectedPath()).constData()); });
+    connect(m_forget, &QAction::triggered, this, [this] {
         keyring::forget(keyring::keyAttributes(selectedPath()), [this](int) { refresh(); });
     });
-    connect(m_trash, &QPushButton::clicked, this, &KeysWindow::trash);
+    connect(m_trash, &QAction::triggered, this, &KeysWindow::trash);
     connect(m_keys, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         if (!m_keys->itemAt(pos))
             return;
         QMenu menu(this);
-        for (QPushButton *b : {m_copy, m_install, m_agentButton, m_passphrase, m_forget, m_import, m_trash}) {
-            if (!b->isEnabled())
-                continue;
+        for (QPushButton *b : {m_copy, m_install}) {
             QAction *a = menu.addAction(b->icon(), b->text());
+            a->setEnabled(b->isEnabled());
             connect(a, &QAction::triggered, b, &QPushButton::click);
         }
+        menu.addSeparator();
+        menu.addActions(m_more->menu()->actions());
         menu.exec(m_keys->viewport()->mapToGlobal(pos));
     });
     connect(m_filter, &QLineEdit::textChanged, this, &KeysWindow::refreshHosts);
@@ -243,7 +217,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         refresh();
     });
 
-    resize(820, 680);
+    ui::size(this, "keys");
     refresh();
     refreshHosts();
 }
@@ -337,12 +311,12 @@ void KeysWindow::refresh() {
         }
     }
     if (lines.isEmpty()) {
-        auto *i = new QTreeWidgetItem(m_keys, {tr("No keys yet: create one with New Key…")});
+        auto *i = new QTreeWidgetItem(m_keys, {tr("No keys yet")});
         i->setFlags(Qt::NoItemFlags);
     }
     const int agent = shellship_agent_count();
-    m_agent->setText(agent < 0 ? tr("ssh-agent is not running (SSH_AUTH_SOCK is not set). Keys with a passphrase are asked for at each connection.")
-                               : agent == 1 ? tr("ssh-agent is running with 1 key loaded.") : tr("ssh-agent is running with %1 keys loaded.").arg(agent));
+    m_agent->setText(agent < 0 ? tr("ssh-agent is not running")
+                               : agent == 1 ? tr("ssh-agent has 1 key") : tr("ssh-agent has %1 keys").arg(agent));
     updateButtons();
 }
 
@@ -352,8 +326,9 @@ void KeysWindow::updateButtons() {
     const QString enc = any ? i->data(0, EncryptedRole).toString() : QString();
     const bool stored = any && enc == QLatin1String("s");
     const bool privateKey = any && !stored && enc != QLatin1String("-");
-    for (QPushButton *b : {m_copy, m_install, m_trash})
+    for (QPushButton *b : {m_copy, m_install, m_more})
         b->setEnabled(any);
+    m_trash->setEnabled(any);
     m_agentButton->setEnabled(privateKey && shellship_agent_count() >= 0);
     m_agentButton->setText(any && i->data(0, AgentRole).toBool() ? tr("Remove from Agent") : tr("Add to Agent"));
     m_import->setVisible(m_storeMenu->isVisibleTo(this));
@@ -389,12 +364,7 @@ void KeysWindow::newKey() {
     QDialog d(this);
     d.setWindowTitle(tr("New SSH Key"));
     auto *layout = new QVBoxLayout(&d);
-    const QString fileNote = tr("A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.");
-    auto *intro = new QLabel(fileNote, &d);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-    auto *form = new QFormLayout();
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *form = ui::form();
     auto *kind = new QComboBox(&d);
     QStringList files;
     for (const QString &line : take(shellship_key_types()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
@@ -426,21 +396,15 @@ void KeysWindow::newKey() {
     form->addRow(tr("Passphrase:"), pass);
     form->addRow(QString(), again);
     layout->addLayout(form);
-    auto *note = new QLabel(&d);
-    note->setEnabled(false);
+    QLabel *note = ui::problem(&d);
     layout->addWidget(note);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *create = buttons->addButton(tr("Create"), QDialogButtonBox::AcceptRole);
-    create->setDefault(true);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QPushButton *create;
+    layout->addWidget(ui::answer(&d, tr("Create"), &create));
     connect(kind, &QComboBox::currentIndexChanged, &d, [&](int k) { file->setText(freeName(files.value(k))); });
     auto check = [&] {
         const QString name = file->text();
         QString problem;
         const bool stored = place->currentIndex() == 1;
-        intro->setText(stored ? tr("The key stays in the key store, encrypted under its master password.") : fileNote);
         for (QWidget *w : {file, pass, again})
             form->setRowVisible(w, !stored);
         if (stored)
@@ -451,7 +415,7 @@ void KeysWindow::newKey() {
             problem = tr("A key with this file name exists");
         else if (pass->text() != again->text())
             problem = tr("The passphrases differ");
-        note->setText(problem);
+        ui::showProblem(note, problem);
         create->setEnabled(problem.isEmpty());
     };
     for (QLineEdit *e : {file, pass, again})
@@ -459,7 +423,7 @@ void KeysWindow::newKey() {
     connect(kind, &QComboBox::currentIndexChanged, &d, check);
     connect(place, &QComboBox::currentIndexChanged, &d, check);
     check();
-    d.resize(480, d.sizeHint().height());
+    ui::size(&d, "form");
     if (d.exec() != QDialog::Accepted)
         return;
     if (place->currentIndex() == 1) {
@@ -477,21 +441,18 @@ void KeysWindow::changePassphrase() {
     QDialog d(this);
     d.setWindowTitle(tr("Passphrase"));
     auto *layout = new QVBoxLayout(&d);
-    layout->addWidget(new QLabel(tr("Leave the new passphrase empty to remove it."), &d));
-    auto *form = new QFormLayout();
+    auto *form = ui::form();
     auto *old = passwordField(QString(), &d);
-    auto *now = passwordField(QString(), &d);
+    auto *now = passwordField(tr("empty for none"), &d);
     auto *again = passwordField(QString(), &d);
     if (encrypted)
         form->addRow(tr("Current:"), old);
     form->addRow(tr("New:"), now);
     form->addRow(tr("Again:"), again);
     layout->addLayout(form);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *change = buttons->addButton(tr("Change"), QDialogButtonBox::AcceptRole);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QPushButton *change;
+    layout->addWidget(ui::answer(&d, tr("Change"), &change));
+    ui::size(&d, "answer");
     auto check = [&] { change->setEnabled(now->text() == again->text()); };
     connect(now, &QLineEdit::textChanged, &d, check);
     connect(again, &QLineEdit::textChanged, &d, check);
@@ -504,9 +465,6 @@ void KeysWindow::install() {
     QDialog d(this);
     d.setWindowTitle(tr("Install on a Server"));
     auto *layout = new QVBoxLayout(&d);
-    auto *intro = new QLabel(tr("Adds the public key to ~/.ssh/authorized_keys on the server, once, with the right permissions. You may be asked for the server's password one last time."), &d);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
     auto *server = new QComboBox(&d);
     server->setEditable(true);
     QStringList servers;
@@ -518,12 +476,8 @@ void KeysWindow::install() {
     server->addItems(servers);
     server->lineEdit()->setPlaceholderText(tr("alias, host or user@host[:port]"));
     layout->addWidget(server);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    buttons->addButton(tr("Install"), QDialogButtonBox::AcceptRole);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.resize(460, d.sizeHint().height());
+    layout->addWidget(ui::answer(&d, tr("Install")));
+    ui::size(&d, "form");
     if (d.exec() != QDialog::Accepted)
         return;
     shellship_key_install(u8(selectedPath()).constData(), u8(server->currentText()).constData());

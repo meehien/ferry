@@ -5,7 +5,6 @@
 //! this computer or on the server. Each has an id that stays the same when the
 //! command changes: the toolbar knows its button as "command:ID".
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -137,17 +136,6 @@ fn on_toolbar(t: &mut settings::ToolbarLayout, id: &str, on: bool) {
 
 // ---- the form -----------------------------------------------------------------------------------
 
-thread_local! {
-    /// The front end's own shortcuts, and what they do.
-    static TAKEN: RefCell<Vec<(Shortcut, String)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The front end says at its start which shortcuts it has.
-pub fn set_taken(all: impl IntoIterator<Item = (String, String)>) {
-    let all = all.into_iter().filter_map(|(keys, what)| Some((Shortcut::parse(&keys).ok()?, what))).collect();
-    TAKEN.with(|t| *t.borrow_mut() = all);
-}
-
 /// An entry while it is edited.
 pub struct Draft {
     list: List,
@@ -208,13 +196,13 @@ impl Draft {
         let example = field("example", "Example", "", Shape::Example);
         match self.list {
             List::Editors => vec![
-                field("files", "File types", "Names or patterns, separated by spaces", hint("*.md *.txt")),
+                field("files", "File types", "", hint("*.md *.txt")),
                 field("command", "Editor command", crate::edit::EDITOR_HELP, hint("kate {file}")),
                 example,
             ],
             List::Commands => vec![
                 field("name", "Name", "", hint("Checksum")),
-                field("command", "Command", "{file} runs it once for each selected file, {files} once for all of them. {dir} is the folder, {path} the path on the server. {server}, {user} and {port} are for ssh", hint("sha256sum {files}")),
+                field("command", "Command", "{file} runs it once for each selected file, {files} once for all. {dir} is the folder, {path} the path on the server. {server}, {user} and {port} are for ssh", hint("sha256sum {files}")),
                 field("place", "Run it", "", Shape::Choice(vec![("here".into(), "On this computer".into()), ("server".into(), "On the server".into())])),
                 example,
                 field("output", "Show the output in a window", "", Shape::Switch),
@@ -275,7 +263,7 @@ impl Draft {
                 if !get("shortcut").is_empty() {
                     let keys = Shortcut::parse(&get("shortcut")).map_err(|e| problem("shortcut", &e))?;
                     let other = all(List::Commands).into_iter().filter(|e| e.id != id).find(|e| Shortcut::parse(&e.shortcut).is_ok_and(|s| s == keys)).map(|e| e.title);
-                    if let Some(what) = other.or_else(|| TAKEN.with(|t| t.borrow().iter().find(|(s, _)| *s == keys).map(|(_, w)| w.clone()))) {
+                    if let Some(what) = other.or_else(|| crate::actions::with_keys(&keys).map(|a| a.label.trim_end_matches('…').to_string())) {
                         return Err(problem("shortcut", &format!("{keys} is in use for “{what}”.")));
                     }
                     new.insert("shortcut".into(), keys.to_string());
@@ -651,7 +639,6 @@ mod tests {
         // SAFETY: tests that set this variable hold TEST_ENV.
         unsafe { std::env::set_var("SHELLSHIP_SETTINGS", dir.join("settings.ini")) };
         settings::forget();
-        set_taken([("<Control>f".to_string(), "Find".to_string())]);
 
         let sum = [("name", "Sum; of \\ all"), ("command", "sha256sum {files}"), ("shortcut", "alt+ctrl+m"), ("toolbar", "true")];
         draft(List::Commands, &sum).save().unwrap();

@@ -110,7 +110,7 @@ impl Tool for TabOptions {
         vec![
             tool::text("name", "Name", "", &self.usual, &look.name),
             tool::row("colour", "Color", "", Shape::Choice(colours), look.colour.clone()),
-            tool::switch("pinned", "Pinned", "The tab can't be closed", look.pinned),
+            tool::switch("pinned", "Pinned", "", look.pinned),
         ]
     }
 

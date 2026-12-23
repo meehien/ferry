@@ -2,7 +2,6 @@
 
 #include <QApplication>
 #include <QCoreApplication>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -13,8 +12,6 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
-#include <QScreen>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -26,6 +23,7 @@
 #include "bridge.h"
 #include "commands.h"
 #include "hub.h"
+#include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
 #include "style.h"
@@ -37,40 +35,13 @@ constexpr QChar FieldEnd(0x1f);
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
 
-QLabel *heading(const QString &text, QWidget *parent) {
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    l->setContentsMargins(0, 10, 0, 2);
-    return l;
-}
-
-QLabel *note(const QString &text, QWidget *parent) {
-    auto *l = new QLabel(text, parent);
-    l->setWordWrap(true);
-    l->setForegroundRole(QPalette::PlaceholderText);
-    return l;
-}
-
-// A page in a scroll area: a small screen scrolls it instead of squashing it.
-QScrollArea *scrolled(QWidget *content, QWidget *parent) {
-    auto *a = new QScrollArea(parent);
-    a->setFrameShape(QFrame::NoFrame);
-    a->setWidgetResizable(true);
-    a->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    a->setWidget(content);
-    a->viewport()->setAutoFillBackground(false);
-    content->setAutoFillBackground(false);
-    return a;
-}
-
 } // namespace
 
 SettingsDialog::SettingsDialog(QWidget *parent, const QString &page) : QDialog(parent) {
     setWindowTitle(tr("Settings"));
     auto *layout = new QVBoxLayout(this);
     auto *sides = new QHBoxLayout();
+    sides->setSpacing(2 * ui::unit());
     layout->addLayout(sides, 1);
 
     auto *left = new QVBoxLayout();
@@ -81,24 +52,18 @@ SettingsDialog::SettingsDialog(QWidget *parent, const QString &page) : QDialog(p
     m_search->addAction(QIcon::fromTheme(QStringLiteral("search")), QLineEdit::LeadingPosition);
     left->addWidget(m_search);
     m_list = new QListWidget(this);
-    m_list->setIconSize(QSize(22, 22));
+    m_list->setIconSize(QSize(ui::icon(), ui::icon()));
     m_list->setObjectName(QStringLiteral("settings-pages"));
     left->addWidget(m_list, 1);
     m_stack = new QStackedWidget(this);
     sides->addWidget(m_stack, 1);
 
     fillPages();
-    const int wide = m_list->sizeHintForColumn(0) + 2 * m_list->frameWidth() + m_list->verticalScrollBar()->sizeHint().width() + 16;
-    m_list->setFixedWidth(qMax(190, wide));
+    const int wide = m_list->sizeHintForColumn(0) + 2 * m_list->frameWidth() + m_list->verticalScrollBar()->sizeHint().width() + 2 * ui::unit();
+    m_list->setFixedWidth(qMax(ui::chars(26), wide));
     m_search->setFixedWidth(m_list->width());
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
-    // Return in a field confirms the field; it does not close the window.
-    for (QAbstractButton *b : buttons->buttons())
-        if (auto *p = qobject_cast<QPushButton *>(b))
-            p->setAutoDefault(false);
-    layout->addWidget(buttons);
+    layout->addWidget(ui::closing(this));
 
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0)
@@ -115,8 +80,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const QString &page) : QDialog(p
         if (m_list->item(i)->data(Qt::UserRole).toString() == page)
             m_list->setCurrentRow(i);
     m_search->setFocus();
-    const QSize screen = this->screen()->availableGeometry().size();
-    resize(qMin(840, screen.width() * 9 / 10), qMin(620, screen.height() * 9 / 10));
+    ui::size(this, "settings");
 }
 
 void SettingsDialog::fillPages() {
@@ -132,7 +96,7 @@ void SettingsDialog::fillPages() {
         const QString id = p.value(0);
         auto *item = new QListWidgetItem(QIcon::fromTheme(p.value(2)), p.value(1), m_list);
         item->setData(Qt::UserRole, id);
-        item->setSizeHint(QSize(0, 32));
+        item->setSizeHint(QSize(0, ui::icon() + 2 * ui::unit()));
         if (id == QLatin1String("columns")) {
             m_stack->addWidget(columnsPage());
             continue;
@@ -141,17 +105,16 @@ void SettingsDialog::fillPages() {
         auto *l = new QVBoxLayout(content);
         addRows(l, take(shellship_options(u8(id).constData())), false);
         if (id == QLatin1String("editing")) {
-            l->addWidget(heading(tr("Editors for File Types"), content));
+            l->addWidget(ui::heading(tr("Editors for File Types"), content));
             l->addWidget(new CommandList("editors", content), 8);
         }
         if (id == QLatin1String("commands")) {
-            l->addWidget(heading(tr("Your Commands"), content));
+            l->addWidget(ui::heading(tr("Your Commands"), content));
             l->addWidget(new CommandList("commands", content), 8);
         }
         if (id == QLatin1String("toolbar")) {
-            l->addWidget(heading(tr("Items"), content));
-            auto *b = new QPushButton(QIcon::fromTheme(QStringLiteral("configure-toolbars")), tr("Customize Toolbar…"), content);
-            b->setAutoDefault(false);
+            l->addWidget(ui::heading(tr("Items"), content));
+            auto *b = ui::button("configure-toolbars", tr("Customize Toolbar…"), content);
             l->addWidget(b, 0, Qt::AlignLeft);
             connect(b, &QPushButton::clicked, this, [this] {
                 accept();
@@ -159,22 +122,20 @@ void SettingsDialog::fillPages() {
             });
         }
         if (id == QLatin1String("general")) {
-            l->addWidget(heading(tr("All Settings"), content));
+            l->addWidget(ui::heading(tr("All Settings"), content));
             auto *row = new QHBoxLayout();
-            auto *out = new QPushButton(QIcon::fromTheme(QStringLiteral("document-export")), tr("Export…"), content);
-            auto *in = new QPushButton(QIcon::fromTheme(QStringLiteral("document-import")), tr("Import…"), content);
-            for (QPushButton *b : {out, in}) {
-                b->setAutoDefault(false);
-                row->addWidget(b);
-            }
+            auto *out = ui::button("document-export", tr("Export…"), content);
+            auto *in = ui::button("document-import", tr("Import…"), content);
+            row->addWidget(out);
+            row->addWidget(in);
+            row->addWidget(ui::hint(tr("With favorites and connections, without passwords and keys"), content));
             row->addStretch(1);
             l->addLayout(row);
-            l->addWidget(note(tr("The file has favorites and connections too. Passwords and keys are not in it."), content));
             connect(out, &QPushButton::clicked, this, &SettingsDialog::exportSettings);
             connect(in, &QPushButton::clicked, this, &SettingsDialog::importSettings);
         }
         l->addStretch(1);
-        m_stack->addWidget(scrolled(content, m_stack));
+        m_stack->addWidget(ui::scrolled(content, m_stack));
     }
     m_found = new QWidget(m_stack);
     new QVBoxLayout(m_found);
@@ -188,7 +149,7 @@ void SettingsDialog::addRows(QVBoxLayout *layout, const QString &rows, bool foun
         const QStringList r = line.split(FieldEnd);
         const QString section = found ? tr("%1 › %2").arg(r.value(OptionRow::PageTitle), r.value(OptionRow::Section)) : r.value(OptionRow::Section);
         if (section != last)
-            layout->addWidget(heading(section, layout->parentWidget()));
+            layout->addWidget(ui::heading(section, layout->parentWidget(), last.isEmpty()));
         last = section;
         layout->addWidget(new OptionRow(r, OptionRow::Settings, layout->parentWidget()));
     }
@@ -211,7 +172,7 @@ void SettingsDialog::search() {
     auto *l = new QVBoxLayout(content);
     addRows(l, rows, true);
     if (!pages.isEmpty())
-        l->addWidget(heading(tr("Pages"), content));
+        l->addWidget(ui::heading(tr("Pages"), content));
     for (int i = 0; i < m_list->count(); ++i) {
         const QListWidgetItem *item = m_list->item(i);
         if (!pages.contains(item->data(Qt::UserRole).toString()))
@@ -222,9 +183,9 @@ void SettingsDialog::search() {
         connect(b, &QPushButton::clicked, this, [this, i] { m_list->setCurrentRow(i); }, Qt::QueuedConnection);
     }
     if (rows.isEmpty() && pages.isEmpty())
-        l->addWidget(note(tr("Nothing found for “%1”").arg(text), content));
+        l->addWidget(ui::note(tr("Nothing found for “%1”").arg(text), content));
     l->addStretch(1);
-    m_found = scrolled(content, m_stack);
+    m_found = ui::scrolled(content, m_stack);
     m_stack->addWidget(m_found);
     m_stack->setCurrentWidget(m_found);
 }
@@ -238,19 +199,20 @@ void SettingsDialog::refresh() {
 QWidget *SettingsDialog::columnsPage() {
     auto *columns = new QWidget(m_stack);
     auto *cl = new QHBoxLayout(columns);
+    cl->setContentsMargins(0, 0, 0, 0);
+    cl->setSpacing(2 * ui::unit());
     for (const bool remote : {false, true}) {
         auto *bl = new QVBoxLayout();
         cl->addLayout(bl);
-        bl->addWidget(heading(remote ? tr("On Servers") : tr("In Local Folders"), columns));
+        bl->addWidget(ui::heading(remote ? tr("On Servers") : tr("In Local Folders"), columns, true));
         auto *list = new QListWidget(columns);
         bl->addWidget(list);
         auto *moves = new QHBoxLayout();
-        auto *upButton = new QPushButton(QIcon::fromTheme(QStringLiteral("go-up")), tr("Move Up"), columns);
-        auto *downButton = new QPushButton(QIcon::fromTheme(QStringLiteral("go-down")), tr("Move Down"), columns);
-        upButton->setAutoDefault(false);
-        downButton->setAutoDefault(false);
+        auto *upButton = ui::button("go-up", tr("Move Up"), columns);
+        auto *downButton = ui::button("go-down", tr("Move Down"), columns);
         moves->addWidget(upButton);
         moves->addWidget(downButton);
+        moves->addStretch(1);
         bl->addLayout(moves);
         auto fill = [list, remote](const QString &select) {
             const QSignalBlocker block(list);

@@ -8,28 +8,28 @@ use adw::prelude::*;
 use shellship_model::views::{Form, Group};
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::optrows::Rows;
 use crate::pane::Tab;
 use crate::settings::ColumnLayout;
 
-/// Order, groups, hidden files and the window, as a section of `menu`.
-pub fn add_to(menu: &gio::Menu) {
-    let choices = |action: &str, all: &mut dyn Iterator<Item = (&str, &str)>| {
-        let m = gio::Menu::new();
-        for (id, label) in all {
-            m.append(Some(label), Some(&format!("win.{action}::{id}")));
-        }
-        m
-    };
+fn choices(action: &str, all: &mut dyn Iterator<Item = (&str, &str)>) -> gio::Menu {
+    let m = gio::Menu::new();
+    for (id, label) in all {
+        m.append(Some(label), Some(&format!("win.{action}::{id}")));
+    }
+    m
+}
+
+pub fn sort_menu() -> gio::Menu {
     let sort = gio::Menu::new();
     sort.append_section(None, &choices("sort-by", &mut ColumnLayout::ALL.iter().copied().filter(|(id, _)| ["name", "size", "modified", "kind", "extension", "owner"].contains(id))));
     sort.append_section(None, &choices("sort-order", &mut [("ascending", "Ascending"), ("descending", "Descending")].into_iter()));
-    let s = gio::Menu::new();
-    s.append_submenu(Some("Sort By"), &sort);
-    s.append_submenu(Some("Group By"), &choices("group-by", &mut Group::ALL.iter().map(|(_, id, label)| (*id, *label))));
-    s.append(Some("Show Hidden Files"), Some("win.show-hidden"));
-    s.append(Some("View Options…"), Some("win.view-options"));
-    menu.append_section(None, &s);
+    sort
+}
+
+pub fn group_menu() -> gio::Menu {
+    choices("group-by", &mut Group::ALL.iter().map(|(_, id, label)| (*id, *label)))
 }
 
 pub fn dialog(tab: &Rc<Tab>) -> adw::Dialog {
@@ -52,11 +52,7 @@ pub fn dialog(tab: &Rc<Tab>) -> adw::Dialog {
     for g in rows.groups(&shown, |r| r.section.clone()) {
         page.add(&g);
     }
-    let bottom = gtk::Box::builder().spacing(12).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
-    let space = gtk::Box::builder().hexpand(true).build();
-    for w in [back.upcast_ref::<gtk::Widget>(), space.upcast_ref(), all.upcast_ref()] {
-        bottom.append(w);
-    }
+    let bottom = layout::bottom(&[back.upcast_ref()], &[all.upcast_ref()]);
     let view = adw::ToolbarView::builder().content(&page).build();
     view.add_top_bar(&adw::HeaderBar::new());
     view.add_bottom_bar(&bottom);
@@ -81,5 +77,7 @@ pub fn dialog(tab: &Rc<Tab>) -> adw::Dialog {
             }
         });
     });
-    adw::Dialog::builder().title("View Options").content_width(560).content_height(720).child(&view).build()
+    let d = adw::Dialog::builder().title("View Options").child(&view).build();
+    layout::size(&d, "view");
+    d
 }

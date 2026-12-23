@@ -11,6 +11,7 @@ use adw::prelude::*;
 use shellship_model::afterwards::{self, Then};
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::jobs::{self, Job, Op, State, fraction, status};
 
 /// The transfers panel, docked above the activity bar across the full window
@@ -57,13 +58,13 @@ fn build_row(job: &Rc<Job>) -> Row {
         State::Stopped => "process-stop-symbolic",
         _ => job.icon(),
     };
-    let top = gtk::Box::builder().spacing(10).build();
-    top.append(&gtk::Image::builder().icon_name(icon).pixel_size(16).valign(gtk::Align::Start).margin_top(2).css_classes(["state-icon"]).build());
-    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).spacing(1).build();
+    let top = layout::line(2);
+    top.append(&gtk::Image::builder().icon_name(icon).pixel_size(16).valign(gtk::Align::Start).margin_top(layout::half()).css_classes(["state-icon"]).build());
+    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).spacing(layout::half()).build();
     text.append(&gtk::Label::builder().label(format!("{}{}", job.verb(), job.title())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["name"]).build());
     text.append(&gtk::Label::builder().label(job.route()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["meta"]).build());
-    let progress = gtk::ProgressBar::builder().margin_top(5).build();
-    let status = gtk::Label::builder().xalign(0.0).margin_top(3).wrap(true).css_classes(["meta", "status"]).build();
+    let progress = gtk::ProgressBar::builder().margin_top(layout::half()).build();
+    let status = gtk::Label::builder().xalign(0.0).margin_top(layout::half()).wrap(true).css_classes(["meta", "status"]).build();
     status.set_selectable(matches!(state, State::Failed(_)));
     let waits = job.waits();
     if matches!(state, State::Running | State::Paused) && !waits {
@@ -185,7 +186,7 @@ fn toggle_all() {
 }
 
 fn panel() -> gtk::Box {
-    let head = gtk::Box::builder().spacing(8).css_classes(["transfers-head"]).build();
+    let head = gtk::Box::builder().spacing(layout::units(1)).css_classes(["transfers-head"]).build();
     let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
     titles.append(&gtk::Label::builder().label("Transfers").xalign(0.0).css_classes(["title"]).build());
     let summary = gtk::Label::builder().xalign(0.0).css_classes(["meta"]).build();
@@ -196,7 +197,7 @@ fn panel() -> gtk::Box {
     let clear = text_button("edit-clear-all-symbolic", "Clear Finished");
     clear.connect_clicked(|_| jobs::clear_finished());
     let log = text_button("shellship-log-symbolic", "Log");
-    log.set_tooltip_text(Some("What was copied and what failed (Ctrl+Shift+L)"));
+    log.set_tooltip_text(Some("Log (Ctrl+Shift+L)"));
     log.set_action_name(Some("win.show-log"));
     head.append(&gtk::Label::builder().label("When all are done").css_classes(["meta"]).valign(gtk::Align::Center).build());
     let labels = || gtk::StringList::new(&Then::ALL.map(Then::label));
@@ -226,7 +227,7 @@ fn panel() -> gtk::Box {
 
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-transfers"]).build();
     b.append(&head);
-    b.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(330).build());
+    b.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(18)).build());
     b.append(&foot);
 
     // Rows by job id: rebuilt when the jobs or their states change, updated in place otherwise.
@@ -254,11 +255,11 @@ fn panel() -> gtk::Box {
             rows.clear();
             if all.is_empty() {
                 let empty = gtk::Label::builder()
-                    .label("No transfers yet. Copy (F5) or move (F6) the selection to the other pane, or drag files between the panes.")
+                    .label("No transfers yet")
                     .wrap(true)
                     .css_classes(["meta"])
-                    .margin_top(18)
-                    .margin_bottom(18)
+                    .margin_top(layout::units(3))
+                    .margin_bottom(layout::units(3))
                     .build();
                 list.append(&gtk::ListBoxRow::builder().child(&empty).activatable(false).build());
             }
@@ -304,11 +305,11 @@ fn panel() -> gtk::Box {
 
 /// The bar under the panes: the running transfer, or the last result.
 pub fn activity_bar() -> gtk::Box {
-    let b = gtk::Box::builder().spacing(10).css_classes(["activitybar"]).build();
+    let b = gtk::Box::builder().spacing(layout::units(2)).css_classes(["activitybar"]).build();
     let icon = gtk::Image::builder().icon_name("shellship-done-symbolic").css_classes(["dim-label"]).build();
-    let spinner = adw::Spinner::builder().width_request(16).height_request(16).visible(false).build();
+    let spinner = adw::Spinner::builder().width_request(layout::lines(1)).height_request(layout::lines(1)).visible(false).build();
     let what = gtk::Label::builder().label("No transfers").ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["meta"]).build();
-    let progress = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(220).visible(false).build();
+    let progress = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(layout::chars(26)).visible(false).build();
     let meta = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["meta"]).build();
     let queued = gtk::Label::builder().css_classes(["meta"]).build();
     let pause = gtk::Button::builder().icon_name("media-playback-pause-symbolic").tooltip_text("Pause or resume all transfers").css_classes(["flat"]).visible(false).build();

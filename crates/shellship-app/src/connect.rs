@@ -10,6 +10,7 @@ use adw::prelude::*;
 use shellship_model::sites::{self, Editor, Saved, Site};
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::favorites;
 use crate::optrows::Rows;
 use crate::pane::Ctx;
@@ -43,11 +44,11 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
     let form = adw::Bin::new();
     let w = Rc::new(Window {
         ctx: ctx.clone(),
-        dialog: adw::Dialog::builder().title("Connect to Server").content_width(940).content_height(720).width_request(360).height_request(300).build(),
+        dialog: adw::Dialog::builder().title("Connect to Server").build(),
         toasts: adw::ToastOverlay::new(),
-        split: adw::NavigationSplitView::builder().min_sidebar_width(230.0).max_sidebar_width(300.0).build(),
+        split: adw::NavigationSplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).min_sidebar_width(layout::chars(26).into()).max_sidebar_width(layout::chars(36).into()).build(),
         list: gtk::ListBox::builder().css_classes(["navigation-sidebar"]).activate_on_single_click(false).build(),
-        search: gtk::SearchEntry::builder().placeholder_text("Search connections").margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build(),
+        search: gtk::SearchEntry::builder().placeholder_text("Search connections").margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build(),
         editor: Rc::default(),
         rows: RefCell::default(),
         sites: RefCell::default(),
@@ -58,6 +59,8 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
         delete,
         filling: Default::default(),
     });
+    layout::size(&w.dialog, "connection");
+    w.dialog.set_size_request(layout::chars(40), layout::lines(15));
 
     // The list.
     let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New Connection").build();
@@ -71,7 +74,7 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
     side.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&w.list).build()));
 
     // The form, and what to do with it.
-    let actions = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();
+    let actions = gtk::Box::builder().spacing(layout::units(1)).margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build();
     for b in [w.error.upcast_ref::<gtk::Widget>(), w.delete.upcast_ref(), copy.upcast_ref(), w.save.upcast_ref(), connect.upcast_ref()] {
         actions.append(b);
     }
@@ -150,7 +153,7 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
         let group = |r: &gtk::ListBoxRow| sites.get(r.index() as usize).map(|s| s.group.clone()).unwrap_or_default();
         let mine = group(row);
         let header = (!mine.is_empty() && before.map(group).as_ref() != Some(&mine))
-            .then(|| gtk::Label::builder().label(&mine).xalign(0.0).css_classes(["heading", "dim-label"]).margin_start(12).margin_top(12).margin_bottom(4).build());
+            .then(|| gtk::Label::builder().label(&mine).xalign(0.0).css_classes(["heading", "dim-label"]).margin_start(layout::units(2)).margin_top(layout::units(2)).margin_bottom(layout::half()).build());
         row.set_header(header.as_ref());
     });
 
@@ -218,7 +221,7 @@ impl Window {
         let shown = self.editor.borrow_mut().draft().label().map(String::from);
         *self.sites.borrow_mut() = found.clone();
         for s in &found {
-            let line = gtk::Box::builder().spacing(10).margin_top(4).margin_bottom(4).build();
+            let line = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::half()).margin_bottom(layout::half()).build();
             let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
             let text = |t: &str| gtk::Label::builder().label(t).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
             texts.append(&text(&s.title));
@@ -244,8 +247,8 @@ impl Window {
             }
         }
         if found.is_empty() {
-            let text = if words.is_empty() { "Saved connections and the hosts of ~/.ssh/config appear here" } else { "Nothing found" };
-            self.list.set_placeholder(Some(&gtk::Label::builder().label(text).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_start(16).margin_end(16).margin_top(24).build()));
+            let text = if words.is_empty() { "No connections yet" } else { "Nothing found" };
+            self.list.set_placeholder(Some(&gtk::Label::builder().label(text).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(4)).build()));
         }
         self.filling.set(false);
     }

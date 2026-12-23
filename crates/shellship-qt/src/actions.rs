@@ -1,0 +1,57 @@
+//! The C interface, continued: names, keys and menus (actions.rs of shellship-model).
+
+use std::ffi::c_char;
+
+use shellship_model::actions::{self, Entry, Facts};
+
+use crate::ffi::{arg, out};
+use crate::options::{FIELD, ROW};
+
+/// Label and keys, separated by spaces.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_action(id: *const c_char) -> *mut c_char {
+    let id = unsafe { arg(id) };
+    out([actions::label(&id), &actions::keys(&id).join(" ")].join(FIELD))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_shortcuts() -> *mut c_char {
+    let mut rows = Vec::new();
+    for (group, all) in actions::shortcuts() {
+        rows.push([group, "", ""].join(FIELD));
+        rows.extend(all.iter().map(|(label, keys)| ["", label, keys].join(FIELD)));
+    }
+    out(rows.join(ROW))
+}
+
+/// The entries of a menu, one a row: do (id, label), sub (label) up to its end, own (name) and line.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_menu(name: *const c_char, facts: i32) -> *mut c_char {
+    let has = |bit: i32| facts & bit != 0;
+    let facts = Facts { files: has(1), folders: has(2), link: has(4), archive: has(8), remote: has(16), favorite: has(32) };
+    let menu = match unsafe { arg(name) }.as_str() {
+        "selection" => actions::selection_menu(facts),
+        "folder" => actions::folder_menu(facts),
+        "tab" => actions::tab_menu(),
+        "main" => actions::main_menu(),
+        _ => actions::menu_bar(),
+    };
+    let mut rows = Vec::new();
+    add(&actions::only(menu, &|_| true), &mut rows);
+    out(rows.join(ROW))
+}
+
+fn add(menu: &[Entry], rows: &mut Vec<String>) {
+    for e in menu {
+        match e {
+            Entry::Do { id, label } => rows.push(["do", id, label].join(FIELD)),
+            Entry::Own(name) => rows.push(["own", name].join(FIELD)),
+            Entry::Line => rows.push("line".into()),
+            Entry::Sub(label, inside) => {
+                rows.push(["sub", label].join(FIELD));
+                add(inside, rows);
+                rows.push("end".into());
+            }
+        }
+    }
+}

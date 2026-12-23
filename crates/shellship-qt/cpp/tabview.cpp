@@ -28,6 +28,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "style.h"
 
 QHash<quint64, TabView *> TabView::s_tabs;
@@ -52,7 +53,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_pathBar->setObjectName(QStringLiteral("pathbar"));
     m_pathBar->setAttribute(Qt::WA_StyledBackground);
     auto *barLayout = new QHBoxLayout(m_pathBar);
-    barLayout->setContentsMargins(6, 2, 6, 2);
+    barLayout->setContentsMargins(ui::unit(), ui::unit() / 3, ui::unit(), ui::unit() / 3);
     barLayout->setSpacing(0);
     auto *crumbHolder = new QWidget(m_pathBar);
     m_crumbs = new QHBoxLayout(crumbHolder);
@@ -64,7 +65,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
 
     m_filterBar = new QWidget(this);
     auto *filterLayout = new QHBoxLayout(m_filterBar);
-    filterLayout->setContentsMargins(6, 2, 6, 2);
+    filterLayout->setContentsMargins(ui::unit(), ui::unit() / 3, ui::unit(), ui::unit() / 3);
     m_filter = new QLineEdit(m_filterBar);
     m_filter->setPlaceholderText(tr("Text in the name, or a pattern like *.log"));
     m_filter->addAction(QIcon::fromTheme(QStringLiteral("view-filter")), QLineEdit::LeadingPosition);
@@ -142,7 +143,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     m_icons->setResizeMode(QListView::Adjust);
     m_icons->setMovement(QListView::Static);
     m_icons->setIconSize(QSize(48, 48));
-    m_icons->setGridSize(QSize(110, 90));
+    m_icons->setGridSize(QSize(ui::chars(15), 48 + 2 * fontMetrics().lineSpacing() + ui::unit()));
     m_icons->setWordWrap(true);
     setupItemView(m_icons);
     m_views->addWidget(m_icons);
@@ -192,10 +193,13 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &TabView::changed);
     m_pages->addWidget(m_views);
 
-    auto *loading = new QLabel(tr("Loading…"), m_pages);
-    loading->setAlignment(Qt::AlignCenter);
-    loading->setEnabled(false);
-    m_pages->addWidget(loading);
+    // Over the list, which still takes drops and its menu.
+    m_empty = ui::empty(QString(), m_views);
+    m_empty->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_views->installEventFilter(this);
+    connect(this, &TabView::changed, this, &TabView::showEmpty);
+
+    m_pages->addWidget(ui::empty(tr("Loading…"), m_pages));
 
     auto *messagePage = new QWidget(m_pages);
     auto *ml = new QVBoxLayout(messagePage);
@@ -470,6 +474,26 @@ void TabView::applyView() {
         m_model->updateSizes();
     }
     emit viewChanged();
+}
+
+// What an empty list means.
+void TabView::showEmpty() {
+    int shown = 0, hidden = 0;
+    for (int r = 0; r < m_model->rowCount(); ++r)
+        if (m_model->item(r).isFile())
+            ++(m_proxy->shows(m_model->item(r)) ? shown : hidden);
+    const bool none = m_listed && m_pages->currentIndex() == ListPage && shown == 0;
+    if (none) {
+        QString text = tr("Empty folder");
+        if (!m_filter->text().isEmpty())
+            text = tr("Nothing found") + QLatin1Char('\n') + tr("Escape shows everything again.");
+        else if (hidden > 0)
+            text += QLatin1Char('\n') + (hidden == 1 ? tr("1 hidden item. Ctrl+H shows it.") : tr("%1 hidden items. Ctrl+H shows them.").arg(hidden));
+        m_empty->setText(text);
+        m_empty->setGeometry(m_views->rect());
+        m_empty->raise();
+    }
+    m_empty->setVisible(none);
 }
 
 void TabView::regroup() {
@@ -818,6 +842,11 @@ void TabView::mousePressEvent(QMouseEvent *event) {
 }
 
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_views) {
+        if (event->type() == QEvent::Resize)
+            m_empty->setGeometry(m_views->rect());
+        return false;
+    }
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
     if (event->type() == QEvent::MouseButtonPress && mouseButton(static_cast<QMouseEvent *>(event)))

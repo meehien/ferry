@@ -28,8 +28,8 @@ impl Kind {
     /// While there is nothing in it.
     pub fn empty(self) -> &'static str {
         match self {
-            Kind::Transfers => "Finished and failed transfers are listed here until ShellShip is closed.",
-            Kind::Connections => "What happens on the connections is listed here until ShellShip is closed. Passwords and the text of your commands are left out.",
+            Kind::Transfers => "No transfers yet",
+            Kind::Connections => "No connections yet",
         }
     }
 }

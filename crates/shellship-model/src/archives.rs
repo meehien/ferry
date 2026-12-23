@@ -74,7 +74,7 @@ impl Tool for Compress {
     }
 
     fn rows(&self) -> Vec<Row> {
-        vec![tool::text("name", "Name", &format!("The ending {} is added", LAST.get().ending()), "", &self.name.borrow()), tool::choice("format", "Format", "", &FORMATS, LAST.get())]
+        vec![tool::text("name", "Name", "", "", &self.name.borrow()), tool::choice("format", "Format", "", &FORMATS, LAST.get())]
     }
 
     fn set(&self, id: &str, value: &str) {

@@ -78,13 +78,6 @@ pub extern "C" fn shellship_command_save() -> *mut c_char {
     }
 }
 
-/// The window's own shortcuts, one row each: keys and what they do.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_shortcuts_taken(rows: *const c_char) {
-    let rows = unsafe { arg(rows) };
-    commands::set_taken(rows.split(ROW).filter_map(|r| r.split_once(FIELD)).map(|(k, w)| (k.to_string(), w.to_string())));
-}
-
 /// Run a command on entries `idx` of browser `browser_id`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_command_run(id: *const c_char, browser_id: u64, idx: *const u32, n: u32) {

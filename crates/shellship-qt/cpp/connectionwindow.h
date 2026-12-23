@@ -5,10 +5,11 @@
 
 #include <QDialog>
 
+#include "layout.h"
+
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QScrollArea;
 class QTreeWidget;
 
 class ConnectionWindow : public QDialog {
@@ -41,7 +42,7 @@ private:
     QLineEdit *m_search;
     QTreeWidget *m_list;
     QLabel *m_title;
-    QScrollArea *m_form;
+    ui::ScrollArea *m_form;
     QLabel *m_message;
     QPushButton *m_save;
     QPushButton *m_delete;

@@ -9,9 +9,11 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use crate::layout;
 use crate::fmt;
 use crate::settings::{self, Change};
 use crate::vfs::{self, FileEntry, Location, Server};
+use shellship_model::actions::{self, Facts};
 use shellship_model::history::{Narrow, TypeAhead};
 use shellship_model::sizes::Sizes;
 use shellship_model::tablook::{self, Look as TabLook};
@@ -243,7 +245,7 @@ pub struct Pane {
 
 impl Pane {
     pub fn new(ctx: &Rc<Ctx>) -> Rc<Pane> {
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-pane"]).width_request(320).build();
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-pane"]).width_request(layout::chars(38)).build();
         let view = adw::TabView::new();
         let bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(false).build();
         let status = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["panestatus"]).build();
@@ -316,7 +318,7 @@ impl Pane {
         pane.root.add_controller(click);
 
         // The menu of a tab is for the tab under the pointer, which becomes the active one.
-        pane.view.set_menu_model(Some(&tab_menu()));
+        pane.view.set_menu_model(Some(&crate::actions::menu(actions::tab_menu())));
         let weak = Rc::downgrade(&pane);
         pane.view.connect_setup_menu(move |view, page| {
             if let (Some(p), Some(page)) = (weak.upgrade(), page) {
@@ -548,18 +550,18 @@ impl Tab {
         // visibility and widths come from the settings (apply_columns).
         let cols: Vec<(&'static str, gtk::ColumnViewColumn)> = vec![
             ("name", name_col.clone()),
-            ("size", text_column("Size", 90, 1.0, FileEntry::size_text, &["meta"], Some(|a, b| a.size.cmp(&b.size)))),
-            ("modified", text_column("Modified", 150, 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime)))),
-            ("created", text_column("Created", 150, 0.0, |e| fmt::time(e.created), &["meta"], Some(|a, b| a.created.cmp(&b.created)))),
-            ("accessed", text_column("Accessed", 150, 0.0, |e| fmt::time(e.accessed), &["meta"], Some(|a, b| a.accessed.cmp(&b.accessed)))),
-            ("kind", text_column("Kind", 130, 0.0, kind_of, &["meta"], Some(|a, b| kind_of(a).cmp(&kind_of(b))))),
-            ("extension", text_column("Extension", 80, 0.0, extension_of, &["meta"], Some(|a, b| extension_of(a).cmp(&extension_of(b))))),
-            ("tags", text_column("Tags", 100, 0.0, tags_of, &["meta"], Some(|a, b| tags_of(a).cmp(&tags_of(b))))),
-            ("permissions", text_column("Permissions", 110, 0.0, FileEntry::perms, &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
-            ("octal", text_column("Octal", 60, 0.0, |e| e.mode.map(|m| format!("{:03o}", m & 0o7777)).unwrap_or_default(), &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
-            ("owner", text_column("Owner", 90, 0.0, |e| e.owner.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.owner.cmp(&b.owner)))),
-            ("group", text_column("Group", 90, 0.0, |e| e.group.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.group.cmp(&b.group)))),
-            ("owner-group", text_column("Owner:Group", 140, 0.0, owner_group, &["meta"], Some(|a, b| owner_group(a).cmp(&owner_group(b))))),
+            ("size", text_column("Size", default_width("size"), 1.0, FileEntry::size_text, &["meta"], Some(|a, b| a.size.cmp(&b.size)))),
+            ("modified", text_column("Modified", default_width("modified"), 0.0, |e| fmt::time(e.mtime), &["meta"], Some(|a, b| a.mtime.cmp(&b.mtime)))),
+            ("created", text_column("Created", default_width("created"), 0.0, |e| fmt::time(e.created), &["meta"], Some(|a, b| a.created.cmp(&b.created)))),
+            ("accessed", text_column("Accessed", default_width("accessed"), 0.0, |e| fmt::time(e.accessed), &["meta"], Some(|a, b| a.accessed.cmp(&b.accessed)))),
+            ("kind", text_column("Kind", default_width("kind"), 0.0, kind_of, &["meta"], Some(|a, b| kind_of(a).cmp(&kind_of(b))))),
+            ("extension", text_column("Extension", default_width("extension"), 0.0, extension_of, &["meta"], Some(|a, b| extension_of(a).cmp(&extension_of(b))))),
+            ("tags", text_column("Tags", default_width("tags"), 0.0, tags_of, &["meta"], Some(|a, b| tags_of(a).cmp(&tags_of(b))))),
+            ("permissions", text_column("Permissions", default_width("permissions"), 0.0, FileEntry::perms, &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
+            ("octal", text_column("Octal", default_width("octal"), 0.0, |e| e.mode.map(|m| format!("{:03o}", m & 0o7777)).unwrap_or_default(), &["meta", "mono"], Some(|a, b| a.mode.cmp(&b.mode)))),
+            ("owner", text_column("Owner", default_width("owner"), 0.0, |e| e.owner.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.owner.cmp(&b.owner)))),
+            ("group", text_column("Group", default_width("group"), 0.0, |e| e.group.clone().unwrap_or_default(), &["meta"], Some(|a, b| a.group.cmp(&b.group)))),
+            ("owner-group", text_column("Owner:Group", default_width("owner-group"), 0.0, owner_group, &["meta"], Some(|a, b| owner_group(a).cmp(&owner_group(b))))),
         ];
         for (id, c) in &cols {
             cv.append_column(c);
@@ -589,11 +591,11 @@ impl Tab {
         cv.set_model(Some(&selection));
         cv.sort_by_column(Some(&name_col), gtk::SortType::Ascending);
 
-        let pathbar = gtk::Box::builder().spacing(2).css_classes(["pathbar"]).build();
+        let pathbar = gtk::Box::builder().spacing(layout::half()).css_classes(["pathbar"]).build();
         let stack = gtk::Stack::builder().vexpand(true).transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
         // The three views share one selection model: list, icons, columns.
         let grid = gtk::GridView::builder().model(&selection).factory(&icon_factory(&name_cells)).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["shellship-grid"]).build();
-        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory(Some(&name_cells))).css_classes(["shellship-column"]).width_request(260).build();
+        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory(Some(&name_cells))).css_classes(["shellship-column"]).width_request(layout::chars(32)).build();
         let preview_store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let columns = gtk::Box::builder().css_classes(["shellship-columns"]).build();
         let views = gtk::Stack::builder().build();
@@ -601,7 +603,7 @@ impl Tab {
         views.add_named(&gtk::ScrolledWindow::builder().child(&grid).build(), Some("icons"));
         views.add_named(&gtk::ScrolledWindow::builder().child(&columns).vscrollbar_policy(gtk::PolicyType::Never).build(), Some("columns"));
         stack.add_named(&views, Some("list"));
-        let spinner = adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+        let spinner = adw::Spinner::builder().width_request(layout::lines(2)).height_request(layout::lines(2)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
         stack.add_named(&spinner, Some("loading"));
         let error = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").css_classes(["compact"]).build();
         stack.add_named(&error, Some("error"));
@@ -724,7 +726,7 @@ impl Tab {
                         let row = view.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&view));
                         let at = row.and_then(|r| r.compute_point(&view, &gtk::graphene::Point::new(40.0, r.height() as f32)));
                         let (x, y) = at.map_or((40.0, 40.0), |p| (p.x().max(0.0) as f64, p.y().clamp(0.0, view.height() as f32) as f64));
-                        crate::menus::popup_at(&view, &context_menu(&t.selected_entries(), t.loc.borrow().server().is_some()), x, y);
+                        crate::menus::popup_at(&view, &context_menu(&t), x, y);
                     }
                     glib::Propagation::Stop
                 }
@@ -817,7 +819,7 @@ impl Tab {
                 }
             }
             if let Some(v) = gesture.widget() {
-                crate::menus::popup_at(&v, &context_menu(&t.selected_entries(), t.loc.borrow().server().is_some()), x, y);
+                crate::menus::popup_at(&v, &context_menu(&t), x, y);
             }
         });
         view.add_controller(click);
@@ -985,6 +987,14 @@ impl Tab {
             }
         }
         n
+    }
+
+    pub fn select_all(&self) {
+        for i in 0..self.selection.n_items() {
+            if self.selection.item(i).is_some_and(|o| entry(&o).is_item()) {
+                self.selection.select_item(i, false);
+            }
+        }
     }
 
     pub fn invert_selection(&self) {
@@ -1201,7 +1211,7 @@ impl Tab {
         self.error.set_icon_name(Some(icon));
         self.error.set_title(&title);
         self.error.set_description(Some(&glib::markup_escape_text(&describe_error(message))));
-        let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
+        let buttons = gtk::Box::builder().spacing(layout::units(2)).halign(gtk::Align::Center).build();
         let retry = gtk::Button::builder().label(if remote { "Reconnect" } else { "Try Again" }).css_classes(["pill", "suggested-action"]).build();
         let weak = Rc::downgrade(self);
         retry.connect_clicked(move |_| {
@@ -1892,10 +1902,10 @@ fn name_column(cells: &Cells) -> gtk::ColumnViewColumn {
     factory.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
         keep_cell(&cells, item);
-        let b = gtk::Box::builder().spacing(8).build();
+        let b = layout::line(1);
         b.append(&gtk::Image::builder().pixel_size(22).build());
         b.append(&gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
-        b.append(&gtk::Box::builder().spacing(3).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build());
+        b.append(&gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build());
         b.connect_map(mark_row);
         item.set_child(Some(&b));
     });
@@ -1930,7 +1940,7 @@ fn name_column(cells: &Cells) -> gtk::ColumnViewColumn {
 
 fn text_column(
     title: &str,
-    width: i32,
+    width: Option<i32>,
     xalign: f32,
     text: fn(&FileEntry) -> String,
     classes: &'static [&'static str],
@@ -1954,7 +1964,7 @@ fn text_column(
         let e = entry(&obj);
         l.set_label(&if e.is_header() { String::new() } else { text(&e) });
     });
-    let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width).resizable(true).build();
+    let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width.unwrap_or(-1)).resizable(true).build();
     if let Some(order) = order {
         // Ties fall back to the name, so the order is stable.
         col.set_sorter(Some(&gtk::CustomSorter::new(move |a, b| {
@@ -2022,86 +2032,19 @@ mod tests {
 
 /// The file list's right-click menu for the selected entries, or for the folder
 /// (all entries are window actions).
-fn context_menu(entries: &[FileEntry], remote: bool) -> gio::Menu {
-    let menu = gio::Menu::new();
-    let fill = |s: &gio::Menu, items: &[(&str, &str)]| {
-        for (label, action) in items {
-            let item = gio::MenuItem::new(Some(label), Some(action));
-            // Keys of the list alone, see wire_view.
-            if let Some(keys) = [("win.clipboard-copy", "<Control>c"), ("win.clipboard-cut", "<Control>x"), ("win.clipboard-paste", "<Control>v")].iter().find(|(a, _)| a == action).map(|(_, k)| k) {
-                item.set_attribute_value("accel", Some(&keys.to_variant()));
-            }
-            s.append_item(&item);
-        }
+fn context_menu(tab: &Tab) -> gio::Menu {
+    let entries = tab.selected_entries();
+    let here = tab.loc.borrow();
+    let facts = Facts {
+        files: entries.iter().any(|e| !e.is_dir),
+        folders: entries.iter().any(|e| e.is_dir),
+        link: matches!(&entries[..], [one] if one.is_link),
+        archive: entries.iter().any(shellship_model::archives::is_archive),
+        remote: here.server().is_some(),
+        favorite: settings::get().favorites.contains(&here.encode()),
     };
-    let section = |items: &[(&str, &str)], more: &[(&str, &[(&str, &str)])]| {
-        let s = gio::Menu::new();
-        fill(&s, items);
-        for (label, items) in more {
-            let sub = gio::Menu::new();
-            fill(&sub, items);
-            s.append_submenu(Some(label), &sub);
-        }
-        menu.append_section(None, &s);
-    };
-    if entries.is_empty() {
-        crate::viewoptions::add_to(&menu);
-        section(&[], &[("New", &[("Folder…", "win.new-folder"), ("File…", "win.new-file"), ("Symbolic Link…", "win.new-link")])]);
-        section(&[("Paste", "win.clipboard-paste"), ("Find…", "win.find"), ("Reload", "win.reload")], &[]);
-        section(&[("Open Terminal Here", "win.terminal"), ("Open in VS Code", "win.open-vscode")], &[]);
-        section(&[("Get Info", "win.get-info"), ("Add to Favorites", "win.add-favorite")], &[("Copy as Text", COPY_TEXT)]);
-    } else {
-        let mut open = vec![("Open", "win.open-selected")];
-        if entries.iter().any(|e| e.is_dir) {
-            open.extend([("Open in New Tab", "win.open-in-new-tab"), ("Open in the Other Pane", "win.open-in-other")]);
-        }
-        if entries.iter().any(|e| !e.is_dir) {
-            open.extend([("Open With…", "win.open-with"), ("Edit", "win.edit")]);
-        }
-        open.push(("Preview", "win.preview"));
-        section(&open, &[]);
-        section(&[("Copy to Other Pane", "win.copy-to-other"), ("Copy With Options…", "win.copy-with-options"), ("Move to Other Pane", "win.move-to-other"), ("Copy To…", "win.copy-to"), ("Move To…", "win.move-to")], &[]);
-        section(&[("Cut", "win.clipboard-cut"), ("Copy", "win.clipboard-copy")], &[("Copy as Text", COPY_TEXT)]);
-        section(&[("Rename…", "win.rename"), ("Duplicate", "win.duplicate"), (if remote { "Delete…" } else { "Move to Trash" }, "win.delete")], &[]);
-        let mut tools = vec![("New Folder With Selection…", "win.new-folder-with"), ("New Symbolic Link…", "win.new-link")];
-        if let [one] = entries && one.is_link {
-            tools.extend([("Change Target of Link…", "win.change-link"), ("Show Original", "win.show-original")]);
-        }
-        tools.push(("Compress…", "win.compress"));
-        if entries.iter().any(shellship_model::archives::is_archive) {
-            tools.push(("Extract Here", "win.extract"));
-        }
-        if entries.iter().any(|e| !e.is_dir) {
-            tools.extend([("Compare Files", "win.compare"), ("Checksums…", "win.checksums")]);
-        }
-        section(&[("Get Info", "win.get-info")], &[("Tools", &tools)]);
-        if !remote {
-            let tags = gio::Menu::new();
-            for (id, label) in crate::tags::COLOURS {
-                tags.append(Some(label), Some(&format!("win.toggle-tag::{id}")));
-            }
-            let s = gio::Menu::new();
-            s.append_submenu(Some("Tags"), &tags);
-            menu.append_section(None, &s);
-        }
-    }
-    let own = gio::Menu::new();
-    own.append_submenu(Some("Commands"), &crate::commands::menu());
-    menu.append_section(None, &own);
-    menu
+    crate::actions::menu(if entries.is_empty() { actions::folder_menu(facts) } else { actions::selection_menu(facts) })
 }
-
-fn tab_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    for items in [&[("Duplicate Tab", "win.duplicate-tab"), ("Open in the Other Pane", "win.tab-to-other")][..], &[("Pinned", "win.pin-tab"), ("Tab Options…", "win.tab-options")], &[("Close Tab", "win.close-tab"), ("Close Other Tabs", "win.close-other-tabs")]] {
-        let s = gio::Menu::new();
-        items.iter().for_each(|(label, action)| s.append(Some(label), Some(action)));
-        menu.append_section(None, &s);
-    }
-    menu
-}
-
-const COPY_TEXT: &[(&str, &str)] = &[("Name", "win.copy-name"), ("Path", "win.copy-path"), ("URL", "win.copy-url")];
 
 // ---- icon and column views ----------------------------------------------------------------
 
@@ -2173,7 +2116,7 @@ fn icon_factory(cells: &Cells) -> gtk::SignalListItemFactory {
     f.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
         keep_cell(&cells, item);
-        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(104).css_classes(["shellship-icon-item"]).build();
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).width_request(104).css_classes(["shellship-icon-item"]).build();
         b.append(&gtk::Image::builder().pixel_size(56).build());
         b.append(&gtk::Label::builder().wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(2).ellipsize(gtk::pango::EllipsizeMode::Middle).justify(gtk::Justification::Center).max_width_chars(14).build());
         b.connect_map(mark_row);
@@ -2198,7 +2141,7 @@ fn name_factory(cells: Option<&Cells>) -> gtk::SignalListItemFactory {
         if let Some(c) = &cells {
             keep_cell(c, item);
         }
-        let b = gtk::Box::builder().spacing(8).build();
+        let b = layout::line(1);
         b.append(&gtk::Image::builder().pixel_size(18).build());
         b.append(&gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
         b.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["dim-label"]).build());
@@ -2274,7 +2217,7 @@ impl Tab {
                 on_pick(&entry(&o));
             }
         });
-        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).width_request(240).build();
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).width_request(layout::chars(30)).build();
         if let Some(name) = select {
             let n = (0..store.n_items()).find(|&i| store.item(i).is_some_and(|o| entry(&o).name == name));
             if let Some(i) = n {
@@ -2339,7 +2282,7 @@ impl Tab {
         }
         if let Some(p) = self.current_column.parent()
             && let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() { s.set_child(None::<&gtk::Widget>) }
-        self.columns.append(&gtk::ScrolledWindow::builder().child(&self.current_column).hscrollbar_policy(gtk::PolicyType::Never).width_request(260).build());
+        self.columns.append(&gtk::ScrolledWindow::builder().child(&self.current_column).hscrollbar_policy(gtk::PolicyType::Never).width_request(layout::chars(32)).build());
         self.columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         let (weak, dir) = (Rc::downgrade(self), loc);
         let preview = self.column(&self.preview_store, None, move |e| {
@@ -2416,7 +2359,7 @@ fn left_align_titles(bar: &adw::TabBar) {
             {
                 label.add_css_class("shellship-tab-title");
                 label.set_xalign(0.0);
-                label.set_size_request(260, -1);
+                label.set_size_request(layout::chars(32), -1);
             }
             return;
         }
@@ -2431,17 +2374,18 @@ fn left_align_titles(bar: &adw::TabBar) {
 
 /// Built-in list-view column widths (Name expands to fill).
 fn default_width(id: &str) -> Option<i32> {
-    match id {
-        "size" | "owner" | "group" => Some(90),
-        "modified" | "created" | "accessed" => Some(150),
-        "kind" => Some(130),
-        "extension" => Some(80),
-        "tags" => Some(100),
-        "permissions" => Some(110),
-        "octal" => Some(60),
-        "owner-group" => Some(140),
-        _ => None,
-    }
+    let characters = match id {
+        "octal" => 8,
+        "extension" => 10,
+        "size" | "owner" | "group" => 11,
+        "tags" => 12,
+        "permissions" => 14,
+        "kind" => 16,
+        "owner-group" => 17,
+        "modified" | "created" | "accessed" => 18,
+        _ => return None,
+    };
+    Some(layout::chars(characters))
 }
 
 fn extension_of(e: &FileEntry) -> String {

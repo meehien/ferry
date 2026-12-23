@@ -7,6 +7,7 @@
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::conn::{self, Status};
 use crate::settings;
 use crate::vfs::{Location, Server};
@@ -82,7 +83,7 @@ fn fill_popover(list: &gtk::ListBox) {
         list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
     let row = |icon: &str, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: Location| {
-        let b = gtk::Box::builder().spacing(10).build();
+        let b = layout::line(2);
         b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
         let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         text.append(&gtk::Label::builder().label(name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
@@ -102,7 +103,7 @@ fn fill_popover(list: &gtk::ListBox) {
     heading("FOLDERS");
     for p in places() {
         let suffix = p.shellship.then(|| {
-            let buttons = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
+            let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).build();
             let enc = p.loc.encode();
             let edit = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Edit Favorite").css_classes(["flat", "circular"]).build();
             let e = enc.clone();
@@ -148,8 +149,8 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
     let add = footer("starred-symbolic", "Add Current Folder to Favorites", "win.add-favorite");
     add.add_css_class("shellship-favadd");
 
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).width_request(320).css_classes(["shellship-favorites"]).build();
-    content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(480).build());
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).width_request(layout::chars(36)).css_classes(["shellship-favorites"]).build();
+    content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(26)).build());
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&connect);
     content.append(&add);
@@ -187,7 +188,8 @@ pub fn button(labelled: bool) -> gtk::MenuButton {
 
 /// The Edit Favorite dialog: name, computer or server, folder.
 pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
-    let dialog = adw::Dialog::builder().title("Edit Favorite").content_width(480).build();
+    let dialog = adw::Dialog::builder().title("Edit Favorite").build();
+    layout::size(&dialog, "form");
     let page = adw::PreferencesPage::new();
 
     let names = settings::get().favorite_names;
@@ -217,7 +219,7 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
     for r in [kind.upcast_ref::<gtk::Widget>(), server.upcast_ref(), port.upcast_ref(), folder.upcast_ref()] {
         g2.add(r);
     }
-    let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).wrap(true).visible(false).margin_top(6).build();
+    let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).wrap(true).visible(false).margin_top(layout::units(1)).build();
     g2.add(&error);
     page.add(&g2);
 
@@ -250,7 +252,7 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
         });
     });
 
-    let remove = gtk::Button::builder().label("Remove from Favorites").css_classes(["destructive-action"]).halign(gtk::Align::Center).margin_top(12).build();
+    let remove = gtk::Button::builder().label("Remove from Favorites").css_classes(["destructive-action"]).halign(gtk::Align::Center).margin_top(layout::units(2)).build();
     let g3 = adw::PreferencesGroup::new();
     g3.add(&remove);
     page.add(&g3);

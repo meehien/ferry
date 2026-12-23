@@ -1,5 +1,6 @@
 //! ShellShip: dual-pane SFTP/SCP file manager.
 
+mod actions;
 mod askpass;
 mod platform;
 mod edit;
@@ -13,6 +14,7 @@ mod filetype;
 mod info;
 mod keyring;
 mod keysui;
+mod layout;
 mod logwin;
 mod menus;
 mod optrows;
@@ -66,6 +68,7 @@ fn main() -> glib::ExitCode {
         decor::install(&display);
         // Popovers without the pointing arrow, always as large as their content.
         menus::install_popover_fixes();
+        layout::follow_font();
         settings::listen(|change| {
             if change == settings::Change::Theme {
                 theme::apply();

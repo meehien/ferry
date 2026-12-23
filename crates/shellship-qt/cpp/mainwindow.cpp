@@ -32,6 +32,7 @@
 #include "checksums.h"
 #include "connectionwindow.h"
 #include "hub.h"
+#include "layout.h"
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "logwindow.h"
@@ -144,134 +145,138 @@ void MainWindow::folderChanged(const QString &encoded) {
 }
 
 void MainWindow::buildActions() {
-    auto act = [this](const char *icon, const QString &text, const QList<QKeySequence> &keys, auto fn) {
-        auto *a = new QAction(QIcon::fromTheme(QString::fromLatin1(icon)), text, this);
-        a->setShortcuts(keys);
+    // Names and keys are those of all front ends (actions.rs); `fixed` are keys that are the same everywhere.
+    auto act = [this](const char *icon, const char *id, auto fn, const QList<QKeySequence> &fixed = {}) {
+        const QStringList about = take(shellship_action(id)).split(QChar(0x1f));
+        auto *a = new QAction(QIcon::fromTheme(QString::fromLatin1(icon)), about.value(0), this);
+        a->setObjectName(QString::fromLatin1(id));
+        QList<QKeySequence> keys;
+        for (const QString &k : about.value(1).split(QLatin1Char(' '), Qt::SkipEmptyParts))
+            keys << QKeySequence(k, QKeySequence::PortableText);
+        a->setShortcuts(keys + fixed);
         a->setShortcutContext(Qt::WindowShortcut);
         connect(a, &QAction::triggered, this, fn);
         addAction(a);
         return a;
     };
-    act("edit-copy", tr("Copy to Other Pane"), {Qt::Key_F5}, [this] { copyToOther(false); })->setObjectName(QStringLiteral("copy"));
-    act("edit-copy", tr("Copy With Options…"), {QKeySequence(Qt::SHIFT | Qt::Key_F5)}, [this] { copyWithOptions(); })->setObjectName(QStringLiteral("copy-with-options"));
-    act("edit-cut", tr("Move to Other Pane"), {Qt::Key_F6}, [this] { copyToOther(true); })->setObjectName(QStringLiteral("move"));
-    act("folder-new", tr("New Folder…"), {Qt::Key_F7}, [this] { create(NewFolder); })->setObjectName(QStringLiteral("new-folder"));
-    act("document-new", tr("New File…"), {QKeySequence(Qt::SHIFT | Qt::Key_F7)}, [this] { create(NewFile); })->setObjectName(QStringLiteral("new-file"));
-    act("folder-new", tr("New Folder With Selection…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [this] { create(FolderWith); })->setObjectName(QStringLiteral("new-folder-with"));
-    act("insert-link", tr("New Symbolic Link…"), {}, [this] { newLink(); })->setObjectName(QStringLiteral("new-link"));
-    act("edit-link", tr("Change Target of Link…"), {}, [this] { changeLink(); })->setObjectName(QStringLiteral("change-link"));
-    act("go-jump", tr("Show Original"), {}, [this] { showOriginal(); })->setObjectName(QStringLiteral("show-original"));
-    act("edit-find", tr("Find…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, [this] { find(); })->setObjectName(QStringLiteral("find"));
-    act("kompare", tr("Compare Files"), {}, [this] { compareFiles(); })->setObjectName(QStringLiteral("compare"));
-    act("archive-insert", tr("Compress…"), {}, [this] { compressSelection(); })->setObjectName(QStringLiteral("compress"));
-    act("archive-extract", tr("Extract Here"), {}, [this] { extractSelection(); })->setObjectName(QStringLiteral("extract"));
+    act("edit-copy", "copy-to-other", [this] { copyToOther(false); });
+    act("edit-copy", "copy-with-options", [this] { copyWithOptions(); });
+    act("edit-cut", "move-to-other", [this] { copyToOther(true); });
+    act("folder-new", "new-folder", [this] { create(NewFolder); });
+    act("document-new", "new-file", [this] { create(NewFile); });
+    act("folder-new", "new-folder-with", [this] { create(FolderWith); });
+    act("insert-link", "new-link", [this] { newLink(); });
+    act("edit-link", "change-link", [this] { changeLink(); });
+    act("go-jump", "show-original", [this] { showOriginal(); });
+    act("edit-find", "find", [this] { find(); });
+    act("kompare", "compare", [this] { compareFiles(); });
+    act("archive-insert", "compress", [this] { compressSelection(); });
+    act("archive-extract", "extract", [this] { extractSelection(); });
     // Text fields have these keys for themselves while they have the focus.
-    act("edit-cut", tr("Cut"), {QKeySequence::Cut}, [this] { toClipboard(true); })->setObjectName(QStringLiteral("clipboard-cut"));
-    act("edit-copy", tr("Copy"), {QKeySequence::Copy}, [this] { toClipboard(false); })->setObjectName(QStringLiteral("clipboard-copy"));
-    act("edit-paste", tr("Paste"), {QKeySequence::Paste}, [this] { paste(); })->setObjectName(QStringLiteral("clipboard-paste"));
-    act("edit-copy", tr("Copy Name"), {}, [this] { copyText(false); })->setObjectName(QStringLiteral("copy-name"));
-    act("edit-copy", tr("Copy URL"), {}, [this] { copyText(true); })->setObjectName(QStringLiteral("copy-url"));
-    act("edit-copy", tr("Copy To…"), {QKeySequence(Qt::CTRL | Qt::Key_F5)}, [this] { copyTo(false); })->setObjectName(QStringLiteral("copy-to"));
-    act("edit-cut", tr("Move To…"), {QKeySequence(Qt::CTRL | Qt::Key_F6)}, [this] { copyTo(true); })->setObjectName(QStringLiteral("move-to"));
-    act("edit-delete", tr("Delete"), {Qt::Key_F8, Qt::Key_Delete}, [this] { deleteSelection(false); })->setObjectName(QStringLiteral("delete"));
-    act("edit-delete-shred", tr("Delete Permanently"), {QKeySequence(Qt::SHIFT | Qt::Key_Delete)}, [this] { deleteSelection(true); })->setObjectName(QStringLiteral("delete-permanently"));
-    act("edit-rename", tr("Rename…"), {Qt::Key_F2}, [this] { renameSelection(); })->setObjectName(QStringLiteral("rename"));
-    act("edit-duplicate", tr("Duplicate"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D)}, [this] { duplicateSelection(); })->setObjectName(QStringLiteral("duplicate"));
-    act("document-edit", tr("Edit"), {Qt::Key_F4}, [this] { openSelection(true); })->setObjectName(QStringLiteral("edit"));
-    act("document-open", tr("Open with Default Application"), {}, [this] { openSelection(false); })->setObjectName(QStringLiteral("open-default"));
-    act("document-open", tr("Open With…"), {}, [this] { openWith(); })->setObjectName(QStringLiteral("open-with"));
-    act("tab-new", tr("Open in New Tab"), {QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)}, [this] {
+    act("edit-cut", "clipboard-cut", [this] { toClipboard(true); }, {QKeySequence::Cut});
+    act("edit-copy", "clipboard-copy", [this] { toClipboard(false); }, {QKeySequence::Copy});
+    act("edit-paste", "clipboard-paste", [this] { paste(); }, {QKeySequence::Paste});
+    act("edit-copy", "copy-name", [this] { copyText(false); });
+    act("edit-copy", "copy-url", [this] { copyText(true); });
+    act("edit-copy", "copy-to", [this] { copyTo(false); });
+    act("edit-cut", "move-to", [this] { copyTo(true); });
+    act("edit-delete", "delete", [this] { deleteSelection(false); }, {Qt::Key_Delete});
+    act("edit-delete-shred", "delete-permanently", [this] { deleteSelection(true); }, {QKeySequence(Qt::SHIFT | Qt::Key_Delete)});
+    act("edit-rename", "rename", [this] { renameSelection(); });
+    act("edit-duplicate", "duplicate", [this] { duplicateSelection(); });
+    act("document-edit", "edit", [this] { openSelection(true); });
+    act("document-open", "open-selected", [this] { openSelection(false); });
+    act("document-open", "open-with", [this] { openWith(); });
+    act("tab-new", "open-in-new-tab", [this] {
         for (const QString &enc : chosenFolders())
             m_active->openTab(enc);
-    })->setObjectName(QStringLiteral("open-in-new-tab"));
-    act("view-split-left-right", tr("Open in the Other Pane"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}, [this] { openInOther(); })->setObjectName(QStringLiteral("open-in-other"));
-    act("search", tr("Quick Open…"), {QKeySequence(Qt::CTRL | Qt::Key_P)}, [this] { quickOpen(); })->setObjectName(QStringLiteral("quick-open"));
-    act("configure", tr("Settings…"), {QKeySequence::Preferences, QKeySequence(Qt::CTRL | Qt::Key_Comma)}, [this] { showSettings(); })->setObjectName(QStringLiteral("settings"));
-    act("utilities-terminal", tr("Terminal"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_T)}, [this] { openTerminal(); })->setObjectName(QStringLiteral("terminal"));
-    act("vscode", tr("Open in VS Code"), {}, [this] { openVsCode(); })->setObjectName(QStringLiteral("vscode"));
+    }, {QKeySequence(Qt::CTRL | Qt::Key_Enter)});
+    act("view-split-left-right", "open-in-other", [this] { openInOther(); });
+    act("search", "quick-open", [this] { quickOpen(); });
+    act("configure", "preferences", [this] { showSettings(); });
+    act("utilities-terminal", "terminal", [this] { openTerminal(); });
+    act("vscode", "open-vscode", [this] { openVsCode(); });
     // VS Code's own icon where installed (its packages name it differently), else a code icon.
-    findChild<QAction *>(QStringLiteral("vscode"))->setIcon([] {
+    findChild<QAction *>(QStringLiteral("open-vscode"))->setIcon([] {
         for (const char *name : {"vscode", "visual-studio-code", "com.visualstudio.code", "code-oss"})
             if (QIcon::hasThemeIcon(QString::fromLatin1(name)))
                 return QIcon::fromTheme(QString::fromLatin1(name));
         return QIcon::fromTheme(QStringLiteral("code-context"));
     }());
-    act("bookmark-new", tr("Add to Favorites"), {QKeySequence(Qt::CTRL | Qt::Key_D)}, [this] { toggleFavorite(); })->setObjectName(QStringLiteral("favorite"));
-    act("edit-select-all", tr("Select All"), {QKeySequence::SelectAll}, [this] { if (auto *t = activeTab()) t->selectAll(); })->setObjectName(QStringLiteral("select-all"));
-    act("edit-select-invert", tr("Invert Selection"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A)}, [this] { if (auto *t = activeTab()) t->invertSelection(); })->setObjectName(QStringLiteral("select-invert"));
-    act("view-filter", tr("Filter Names"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F)}, [this] { if (auto *t = activeTab()) t->toggleFilter(); })->setObjectName(QStringLiteral("filter"));
-    act("tab-new", tr("New Tab"), {QKeySequence(Qt::CTRL | Qt::Key_T)}, [this] { if (auto *t = activeTab()) m_active->openTab(t->encoded()); })->setObjectName(QStringLiteral("new-tab"));
-    act("tab-close", tr("Close Tab"), {QKeySequence::Close}, [this] { if (m_active) m_active->closeCurrent(); })->setObjectName(QStringLiteral("close-tab"));
-    act("tab-close-other", tr("Close Other Tabs"), {}, [this] { if (m_active) m_active->closeOthers(); })->setObjectName(QStringLiteral("close-other-tabs"));
-    act("tab-duplicate", tr("Duplicate Tab"), {}, [this] { if (auto *t = activeTab()) m_active->openTab(take(shellship_tab_copy(t->id()))); })->setObjectName(QStringLiteral("duplicate-tab"));
-    act("configure", tr("Tab Options…"), {}, [this] {
+    act("bookmark-new", "add-favorite", [this] { toggleFavorite(); });
+    act("edit-select-all", "select-all", [this] { if (auto *t = activeTab()) t->selectAll(); }, {QKeySequence::SelectAll});
+    act("edit-select-invert", "select-invert", [this] { if (auto *t = activeTab()) t->invertSelection(); });
+    act("view-filter", "filter", [this] { if (auto *t = activeTab()) t->toggleFilter(); });
+    act("tab-new", "new-tab", [this] { if (auto *t = activeTab()) m_active->openTab(t->encoded()); });
+    act("tab-close", "close-tab", [this] { if (m_active) m_active->closeCurrent(); });
+    act("tab-close-other", "close-other-tabs", [this] { if (m_active) m_active->closeOthers(); });
+    act("tab-duplicate", "duplicate-tab", [this] { if (auto *t = activeTab()) m_active->openTab(take(shellship_tab_copy(t->id()))); });
+    act("configure", "tab-options", [this] {
         if (auto *t = activeTab()) {
             shellship_tool_tab_options(t->id());
             showTool();
         }
-    })->setObjectName(QStringLiteral("tab-options"));
-    act("go-previous", tr("Back"), {QKeySequence::Back}, [this] { if (auto *t = activeTab()) t->back(); })->setObjectName(QStringLiteral("back"));
-    act("go-next", tr("Forward"), {QKeySequence::Forward}, [this] { if (auto *t = activeTab()) t->forward(); })->setObjectName(QStringLiteral("forward"));
-    act("go-up", tr("Up"), {QKeySequence(Qt::ALT | Qt::Key_Up)}, [this] { if (auto *t = activeTab()) t->up(); })->setObjectName(QStringLiteral("up"));
-    act("view-refresh", tr("Reload"), {QKeySequence(Qt::CTRL | Qt::Key_R)}, [this] { if (auto *t = activeTab()) t->reload(); })->setObjectName(QStringLiteral("reload"));
-    act("network-connect", tr("Connect…"), {QKeySequence(Qt::CTRL | Qt::Key_K)}, [this] { connectDialog(m_active); })->setObjectName(QStringLiteral("connect"));
-    act("go-home", tr("Home"), {QKeySequence(Qt::ALT | Qt::Key_Home)}, [this] { if (auto *t = activeTab()) t->navigate(QStringLiteral("local|") + QDir::homePath()); })->setObjectName(QStringLiteral("home"));
-    act("edit-copy-path", tr("Copy Path"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)}, [this] { copyPath(); })->setObjectName(QStringLiteral("copy-path"));
-    act("application-exit", tr("Quit"), {QKeySequence::Quit}, [this] { close(); })->setObjectName(QStringLiteral("quit"));
-    act("document-properties", tr("Get Info"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [this] { getInfo(); })->setObjectName(QStringLiteral("info"));
-    act("document-encrypt", tr("Checksums…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [this] { checksums(); })->setObjectName(QStringLiteral("checksums"));
-    act("document-preview", tr("Preview"), {Qt::Key_Space}, [this] { preview(); })->setObjectName(QStringLiteral("preview"));
-    act("folder-sync", tr("Compare and Sync…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y)}, [this] { compareAndSync(); })->setObjectName(QStringLiteral("sync"));
-    act("dialog-password", tr("SSH Keys…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)}, [this] { sshKeys(); })->setObjectName(QStringLiteral("ssh-keys"));
-    act("project-development", tr("Workspaces…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W)}, [this] { workspaces(); })->setObjectName(QStringLiteral("workspaces"));
-    act("edit-select", tr("Quick Select…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { if (auto *t = activeTab()) quickSelect(t, this); })->setObjectName(QStringLiteral("quick-select"));
-    act("network-server", tr("Connection Settings…"), {}, [this] { connectionSettings(); })->setObjectName(QStringLiteral("connection-settings"));
-    act("help-about", tr("Server Information"), {}, [this] { serverInformation(); })->setObjectName(QStringLiteral("server-information"));
-    act("view-list-text", tr("Log"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L)}, [this] { LogWindow::present(this); })->setObjectName(QStringLiteral("show-log"));
-    act("help-keyboard-shortcuts", tr("Keyboard Shortcuts"), {QKeySequence(Qt::CTRL | Qt::Key_Question), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question)}, [this] {
-        auto *d = new ShortcutsDialog(actions(), this);
+    });
+    act("view-split-left-right", "tab-to-other", [this] { if (auto *t = activeTab()) otherPane()->openTab(t->encoded()); });
+    act("window-pin", "pin-tab", [this] { if (auto *t = activeTab()) shellship_tab_pin(t->id(), !shellship_tab_pinned(t->id())); })->setCheckable(true);
+    act("go-previous", "back", [this] { if (auto *t = activeTab()) t->back(); });
+    act("go-next", "forward", [this] { if (auto *t = activeTab()) t->forward(); });
+    act("go-up", "go-up", [this] { if (auto *t = activeTab()) t->up(); });
+    act("view-refresh", "reload", [this] { if (auto *t = activeTab()) t->reload(); });
+    act("network-connect", "connect", [this] { connectDialog(m_active); });
+    act("go-home", "go-home", [this] { if (auto *t = activeTab()) t->navigate(QStringLiteral("local|") + QDir::homePath()); });
+    act("edit-copy-path", "copy-path", [this] { copyPath(); });
+    act("application-exit", "quit", [this] { close(); });
+    act("document-properties", "get-info", [this] { getInfo(); });
+    act("document-encrypt", "checksums", [this] { checksums(); });
+    act("document-preview", "preview", [this] { preview(); }, {Qt::Key_Space});
+    act("folder-sync", "sync", [this] { compareAndSync(); });
+    act("dialog-password", "ssh-keys", [this] { sshKeys(); });
+    act("project-development", "workspaces", [this] { workspaces(); });
+    act("edit-select", "quick-select", [this] { if (auto *t = activeTab()) quickSelect(t, this); });
+    act("network-disconnect", "disconnect", [this] {
+        if (auto *t = activeTab(); t && t->remote())
+            shellship_disconnect(utf8(take(shellship_location_server(utf8(t->encoded()).constData()))).constData());
+        else
+            toast(tr("This tab is not on a server"));
+    });
+    act("network-server", "connection-settings", [this] { connectionSettings(); });
+    act("help-about", "server-information", [this] { serverInformation(); });
+    act("view-list-text", "show-log", [this] { LogWindow::present(this); });
+    act("help-keyboard-shortcuts", "shortcuts", [this] {
+        auto *d = new ShortcutsDialog(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->open();
-    })->setObjectName(QStringLiteral("shortcuts"));
-    m_syncBrowsing = act("view-split-left-right", tr("Sync Browsing"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B)}, [] {});
+    }, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question)});
+    m_syncBrowsing = act("view-split-left-right", "sync-browsing", [] {});
     m_syncBrowsing->setCheckable(true);
-    m_syncBrowsing->setObjectName(QStringLiteral("sync-browsing"));
     connect(m_syncBrowsing, &QAction::toggled, this, [this](bool on) { toast(on ? tr("Sync Browsing on: steps repeat in the other pane") : tr("Sync Browsing off")); });
-    m_marking = act("vcs-diff", tr("Mark Differences"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M)}, [] {});
+    m_marking = act("vcs-diff", "mark-differences", [] {});
     m_marking->setCheckable(true);
-    m_marking->setObjectName(QStringLiteral("mark-differences"));
     connect(m_marking, &QAction::toggled, this, [this](bool on) {
         if (!on)
             for (TabView *t : TabView::all())
                 t->setMarks(nullptr);
         markDifferences();
     });
-    act("object-flip-horizontal", tr("Swap Panes"), {QKeySequence(Qt::CTRL | Qt::Key_U)}, [this] { swapPanes(); })->setObjectName(QStringLiteral("swap-panes"));
+    act("object-flip-horizontal", "swap-panes", [this] { swapPanes(); });
     m_layouts = new QActionGroup(this);
-    m_panesMenu = new QMenu(tr("Panes"), this);
-    m_panesMenu->setIcon(QIcon::fromTheme(QStringLiteral("view-split-left-right")));
-    for (const auto &[id, text] : {std::pair{"side", tr("Side by Side")}, std::pair{"stacked", tr("One Above the Other")}, std::pair{"one", tr("Only One")}}) {
-        QAction *a = m_layouts->addAction(text);
+    for (const auto &[action, id] : {std::pair{"panes::side", "side"}, std::pair{"panes::stacked", "stacked"}, std::pair{"panes::one", "one"}}) {
+        QAction *a = act("", action, [id] { shellship_set_setting("panes", id); });
         a->setCheckable(true);
         a->setData(QString::fromLatin1(id));
-        connect(a, &QAction::triggered, this, [id] { shellship_set_setting("panes", id); });
+        m_layouts->addAction(a);
     }
-    m_panesMenu->addActions(m_layouts->actions());
-    m_panesMenu->addSeparator();
-    m_panesMenu->addAction(findChild<QAction *>(QStringLiteral("swap-panes")));
-    m_panesMenu->addAction(m_marking);
-    m_panesMenu->addAction(m_syncBrowsing);
     // Views: list, icons, columns (Ctrl+1/2/3).
     auto *views = new QActionGroup(this);
-    const struct { const char *icon; QString text; int key; const char *id; } modes[] = {
-        {"view-list-details", tr("List"), Qt::Key_1, "list"},
-        {"view-list-icons", tr("Icons"), Qt::Key_2, "icons"},
-        {"view-file-columns", tr("Columns"), Qt::Key_3, "columns"},
+    const struct { const char *icon, *action, *id; } modes[] = {
+        {"view-list-details", "view-mode::list", "list"},
+        {"view-list-icons", "view-mode::icons", "icons"},
+        {"view-file-columns", "view-mode::columns", "columns"},
     };
     for (const auto &m : modes) {
-        QAction *a = act(m.icon, m.text, {QKeySequence(Qt::CTRL | m.key)}, [] {});
+        QAction *a = act(m.icon, m.action, [] {});
         a->setCheckable(true);
-        a->setObjectName(QStringLiteral("view-") + QString::fromLatin1(m.id));
         // Icon only beside the labelled actions.
         a->setPriority(QAction::LowPriority);
         views->addAction(a);
@@ -284,30 +289,27 @@ void MainWindow::buildActions() {
         });
     }
 
-    m_hidden = act("view-hidden", tr("Show Hidden Files"), {QKeySequence(Qt::CTRL | Qt::Key_H)}, [] {});
-    m_hidden->setObjectName(QStringLiteral("show-hidden"));
+    m_hidden = act("view-hidden", "show-hidden", [] {});
     m_hidden->setCheckable(true);
     connect(m_hidden, &QAction::triggered, this, [this](bool on) {
         if (TabView *t = activeTab())
             shellship_view_set(t->id(), "show-hidden", on ? "true" : "false");
     });
-    act("view-list-details", tr("View Options…"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [this] {
+    act("view-list-details", "view-options", [this] {
         if (TabView *t = activeTab()) {
             auto *d = new ViewOptions(t->id(), this);
             d->setAttribute(Qt::WA_DeleteOnClose);
             d->open();
         }
-    })->setObjectName(QStringLiteral("view-options"));
+    });
     buildViewMenus();
     m_browsingTexts = browsingTexts();
     connect(Hub::instance(), &Hub::settingsChanged, this, &MainWindow::settingsChanged);
-    m_sidebarAction = act("sidebar-show", tr("Show Sidebar"), {Qt::Key_F9}, [] {});
-    m_sidebarAction->setObjectName(QStringLiteral("show-sidebar"));
+    m_sidebarAction = act("sidebar-show", "show-sidebar", [] {});
     m_sidebarAction->setIcon(QIcon::fromTheme(QStringLiteral("sidebar-show"), QIcon::fromTheme(QStringLiteral("sidebar-expand-left"))));
     m_sidebarAction->setCheckable(true);
     connect(m_sidebarAction, &QAction::toggled, m_sidebar, &QWidget::setVisible);
-    m_transfersAction = act("folder-download", tr("Show Transfers"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)}, [] {});
-    m_transfersAction->setObjectName(QStringLiteral("show-transfers"));
+    m_transfersAction = act("folder-download", "show-transfers", [] {});
     m_transfersAction->setCheckable(true);
     connect(m_transfersAction, &QAction::toggled, m_transfers, &QWidget::setVisible);
 
@@ -315,8 +317,7 @@ void MainWindow::buildActions() {
     // KDE applications; while either is hidden the file list's right-click
     // menu offers it back, so neither can be lost.
     const ToolLayout bars = ToolLayout::load();
-    m_menuBarAction = act("show-menu", tr("Show Menu Bar"), {QKeySequence(Qt::CTRL | Qt::Key_M)}, [] {});
-    m_menuBarAction->setObjectName(QStringLiteral("show-menu-bar"));
+    m_menuBarAction = act("show-menu", "show-menu-bar", [] {});
     m_menuBarAction->setCheckable(true);
     m_menuBarAction->setChecked(bars.menuBar);
     connect(m_menuBarAction, &QAction::toggled, this, [this](bool on) {
@@ -326,8 +327,7 @@ void MainWindow::buildActions() {
             toast(tr("Menu bar hidden: Ctrl+M or ☰ › Show Menu Bar shows it again"));
         toolbarChanged();
     });
-    m_toolbarAction = act("configure-toolbars", tr("Show Toolbar"), {}, [] {});
-    m_toolbarAction->setObjectName(QStringLiteral("show-toolbar"));
+    m_toolbarAction = act("configure-toolbars", "show-toolbar", [] {});
     m_toolbarAction->setCheckable(true);
     m_toolbarAction->setChecked(bars.visible);
     connect(m_toolbarAction, &QAction::toggled, this, [this](bool on) {
@@ -337,23 +337,22 @@ void MainWindow::buildActions() {
             toast(m_menuBarAction->isChecked() ? tr("Toolbar hidden: Settings › Show Toolbar shows it again")
                                                : tr("Toolbar hidden: right-click the file list, or Ctrl+M for the menu bar, to show it again"));
     });
-    act("configure-toolbars", tr("Customize Toolbar…"), {}, [this] { customizeToolbar(); })->setObjectName(QStringLiteral("customize-toolbar"));
-    act("system-run", tr("Edit Commands…"), {}, [this] { showSettings(QStringLiteral("commands")); })->setObjectName(QStringLiteral("edit-commands"));
-    act("help-about", tr("About ShellShip"), {}, [this] {
+    act("configure-toolbars", "customize-toolbar", [this] { customizeToolbar(); });
+    act("system-run", "edit-commands", [this] { showSettings(QStringLiteral("commands")); });
+    act("help-about", "about", [this] {
         MessageBox box(QMessageBox::NoIcon, tr("About ShellShip"), tr("<h3>ShellShip</h3><p>A dual-pane SFTP and SCP file manager.</p><p>This window uses Qt %1; ShellShip also has a GTK version for other desktops.</p>")
                                .arg(QString::fromLatin1(qVersion())), QMessageBox::Ok, this);
         box.setTextFormat(Qt::RichText);
         box.setIconPixmap(windowIcon().pixmap(64));
         box.exec();
-    })->setObjectName(QStringLiteral("about"));
+    });
 
-    // The shortcuts so far are ShellShip's own: a command of the user's can't have them.
-    QStringList taken;
-    for (const QAction *a : actions())
-        for (const QKeySequence &k : a->shortcuts())
-            taken << k.toString(QKeySequence::PortableText) + QChar(0x1f) + QString(a->text()).remove(QLatin1Char('&'));
-    shellship_shortcuts_taken(utf8(taken.join(QChar(0x1e))).constData());
     m_commands = new QMenu(tr("&Commands"), this);
+    m_tags = new QMenu(tr("Tags"), this);
+    m_tags->setObjectName(QStringLiteral("menu-tags"));
+    m_tags->setIcon(QIcon::fromTheme(QStringLiteral("tag")));
+    connect(m_tags, &QMenu::aboutToShow, this, &MainWindow::fillTags);
+    m_commands->setObjectName(QStringLiteral("menu-commands"));
     m_commands->setIcon(QIcon::fromTheme(QStringLiteral("system-run")));
     commandsChanged();
 
@@ -422,42 +421,10 @@ void MainWindow::buildToolbar() {
     m_favorites->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
     connect(m_favorites, &QMenu::aboutToShow, this, &MainWindow::fillFavoritesMenu);
 
-    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
+    m_favorites->setObjectName(QStringLiteral("menu-favorites"));
     // The ☰ menu, as Dolphin's while its menu bar is hidden.
     m_appMenu = new QMenu(this);
-    m_appMenu->addAction(named("new-tab"));
-    m_appMenu->addAction(named("connect"));
-    m_appMenu->addAction(named("new-folder"));
-    m_appMenu->addSeparator();
-    m_appMenu->addMenu(m_sortBy);
-    m_appMenu->addMenu(m_groupBy);
-    m_appMenu->addAction(m_hidden);
-    m_appMenu->addAction(named("view-options"));
-    m_appMenu->addAction(named("filter"));
-    m_appMenu->addMenu(m_panesMenu);
-    m_appMenu->addAction(m_sidebarAction);
-    m_appMenu->addAction(m_transfersAction);
-    m_appMenu->addSeparator();
-    m_appMenu->addAction(named("vscode"));
-    m_appMenu->addMenu(m_commands);
-    m_appMenu->addAction(named("ssh-keys"));
-    m_appMenu->addAction(named("sync"));
-    m_appMenu->addAction(named("workspaces"));
-    m_appMenu->addAction(named("quick-select"));
-    m_appMenu->addAction(named("select-invert"));
-    m_appMenu->addAction(named("connection-settings"));
-    m_appMenu->addAction(named("server-information"));
-    m_appMenu->addAction(named("show-log"));
-    m_appMenu->addSeparator();
-    m_appMenu->addAction(m_menuBarAction);
-    m_appMenu->addAction(m_toolbarAction);
-    m_appMenu->addAction(named("customize-toolbar"));
-    m_appMenu->addAction(named("settings"));
-    m_appMenu->addSeparator();
-    m_appMenu->addAction(named("shortcuts"));
-    m_appMenu->addAction(named("about"));
-    m_appMenu->addSeparator();
-    m_appMenu->addAction(named("quit"));
+    fillMenu(m_appMenu, "main");
 
     buildMenuBar();
     rebuildToolbar();
@@ -466,102 +433,8 @@ void MainWindow::buildToolbar() {
 // The menu bar, as in KDE applications (Ctrl+M shows or hides it). Plasma's
 // title-bar menu button and global menu show these menus too.
 void MainWindow::buildMenuBar() {
-    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
     QMenuBar *bar = menuBar();
-    QMenu *file = bar->addMenu(tr("&File"));
-    file->addAction(named("new-tab"));
-    file->addAction(named("connect"));
-    file->addAction(named("new-folder"));
-    file->addAction(named("new-file"));
-    file->addAction(named("new-folder-with"));
-    file->addAction(named("new-link"));
-    file->addSeparator();
-    file->addAction(named("edit"));
-    file->addAction(named("open-default"));
-    file->addAction(named("open-with"));
-    file->addAction(named("open-in-new-tab"));
-    file->addAction(named("open-in-other"));
-    file->addAction(named("preview"));
-    file->addSeparator();
-    file->addAction(named("rename"));
-    file->addAction(named("duplicate"));
-    file->addAction(named("delete"));
-    file->addAction(named("delete-permanently"));
-    file->addSeparator();
-    file->addAction(named("info"));
-    file->addAction(named("checksums"));
-    file->addAction(named("compare"));
-    file->addAction(named("compress"));
-    file->addAction(named("extract"));
-    file->addAction(named("show-original"));
-    file->addSeparator();
-    file->addAction(named("workspaces"));
-    file->addSeparator();
-    file->addAction(named("duplicate-tab"));
-    file->addAction(named("tab-options"));
-    file->addAction(named("close-tab"));
-    file->addAction(named("close-other-tabs"));
-    file->addAction(named("quit"));
-    QMenu *edit = bar->addMenu(tr("&Edit"));
-    edit->addAction(named("clipboard-cut"));
-    edit->addAction(named("clipboard-copy"));
-    edit->addAction(named("clipboard-paste"));
-    copyAsText(edit);
-    edit->addSeparator();
-    edit->addAction(named("copy"));
-    edit->addAction(named("copy-with-options"));
-    edit->addAction(named("move"));
-    edit->addAction(named("copy-to"));
-    edit->addAction(named("move-to"));
-    edit->addSeparator();
-    edit->addAction(named("select-all"));
-    edit->addAction(named("select-invert"));
-    edit->addAction(named("quick-select"));
-    edit->addAction(named("find"));
-    QMenu *view = bar->addMenu(tr("&View"));
-    for (QAction *a : m_viewActions)
-        view->addAction(a);
-    view->addSeparator();
-    view->addMenu(m_sortBy);
-    view->addMenu(m_groupBy);
-    view->addAction(m_hidden);
-    view->addAction(named("view-options"));
-    view->addAction(named("filter"));
-    view->addSeparator();
-    view->addMenu(m_panesMenu);
-    view->addAction(m_sidebarAction);
-    view->addAction(m_transfersAction);
-    view->addSeparator();
-    view->addAction(named("reload"));
-    QMenu *go = bar->addMenu(tr("&Go"));
-    go->addAction(named("back"));
-    go->addAction(named("forward"));
-    go->addAction(named("up"));
-    go->addAction(named("home"));
-    go->addSeparator();
-    go->addAction(named("quick-open"));
-    go->addMenu(m_favorites);
-    go->addAction(named("favorite"));
-    QMenu *tools = bar->addMenu(tr("&Tools"));
-    tools->addAction(named("terminal"));
-    tools->addAction(named("vscode"));
-    tools->addMenu(m_commands);
-    tools->addSeparator();
-    tools->addAction(named("sync"));
-    tools->addSeparator();
-    tools->addAction(named("ssh-keys"));
-    tools->addAction(named("connection-settings"));
-    tools->addAction(named("server-information"));
-    tools->addAction(named("show-log"));
-    QMenu *settings = bar->addMenu(tr("&Settings"));
-    settings->addAction(m_menuBarAction);
-    settings->addAction(m_toolbarAction);
-    settings->addAction(named("customize-toolbar"));
-    settings->addSeparator();
-    settings->addAction(named("settings"));
-    QMenu *help = bar->addMenu(tr("&Help"));
-    help->addAction(named("shortcuts"));
-    help->addAction(named("about"));
+    fillMenu(bar, "bar");
     // Right-click on the bar: the toolbar menu (createPopupMenu).
     bar->setVisible(m_menuBarAction->isChecked());
 }
@@ -677,8 +550,10 @@ void MainWindow::rebuildToolbar() {
                 e->setPlaceholderText(tr("Search or jump to…  (Ctrl+P)"));
                 e->setClearButtonEnabled(false);
                 e->addAction(QIcon::fromTheme(QStringLiteral("search")), QLineEdit::LeadingPosition);
-                e->setMinimumWidth(vertical ? 0 : 200);
-                e->setMaximumWidth(vertical ? 160 : 420);
+                // The hint and the icon fit.
+                const int all = e->fontMetrics().horizontalAdvance(e->placeholderText()) + 2 * ui::icon() + 2 * ui::unit();
+                e->setMinimumWidth(vertical ? 0 : all);
+                e->setMaximumWidth(vertical ? all : ui::chars(55));
                 e->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
                 connect(e, &QLineEdit::textEdited, this, [this, e](const QString &text) {
                     if (text.isEmpty())
@@ -910,24 +785,16 @@ QString MainWindow::askName(TabView *view, const QString &title, const QString &
     QDialog d(this);
     d.setWindowTitle(title);
     auto *layout = new QVBoxLayout(&d);
-    auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(title.toHtmlEscaped()), &d);
-    heading->setTextFormat(Qt::RichText);
-    layout->addWidget(heading);
     auto *edit = new QLineEdit(initial, &d);
     layout->addWidget(edit);
-    auto *note = new QLabel(&d);
-    note->setEnabled(false);
+    QLabel *note = ui::problem(&d);
     layout->addWidget(note);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *ok = buttons->addButton(button, QDialogButtonBox::AcceptRole);
-    ok->setDefault(true);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QPushButton *ok;
+    layout->addWidget(ui::answer(&d, button, &ok));
     auto check = [&] {
         const QString t = edit->text();
         const QString problem = take(shellship_name_problem(view->id(), utf8(t).constData(), utf8(initial).constData(), rename));
-        note->setText(t.isEmpty() ? QString() : problem);
+        ui::showProblem(note, t.isEmpty() ? QString() : problem);
         ok->setEnabled(problem.isEmpty() && !(rename && t.trimmed() == initial));
     };
     connect(edit, &QLineEdit::textChanged, &d, check);
@@ -935,7 +802,7 @@ QString MainWindow::askName(TabView *view, const QString &title, const QString &
     // The name without its extension, as Dolphin selects it.
     const qsizetype dot = initial.lastIndexOf(QLatin1Char('.'));
     edit->setSelection(0, selectStem && dot > 0 ? dot : initial.size());
-    d.resize(420, d.sizeHint().height());
+    ui::size(&d, "answer");
     if (d.exec() != QDialog::Accepted)
         return QString();
     return edit->text().trimmed();
@@ -1100,16 +967,14 @@ void MainWindow::copyWithOptions() {
     QDialog d(this);
     d.setWindowTitle(title);
     auto *l = new QVBoxLayout(&d);
+    auto *content = new QWidget(&d);
+    auto *rows = new QVBoxLayout(content);
     for (const QString &line : take(shellship_copying_rows()).split(QChar(0x1e), Qt::SkipEmptyParts))
-        l->addWidget(new OptionRow(line.split(QChar(0x1f)), OptionRow::Copy, &d));
-    l->addStretch(1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    QPushButton *copy = buttons->addButton(tr("Copy"), QDialogButtonBox::AcceptRole);
-    copy->setDefault(true);
-    l->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.resize(560, d.sizeHint().height());
+        rows->addWidget(new OptionRow(line.split(QChar(0x1f)), OptionRow::Copy, content));
+    rows->addStretch(1);
+    l->addWidget(ui::scrolled(content, &d), 1);
+    l->addWidget(ui::answer(&d, tr("Copy")));
+    ui::size(&d, "form");
     if (d.exec() != QDialog::Accepted)
         return;
     uint64_t plan = 0;
@@ -1238,19 +1103,9 @@ void MainWindow::tabMenu(const QPoint &pos) {
     TabView *t = activeTab();
     if (!t)
         return;
-    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
+    findChild<QAction *>(QStringLiteral("pin-tab"))->setChecked(shellship_tab_pinned(t->id()));
     QMenu menu(this);
-    menu.addAction(named("duplicate-tab"));
-    connect(menu.addAction(QIcon::fromTheme(QStringLiteral("view-split-left-right")), tr("Open in the Other Pane")), &QAction::triggered, this, [this, t] { otherPane()->openTab(t->encoded()); });
-    menu.addSeparator();
-    QAction *pin = menu.addAction(tr("Pinned"));
-    pin->setCheckable(true);
-    pin->setChecked(shellship_tab_pinned(t->id()));
-    connect(pin, &QAction::triggered, this, [t](bool on) { shellship_tab_pin(t->id(), on); });
-    menu.addAction(named("tab-options"));
-    menu.addSeparator();
-    menu.addAction(named("close-tab"));
-    menu.addAction(named("close-other-tabs"));
+    fillMenu(&menu, "tab");
     menu.exec(pos);
 }
 
@@ -1449,107 +1304,74 @@ void MainWindow::openVsCode() {
     }
 }
 
-void MainWindow::copyAsText(QMenu *menu) {
-    QMenu *m = menu->addMenu(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy as Text"));
-    for (const char *name : {"copy-name", "copy-path", "copy-url"})
-        m->addAction(findChild<QAction *>(QString::fromLatin1(name)));
+// A menu of actions.rs. One is a menu or the menu bar.
+void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
+    auto *bar = qobject_cast<QMenuBar *>(at);
+    QList<QMenu *> open{qobject_cast<QMenu *>(at)};
+    for (const QString &line : take(shellship_menu(name, facts)).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QChar(0x1f));
+        QMenu *menu = open.last();
+        if (f[0] == QLatin1String("line")) {
+            menu->addSeparator();
+        } else if (f[0] == QLatin1String("end")) {
+            open.removeLast();
+        } else if (f[0] == QLatin1String("sub")) {
+            open << (menu ? menu->addMenu(f[1]) : bar->addMenu(QLatin1Char('&') + f[1]));
+        } else if (f[0] == QLatin1String("own")) {
+            if (auto *m = findChild<QMenu *>(QStringLiteral("menu-") + f[1]))
+                menu->addMenu(m);
+        } else if (QAction *a = findChild<QAction *>(f[1])) {
+            if (a->text() == f[2]) {
+                menu->addAction(a);
+                continue;
+            }
+            // Called something else here, e.g. Path in the menu Copy as Text.
+            QAction *other = menu->addAction(a->icon(), f[2], a, &QAction::trigger);
+            other->setShortcuts(a->shortcuts());
+            other->setShortcutContext(Qt::WidgetShortcut);
+            other->setEnabled(a->isEnabled());
+        }
+    }
+}
+
+// Colour tags (local files: servers have no extended attributes over SFTP).
+void MainWindow::fillTags() {
+    m_tags->clear();
+    TabView *view = activeTab();
+    if (!view)
+        return;
+    const QVector<FileItem> sel = view->selectedItems();
+    for (const QString &line : take(shellship_tag_colours()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QString id = line.section(QLatin1Char('\t'), 0, 0);
+        QAction *a = m_tags->addAction(FileModel::tagDots({id}), line.section(QLatin1Char('\t'), 1));
+        a->setCheckable(true);
+        a->setChecked(!sel.isEmpty() && std::all_of(sel.begin(), sel.end(), [&id](const FileItem &f) { return f.tags.contains(id); }));
+        connect(a, &QAction::triggered, this, [this, view, id] {
+            const QVector<quint32> idx = view->selectedIndices();
+            const QString err = take(shellship_toggle_tag(view->id(), idx.constData(), idx.size(), utf8(id).constData()));
+            if (!err.isEmpty())
+                toast(err);
+        });
+    }
 }
 
 void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
-    auto named = [this](const char *name) { return findChild<QAction *>(QString::fromLatin1(name)); };
     QMenu menu(this);
+    int facts = view->remote() ? SHELLSHIP_MENU_REMOTE : 0;
     if (onItem) {
-        QString name;
-        bool isDir = false;
-        const bool one = view->singleSelection(&name, &isDir);
         const QVector<FileItem> all = view->selectedItems();
-        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
-            menu.addAction(named("edit"));
-            menu.addAction(named("open-default"));
-            menu.addAction(named("open-with"));
-            if (one)
-                menu.addAction(named("preview"));
-        }
-        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return f.isDir; })) {
-            menu.addAction(named("open-in-new-tab"));
-            menu.addAction(named("open-in-other"));
-        }
-        menu.addSeparator();
-        menu.addAction(named("copy"));
-        menu.addAction(named("copy-with-options"));
-        menu.addAction(named("move"));
-        menu.addAction(named("copy-to"));
-        menu.addAction(named("move-to"));
-        menu.addSeparator();
-        menu.addAction(named("clipboard-cut"));
-        menu.addAction(named("clipboard-copy"));
-        copyAsText(&menu);
-        menu.addSeparator();
-        menu.addAction(named("rename"));
-        menu.addAction(named("duplicate"));
-        menu.addAction(named("delete"));
-        if (!view->remote())
-            menu.addAction(named("delete-permanently"));
-        menu.addSeparator();
-        menu.addAction(named("info"));
-        QMenu *more = menu.addMenu(QIcon::fromTheme(QStringLiteral("tools")), tr("Tools"));
-        more->addAction(named("new-folder-with"));
-        more->addAction(named("new-link"));
-        if (all.size() == 1 && all.first().isLink) {
-            more->addAction(named("change-link"));
-            more->addAction(named("show-original"));
-        }
-        more->addAction(named("compress"));
+        for (const FileItem &f : all)
+            facts |= f.isDir ? SHELLSHIP_MENU_FOLDERS : SHELLSHIP_MENU_FILES;
+        if (all.size() == 1 && all.first().isLink)
+            facts |= SHELLSHIP_MENU_LINK;
         const QVector<quint32> chosen = view->selectedIndices();
         if (shellship_archives(view->id(), chosen.constData(), chosen.size(), false))
-            more->addAction(named("extract"));
-        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
-            more->addAction(named("compare"));
-            more->addAction(named("checksums"));
-        }
-        menu.addMenu(m_commands);
-        if (!view->remote()) {
-            // Colour tags (local files: servers have no extended attributes over SFTP).
-            QMenu *tags = menu.addMenu(QIcon::fromTheme(QStringLiteral("tag")), tr("Tags"));
-            const QVector<FileItem> sel = view->selectedItems();
-            for (const QString &line : take(shellship_tag_colours()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-                const QString id = line.section(QLatin1Char('\t'), 0, 0);
-                QAction *a = tags->addAction(FileModel::tagDots({id}), line.section(QLatin1Char('\t'), 1));
-                a->setCheckable(true);
-                a->setChecked(!sel.isEmpty() && std::all_of(sel.begin(), sel.end(), [&id](const FileItem &f) { return f.tags.contains(id); }));
-                connect(a, &QAction::triggered, this, [this, view, id] {
-                    const QVector<quint32> idx = view->selectedIndices();
-                    const QString err = take(shellship_toggle_tag(view->id(), idx.constData(), idx.size(), utf8(id).constData()));
-                    if (!err.isEmpty())
-                        toast(err);
-                });
-            }
-        }
+            facts |= SHELLSHIP_MENU_ARCHIVE;
+        fillMenu(&menu, "selection", facts);
     } else {
-        QMenu *make = menu.addMenu(QIcon::fromTheme(QStringLiteral("document-new")), tr("New"));
-        make->addAction(named("new-folder"));
-        make->addAction(named("new-file"));
-        make->addAction(named("new-link"));
-        menu.addAction(named("clipboard-paste"));
-        copyAsText(&menu);
-        menu.addAction(named("find"));
-        menu.addSeparator();
-        menu.addAction(named("terminal"));
-        menu.addAction(named("vscode"));
-        menu.addMenu(m_commands);
-        menu.addSeparator();
-        menu.addAction(named("info"));
-        menu.addSeparator();
-        const bool fav = shellship_is_favorite(utf8(view->encoded()).constData());
-        QAction *f = menu.addAction(QIcon::fromTheme(fav ? QStringLiteral("bookmark-remove") : QStringLiteral("bookmark-new")),
-                                    fav ? tr("Remove from Favorites") : tr("Add to Favorites"));
-        connect(f, &QAction::triggered, this, &MainWindow::toggleFavorite);
-        menu.addMenu(m_sortBy);
-        menu.addMenu(m_groupBy);
-        menu.addAction(m_hidden);
-        menu.addAction(named("view-options"));
-        menu.addSeparator();
-        menu.addAction(named("reload"));
+        if (shellship_is_favorite(utf8(view->encoded()).constData()))
+            facts |= SHELLSHIP_MENU_FAVORITE;
+        fillMenu(&menu, "folder", facts);
         // A way back while the bars are hidden.
         if (!m_toolbarAction->isChecked() || !m_menuBarAction->isChecked())
             menu.addSeparator();
@@ -1773,6 +1595,7 @@ void MainWindow::buildViewMenus() {
         });
     };
     m_sortBy = new QMenu(tr("Sort By"), this);
+    m_sortBy->setObjectName(QStringLiteral("menu-sort-by"));
     m_sortBy->setIcon(QIcon::fromTheme(QStringLiteral("view-sort")));
     auto *columns = new QActionGroup(m_sortBy);
     FileModel titles;
@@ -1786,6 +1609,7 @@ void MainWindow::buildViewMenus() {
     choice(m_sortBy, orders, QStringLiteral("0"), tr("Ascending"), [](TabView *t) { t->sortBy(t->viewOption(TabView::Sort), false); });
     choice(m_sortBy, orders, QStringLiteral("1"), tr("Descending"), [](TabView *t) { t->sortBy(t->viewOption(TabView::Sort), true); });
     m_groupBy = new QMenu(tr("Group By"), this);
+    m_groupBy->setObjectName(QStringLiteral("menu-group-by"));
     m_groupBy->setIcon(QIcon::fromTheme(QStringLiteral("view-group")));
     auto *kinds = new QActionGroup(m_groupBy);
     for (const QString &line : take(shellship_view_group_kinds()).split(QChar(0x1e))) {

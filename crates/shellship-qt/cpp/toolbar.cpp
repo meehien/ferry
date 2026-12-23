@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "layout.h"
 
 namespace {
 const char *const MIME = "application/x-shellship-toolbar";
@@ -63,20 +64,20 @@ QVector<ToolItem> toolItems() {
     static const QVector<ToolItem> own{
         {"sidebar", "Sidebar", "sidebar-expand-left", "Show sidebar (F9)", ToolItem::Action, "show-sidebar", false},
         {"back-forward", "Back/Forward", "go-previous", "Back and forward", ToolItem::BackForward, {}, false},
-        {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder (Alt+Up)", ToolItem::Action, "up", false},
+        {"up", "Enclosing Folder", "go-up", "Go to the enclosing folder (Alt+Up)", ToolItem::Action, "go-up", false},
         {"views", "View", "view-list-details", "List, icons or columns", ToolItem::Views, {}, false},
         {"search", "Search", "search", "Search or jump to (Ctrl+P)", ToolItem::Search, {}, false},
         {"favorites", "Favorites", "starred", "Favorites", ToolItem::Favorites, {}, true},
         {"connect", "Connect", "network-connect", "Connect to a server (Ctrl+K)", ToolItem::Action, "connect", true},
         {"terminal", "Terminal", "utilities-terminal", "Open a terminal here, already logged in (Ctrl+Alt+T)", ToolItem::Action, "terminal", true},
         {"edit", "Edit", "document-edit", "Edit in your editor; saves are uploaded automatically (F4)", ToolItem::Action, "edit", true},
-        {"vscode", "VS Code", "code-context", "Open this folder in VS Code (Remote-SSH on servers)", ToolItem::Action, "vscode", true},
+        {"vscode", "VS Code", "code-context", "Open this folder in VS Code (Remote-SSH on servers)", ToolItem::Action, "open-vscode", true},
         {"sync", "Sync", "folder-sync", "Compare and sync the two panes (Ctrl+Shift+Y)", ToolItem::Action, "sync", true},
-        {"copy", "Copy", "edit-copy", "Copy the selection to the other pane (F5)", ToolItem::Action, "copy", true},
-        {"move", "Move", "edit-cut", "Move the selection to the other pane (F6)", ToolItem::Action, "move", true},
+        {"copy", "Copy", "edit-copy", "Copy the selection to the other pane (F5)", ToolItem::Action, "copy-to-other", true},
+        {"move", "Move", "edit-cut", "Move the selection to the other pane (F6)", ToolItem::Action, "move-to-other", true},
         {"new-folder", "New Folder", "folder-new", "New folder (F7)", ToolItem::Action, "new-folder", false},
         {"delete", "Delete", "edit-delete", "Delete the selection (F8)", ToolItem::Action, "delete", false},
-        {"info", "Get Info", "document-properties", "Size, permissions and owner (Ctrl+I)", ToolItem::Action, "info", false},
+        {"info", "Get Info", "document-properties", "Size, permissions and owner (Ctrl+I)", ToolItem::Action, "get-info", false},
         {"hidden", "Hidden Files", "view-hidden", "Show hidden files (Ctrl+H)", ToolItem::Action, "show-hidden", false},
         {"sync-browsing", "Sync Browsing", "view-split-left-right", "Sync Browsing: enter folders in both panes at once (Ctrl+Shift+B)", ToolItem::Action, "sync-browsing", false},
         {"mark-differences", "Differences", "vcs-diff", "Mark what differs between the panes (Ctrl+Shift+M)", ToolItem::Action, "mark-differences", false},
@@ -86,7 +87,7 @@ QVector<ToolItem> toolItems() {
         {"new-tab", "New Tab", "tab-new", "New tab (Ctrl+T)", ToolItem::Action, "new-tab", false},
         {"transfers", "Transfers", "folder-download", "Transfers (Ctrl+Shift+T)", ToolItem::Action, "show-transfers", false},
         {"keys", "SSH Keys", "dialog-password", "SSH keys and known hosts (Ctrl+Shift+K)", ToolItem::Action, "ssh-keys", false},
-        {"preferences", "Settings", "configure", "Settings (Ctrl+,)", ToolItem::Action, "settings", false},
+        {"preferences", "Settings", "configure", "Settings (Ctrl+,)", ToolItem::Action, "preferences", false},
         {"space", "Space", "", "Fixed space", ToolItem::Space, {}, false},
         {"flex-space", "Flexible Space", "", "Space that takes up the free width", ToolItem::FlexSpace, {}, false},
         {"separator", "Separator", "", "Separator line", ToolItem::Separator, {}, false},
@@ -142,13 +143,13 @@ ToolDropList::ToolDropList(const QString &zone, QWidget *parent) : QListWidget(p
     setAcceptDrops(true);
     viewport()->setAcceptDrops(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
-    setIconSize(QSize(32, 22));
-    setSpacing(2);
+    setIconSize(QSize(ui::icon() * 3 / 2, ui::icon()));
+    setSpacing(ui::unit() / 3);
     setWordWrap(true);
     if (!zone.isEmpty()) {
         setFlow(QListView::LeftToRight);
         setWrapping(false);
-        setFixedHeight(100);
+        setFixedHeight(3 * ui::icon() + 5 * ui::unit());
         setGridSize(QSize(92, 76));
         setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setContextMenuPolicy(Qt::CustomContextMenu);
@@ -220,20 +221,11 @@ void ToolDropList::dropEvent(QDropEvent *e) {
 ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Customize Toolbar"));
     auto *layout = new QVBoxLayout(this);
-    auto *intro = new QLabel(tr("Drag items into the toolbar, drag them to rearrange them, or drag them back down to remove them. "
-                                "Double-click an item below to add it on the right. Right-click an item in the toolbar to show or hide its text. "
-                                "Spaces, flexible spaces and separators can be added any number of times."),
-                             this);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-
     auto *row = new QHBoxLayout();
     const QString titles[3] = {tr("Left"), tr("Centre"), tr("Right")};
     for (int z = 0; z < 3; ++z) {
         auto *col = new QVBoxLayout();
-        auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(titles[z]), this);
-        title->setTextFormat(Qt::RichText);
-        col->addWidget(title);
+        col->addWidget(ui::heading(titles[z], this));
         m_zones[z] = new ToolDropList(QString::fromLatin1(ZONE_IDS[z]), this);
         col->addWidget(m_zones[z]);
         row->addLayout(col, z == 1 ? 1 : 2);
@@ -241,15 +233,13 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
         connect(m_zones[z], &QWidget::customContextMenuRequested, this, [this, z](const QPoint &pos) { itemMenu(m_zones[z], pos); });
     }
     layout->addLayout(row);
-    auto *menuNote = new QLabel(tr("The ☰ menu stays at the far right while the menu bar is hidden."), this);
-    menuNote->setEnabled(false);
-    layout->addWidget(menuNote);
-
-    auto *available = new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Available Items")), this);
-    available->setTextFormat(Qt::RichText);
-    layout->addWidget(available);
+    auto *available = new QHBoxLayout();
+    available->addWidget(ui::heading(tr("Available Items"), this));
+    available->addWidget(ui::hint(tr("Drag items to the toolbar and back. Right-click one there to show or hide its text"), this), 0, Qt::AlignBottom);
+    available->addStretch(1);
+    layout->addLayout(available);
     m_palette = new ToolDropList(QString(), this);
-    m_palette->setMinimumHeight(240);
+    m_palette->setMinimumHeight(4 * (ui::icon() + 4 * ui::unit()));
     layout->addWidget(m_palette, 1);
     connect(m_palette, &ToolDropList::dropped, this, [this](const QString &p, int) { drop(p, QString(), 0); });
     connect(m_palette, &QListWidget::itemActivated, this, [this](QListWidgetItem *it) {
@@ -267,7 +257,7 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     for (const auto &[id, label] : styles)
         m_style->addItem(label, id);
     bottom->addWidget(m_style);
-    bottom->addSpacing(12);
+    bottom->addSpacing(2 * ui::unit());
     bottom->addWidget(new QLabel(tr("Position:"), this));
     m_position = new QComboBox(this);
     m_position->addItem(tr("Top"), QStringLiteral("top"));
@@ -279,9 +269,7 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
     auto *reset = new QPushButton(tr("Restore Defaults"), this);
     bottom->addWidget(reset);
     layout->addLayout(bottom);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
-    layout->addWidget(buttons);
+    layout->addWidget(ui::closing(this));
 
     connect(m_style, &QComboBox::activated, this, [this] {
         shellship_toolbar_set("style", m_style->currentData().toString().toUtf8().constData());
@@ -296,7 +284,7 @@ ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
         emit changed();
     });
     refill();
-    resize(960, 560);
+    ui::size(this, "toolbar");
 }
 
 void ToolbarEditor::refill() {

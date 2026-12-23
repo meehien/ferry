@@ -28,6 +28,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "messagebox.h"
 #include "tabview.h"
 
@@ -63,14 +64,15 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
             targets << child(dir, f.name);
     }
     setWindowTitle(items.size() == 1 ? items.first().name : tr("%1 items").arg(items.size()));
-    auto *layout = new QVBoxLayout(this);
-    auto *general = new QFormLayout();
-    general->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *all = new QVBoxLayout(this);
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    auto *general = ui::form();
     const QString parentPair = take(shellship_location_parent(u8(dir).constData()));
     general->addRow(tr("Where:"), selectable(thisFolder ? take(shellship_location_display(u8(parentPair.section(QLatin1Char('\t'), 0, 0)).constData())) : view->display(), this));
     if (items.size() == 1 && !thisFolder) {
         const FileItem &one = items.first();
-        general->addRow(tr("Type:"), selectable(one.kind, this));
+        general->addRow(tr("Kind:"), selectable(one.kind, this));
         if (!one.timeText.isEmpty())
             general->addRow(tr("Modified:"), selectable(one.timeText, this));
         if (!one.createdText.isEmpty())
@@ -93,18 +95,16 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
     shellship_total_size(sreq, u8(sizeLines.join(QLatin1Char('\n'))).constData());
 
     // Owner and permissions, once they are read.
-    auto *error = new QLabel(tr("Reading the permissions…"), this);
-    error->setTextFormat(Qt::PlainText);
-    error->setWordWrap(true);
+    QLabel *error = ui::intro(tr("Reading the permissions…"), this);
     auto *editor = new QVBoxLayout();
     layout->addLayout(editor);
     layout->addWidget(error);
     layout->addStretch(1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    all->addWidget(ui::scrolled(content, this), 1);
+    auto *buttons = ui::closing(this);
     QPushButton *apply = buttons->addButton(QDialogButtonBox::Apply);
     apply->setEnabled(false);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    all->addWidget(buttons);
 
     const QVector<quint32> idx = view->selectedIndices();
     auto id = std::make_shared<quint64>(0);
@@ -117,14 +117,7 @@ InfoDialog::InfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
     const quint64 sheet = *id;
     connect(this, &QObject::destroyed, [sheet] { shellship_properties_free(sheet); });
     shellship_properties_load(sheet, view->id(), idx.constData(), idx.size());
-    setMinimumWidth(500);
-    fit();
-}
-
-// As high as its texts need at this width.
-void InfoDialog::fit() {
-    layout()->activate();
-    resize(width(), qMax(minimumSizeHint().height(), layout()->totalHeightForWidth(width())));
+    ui::size(this, "info");
 }
 
 void InfoDialog::permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, QPushButton *apply) {
@@ -190,14 +183,12 @@ void InfoDialog::permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, Q
     QFont mono(QStringLiteral("monospace"));
     mono.setStyleHint(QFont::Monospace);
     grid->addWidget(preview, 4, 0, 1, 5);
-    auto *texts = new QFormLayout();
-    texts->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    texts->addRow(tr("Change:"), mode);
-    auto *help = new QLabel(QString(rows[4]).replace(QStringLiteral(". "), QStringLiteral(".\n")), perms);
-    help->setForegroundRole(QPalette::PlaceholderText);
-    texts->addRow(QString(), help);
+    auto *texts = ui::form();
+    auto *change = new QHBoxLayout();
+    change->addWidget(mode, 1);
+    change->addWidget(ui::hint(rows[4], perms));
+    texts->addRow(tr("Change:"), change);
     auto *enclosed = new QCheckBox(tr("Apply to enclosed items"), perms);
-    enclosed->setToolTip(tr("User, group and permissions of everything in the folders"));
     enclosed->setVisible(about[2] == QLatin1String("1"));
     texts->addRow(enclosed);
     auto *files = new QLineEdit(perms);
@@ -233,10 +224,7 @@ void InfoDialog::permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, Q
     };
     for (QLineEdit *e : {user->lineEdit(), group->lineEdit(), mode, files, folders})
         connect(e, &QLineEdit::textChanged, this, show);
-    connect(enclosed, &QCheckBox::toggled, this, [this, show] {
-        show();
-        fit();
-    });
+    connect(enclosed, &QCheckBox::toggled, this, show);
     show();
     connect(apply, &QPushButton::clicked, this, [this, sheet, form, apply] {
         apply->setEnabled(false);
@@ -254,7 +242,6 @@ void InfoDialog::permissions(quint64 sheet, QVBoxLayout *editor, QLabel *note, Q
         shellship_properties_apply(req, sheet, form().constData());
     });
     apply->setDefault(true);
-    fit();
 }
 
 void showErrors(const QString &lines, QWidget *parent) {
@@ -266,10 +253,8 @@ void showErrors(const QString &lines, QWidget *parent) {
     auto *text = new QPlainTextEdit(lines, d);
     text->setReadOnly(true);
     layout->addWidget(text);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, d);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
-    layout->addWidget(buttons);
-    d->resize(640, 360);
+    layout->addWidget(ui::closing(d));
+    ui::size(d, "errors");
     d->open();
 }
 
@@ -278,24 +263,14 @@ void showErrors(const QString &lines, QWidget *parent) {
 ServerInfoDialog::ServerInfoDialog(TabView *view, QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Information about %1").arg(view->device()));
     auto *layout = new QVBoxLayout(this);
-    auto *scroll = new QScrollArea(this);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    auto *busy = new QLabel(tr("Asking the server…"), scroll);
-    busy->setAlignment(Qt::AlignCenter);
-    scroll->setWidget(busy);
-    scroll->viewport()->setAutoFillBackground(false);
+    QLabel *busy = ui::empty(tr("Asking the server…"), this);
+    auto *scroll = ui::scrolled(busy, this);
     layout->addWidget(scroll, 1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    QPushButton *copy = buttons->addButton(tr("Copy All"), QDialogButtonBox::ActionRole);
-    copy->setIcon(QIcon::fromTheme(QStringLiteral("edit-copy")));
+    QPushButton *copy = ui::button("edit-copy", tr("Copy All"), this);
     copy->setEnabled(false);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
+    layout->addLayout(ui::bottom({copy}, ui::closing(this)));
     const quint64 req = Hub::instance()->request(this, [scroll, busy, copy](const QString &result) {
         if (result.startsWith(QLatin1Char('!'))) {
-            busy->setTextFormat(Qt::PlainText);
-            busy->setWordWrap(true);
             busy->setText(result.mid(1));
             return;
         }
@@ -306,12 +281,7 @@ ServerInfoDialog::ServerInfoDialog(TabView *view, QWidget *parent) : QDialog(par
         for (const QString &line : result.split(QChar(0x1e))) {
             const QString section = line.section(QChar(0x1f), 0, 0), title = line.section(QChar(0x1f), 1, 1), value = line.section(QChar(0x1f), 2);
             if (section != last) {
-                auto *h = new QLabel(section, content);
-                QFont f = h->font();
-                f.setBold(true);
-                h->setFont(f);
-                h->setContentsMargins(0, last.isEmpty() ? 0 : 12, 0, 2);
-                form->addRow(h);
+                form->addRow(ui::heading(section, content, last.isEmpty()));
                 text += (last.isEmpty() ? QString() : QStringLiteral("\n")) + section + QLatin1Char('\n');
                 last = section;
             }
@@ -320,13 +290,12 @@ ServerInfoDialog::ServerInfoDialog(TabView *view, QWidget *parent) : QDialog(par
             form->addRow(title + QLatin1Char(':'), v);
             text += QStringLiteral("  %1: %2\n").arg(title, value);
         }
-        scroll->setWidget(content);
-        content->setAutoFillBackground(false);
+        scroll->setContent(content);
         copy->setEnabled(true);
         connect(copy, &QPushButton::clicked, copy, [text] { QApplication::clipboard()->setText(text); });
     });
     shellship_server_info(req, u8(view->encoded()).constData());
-    resize(600, 620);
+    ui::size(this, "server");
 }
 
 // ---- Preview ---------------------------------------------------------------------------------------
@@ -338,9 +307,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
     title->setTextFormat(Qt::RichText);
     layout->addWidget(title);
     auto *pages = new QStackedWidget(this);
-    auto *busy = new QLabel(tr("Loading…"), pages);
-    busy->setAlignment(Qt::AlignCenter);
-    busy->setEnabled(false);
+    QLabel *busy = ui::empty(tr("Loading…"), pages);
     pages->addWidget(busy);
     layout->addWidget(pages, 1);
     const QString name = item.name;
@@ -359,7 +326,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
                 auto *scroll = new QScrollArea(pages);
                 auto *label = new QLabel(scroll);
                 label->setAlignment(Qt::AlignCenter);
-                const QSize box(860, 600);
+                const QSize box = pages->size();
                 label->setPixmap(QPixmap::fromImage(img.size().boundedTo(box) == img.size() ? img : img.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
                 scroll->setWidget(label);
                 scroll->setWidgetResizable(true);
@@ -388,7 +355,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
         auto *il = new QVBoxLayout(info);
         il->addStretch(1);
         auto *pic = new QLabel(info);
-        pic->setPixmap(icon.pixmap(96));
+        pic->setPixmap(icon.pixmap(4 * ui::icon()));
         pic->setAlignment(Qt::AlignCenter);
         il->addWidget(pic);
         auto *n = new QLabel(QStringLiteral("<b>%1</b><br>%2").arg(name.toHtmlEscaped(), details), info);
@@ -400,7 +367,7 @@ PreviewDialog::PreviewDialog(const QString &encoded, const FileItem &item, const
         pages->setCurrentWidget(info);
     });
     shellship_preview_fetch(req, u8(encoded).constData(), item.size);
-    resize(900, 680);
+    ui::size(this, "preview");
 }
 
 // Space closes again, as in Finder, ForkLift and Dolphin.
@@ -417,23 +384,21 @@ void PreviewDialog::keyPressEvent(QKeyEvent *event) {
 WorkspacesDialog::WorkspacesDialog(QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Workspaces"));
     auto *layout = new QVBoxLayout(this);
-    auto *intro = new QLabel(tr("A workspace is both panes' tabs, saved under a name."), this);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
     m_list = new QListWidget(this);
     layout->addWidget(m_list, 1);
-    auto *row = new QHBoxLayout();
-    auto *save = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Save Current Tabs…"), this);
-    auto *open = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), this);
-    auto *remove = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), this);
-    row->addWidget(save);
-    row->addStretch(1);
-    row->addWidget(remove);
-    row->addWidget(open);
-    layout->addLayout(row);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto *save = ui::button("document-save", tr("Save Current Tabs…"), this);
+    auto *remove = ui::button("edit-delete", tr("Delete"), this);
+    auto *buttons = ui::closing(this);
+    QPushButton *open = buttons->addButton(tr("Open"), QDialogButtonBox::ActionRole);
+    open->setIcon(QIcon::fromTheme(QStringLiteral("document-open")));
+    open->setDefault(true);
+    layout->addLayout(ui::bottom({save, remove}, buttons));
+    connect(m_list, &QListWidget::currentRowChanged, this, [open, remove](int row) {
+        open->setEnabled(row >= 0);
+        remove->setEnabled(row >= 0);
+    });
+    open->setEnabled(false);
+    remove->setEnabled(false);
     connect(save, &QPushButton::clicked, this, [this] {
         bool ok = false;
         const QString name = QInputDialog::getText(this, tr("Save Workspace"), tr("Name:"), QLineEdit::Normal, QString(), &ok).trimmed();
@@ -460,7 +425,7 @@ WorkspacesDialog::WorkspacesDialog(QWidget *parent) : QDialog(parent) {
         fill();
     });
     fill();
-    resize(420, 380);
+    ui::size(this, "workspaces");
 }
 
 void WorkspacesDialog::fill() {
@@ -469,11 +434,13 @@ void WorkspacesDialog::fill() {
         new QListWidgetItem(QIcon::fromTheme(QStringLiteral("project-development")), name, m_list);
     if (m_list->count() > 0)
         m_list->setCurrentRow(0);
+    else
+        (new QListWidgetItem(tr("No workspaces yet"), m_list))->setFlags(Qt::NoItemFlags);
 }
 
 // ---- Keyboard Shortcuts --------------------------------------------------------------------------------
 
-ShortcutsDialog::ShortcutsDialog(const QList<QAction *> &actions, QWidget *parent) : QDialog(parent) {
+ShortcutsDialog::ShortcutsDialog(QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Keyboard Shortcuts"));
     auto *layout = new QVBoxLayout(this);
     auto *tree = new QTreeWidget(this);
@@ -481,50 +448,40 @@ ShortcutsDialog::ShortcutsDialog(const QList<QAction *> &actions, QWidget *paren
     tree->setRootIsDecorated(false);
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    for (QAction *a : actions) {
-        if (a->shortcuts().isEmpty() || a->text().isEmpty())
-            continue;
-        QStringList keys;
-        for (const QKeySequence &k : a->shortcuts())
-            keys << k.toString(QKeySequence::NativeText);
-        auto *i = new QTreeWidgetItem(tree, {QString(a->text()).remove(QLatin1Char('&')), keys.join(QStringLiteral(", "))});
-        i->setIcon(0, a->icon());
+    for (const QString &row : take(shellship_shortcuts()).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = row.split(QChar(0x1f));
+        auto *i = new QTreeWidgetItem(tree, {f.value(1), f.value(2)});
+        if (!f[0].isEmpty()) {
+            i->setText(0, f[0]);
+            i->setFirstColumnSpanned(true);
+            i->setFlags(Qt::ItemIsEnabled);
+            QFont bold = tree->font();
+            bold.setBold(true);
+            i->setFont(0, bold);
+        }
     }
-    // Keys that are not actions.
-    new QTreeWidgetItem(tree, {tr("Switch pane"), QStringLiteral("Tab")});
-    new QTreeWidgetItem(tree, {tr("Up one folder"), QStringLiteral("Backspace")});
-    new QTreeWidgetItem(tree, {tr("Open"), QStringLiteral("Return")});
-    tree->sortItems(0, Qt::AscendingOrder);
     layout->addWidget(tree);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
-    resize(520, 600);
+    layout->addWidget(ui::closing(this));
+    ui::size(this, "shortcuts");
 }
 
 // ---- Quick Select, Edit Favorite --------------------------------------------------------------------
 
 void quickSelect(TabView *view, QWidget *parent) {
     QDialog d(parent);
-    d.setWindowTitle(QObject::tr("Quick Select"));
+    d.setWindowTitle(QObject::tr("Select by Pattern"));
     auto *layout = new QVBoxLayout(&d);
     auto *pattern = new QLineEdit(&d);
     pattern->setPlaceholderText(QObject::tr("e.g. *.php *.js, README*"));
     auto *mode = new QComboBox(&d);
     mode->addItems({QObject::tr("Select only these"), QObject::tr("Add to the selection"), QObject::tr("Remove from the selection")});
-    auto *form = new QFormLayout();
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *form = ui::form();
     form->addRow(QObject::tr("Pattern:"), pattern);
     form->addRow(QObject::tr("Selection:"), mode);
     layout->addLayout(form);
-    auto *count = new QLabel(&d);
-    count->setEnabled(false);
+    QLabel *count = ui::note(QString(), &d);
     layout->addWidget(count);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
-    buttons->addButton(QObject::tr("Select"), QDialogButtonBox::AcceptRole);
-    layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    layout->addWidget(ui::answer(&d, QObject::tr("Select")));
     const QVector<FileItem> items = view->shownItems();
     auto matching = [&] {
         QStringList names;
@@ -537,7 +494,7 @@ void quickSelect(TabView *view, QWidget *parent) {
         const int n = matching().size();
         count->setText(n == 1 ? QObject::tr("1 item matches") : QObject::tr("%1 items match").arg(n));
     });
-    d.resize(420, d.sizeHint().height());
+    ui::size(&d, "answer");
     if (d.exec() != QDialog::Accepted)
         return;
     view->selectNames(matching(), mode->currentIndex());
@@ -550,8 +507,7 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     QDialog d(parent);
     d.setWindowTitle(QObject::tr("Edit Favorite"));
     auto *layout = new QVBoxLayout(&d);
-    auto *form = new QFormLayout();
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *form = ui::form();
     auto *name = new QLineEdit(f[0], &d);
     auto *kind = new QComboBox(&d);
     kind->addItems({QObject::tr("This computer"), QObject::tr("Server")});
@@ -575,21 +531,19 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     };
     sync();
     QObject::connect(kind, &QComboBox::currentIndexChanged, &d, sync);
-    auto *error = new QLabel(&d);
-    error->setWordWrap(true);
-    error->hide();
+    QLabel *error = ui::problem(&d);
     layout->addWidget(error);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &d);
+    auto *buttons = ui::answer(&d, QObject::tr("Save"), nullptr, "document-save");
+    // It stays open when something is wrong.
+    QObject::disconnect(buttons, &QDialogButtonBox::accepted, nullptr, nullptr);
     layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
         const QString wrong = take(shellship_edit_favorite(u8(encoded).constData(), u8(name->text()).constData(), kind->currentIndex() == 1,
                                                        u8(server->text()).constData(), u8(port->text()).constData(), u8(folder->text()).constData()));
         if (wrong.isEmpty())
             return d.accept();
-        error->setText(wrong);
-        error->show();
+        ui::showProblem(error, wrong);
     });
-    d.resize(460, d.sizeHint().height());
+    ui::size(&d, "form");
     return d.exec() == QDialog::Accepted;
 }

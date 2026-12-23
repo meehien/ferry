@@ -5,6 +5,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use crate::layout;
 use crate::pane::Ctx;
 use crate::settings::{self, Change, Workspace};
 
@@ -22,7 +23,7 @@ fn fill(ctx: &Rc<Ctx>, group: &adw::PreferencesGroup, dialog: &adw::Dialog, rows
     }
     let all = settings::get().workspaces;
     if all.is_empty() {
-        let r = adw::ActionRow::builder().title("No workspaces yet").subtitle("Arrange your tabs, then save them below.").build();
+        let r = adw::ActionRow::builder().title("No workspaces yet").build();
         group.add(&r);
         rows.borrow_mut().push(r.upcast());
     }
@@ -51,7 +52,7 @@ fn fill(ctx: &Rc<Ctx>, group: &adw::PreferencesGroup, dialog: &adw::Dialog, rows
 
 pub fn dialog(ctx: &Rc<Ctx>) {
     let page = adw::PreferencesPage::new();
-    let saved = adw::PreferencesGroup::builder().title("Workspaces").description("Open one to replace the tabs in both panes.").build();
+    let saved = adw::PreferencesGroup::builder().title("Workspaces").build();
     let save = adw::PreferencesGroup::builder().title("Save the Current Tabs").build();
     let name = adw::EntryRow::builder().title("Name").show_apply_button(true).build();
     save.add(&name);
@@ -60,7 +61,8 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&page));
-    let dialog = adw::Dialog::builder().title("Workspaces").content_width(560).content_height(520).child(&view).build();
+    let dialog = adw::Dialog::builder().title("Workspaces").child(&view).build();
+    layout::size(&dialog, "workspaces");
     let rows: Rc<std::cell::RefCell<Vec<gtk::Widget>>> = Rc::default();
     fill(ctx, &saved, &dialog, &rows);
     let (c, g, d, r) = (ctx.clone(), saved.clone(), dialog.clone(), rows.clone());

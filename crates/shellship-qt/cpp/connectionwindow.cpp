@@ -8,8 +8,6 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
-#include <QScreen>
-#include <QScrollArea>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -18,6 +16,7 @@
 
 #include "bridge.h"
 #include "filemodel.h"
+#include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
 
@@ -28,14 +27,6 @@ constexpr QChar FieldEnd(0x1f);
 constexpr int LabelRole = Qt::UserRole + 1;
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
-
-QLabel *heading(const QString &text, QWidget *parent) {
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    return l;
-}
 
 // Label, title, changed, unsaved, saved.
 QStringList state() { return take(shellship_site_state()).split(FieldEnd); }
@@ -50,11 +41,10 @@ ConnectionWindow::ConnectionWindow(const QString &label, QWidget *parent) : QDia
     sides->addWidget(listSide());
     sides->addWidget(formSide());
     sides->setStretchFactor(1, 1);
-    sides->setSizes({250, 650});
+    sides->setSizes({ui::chars(32), ui::chars(96)});
     layout->addWidget(sides);
     connect(new QShortcut(QKeySequence::Save, this), &QShortcut::activated, this, &ConnectionWindow::save);
-    const QSize screen = this->screen()->availableGeometry().size();
-    resize(qMin(920, screen.width() * 9 / 10), qMin(680, screen.height() * 9 / 10));
+    ui::size(this, "connection");
 
     shellship_site_begin(u8(label).constData());
     fillList();
@@ -65,7 +55,7 @@ ConnectionWindow::ConnectionWindow(const QString &label, QWidget *parent) : QDia
 QWidget *ConnectionWindow::listSide() {
     auto *side = new QWidget(this);
     auto *l = new QVBoxLayout(side);
-    l->setContentsMargins(0, 0, 4, 0);
+    l->setContentsMargins(0, 0, ui::unit(), 0);
     m_search = new QLineEdit(side);
     m_search->setPlaceholderText(tr("Search connections"));
     m_search->setClearButtonEnabled(true);
@@ -77,16 +67,16 @@ QWidget *ConnectionWindow::listSide() {
     m_list->setHeaderHidden(true);
     m_list->setColumnCount(3);
     m_list->header()->setStretchLastSection(false);
-    m_list->header()->setMinimumSectionSize(20);
+    m_list->header()->setMinimumSectionSize(ui::icon());
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (const int c : {1, 2}) {
         m_list->header()->setSectionResizeMode(c, QHeaderView::Fixed);
-        m_list->setColumnWidth(c, 26);
+        m_list->setColumnWidth(c, ui::icon() + ui::unit());
     }
     m_list->setRootIsDecorated(false);
     m_list->setIndentation(0);
     m_list->setAllColumnsShowFocus(true);
-    m_list->setIconSize(QSize(22, 22));
+    m_list->setIconSize(QSize(ui::icon(), ui::icon()));
     m_list->setAccessibleName(tr("Connections"));
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *now) {
         const QString label = now ? now->data(0, LabelRole).toString() : QString();
@@ -102,17 +92,15 @@ QWidget *ConnectionWindow::listSide() {
     l->addWidget(m_list, 1);
 
     auto *row = new QHBoxLayout();
-    auto *add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), tr("New"), side);
+    auto *add = ui::button("list-add", tr("New"), side);
     connect(add, &QPushButton::clicked, this, [this] { showSite(QString()); });
-    auto *import = new QPushButton(QIcon::fromTheme(QStringLiteral("document-import")), tr("Import"), side);
+    auto *import = ui::button("document-import", tr("Import"), side);
     auto *menu = new QMenu(import);
     connect(menu->addAction(tr("From a File of WinSCP, PuTTY or FileZilla…")), &QAction::triggered, this, [this] { importFrom(false); });
     connect(menu->addAction(tr("From PuTTY’s Sessions Folder…")), &QAction::triggered, this, [this] { importFrom(true); });
     import->setMenu(menu);
-    for (QPushButton *b : {add, import}) {
-        b->setAutoDefault(false);
-        row->addWidget(b);
-    }
+    row->addWidget(add);
+    row->addWidget(import);
     l->addLayout(row);
     return side;
 }
@@ -120,42 +108,24 @@ QWidget *ConnectionWindow::listSide() {
 QWidget *ConnectionWindow::formSide() {
     auto *side = new QWidget(this);
     auto *l = new QVBoxLayout(side);
-    l->setContentsMargins(4, 0, 0, 0);
-    m_title = heading(QString(), side);
-    QFont f = m_title->font();
-    f.setPointSizeF(f.pointSizeF() * 1.25);
-    m_title->setFont(f);
-    // A name is not a program for the label.
-    m_title->setTextFormat(Qt::PlainText);
+    l->setContentsMargins(ui::unit(), 0, 0, 0);
+    m_title = ui::title(QString(), side);
     l->addWidget(m_title);
-    m_form = new QScrollArea(side);
-    m_form->setFrameShape(QFrame::NoFrame);
-    m_form->setWidgetResizable(true);
-    m_form->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_form->viewport()->setAutoFillBackground(false);
+    m_form = new ui::ScrollArea(side);
     l->addWidget(m_form, 1);
-    m_message = new QLabel(side);
-    m_message->setWordWrap(true);
-    m_message->setTextFormat(Qt::PlainText);
-    m_message->hide();
+    m_message = ui::problem(side);
     l->addWidget(m_message);
 
-    auto *row = new QHBoxLayout();
-    m_delete = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), side);
-    auto *copy = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Duplicate"), side);
-    m_save = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Save"), side);
-    auto *close = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-close")), tr("Close"), side);
-    auto *go = new QPushButton(QIcon::fromTheme(QStringLiteral("network-connect")), tr("Connect"), side);
-    for (QPushButton *b : {m_delete, copy, m_save, close})
-        b->setAutoDefault(false);
+    m_delete = ui::button("edit-delete", tr("Delete"), side);
+    auto *copy = ui::button("edit-copy", tr("Duplicate"), side);
+    auto *buttons = ui::closing(this);
+    QPushButton *go = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
+    go->setIcon(QIcon::fromTheme(QStringLiteral("network-connect")));
     go->setDefault(true);
-    row->addWidget(m_delete);
-    row->addWidget(copy);
-    row->addStretch(1);
-    row->addWidget(m_save);
-    row->addWidget(close);
-    row->addWidget(go);
-    l->addLayout(row);
+    m_save = buttons->addButton(tr("Save"), QDialogButtonBox::ApplyRole);
+    m_save->setIcon(QIcon::fromTheme(QStringLiteral("document-save")));
+    m_save->setAutoDefault(false);
+    l->addLayout(ui::bottom({m_delete, copy}, buttons));
     connect(m_delete, &QPushButton::clicked, this, &ConnectionWindow::remove);
     connect(copy, &QPushButton::clicked, this, [this] {
         shellship_site_duplicate();
@@ -164,7 +134,6 @@ QWidget *ConnectionWindow::formSide() {
         focusRow(QStringLiteral("host"));
     });
     connect(m_save, &QPushButton::clicked, this, &ConnectionWindow::save);
-    connect(close, &QPushButton::clicked, this, &ConnectionWindow::reject);
     connect(go, &QPushButton::clicked, this, &ConnectionWindow::connectNow);
     return side;
 }
@@ -212,15 +181,12 @@ void ConnectionWindow::fillList() {
 void ConnectionWindow::fillForm() {
     auto *content = new QWidget(m_form);
     auto *l = new QVBoxLayout(content);
-    l->setSpacing(0);
     QString last;
     for (const QString &line : take(shellship_site_rows()).split(RowEnd, Qt::SkipEmptyParts)) {
         const QStringList r = line.split(FieldEnd);
         const QString section = r.value(OptionRow::Section);
         if (section != last) {
-            QLabel *h = heading(section, content);
-            h->setContentsMargins(0, last.isEmpty() ? 4 : 16, 0, 2);
-            l->addWidget(h);
+            l->addWidget(ui::heading(section, content, last.isEmpty()));
         }
         last = section;
         auto *row = new OptionRow(r, OptionRow::Connection, content);
@@ -231,8 +197,7 @@ void ConnectionWindow::fillForm() {
         l->addWidget(row);
     }
     l->addStretch(1);
-    m_form->setWidget(content);
-    content->setAutoFillBackground(false);
+    m_form->setContent(content);
     m_message->hide();
     showState();
 }
@@ -267,11 +232,7 @@ bool ConnectionWindow::store(bool list, QStringList *done) {
     *done = take(shellship_site_save(list, &problem)).split(FieldEnd);
     if (problem) {
         const QString text = take(problem);
-        QPalette p = m_message->palette();
-        p.setColor(QPalette::WindowText, QColor(0xda, 0x44, 0x53));
-        m_message->setPalette(p);
-        m_message->setText(text.section(FieldEnd, 1));
-        m_message->show();
+        ui::showProblem(m_message, text.section(FieldEnd, 1));
         focusRow(text.section(FieldEnd, 0, 0));
         return false;
     }
@@ -319,9 +280,7 @@ void ConnectionWindow::importFrom(bool folder) {
     const QString text = take(shellship_sites_import(u8(path).constData()));
     fillList();
     showState();
-    m_message->setPalette(QPalette());
-    m_message->setText(text);
-    m_message->show();
+    ui::showProblem(m_message, text);
 }
 
 void ConnectionWindow::reject() {

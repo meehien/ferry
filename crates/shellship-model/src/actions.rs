@@ -1,0 +1,434 @@
+//! What the user can do, and the menus: one list of names, keys and places for
+//! all front ends. An action has the same name wherever it is offered.
+
+use crate::commands::{self, List};
+use crate::shortcut::Shortcut;
+
+/// An action of the window. `id` is its name in the front ends ("win.<id>" in
+/// GTK, the object name in Qt).
+pub struct Action {
+    pub id: &'static str,
+    /// The heading it has in the list of shortcuts.
+    pub group: &'static str,
+    pub label: &'static str,
+    /// Its keys if the user chose no others, separated by spaces.
+    pub keys: &'static str,
+}
+
+const fn a(group: &'static str, id: &'static str, label: &'static str, keys: &'static str) -> Action {
+    Action { id, group, label, keys }
+}
+
+const GO: &str = "Navigation";
+const FILES: &str = "Files";
+const VIEW: &str = "View";
+const TABS: &str = "Tabs and Panes";
+const SERVERS: &str = "Servers and Tools";
+const APP: &str = "ShellShip";
+
+pub const ACTIONS: &[Action] = &[
+    a(GO, "back", "Back", "Alt+Left"),
+    a(GO, "forward", "Forward", "Alt+Right"),
+    a(GO, "go-up", "Enclosing Folder", "Alt+Up"),
+    a(GO, "go-home", "Home Folder", "Alt+Home"),
+    a(GO, "reload", "Reload", "Ctrl+R"),
+    a(GO, "quick-open", "Quick Open…", "Ctrl+P"),
+    a(GO, "add-favorite", "Add to Favorites", "Ctrl+D"),
+    a(FILES, "open-selected", "Open", ""),
+    a(FILES, "open-with", "Open With…", ""),
+    a(FILES, "edit", "Edit", "F4"),
+    a(FILES, "preview", "Preview", ""),
+    a(FILES, "copy-to-other", "Copy to Other Pane", "F5"),
+    a(FILES, "move-to-other", "Move to Other Pane", "F6"),
+    a(FILES, "copy-with-options", "Copy With Options…", "Shift+F5"),
+    a(FILES, "copy-to", "Copy To…", "Ctrl+F5"),
+    a(FILES, "move-to", "Move To…", "Ctrl+F6"),
+    a(FILES, "clipboard-cut", "Cut", ""),
+    a(FILES, "clipboard-copy", "Copy", ""),
+    a(FILES, "clipboard-paste", "Paste", ""),
+    a(FILES, "copy-name", "Copy Name", ""),
+    a(FILES, "copy-path", "Copy Path", "Ctrl+Shift+C"),
+    a(FILES, "copy-url", "Copy URL", ""),
+    a(FILES, "new-folder", "New Folder…", "F7"),
+    a(FILES, "new-file", "New File…", "Shift+F7"),
+    a(FILES, "new-folder-with", "New Folder With Selection…", "Ctrl+Shift+N"),
+    a(FILES, "new-link", "New Symbolic Link…", ""),
+    a(FILES, "change-link", "Change Target of Link…", ""),
+    a(FILES, "show-original", "Show Original", ""),
+    a(FILES, "rename", "Rename…", "F2"),
+    a(FILES, "duplicate", "Duplicate", "Ctrl+Shift+D"),
+    a(FILES, "delete", "Delete", "F8"),
+    a(FILES, "delete-permanently", "Delete Permanently…", ""),
+    a(FILES, "compress", "Compress…", ""),
+    a(FILES, "extract", "Extract Here", ""),
+    a(FILES, "compare", "Compare Files", ""),
+    a(FILES, "checksums", "Checksums…", "Ctrl+Shift+I"),
+    a(FILES, "get-info", "Get Info", "Ctrl+I"),
+    a(FILES, "find", "Find…", "Ctrl+F"),
+    a(FILES, "select-all", "Select All", ""),
+    a(FILES, "select-invert", "Invert Selection", "Ctrl+Shift+A"),
+    a(FILES, "quick-select", "Select by Pattern…", "Ctrl+Shift+S"),
+    a(VIEW, "view-mode::list", "List", "Ctrl+1"),
+    a(VIEW, "view-mode::icons", "Icons", "Ctrl+2"),
+    a(VIEW, "view-mode::columns", "Columns", "Ctrl+3"),
+    a(VIEW, "show-hidden", "Show Hidden Files", "Ctrl+H"),
+    a(VIEW, "view-options", "View Options…", "Ctrl+J"),
+    a(VIEW, "filter", "Filter Names", "Ctrl+Shift+F"),
+    a(VIEW, "show-sidebar", "Show Sidebar", "F9"),
+    a(VIEW, "show-transfers", "Show Transfers", "Ctrl+Shift+T"),
+    a(TABS, "new-tab", "New Tab", "Ctrl+T"),
+    a(TABS, "close-tab", "Close Tab", "Ctrl+W"),
+    a(TABS, "close-other-tabs", "Close Other Tabs", ""),
+    a(TABS, "duplicate-tab", "Duplicate Tab", ""),
+    a(TABS, "pin-tab", "Pinned", ""),
+    a(TABS, "tab-options", "Tab Options…", ""),
+    a(TABS, "tab-to-other", "Open in Other Pane", ""),
+    a(TABS, "open-in-new-tab", "Open in New Tab", "Ctrl+Return"),
+    a(TABS, "open-in-other", "Open in Other Pane", "Ctrl+Shift+O"),
+    a(TABS, "panes::side", "Side by Side", ""),
+    a(TABS, "panes::stacked", "One Above the Other", ""),
+    a(TABS, "panes::one", "Only One", ""),
+    a(TABS, "swap-panes", "Swap Panes", "Ctrl+U"),
+    a(TABS, "mark-differences", "Mark Differences", "Ctrl+Shift+M"),
+    a(TABS, "sync-browsing", "Sync Browsing", "Ctrl+Shift+B"),
+    a(SERVERS, "connect", "Connect to Server…", "Ctrl+K"),
+    a(SERVERS, "disconnect", "Disconnect", ""),
+    a(SERVERS, "connection-settings", "Connection Settings…", ""),
+    a(SERVERS, "server-information", "Server Information", ""),
+    a(SERVERS, "ssh-keys", "SSH Keys…", "Ctrl+Shift+K"),
+    a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
+    a(SERVERS, "open-vscode", "Open in VS Code", ""),
+    a(SERVERS, "sync", "Compare and Sync…", "Ctrl+Shift+Y"),
+    a(SERVERS, "workspaces", "Workspaces…", "Ctrl+Alt+W"),
+    a(SERVERS, "show-log", "Log", "Ctrl+Shift+L"),
+    a(SERVERS, "edit-commands", "Edit Commands…", ""),
+    a(APP, "show-menu-bar", "Show Menu Bar", "Ctrl+M"),
+    a(APP, "show-toolbar", "Show Toolbar", ""),
+    a(APP, "customize-toolbar", "Customize Toolbar…", ""),
+    a(APP, "preferences", "Settings…", "Ctrl+,"),
+    a(APP, "shortcuts", "Keyboard Shortcuts", "Ctrl+?"),
+    a(APP, "about", "About ShellShip", ""),
+    a(APP, "quit", "Quit", "Ctrl+Q"),
+];
+
+/// Keys that these always have, beside their own. A text field has them for itself.
+const FIXED: &[(&str, &str)] = &[
+    ("open-selected", "Return"),
+    ("preview", "Space"),
+    ("clipboard-cut", "Ctrl+X"),
+    ("clipboard-copy", "Ctrl+C"),
+    ("clipboard-paste", "Ctrl+V"),
+    ("select-all", "Ctrl+A"),
+    ("delete", "Del"),
+    ("delete-permanently", "Shift+Del"),
+    ("go-up", "Backspace"),
+];
+
+#[must_use]
+pub fn fixed(id: &str) -> Option<&'static str> {
+    FIXED.iter().find(|(i, _)| *i == id).map(|(_, k)| *k)
+}
+
+/// The action that has these keys.
+#[must_use]
+pub fn with_keys(keys: &Shortcut) -> Option<&'static Action> {
+    ACTIONS.iter().find(|a| self::keys(a.id).iter().map(String::as_str).chain(fixed(a.id)).any(|k| Shortcut::any(k).as_ref() == Ok(keys)))
+}
+
+/// The list of the shortcuts: headings, and below each the actions with their keys.
+#[must_use]
+pub fn shortcuts() -> Vec<(&'static str, Vec<(String, String)>)> {
+    let mut all: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
+    for a in ACTIONS {
+        let keys: Vec<String> = keys(a.id).into_iter().chain(fixed(a.id).map(str::to_string)).collect();
+        if keys.is_empty() {
+            continue;
+        }
+        if all.last().is_none_or(|(g, _)| *g != a.group) {
+            all.push((a.group, Vec::new()));
+        }
+        let group = all.last_mut().expect("one is there");
+        group.1.push((a.label.trim_end_matches('…').to_string(), keys.join(", ")));
+        if a.id == "close-tab" {
+            group.1.push(("Go to the Other Pane".into(), "Tab".into()));
+        }
+    }
+    let own: Vec<(String, String)> = commands::all(List::Commands).into_iter().filter(|e| !e.shortcut.is_empty()).map(|e| (e.title, e.shortcut)).collect();
+    if !own.is_empty() {
+        all.push(("Your Commands", own));
+    }
+    all
+}
+
+#[must_use]
+pub fn find(id: &str) -> Option<&'static Action> {
+    ACTIONS.iter().find(|a| a.id == id)
+}
+
+#[must_use]
+pub fn label(id: &str) -> &'static str {
+    find(id).map_or("", |a| a.label)
+}
+
+/// The keys of an action, as "Ctrl+Shift+D".
+#[must_use]
+pub fn keys(id: &str) -> Vec<String> {
+    find(id).map(|a| a.keys.split_whitespace().map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// An entry of a menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// An action; one that a front end does not have is left out there.
+    Do { id: &'static str, label: &'static str },
+    Sub(&'static str, Vec<Entry>),
+    /// A menu that is filled from elsewhere: "commands", "tags", "sort-by", "group-by" or "favorites".
+    Own(&'static str),
+    Line,
+}
+
+/// What the menu is for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Facts {
+    pub files: bool,
+    pub folders: bool,
+    /// Exactly one, and it is a link.
+    pub link: bool,
+    pub archive: bool,
+    pub remote: bool,
+    pub favorite: bool,
+}
+
+fn act(id: &'static str) -> Entry {
+    Entry::Do { id, label: label(id) }
+}
+
+fn acts(ids: &[&'static str]) -> Vec<Entry> {
+    ids.iter().map(|id| if *id == "-" { Entry::Line } else { act(id) }).collect()
+}
+
+fn named(id: &'static str, label: &'static str) -> Entry {
+    Entry::Do { id, label }
+}
+
+fn copy_as_text() -> Entry {
+    Entry::Sub("Copy as Text", vec![named("copy-name", "Name"), named("copy-path", "Path"), named("copy-url", "URL")])
+}
+
+fn new() -> Entry {
+    Entry::Sub("New", vec![named("new-folder", "Folder…"), named("new-file", "File…"), named("new-link", "Symbolic Link…")])
+}
+
+fn panes() -> Entry {
+    Entry::Sub("Panes", acts(&["panes::side", "panes::stacked", "panes::one", "-", "swap-panes", "mark-differences", "sync-browsing"]))
+}
+
+fn view() -> Vec<Entry> {
+    let mut v = vec![Entry::Own("sort-by"), Entry::Own("group-by")];
+    v.extend(acts(&["show-hidden", "view-options", "filter", "-"]));
+    v.push(panes());
+    v.extend(acts(&["show-sidebar", "show-transfers"]));
+    v
+}
+
+/// Of the selected files and folders. What is used every day is in the menu
+/// itself, the rest one step further.
+#[must_use]
+pub fn selection_menu(f: Facts) -> Vec<Entry> {
+    let mut m = Vec::new();
+    m.push(act("open-selected"));
+    if f.files {
+        m.extend(acts(&["open-with", "edit", "preview"]));
+    }
+    if f.folders {
+        m.push(act("open-in-new-tab"));
+        if !f.files {
+            m.push(act("open-in-other"));
+        }
+    }
+    m.extend(acts(&["-", "copy-to-other", "move-to-other"]));
+    m.push(Entry::Sub("Copy or Move", acts(&["copy-to", "move-to", "copy-with-options"])));
+    m.extend(acts(&["-", "clipboard-cut", "clipboard-copy"]));
+    m.push(copy_as_text());
+    m.extend(acts(&["-", "rename", "duplicate"]));
+    m.push(named("delete", if f.remote { "Delete…" } else { "Move to Trash" }));
+    m.push(Entry::Line);
+    let mut tools = acts(&["new-folder-with", "new-link"]);
+    if f.link {
+        tools.extend(acts(&["change-link", "show-original"]));
+    }
+    tools.extend(acts(&["-", "compress"]));
+    if f.archive {
+        tools.push(act("extract"));
+    }
+    if f.files {
+        tools.extend(acts(&["compare", "checksums"]));
+    }
+    if !f.remote {
+        tools.extend(acts(&["-", "delete-permanently"]));
+    }
+    m.push(Entry::Sub("Tools", tools));
+    m.push(Entry::Own("commands"));
+    if !f.remote {
+        m.push(Entry::Own("tags"));
+    }
+    m.extend(acts(&["-", "get-info"]));
+    m
+}
+
+/// Of the folder that is shown.
+#[must_use]
+pub fn folder_menu(f: Facts) -> Vec<Entry> {
+    let mut m = vec![new()];
+    m.extend(acts(&["clipboard-paste", "-", "find", "reload", "-"]));
+    m.extend([Entry::Own("sort-by"), Entry::Own("group-by")]);
+    m.extend(acts(&["show-hidden", "view-options", "-", "terminal", "open-vscode"]));
+    m.extend([Entry::Own("commands"), Entry::Line, copy_as_text()]);
+    m.push(named("add-favorite", if f.favorite { "Remove from Favorites" } else { "Add to Favorites" }));
+    m.push(act("get-info"));
+    m
+}
+
+#[must_use]
+pub fn tab_menu() -> Vec<Entry> {
+    acts(&["duplicate-tab", "tab-to-other", "-", "pin-tab", "tab-options", "-", "close-tab", "close-other-tabs"])
+}
+
+/// The menu of the window when it has no menu bar.
+#[must_use]
+pub fn main_menu() -> Vec<Entry> {
+    let mut m = acts(&["new-tab", "connect", "quick-open", "-"]);
+    m.push(Entry::Sub("View", view()));
+    m.push(Entry::Sub("Selection", acts(&["select-all", "select-invert", "quick-select"])));
+    let mut tools = acts(&["find", "sync", "open-vscode", "workspaces", "show-log"]);
+    tools.push(Entry::Own("commands"));
+    m.push(Entry::Sub("Tools", tools));
+    m.push(Entry::Sub("Server", acts(&["connection-settings", "server-information", "ssh-keys", "disconnect"])));
+    m.extend(acts(&["-", "show-menu-bar", "show-toolbar", "customize-toolbar", "preferences", "-", "shortcuts", "about", "quit"]));
+    m
+}
+
+#[must_use]
+pub fn menu_bar() -> Vec<Entry> {
+    let mut file = acts(&["new-tab", "connect"]);
+    file.push(Entry::Sub("New", vec![named("new-folder", "Folder…"), named("new-file", "File…"), named("new-link", "Symbolic Link…"), named("new-folder-with", "Folder With Selection…")]));
+    file.extend(acts(&["-", "open-selected", "open-with", "edit", "preview", "open-in-new-tab", "open-in-other", "-", "rename", "duplicate", "delete", "delete-permanently", "-", "get-info"]));
+    file.push(Entry::Sub("Tab", acts(&["duplicate-tab", "tab-options", "close-other-tabs"])));
+    file.extend(acts(&["-", "close-tab", "quit"]));
+    let mut edit = acts(&["clipboard-cut", "clipboard-copy", "clipboard-paste"]);
+    edit.push(copy_as_text());
+    edit.extend(acts(&["-", "copy-to-other", "move-to-other", "copy-with-options", "copy-to", "move-to", "-", "select-all", "select-invert", "quick-select", "-", "find"]));
+    let mut look = acts(&["view-mode::list", "view-mode::icons", "view-mode::columns", "-"]);
+    look.extend(view());
+    look.extend(acts(&["-", "reload"]));
+    let mut go = acts(&["back", "forward", "go-up", "go-home", "-", "quick-open"]);
+    go.push(Entry::Own("favorites"));
+    go.push(act("add-favorite"));
+    let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "workspaces", "terminal", "open-vscode"]);
+    tools.extend([Entry::Own("commands"), Entry::Line]);
+    tools.extend(acts(&["ssh-keys", "connection-settings", "server-information", "show-log"]));
+    vec![
+        Entry::Sub("File", file),
+        Entry::Sub("Edit", edit),
+        Entry::Sub("View", look),
+        Entry::Sub("Go", go),
+        Entry::Sub("Tools", tools),
+        Entry::Sub("Settings", acts(&["show-menu-bar", "show-toolbar", "customize-toolbar", "-", "preferences"])),
+        Entry::Sub("Help", acts(&["shortcuts", "about"])),
+    ]
+}
+
+/// Without entries that a front end does not have, and lines with nothing between them.
+#[must_use]
+pub fn only(menu: Vec<Entry>, has: &dyn Fn(&str) -> bool) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for e in menu {
+        let e = match e {
+            Entry::Do { id, .. } if !has(id) => continue,
+            Entry::Sub(label, inside) => {
+                let inside = only(inside, has);
+                if inside.is_empty() {
+                    continue;
+                }
+                Entry::Sub(label, inside)
+            }
+            Entry::Line if matches!(out.last(), None | Some(Entry::Line)) => continue,
+            e => e,
+        };
+        out.push(e);
+    }
+    if out.last() == Some(&Entry::Line) {
+        out.pop();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(menu: &[Entry], out: &mut Vec<&'static str>) {
+        for e in menu {
+            match e {
+                Entry::Do { id, .. } => out.push(id),
+                Entry::Sub(_, inside) => all(inside, out),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn keys_are_valid_and_belong_to_one_action() {
+        let mut keys = std::collections::HashMap::new();
+        for a in ACTIONS {
+            assert_eq!(ACTIONS.iter().filter(|b| b.id == a.id).count(), 1, "{}", a.id);
+            for k in a.keys.split_whitespace() {
+                assert_eq!(Shortcut::parse(k).unwrap().to_string(), k);
+                assert_eq!(keys.insert(k, a.id), None, "{k}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_of_shortcuts() {
+        for (id, k) in FIXED {
+            let keys = Shortcut::any(k).unwrap();
+            assert_eq!(keys.to_string(), *k);
+            assert_eq!(with_keys(&keys).unwrap().id, *id);
+        }
+        assert_eq!(with_keys(&Shortcut::parse("Ctrl+F").unwrap()).unwrap().label, "Find…");
+        assert!(with_keys(&Shortcut::parse("Ctrl+Alt+F12").unwrap()).is_none());
+        let all = shortcuts();
+        assert!(all[0].1.contains(&("Enclosing Folder".into(), "Alt+Up, Backspace".into())));
+        assert!(all.iter().any(|(g, a)| *g == TABS && a.contains(&("Go to the Other Pane".into(), "Tab".into()))));
+    }
+
+    // Everything can be reached from the menu bar or the menu of a tab, and by its name.
+    #[test]
+    fn menus_know_every_action() {
+        let mut bar = Vec::new();
+        all(&menu_bar(), &mut bar);
+        all(&tab_menu(), &mut bar);
+        for a in ACTIONS {
+            let elsewhere = ["change-link", "disconnect", "edit-commands"].contains(&a.id);
+            assert!(bar.contains(&a.id) || elsewhere, "{}", a.id);
+        }
+        let facts = Facts { files: true, folders: true, link: true, archive: true, ..Facts::default() };
+        let mut rest = Vec::new();
+        for m in [selection_menu(facts), folder_menu(facts), main_menu()] {
+            // A menu that does not fit is not read.
+            assert!(m.iter().filter(|e| **e != Entry::Line).count() <= 18, "{m:?}");
+            all(&m, &mut rest);
+        }
+        for id in rest.iter().chain(&bar) {
+            assert!(find(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_front_end_without_an_action() {
+        let menu = acts(&["-", "back", "-", "forward", "-", "reload", "-"]);
+        assert_eq!(only(menu, &|id| id != "forward"), acts(&["back", "-", "reload"]));
+        assert!(only(vec![Entry::Sub("New", acts(&["new-file"]))], &|_| false).is_empty());
+    }
+}

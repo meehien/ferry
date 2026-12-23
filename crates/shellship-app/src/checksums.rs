@@ -8,6 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use shellship_model::checksums::{Kind, Row, Sheet, Sum};
 
+use crate::layout;
 use crate::pane::Ctx;
 
 /// What a row of the list shows.
@@ -19,9 +20,9 @@ struct Shown {
 
 impl Shown {
     fn new(item: &gtk::ListItem, places: &[Option<String>; 2]) -> Shown {
-        let icon = gtk::Image::builder().valign(gtk::Align::Start).margin_top(2).build();
+        let icon = gtk::Image::builder().valign(gtk::Align::Start).margin_top(layout::half()).build();
         let name = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
-        let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+        let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).hexpand(true).build();
         texts.append(&name);
         let sums = [0, 1].map(|side| {
             let l = gtk::Label::builder().xalign(0.0).selectable(true).wrap(true).wrap_mode(gtk::pango::WrapMode::Char).css_classes(["monospace", "caption", "dim-label"]).build();
@@ -29,7 +30,7 @@ impl Shown {
             texts.append(&l);
             l
         });
-        let b = gtk::Box::builder().spacing(10).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        let b = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).margin_start(layout::units(1)).margin_end(layout::units(1)).build();
         b.append(&icon);
         b.append(&texts);
         item.set_child(Some(&b));
@@ -98,7 +99,7 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     });
     let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(model))).factory(&factory).show_separators(true).css_classes(["card"]).build();
 
-    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(6).margin_bottom(12).margin_start(12).margin_end(12).build();
+    let body = layout::body();
     if let [Some(a), Some(b)] = &places {
         body.append(&gtk::Label::builder().label(format!("First: {a}\nSecond: {b}")).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).css_classes(["dim-label"]).build());
     }
@@ -110,7 +111,8 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     view.add_top_bar(&header);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&view));
-    let dialog = adw::Dialog::builder().title(sheet.title()).content_width(640).content_height(460).child(&toasts).build();
+    let dialog = adw::Dialog::builder().title(sheet.title()).child(&toasts).build();
+    layout::size(&dialog, if places.iter().all(Option::is_some) { "checksums-two" } else { "checksums" });
 
     let weak = Rc::downgrade(&sheet);
     let refresh: Rc<dyn Fn()> = Rc::new({

@@ -13,6 +13,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 
 namespace {
 enum Page { Start, Busy, List, Same };
@@ -20,13 +21,6 @@ constexpr int IndexRole = Qt::UserRole + 1;
 constexpr int ActionRole = Qt::UserRole + 2;
 constexpr int SizeRole = Qt::UserRole + 3;
 
-QLabel *centred(const QString &text, QWidget *parent) {
-    auto *l = new QLabel(text, parent);
-    l->setAlignment(Qt::AlignCenter);
-    l->setWordWrap(true);
-    l->setEnabled(false);
-    return l;
-}
 } // namespace
 
 SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, const QString &rightName, bool hidden, QWidget *parent)
@@ -39,18 +33,16 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
         auto *w = new QWidget(this);
         auto *l = new QVBoxLayout(w);
         l->setContentsMargins(0, 0, 0, 0);
-        auto *cap = new QLabel(label, w);
-        cap->setEnabled(false);
-        l->addWidget(cap);
-        auto *name = new QLabel(QStringLiteral("<b>%1</b>").arg(where.toHtmlEscaped()), w);
-        name->setTextFormat(Qt::RichText);
+        l->setSpacing(0);
+        l->addWidget(ui::note(label, w));
+        QLabel *name = ui::heading(where, w, true);
         name->setTextInteractionFlags(Qt::TextSelectableByMouse);
         l->addWidget(name);
         return w;
     };
     paths->addWidget(side(tr("Left"), leftName), 1);
     auto *arrow = new QLabel(this);
-    arrow->setPixmap(QIcon::fromTheme(QStringLiteral("folder-sync")).pixmap(32));
+    arrow->setPixmap(QIcon::fromTheme(QStringLiteral("folder-sync")).pixmap(ui::icon()));
     paths->addWidget(arrow);
     paths->addWidget(side(tr("Right"), rightName), 1);
     layout->addLayout(paths);
@@ -64,7 +56,6 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
     m_hidden->setChecked(hidden);
     m_orphans = new QCheckBox(tr("Delete items missing from the source"), this);
     m_sizeOnly = new QCheckBox(tr("Compare size only"), this);
-    m_sizeOnly->setToolTip(tr("Ignore modification times"));
     m_compare = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Compare"), this);
     m_compare->setDefault(true);
     for (QWidget *w : std::initializer_list<QWidget *>{m_mode, m_subfolders, m_hidden, m_orphans, m_sizeOnly})
@@ -75,8 +66,8 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this](int m) { m_orphans->setEnabled(m != 2); });
 
     m_pages = new QStackedWidget(this);
-    m_pages->addWidget(centred(tr("Choose a direction and press Compare. Nothing changes until you press Sync."), m_pages));
-    m_pages->addWidget(centred(tr("Comparing…"), m_pages));
+    m_pages->addWidget(ui::empty(tr("Not compared yet"), m_pages));
+    m_pages->addWidget(ui::empty(tr("Comparing…"), m_pages));
     m_list = new QTreeWidget(m_pages);
     m_list->setHeaderLabels({tr("Item"), tr("Action"), tr("Left"), tr("Right")});
     m_list->setRootIsDecorated(false);
@@ -84,21 +75,19 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
     for (int c = 1; c < 4; ++c)
         m_list->header()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
     m_pages->addWidget(m_list);
-    m_pages->addWidget(centred(tr("In sync: nothing to copy or delete."), m_pages));
+    m_pages->addWidget(ui::empty(tr("In sync"), m_pages));
     layout->addWidget(m_pages, 1);
     connect(m_list, &QTreeWidget::itemChanged, this, &SyncDialog::updateSummary);
 
     auto *foot = new QHBoxLayout();
-    m_summary = new QLabel(this);
-    m_summary->setEnabled(false);
+    m_summary = ui::note(QString(), this);
     foot->addWidget(m_summary, 1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    auto *buttons = ui::closing(this);
     m_sync = buttons->addButton(tr("Sync"), QDialogButtonBox::AcceptRole);
     m_sync->setIcon(QIcon::fromTheme(QStringLiteral("folder-sync")));
     m_sync->setEnabled(false);
     foot->addWidget(buttons);
     layout->addLayout(foot);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_sync, &QPushButton::clicked, this, [this] {
         QVector<quint32> idx;
         for (int r = 0; r < m_list->topLevelItemCount(); ++r) {
@@ -112,7 +101,7 @@ SyncDialog::SyncDialog(quint64 left, quint64 right, const QString &leftName, con
     });
     connect(m_compare, &QPushButton::clicked, this, &SyncDialog::compare);
     connect(Hub::instance(), &Hub::syncDone, this, &SyncDialog::showResult);
-    resize(980, 640);
+    ui::size(this, "sync");
 }
 
 void SyncDialog::compare() {

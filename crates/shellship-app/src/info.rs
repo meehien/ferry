@@ -8,6 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use crate::layout;
 use crate::fmt;
 use crate::pane::Ctx;
 use crate::vfs::{FileEntry, Location};
@@ -15,7 +16,7 @@ use shellship_model::properties::{self, COLUMNS, Form, MODE_HELP, ROWS, Sheet};
 
 /// A row with a text field, and names to choose from.
 fn field(title: &str, now: &str, names: Vec<String>) -> (adw::ActionRow, gtk::Entry) {
-    let entry = gtk::Entry::builder().placeholder_text(now).valign(gtk::Align::Center).width_chars(18).build();
+    let entry = gtk::Entry::builder().placeholder_text(now).valign(gtk::Align::Center).width_chars(20).build();
     let row = adw::ActionRow::builder().title(title).activatable_widget(&entry).build();
     let b = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
     b.append(&entry);
@@ -36,7 +37,7 @@ fn field(title: &str, now: &str, names: Vec<String>) -> (adw::ActionRow, gtk::En
             }
         });
         let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(model.clone()))).factory(&factory).single_click_activate(true).build();
-        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).max_content_height(280).propagate_natural_height(true).width_request(200).build();
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).max_content_height(layout::lines(15)).propagate_natural_height(true).width_request(layout::chars(22)).build();
         let popover = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
         let (e, p) = (entry.clone(), popover.downgrade());
         list.connect_activate(move |_, i| {
@@ -64,7 +65,7 @@ fn editor(page: &adw::PreferencesPage, sheet: Sheet, apply: &gtk::Button) -> imp
     page.add(&owner);
 
     let perms = adw::PreferencesGroup::builder().title("Permissions").build();
-    let grid = gtk::Grid::builder().column_spacing(18).row_spacing(6).margin_top(6).halign(gtk::Align::Center).build();
+    let grid = gtk::Grid::builder().column_spacing(layout::units(3)).row_spacing(layout::units(1)).margin_top(layout::units(1)).halign(gtk::Align::Center).build();
     for (c, h) in COLUMNS.iter().enumerate() {
         grid.attach(&gtk::Label::builder().label(*h).css_classes(["caption", "dim-label"]).build(), c as i32 + 1, 0, 1, 1);
     }
@@ -87,15 +88,15 @@ fn editor(page: &adw::PreferencesPage, sheet: Sheet, apply: &gtk::Button) -> imp
     let preview = gtk::Label::builder().css_classes(["monospace"]).selectable(true).build();
     grid.attach(&preview, 0, 4, 5, 1);
     perms.add(&grid);
-    let note = gtk::Label::builder().justify(gtk::Justification::Center).wrap(true).margin_top(6).build();
+    let note = gtk::Label::builder().justify(gtk::Justification::Center).wrap(true).margin_top(layout::units(1)).build();
     perms.add(&note);
     page.add(&perms);
     // (A group shows its rows above everything else in it.)
     let perms = adw::PreferencesGroup::new();
     let (mode_row, mode) = field("Change", "No change", Vec::new());
-    mode_row.set_subtitle(MODE_HELP);
+    mode_row.add_suffix(&layout::hint(MODE_HELP));
     perms.add(&mode_row);
-    let enclosed = adw::SwitchRow::builder().title("Apply to enclosed items").subtitle("User, group and permissions of everything in the folders").visible(sheet.has_folder()).build();
+    let enclosed = adw::SwitchRow::builder().title("Apply to enclosed items").visible(sheet.has_folder()).build();
     perms.add(&enclosed);
     let (files_row, files) = field("Files inside", "No change", Vec::new());
     let (folders_row, folders) = field("Folders inside", "No change", Vec::new());
@@ -223,7 +224,8 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&page));
-    let dialog = adw::Dialog::builder().title(title).content_width(520).content_height(760).child(&view).build();
+    let dialog = adw::Dialog::builder().title(title).child(&view).build();
+    layout::size(&dialog, "info");
     dialog.present(ctx.toasts.root().as_ref());
 
     let ctx = ctx.clone();
@@ -269,11 +271,13 @@ async fn load(ctx: Rc<Ctx>, dir: Location, entries: Vec<FileEntry>, page: adw::P
 
 /// A window with what went wrong, for reading and copying.
 pub fn show_errors(errors: &[String], parent: Option<&impl IsA<gtk::Widget>>) {
-    let text = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).build();
+    let text = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(layout::units(2)).bottom_margin(layout::units(2)).left_margin(layout::units(2)).right_margin(layout::units(2)).build();
     text.buffer().set_text(&errors.join("\n"));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&gtk::ScrolledWindow::builder().child(&text).vexpand(true).build()));
     let title = if errors.len() == 1 { "1 Error".to_string() } else { format!("{} Errors", errors.len()) };
-    adw::Dialog::builder().title(title).content_width(640).content_height(420).child(&view).build().present(parent);
+    let dialog = adw::Dialog::builder().title(title).child(&view).build();
+    layout::size(&dialog, "errors");
+    dialog.present(parent);
 }

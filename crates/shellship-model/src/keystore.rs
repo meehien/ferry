@@ -20,7 +20,7 @@ use crate::keys::{Key, KeyType};
 use crate::settings::{self, Change};
 
 /// Shown with the setting.
-pub const HINT: &str = "Private keys encrypted under one master password, for ShellShip, VS Code and ssh in a terminal. Set it up in SSH Keys (Ctrl+Shift+K)";
+pub const HINT: &str = "Private keys encrypted under one master password. Set it up in SSH Keys";
 
 /// Shown before the master password is chosen.
 pub const SET_UP: &str = "Choose the master password. Nobody can recover it: without it the keys in the store are lost, so export a copy of any key you can't replace.\n\nThe keys are kept in ~/.ssh/shellship. ShellShip adds an Include line at the end of ~/.ssh/config, so that VS Code and ssh in a terminal can use them.";
@@ -80,8 +80,8 @@ pub fn state() -> State {
 /// The state in a sentence.
 pub fn describe() -> String {
     match state() {
-        State::Off => "Keeps private keys encrypted under one master password.".into(),
-        State::New => "Choose a master password to start it.".into(),
+        State::Off => "Off".into(),
+        State::New => "No master password yet".into(),
         s => match store().list() {
             Err(e) => format!("{e:#}"),
             Ok(l) => {

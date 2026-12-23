@@ -4,6 +4,7 @@
 
 #include <QDialog>
 
+class QAction;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -32,7 +33,9 @@ private:
     QString m_server;
     QTreeWidget *m_keys;
     QLabel *m_agent;
-    QPushButton *m_copy, *m_install, *m_agentButton, *m_passphrase, *m_forget, *m_import, *m_trash;
+    QPushButton *m_copy, *m_install, *m_more;
+    // In the menu More.
+    QAction *m_agentButton, *m_passphrase, *m_forget, *m_import, *m_trash;
     // The encrypted key store: "off", "off+" (it has a file), "new", "locked" or "unlocked".
     QString m_storeState;
     QLabel *m_store;

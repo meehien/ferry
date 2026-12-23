@@ -10,6 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use crate::layout;
 use crate::jobs::{self, Item, Op};
 use shellship_model::copying::Form;
 use shellship_model::fileops::{Resolve, Start};
@@ -63,7 +64,8 @@ pub fn copy_with_options(ctx: &Rc<Ctx>) {
     let view = adw::ToolbarView::builder().content(&page).build();
     view.add_top_bar(&bar);
     let title = form.borrow().title().to_string();
-    let d = adw::Dialog::builder().title(title).content_width(560).content_height(560).child(&view).default_widget(&copy).build();
+    let d = adw::Dialog::builder().title(title).child(&view).default_widget(&copy).build();
+    layout::size(&d, "form");
     let weak = d.downgrade();
     cancel.connect_clicked(move |_| {
         if let Some(d) = weak.upgrade() {
@@ -181,7 +183,7 @@ async fn ask_name(ctx: &Ctx, heading: &str, button: &str, initial: &str, rename:
     let d = adw::AlertDialog::builder().heading(heading).build();
     let entry = gtk::Entry::builder().text(initial).activates_default(true).build();
     let note = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).visible(false).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    let b = layout::column(1);
     b.append(&entry);
     b.append(&note);
     d.set_extra_child(Some(&b));

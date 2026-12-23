@@ -38,7 +38,7 @@ private:
 
     QStringList m_row;
     Source m_source;
-    QLabel *m_help;
+    QLabel *m_problem;
     QWidget *m_control = nullptr;
     QToolButton *m_reset;
 };

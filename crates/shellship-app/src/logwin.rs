@@ -10,6 +10,8 @@ use shellship_model::log::{self, Kind};
 use shellship_model::options::{self, Shape};
 use gtk::glib;
 
+use crate::layout;
+
 thread_local! {
     static OPEN: glib::WeakRef<adw::Window> = glib::WeakRef::new();
 }
@@ -40,7 +42,8 @@ fn build() -> adw::Window {
     }
     let view = adw::ToolbarView::builder().content(&stack).build();
     view.add_top_bar(&header);
-    let window = adw::Window::builder().title("Log").default_width(860).default_height(520).content(&view).build();
+    let window = adw::Window::builder().title("Log").content(&view).build();
+    layout::size(&window, "log");
     let s = stack.clone();
     copy.connect_clicked(move |b| b.clipboard().set_text(&log::text(shown(&s))));
     let s = stack.clone();
@@ -75,11 +78,11 @@ fn build() -> adw::Window {
 }
 
 fn page(kind: Kind) -> gtk::Box {
-    let text = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).build();
+    let text = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(layout::units(2)).bottom_margin(layout::units(2)).left_margin(layout::units(2)).right_margin(layout::units(2)).build();
     let buffer = text.buffer();
     let red = gtk::TextTag::builder().name("error").build();
     buffer.tag_table().add(&red);
-    let empty = gtk::Label::builder().label(kind.empty()).wrap(true).justify(gtk::Justification::Center).halign(gtk::Align::Center).valign(gtk::Align::Center).margin_start(24).margin_end(24).css_classes(["dim-label"]).can_target(false).build();
+    let empty = gtk::Label::builder().label(kind.empty()).wrap(true).justify(gtk::Justification::Center).halign(gtk::Align::Center).valign(gtk::Align::Center).margin_start(layout::units(4)).margin_end(layout::units(4)).css_classes(["dim-label"]).can_target(false).build();
     let overlay = gtk::Overlay::builder().child(&gtk::ScrolledWindow::builder().child(&text).vexpand(true).build()).build();
     overlay.add_overlay(&empty);
     let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
@@ -135,7 +138,7 @@ fn page(kind: Kind) -> gtk::Box {
 
 /// How much is written down: the option of the settings.
 fn level() -> gtk::Box {
-    let b = gtk::Box::builder().spacing(12).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
+    let b = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).margin_start(layout::units(2)).margin_end(layout::units(2)).build();
     let Some(row) = options::row_of("log-level") else { return b };
     let Shape::Choice(all) = &row.kind else { return b };
     let ids: Vec<String> = all.iter().map(|c| c.0.clone()).collect();

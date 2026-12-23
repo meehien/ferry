@@ -20,6 +20,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "layout.h"
 
 namespace {
 
@@ -29,13 +30,14 @@ constexpr QChar PartEnd(0x1d);
 constexpr QChar PairEnd(0x1c);
 
 QIcon swatch(const QColor &c) {
-    QPixmap pm(16, 16);
+    const int size = ui::icon() * 3 / 4;
+    QPixmap pm(size, size);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
     p.setBrush(c);
-    p.drawEllipse(1, 1, 14, 14);
+    p.drawEllipse(1, 1, size - 2, size - 2);
     return QIcon(pm);
 }
 
@@ -58,37 +60,31 @@ public:
 OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : QWidget(parent), m_row(row), m_source(source) {
     setObjectName(row.value(Id));
     auto *l = new QHBoxLayout(this);
-    l->setContentsMargins(0, 4, 0, 4);
-    l->setSpacing(12);
+    l->setContentsMargins(0, ui::unit() / 2, 0, ui::unit() / 2);
+    l->setSpacing(2 * ui::unit());
     auto *texts = new QVBoxLayout();
-    texts->setSpacing(1);
+    texts->setSpacing(0);
     l->addLayout(texts, 1);
-    auto *title = new QLabel(row.value(Title), this);
-    title->setWordWrap(true);
-    texts->addWidget(title);
-    m_help = new QLabel(this);
-    m_help->setTextFormat(Qt::PlainText);
-    m_help->setWordWrap(true);
-    m_help->setForegroundRole(QPalette::PlaceholderText);
-    texts->addWidget(m_help);
+    QLabel *title = ui::intro(row.value(Title), this);
+    auto *head = new QHBoxLayout();
+    head->setSpacing(ui::unit());
+    // In one line where there is room; the sign follows the text.
+    title->setMaximumWidth(title->fontMetrics().horizontalAdvance(title->text()) + ui::unit());
+    head->addWidget(title, 100);
+    if (!row.value(Help).isEmpty())
+        head->addWidget(ui::hint(row.value(Help), this));
+    head->addStretch(1);
+    texts->addLayout(head);
+    m_problem = ui::problem(this);
+    texts->addWidget(m_problem);
     build();
     m_control->setAccessibleName(row.value(Title));
     m_control->setAccessibleDescription(row.value(Help));
     title->setBuddy(m_control);
-    // The fields of a form have one width.
-    if (source == Connection)
-        m_control->setFixedWidth(fontMetrics().averageCharWidth() * 40);
-    // Command lines need the whole width.
-    if (row.value(Kind) == QLatin1String("example") || row.value(Id).endsWith(QLatin1String("command")) || row.value(Id) == QLatin1String("editor") || row.value(Id) == QLatin1String("leave-out")) {
-        texts->addSpacing(3);
-        texts->addWidget(m_control);
-    } else {
-        l->addWidget(m_control, source != Connection && isText() ? 1 : 0, Qt::AlignVCenter);
-    }
     m_reset = new QToolButton(this);
     m_reset->setIcon(QIcon::fromTheme(QStringLiteral("edit-undo")));
     m_reset->setAutoRaise(true);
-    m_reset->setMinimumSize(24, 24);
+    m_reset->setMinimumSize(ui::icon() + 2, ui::icon() + 2);
     m_reset->setToolTip(tr("Reset to the default"));
     m_reset->setAccessibleName(tr("Reset %1").arg(row.value(Title)));
     // It keeps its place, so that nothing moves when it appears.
@@ -104,7 +100,27 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
         report(take(shellship_option_reset(m_row.value(Id).toUtf8().constData())));
         reload();
     });
-    l->addWidget(m_reset, 0, Qt::AlignVCenter);
+    const QString id = row.value(Id);
+    const bool wide = row.value(Kind) == QLatin1String("example") || id.endsWith(QLatin1String("command")) || id == QLatin1String("editor") || id == QLatin1String("leave-out");
+    if (wide) {
+        head->addWidget(m_reset);
+        // Command lines need the whole width.
+        texts->addSpacing(ui::unit() / 2);
+        texts->addWidget(m_control);
+    } else if (row.value(Kind) == QLatin1String("switch")) {
+        l->addWidget(m_reset, 0, Qt::AlignVCenter);
+        l->addWidget(m_control, 0, Qt::AlignVCenter);
+    } else {
+        l->addWidget(m_reset, 0, Qt::AlignVCenter);
+        // All fields have the same place and width: half of the row, up to what a path needs.
+        QSizePolicy p = m_control->sizePolicy();
+        p.setHorizontalPolicy(QSizePolicy::Expanding);
+        m_control->setSizePolicy(p);
+        m_control->setMaximumWidth(ui::chars(44));
+        if (auto *c = qobject_cast<QComboBox *>(m_control))
+            c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        l->addWidget(m_control, 1);
+    }
     display(row);
 }
 
@@ -113,7 +129,7 @@ void OptionRow::build() {
     const QStringList detail = m_row.value(Detail).split(PartEnd);
     if (kind == QLatin1String("switch")) {
         auto *c = new QCheckBox(this);
-        c->setMinimumSize(24, 24);
+        c->setMinimumSize(ui::icon() + 2, ui::icon() + 2);
         connect(c, &QCheckBox::toggled, this, [this](bool on) { set(on ? QStringLiteral("true") : QStringLiteral("false")); });
         m_control = c;
     } else if (kind == QLatin1String("number")) {
@@ -288,9 +304,5 @@ void OptionRow::set(const QString &value) {
     }
 }
 
-// The help, or in its place why a change did not work.
-void OptionRow::report(const QString &error) {
-    m_help->setText(error.isEmpty() ? m_row.value(Help) : error);
-    m_help->setVisible(!m_help->text().isEmpty());
-    m_help->setForegroundRole(error.isEmpty() ? QPalette::PlaceholderText : QPalette::WindowText);
-}
+// Why a change did not work.
+void OptionRow::report(const QString &error) { ui::showProblem(m_problem, error); }

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use crate::layout;
 use crate::fmt;
 use crate::pane::Ctx;
 use crate::vfs::Location;
@@ -39,25 +40,25 @@ pub fn dialog(ctx: &Rc<Ctx>) {
         return;
     }
 
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(18).margin_end(18).margin_bottom(18).build();
-    let paths = gtk::Box::builder().spacing(10).build();
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(2)).margin_start(layout::units(3)).margin_end(layout::units(3)).margin_bottom(layout::units(3)).build();
+    let paths = layout::line(2);
     let side = |label: &str, loc: &Location| {
         let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         b.append(&gtk::Label::builder().label(label).xalign(0.0).css_classes(["caption", "dim-label"]).build());
         b.append(&gtk::Label::builder().label(loc.display()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["heading"]).build());
         b
     };
-    paths.append(&side("LEFT", &left));
+    paths.append(&side("Left", &left));
     paths.append(&gtk::Image::from_icon_name("shellship-sync-symbolic"));
-    paths.append(&side("RIGHT", &right));
+    paths.append(&side("Right", &right));
     content.append(&paths);
 
-    let opts = gtk::Box::builder().spacing(14).build();
+    let opts = layout::line(2);
     let mode = gtk::DropDown::from_strings(&["Left → Right (mirror)", "Left ← Right (mirror)", "Both ways (newer wins)"]);
     let subfolders = gtk::CheckButton::builder().label("Subfolders").active(true).build();
     let hidden = gtk::CheckButton::builder().label("Hidden files").active(ctx.active_tab().is_none_or(|t| t.view().show_hidden)).build();
     let orphans = gtk::CheckButton::builder().label("Delete items missing from the source").build();
-    let size_only = gtk::CheckButton::builder().label("Compare size only").tooltip_text("Ignore modification times").build();
+    let size_only = gtk::CheckButton::builder().label("Compare size only").build();
     let compare_btn = gtk::Button::builder().label("Compare").css_classes(["suggested-action"]).build();
     opts.append(&mode);
     opts.append(&subfolders);
@@ -74,14 +75,14 @@ pub fn dialog(ctx: &Rc<Ctx>) {
 
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     let stack = gtk::Stack::builder().vexpand(true).build();
-    stack.add_named(&adw::StatusPage::builder().icon_name("shellship-sync-symbolic").title("Compare the Two Panes").description("Choose a direction and press Compare. Nothing changes until you press Sync.").css_classes(["compact"]).build(), Some("start"));
-    stack.add_named(&adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build(), Some("busy"));
+    stack.add_named(&adw::StatusPage::builder().icon_name("shellship-sync-symbolic").title("Not Compared Yet").css_classes(["compact"]).build(), Some("start"));
+    stack.add_named(&adw::Spinner::builder().width_request(layout::lines(2)).height_request(layout::lines(2)).halign(gtk::Align::Center).valign(gtk::Align::Center).build(), Some("busy"));
     stack.add_named(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).build(), Some("list"));
-    let same_page = adw::StatusPage::builder().icon_name("shellship-done-symbolic").title("In Sync").description("Nothing to copy or delete.").css_classes(["compact"]).build();
+    let same_page = adw::StatusPage::builder().icon_name("shellship-done-symbolic").title("In Sync").css_classes(["compact"]).build();
     stack.add_named(&same_page, Some("same"));
     content.append(&stack);
 
-    let foot = gtk::Box::builder().spacing(10).build();
+    let foot = layout::line(2);
     let summary = gtk::Label::builder().xalign(0.0).hexpand(true).css_classes(["dim-label"]).build();
     let sync_btn = gtk::Button::builder().label("Sync").css_classes(["suggested-action"]).sensitive(false).build();
     foot.append(&summary);
@@ -91,7 +92,8 @@ pub fn dialog(ctx: &Rc<Ctx>) {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&content));
-    let dialog = adw::Dialog::builder().title("Compare and Sync").content_width(980).content_height(680).child(&view).build();
+    let dialog = adw::Dialog::builder().title("Compare and Sync").child(&view).build();
+    layout::size(&dialog, "sync");
 
     let diffs: Rc<std::cell::RefCell<Vec<(Diff, gtk::CheckButton)>>> = Rc::default();
     let update_summary = {

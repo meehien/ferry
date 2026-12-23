@@ -18,6 +18,7 @@
 
 #include "bridge.h"
 #include "hub.h"
+#include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
 
@@ -48,11 +49,7 @@ LogWindow::LogWindow(QWidget *parent) : QDialog(parent) {
         auto *stack = new QStackedLayout();
         stack->setStackingMode(QStackedLayout::StackAll);
         pl->addLayout(stack, 1);
-        m_note[i] = new QLabel(take(shellship_log_note(i)), page);
-        m_note[i]->setAlignment(Qt::AlignCenter);
-        m_note[i]->setWordWrap(true);
-        m_note[i]->setMargin(24);
-        m_note[i]->setForegroundRole(QPalette::PlaceholderText);
+        m_note[i] = ui::empty(take(shellship_log_note(i)), page);
         m_note[i]->setAttribute(Qt::WA_TransparentForMouseEvents);
         m_text[i] = new QPlainTextEdit(page);
         m_text[i]->setReadOnly(true);
@@ -74,8 +71,7 @@ LogWindow::LogWindow(QWidget *parent) : QDialog(parent) {
 
     auto *row = new QHBoxLayout();
     const auto button = [this, row](const char *icon, const QString &text, auto fn) {
-        auto *b = new QPushButton(QIcon::fromTheme(QString::fromLatin1(icon)), text, this);
-        b->setAutoDefault(false);
+        auto *b = ui::button(icon, text, this);
         connect(b, &QPushButton::clicked, this, fn);
         row->addWidget(b);
     };
@@ -83,9 +79,9 @@ LogWindow::LogWindow(QWidget *parent) : QDialog(parent) {
     button("document-save-as", tr("Save As…"), [this] { save(); });
     button("edit-clear-history", tr("Clear"), [this] { shellship_log_clear(m_tabs->currentIndex()); });
     row->addStretch(1);
-    button("dialog-close", tr("Close"), [this] { close(); });
+    row->addWidget(ui::closing(this));
     l->addLayout(row);
-    resize(860, 520);
+    ui::size(this, "log");
 }
 
 LogWindow::~LogWindow() {

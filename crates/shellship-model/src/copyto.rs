@@ -79,7 +79,7 @@ impl Tool for CopyTo {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![tool::text("folder", "Into the folder", "A path, one from this folder on, or a URL like sftp://server/path", "", &self.folder.borrow())];
+        let mut rows = vec![tool::text("folder", "Into the folder", "Also a URL like sftp://server/path", "", &self.folder.borrow())];
         if self.items.len() == 1 {
             rows.push(tool::text("name", "Name", "", "", &self.name.borrow()));
         }

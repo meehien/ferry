@@ -5,7 +5,7 @@ crates/shellship-app/src/main.rs	let err = std::process::Command::new(&qt).args(
 crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {err}; using the GTK front end", qt.display());
 crates/shellship-app/src/menus.rs	let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/menus.rs	unsafe: 9
-crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
+crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&all).build()
 crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
 crates/shellship-app/src/toolbar.rs	let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
@@ -108,18 +108,15 @@ crates/shellship-model/src/vfs.rs	unsafe: 1
 crates/shellship-qt/cpp/dialogs.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/dialogs.cpp	n->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/mainwindow.cpp	box.setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/mainwindow.cpp	heading->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/messagebox.cpp	setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/prompts.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/syncdialog.cpp	name->setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/toolbar.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/toolbar.cpp	available->setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/src/commands.rs	unsafe: 31
+crates/shellship-qt/src/actions.rs	unsafe: 7
+crates/shellship-qt/src/commands.rs	unsafe: 28
 crates/shellship-qt/src/exec.rs	unsafe: 2
 crates/shellship-qt/src/ffi.rs	unsafe: 71
 crates/shellship-qt/src/keys_sync.rs	unsafe: 52
-crates/shellship-qt/src/log.rs	unsafe: 15
+crates/shellship-qt/src/layout.rs	unsafe: 6
+crates/shellship-qt/src/log.rs	unsafe: 18
 crates/shellship-qt/src/more.rs	unsafe: 80
 crates/shellship-qt/src/ops.rs	unsafe: 134
 crates/shellship-qt/src/options.rs	unsafe: 59

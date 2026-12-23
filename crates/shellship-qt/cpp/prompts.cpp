@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "layout.h"
 #include "messagebox.h"
 
 static QWidget *parentWindow() { return QApplication::activeWindow(); }
@@ -33,31 +34,22 @@ static void secret(quint64 req, const QString &host, const QString &prompt, bool
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(heading);
     auto *layout = new QVBoxLayout(d);
-    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(heading.toHtmlEscaped()), d);
-    title->setTextFormat(Qt::RichText);
-    layout->addWidget(title);
+    layout->addWidget(ui::heading(heading, d, true));
     QString body = prompt.trimmed();
     if (body.endsWith(QLatin1Char(':')))
         body.chop(1);
-    auto *text = new QLabel(body, d);
-    text->setWordWrap(true);
-    layout->addWidget(text);
+    layout->addWidget(ui::intro(body, d));
     auto *entry = new QLineEdit(d);
     entry->setEchoMode(QLineEdit::Password);
     layout->addWidget(entry);
     auto *remember = new QCheckBox(forKey ? QObject::tr("Remember for this key in the keyring (all servers)") : QObject::tr("Remember in the keyring"), d);
     remember->setVisible(canRemember);
     layout->addWidget(remember);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, d);
-    QPushButton *ok = buttons->addButton(store ? QObject::tr("Unlock") : QObject::tr("Connect"), QDialogButtonBox::AcceptRole);
-    ok->setDefault(true);
-    layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, d, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    layout->addWidget(ui::answer(d, store ? QObject::tr("Unlock") : QObject::tr("Connect")));
     QObject::connect(d, &QDialog::finished, d, [req, entry, remember](int result) {
         shellship_prompt_reply(req, result == QDialog::Accepted, entry->text().toUtf8().constData(), remember->isChecked());
     });
-    d->resize(420, d->sizeHint().height());
+    ui::size(d, "answer");
     d->open();
     entry->setFocus();
 }

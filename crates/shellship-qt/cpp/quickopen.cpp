@@ -7,6 +7,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "layout.h"
 
 namespace {
 constexpr int EncodedRole = Qt::UserRole + 1;
@@ -24,12 +25,12 @@ QuickOpen::QuickOpen(quint64 active, quint64 other, const QString &initial, QWid
     m_query->installEventFilter(this);
     layout->addWidget(m_query);
     m_list = new QListWidget(this);
-    m_list->setIconSize(QSize(22, 22));
+    m_list->setIconSize(QSize(ui::icon(), ui::icon()));
     m_list->setUniformItemSizes(true);
     layout->addWidget(m_list, 1);
     connect(m_query, &QLineEdit::textChanged, this, &QuickOpen::refill);
     connect(m_list, &QListWidget::itemActivated, this, &QuickOpen::choose);
-    resize(560, 420);
+    ui::size(this, "quick-open");
     m_query->setText(initial);
     refill(initial);
 }

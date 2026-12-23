@@ -17,6 +17,7 @@
 #include "bridge.h"
 #include "dialogs.h"
 #include "hub.h"
+#include "layout.h"
 #include "logwindow.h"
 
 namespace {
@@ -41,7 +42,7 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     layout->setSpacing(0);
 
     auto *bar = new QHBoxLayout();
-    bar->setContentsMargins(8, 4, 8, 4);
+    bar->setContentsMargins(ui::unit(), ui::unit() / 2, ui::unit(), ui::unit() / 2);
     auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Transfers")), this);
     title->setTextFormat(Qt::RichText);
     bar->addWidget(title);
@@ -50,7 +51,6 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     bar->addWidget(whenDone);
     m_then = new QComboBox(this);
     m_then->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_then->setToolTip(tr("For this time only"));
     whenDone->setBuddy(m_then);
     fillThen();
     connect(m_then, &QComboBox::activated, this, [](int n) { shellship_then_choose(n); });
@@ -62,7 +62,7 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     bar->addWidget(m_then);
     auto *log = new QPushButton(QIcon::fromTheme(QStringLiteral("view-list-text")), tr("Log"), this);
     log->setFlat(true);
-    log->setToolTip(tr("What was copied and what failed (Ctrl+Shift+L)"));
+    log->setToolTip(tr("Log (Ctrl+Shift+L)"));
     connect(log, &QPushButton::clicked, this, [this] { LogWindow::present(window()); });
     bar->addWidget(log);
     m_pauseAll = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-pause")), tr("Pause All"), this);
@@ -84,7 +84,7 @@ TransfersPanel::TransfersPanel(QWidget *parent) : QWidget(parent) {
     m_list->setSelectionMode(QAbstractItemView::NoSelection);
     m_list->setFocusPolicy(Qt::NoFocus);
     m_list->setFrameShape(QFrame::NoFrame);
-    m_list->setIconSize(QSize(22, 22));
+    m_list->setIconSize(QSize(ui::icon(), ui::icon()));
     m_list->header()->setSectionResizeMode(What, QHeaderView::Stretch);
     m_list->header()->setSectionResizeMode(Progress, QHeaderView::Fixed);
     m_list->header()->resizeSection(Progress, 160);
@@ -112,7 +112,7 @@ QTreeWidgetItem *TransfersPanel::rowFor(quint64 id, int op) {
     // The style's own height, centred in the row.
     auto *holder = new QWidget();
     auto *hl = new QVBoxLayout(holder);
-    hl->setContentsMargins(4, 0, 4, 0);
+    hl->setContentsMargins(ui::unit(), 0, ui::unit(), 0);
     hl->addWidget(bar, 0, Qt::AlignVCenter);
     m_list->setItemWidget(r, Progress, holder);
     auto *buttons = new QWidget();

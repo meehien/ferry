@@ -139,16 +139,16 @@ impl Tool for Finder {
 
     fn rows(&self) -> Vec<Row> {
         let f = self.form.borrow();
-        let mut case = tool::switch("any-case", "Large and small letters are the same in the text", "", f.any_case);
+        let mut case = tool::switch("any-case", "Ignore case", "", f.any_case);
         case.enabled = !f.text.is_empty();
         vec![
-            tool::text("names", "Name", "A part of it, or with * and ?. Several are separated by ;", "*.log; notes", &f.names),
+            tool::text("names", "Name", "", "*.log; notes", &f.names),
             tool::text("text", "Text in the files", "", "", &f.text),
             case,
             tool::choice("what", "Find", "", &WHAT, f.what),
-            tool::text("size", "Size", "For example > 10 MB, < 2 KB or 1 MB - 5 MB", "", &f.size),
-            tool::text("time", "Changed", "For example 7 days, > 2026-01-31 or 2026-01-01 - 2026-01-31", "", &f.time),
-            tool::switch("hidden", "Hidden files and folders too", "", f.hidden),
+            tool::text("size", "Size", "", "> 10 MB, or 1 MB - 5 MB", &f.size),
+            tool::text("time", "Changed", "", "7 days, or > 2026-01-31", &f.time),
+            tool::switch("hidden", "Include hidden files", "", f.hidden),
         ]
     }
 

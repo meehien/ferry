@@ -6,7 +6,7 @@ use shellship_core::ssh::Engine;
 pub const CHOICES: &[(&str, &str)] = &[("auto", "Automatic"), ("openssh", "OpenSSH"), ("builtin", "Built-in")];
 
 /// Shown with the choice.
-pub const HINT: &str = "Automatic uses OpenSSH, or the built-in SSH where OpenSSH is not installed. Both use your ~/.ssh files. New connections follow a change";
+pub const HINT: &str = "Automatic is OpenSSH, or the built-in SSH where that is not installed";
 
 /// For a server: its own choice, or the one for all.
 pub fn for_server(label: &str) -> Engine {

@@ -125,18 +125,31 @@ pub extern "C" fn shellship_then_question(n: i32, left: u32) -> *mut c_char {
     out([title.as_str(), &text, button].join(FIELD))
 }
 
+/// Close the connection; its tabs say so.
+fn disconnect(s: &shellship_model::vfs::Server) {
+    conn::disconnect(s);
+    for (id, b) in browsers() {
+        if b.location().server() == Some(s) {
+            event(id, EVENT_FAILED, &format!("Disconnected from {}.", s.label()));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_disconnect(server: *const c_char) {
+    let server = unsafe { arg(server) };
+    if let Some(s) = conn::online().into_iter().find(|s| s.label() == server) {
+        disconnect(&s);
+    }
+}
+
 /// Disconnect the servers, or let the computer sleep or shut down.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_then_do(n: i32) {
     let then = then(n);
     if then == Then::Disconnect {
         for s in conn::online() {
-            conn::disconnect(&s);
-            for (id, b) in browsers() {
-                if b.location().server() == Some(&s) {
-                    event(id, EVENT_FAILED, &format!("Disconnected from {}.", s.label()));
-                }
-            }
+            disconnect(&s);
         }
     } else if then.waits() {
         shellship_model::exec::spawn_local(async move {

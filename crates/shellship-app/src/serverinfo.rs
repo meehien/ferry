@@ -5,16 +5,19 @@ use shellship_model::serverinfo::{self, Row};
 use shellship_model::vfs::Server;
 use gtk::glib;
 
+use crate::layout;
+
 pub fn dialog(server: Server) -> adw::Dialog {
     let title = shellship_model::sites::title(&server);
     let toasts = adw::ToastOverlay::new();
-    let view = adw::ToolbarView::builder().content(&adw::Spinner::builder().height_request(48).build()).build();
+    let view = adw::ToolbarView::builder().content(&adw::Spinner::builder().height_request(layout::lines(2)).build()).build();
     let header = adw::HeaderBar::new();
     let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy All").sensitive(false).build();
     header.pack_start(&copy);
     view.add_top_bar(&header);
     toasts.set_child(Some(&view));
-    let dialog = adw::Dialog::builder().title(format!("Information about {title}")).content_width(560).content_height(640).child(&toasts).build();
+    let dialog = adw::Dialog::builder().title(format!("Information about {title}")).child(&toasts).build();
+    layout::size(&dialog, "server");
     glib::spawn_future_local(async move {
         match serverinfo::gather(&server).await {
             Ok(rows) => {

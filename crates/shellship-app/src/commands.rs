@@ -10,20 +10,21 @@ use shellship_model::commands::{self, Draft, List, Output};
 use shellship_model::shortcut::Shortcut;
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::optrows::Rows;
 use crate::settings::{self, Change};
 
-fn words(list: List) -> (&'static str, &'static str, &'static str) {
+fn words(list: List) -> (&'static str, &'static str) {
     match list {
-        List::Commands => ("Your Commands", "Add Command", "They are in the menu under Commands, for the files that are selected"),
-        List::Editors => ("Editors for File Types", "Add Editor", "The first one that fits a file is used in place of the editor above"),
+        List::Commands => ("Your Commands", "Add Command"),
+        List::Editors => ("Editors for File Types", "Add Editor"),
     }
 }
 
 /// The list, with buttons to change it.
 pub fn group(list: List) -> adw::PreferencesGroup {
-    let (title, add_text, about) = words(list);
-    let g = adw::PreferencesGroup::builder().title(title).description(about).build();
+    let (title, add_text) = words(list);
+    let g = adw::PreferencesGroup::builder().title(title).build();
     let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(add_text).valign(gtk::Align::Center).css_classes(["flat"]).build();
     add.connect_clicked(move |b| form(list, None).present(Some(b)));
     g.set_header_suffix(Some(&add));
@@ -80,7 +81,7 @@ fn fill(g: &adw::PreferencesGroup, list: List, shown: &Rc<RefCell<Vec<adw::Actio
 pub fn form(list: List, id: Option<&str>) -> adw::Dialog {
     let draft = Rc::new(RefCell::new(Draft::load(list, id)));
     let title = draft.borrow().title();
-    let message = gtk::Label::builder().wrap(true).xalign(0.0).visible(false).margin_start(18).margin_end(18).margin_bottom(6).css_classes(["error"]).build();
+    let message = gtk::Label::builder().wrap(true).xalign(0.0).visible(false).margin_start(layout::units(3)).margin_end(layout::units(3)).margin_bottom(layout::units(1)).css_classes(["error"]).build();
     let quiet = message.downgrade();
     let rows = Rows::form(draft.clone(), move || {
         if let Some(m) = quiet.upgrade() {
@@ -100,7 +101,8 @@ pub fn form(list: List, id: Option<&str>) -> adw::Dialog {
     let view = adw::ToolbarView::builder().content(&page).build();
     view.add_top_bar(&header);
     view.add_bottom_bar(&message);
-    let dialog = adw::Dialog::builder().title(title).content_width(620).content_height(if list == List::Commands { 640 } else { 380 }).child(&view).default_widget(&save).build();
+    let dialog = adw::Dialog::builder().title(title).child(&view).default_widget(&save).build();
+    layout::size(&dialog, "command");
     let d = dialog.downgrade();
     cancel.connect_clicked(move |_| {
         if let Some(d) = d.upgrade() {
@@ -147,13 +149,6 @@ pub fn menu() -> gio::Menu {
 
 /// The shortcuts of the commands, kept current.
 pub fn install_shortcuts(app: &adw::Application) {
-    // ShellShip's own, for the check in the form.
-    let own = app.list_action_descriptions().into_iter().flat_map(|a| {
-        let keys: Vec<String> = app.accels_for_action(&a).iter().map(|k| k.to_string()).collect();
-        let name = crate::shortcuts::name(&a);
-        keys.into_iter().map(move |k| (k, name.clone()))
-    });
-    commands::set_taken(own);
     let set: Rc<RefCell<Vec<String>>> = Rc::default();
     let weak = app.downgrade();
     let apply = move || {
@@ -188,13 +183,11 @@ pub struct Window {
 
 impl Window {
     pub fn open(title: &str, parent: Option<&gtk::Window>, stop: Box<dyn Fn()>) -> Window {
-        let text = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).build();
+        let text = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).top_margin(layout::units(2)).bottom_margin(layout::units(2)).left_margin(layout::units(2)).right_margin(layout::units(2)).build();
         let scrolled = gtk::ScrolledWindow::builder().child(&text).vexpand(true).build();
         let status = gtk::Label::builder().label("Running…").xalign(0.0).hexpand(true).wrap(true).selectable(true).build();
         let button = gtk::Button::with_label("Stop");
-        let bottom = gtk::Box::builder().spacing(12).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
-        bottom.append(&status);
-        bottom.append(&button);
+        let bottom = layout::bottom(&[status.upcast_ref()], &[button.upcast_ref()]);
         let view = adw::ToolbarView::builder().content(&scrolled).build();
         let header = adw::HeaderBar::new();
         let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy All").build();
@@ -203,7 +196,8 @@ impl Window {
         header.pack_start(&copy);
         view.add_top_bar(&header);
         view.add_bottom_bar(&bottom);
-        let window = adw::Window::builder().title(title).default_width(760).default_height(480).content(&view).build();
+        let window = adw::Window::builder().title(title).content(&view).build();
+        layout::size(&window, "output");
         window.set_transient_for(parent);
         let running = Rc::new(Cell::new(true));
         let stop: Rc<dyn Fn()> = stop.into();

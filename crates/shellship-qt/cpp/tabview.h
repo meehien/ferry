@@ -113,6 +113,7 @@ private:
     void applyColumns();
     // Sort and filter again, with the titles of groups.
     void regroup();
+    void showEmpty();
     void toggleGroup(quint32 place);
     void openIndex(const QModelIndex &index);
     void setupItemView(QAbstractItemView *v);
@@ -126,6 +127,7 @@ private:
     QWidget *m_pathBar = nullptr;
     QHBoxLayout *m_crumbs = nullptr;
     QStackedWidget *m_pages = nullptr;
+    QLabel *m_empty = nullptr;
     QStackedWidget *m_views = nullptr;
     QTreeView *m_view = nullptr;
     QListView *m_icons = nullptr;

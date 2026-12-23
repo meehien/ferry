@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
+#include "layout.h"
 #include "tabview.h"
 
 Pane::Pane(QWidget *parent) : QWidget(parent) {
@@ -23,8 +24,8 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
 
     auto *row = new QWidget(this);
     auto *rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(2, 2, 2, 0);
-    rowLayout->setSpacing(2);
+    rowLayout->setContentsMargins(ui::unit() / 3, ui::unit() / 3, ui::unit() / 3, 0);
+    rowLayout->setSpacing(ui::unit() / 3);
     m_tabs = new QTabBar(row);
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
@@ -52,7 +53,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_stack, 1);
 
     m_status = new QLabel(this);
-    m_status->setContentsMargins(8, 2, 8, 2);
+    m_status->setContentsMargins(ui::unit(), ui::unit() / 3, ui::unit(), ui::unit() / 3);
     m_status->setEnabled(false);
     layout->addWidget(m_status);
 

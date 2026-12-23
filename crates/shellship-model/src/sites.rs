@@ -47,18 +47,18 @@ const fn field(id: &'static str, section: &'static str, title: &'static str, hel
 
 /// The address: not values of the connection, but what it is known by.
 const ADDRESS: [Field; 3] = [
-    field("host", "Connection", "Host", "Name, address, or a Host from ~/.ssh/config", Kind::Text { hint: "server.example" }, line, true),
+    field("host", "Connection", "Host", "", Kind::Text { hint: "server.example" }, line, true),
     field("port", "Connection", "Port", "", Kind::Text { hint: "22, or from ~/.ssh/config" }, line, true),
     field("user", "Connection", "User", "", Kind::Text { hint: "as in ~/.ssh/config" }, line, true),
 ];
 
 const FIELDS: [Field; 24] = [
-    field("name", "Connection", "Name", "Shown in place of the address", Kind::Text { hint: "" }, line, false),
-    field("group", "Connection", "Group", "Connections of a group are listed together", Kind::Text { hint: "" }, line, false),
-    field("colour", "Connection", "Colour", "Marks it in the list", Kind::Choice(colours), choice_of_colour, false),
+    field("name", "Connection", "Name", "", Kind::Text { hint: "" }, line, false),
+    field("group", "Connection", "Group", "", Kind::Text { hint: "" }, line, false),
+    field("colour", "Connection", "Colour", "", Kind::Choice(colours), choice_of_colour, false),
     field("note", "Connection", "Note", "", Kind::Text { hint: "" }, line, false),
     field("protocol", "Files", "Protocol", crate::protocol::HINT, Kind::Choice(|| pairs(crate::protocol::CHOICES)), |v| one_of(crate::protocol::CHOICES, v), true),
-    field("remote-folder", "Files", "Start in", "The folder that opens on the server", Kind::Text { hint: "the login folder" }, remote_folder, false),
+    field("remote-folder", "Files", "Start in", "", Kind::Text { hint: "the login folder" }, remote_folder, false),
     field("local-folder", "Files", "Local folder", "Opens in the other pane when you connect", Kind::File { hint: "", folder: true }, local_folder, false),
     field("temporary-names", "Files", "", "", Kind::Shared, |v| shared("temporary-names", v), false),
     field("verify-copies", "Files", "", "", Kind::Shared, |v| shared("verify-copies", v), false),
@@ -67,16 +67,16 @@ const FIELDS: [Field; 24] = [
     field("upload-file-mode", "Files", "", "", Kind::Shared, |v| shared("upload-file-mode", v), false),
     field("upload-folder-mode", "Files", "", "", Kind::Shared, |v| shared("upload-folder-mode", v), false),
     field("upload-on-save", "Files", "", "", Kind::Shared, |v| shared("upload-on-save", v), false),
-    field("encoding", "Files", "File name encoding", "For old servers that store file names in another character set. Names look garbled when this is wrong",
+    field("encoding", "Files", "File name encoding", "For servers whose file names look garbled",
           Kind::Choice(|| pairs(crate::encoding::CHARSETS)), |v| one_of(crate::encoding::CHARSETS, v), true),
     field("sftp-server", "Files", "SFTP server command", "To work as another user, for example sudo -n /usr/lib/openssh/sftp-server. sudo can't ask for a password here",
           Kind::Text { hint: "the server's own" }, line, true),
-    field("key-file", "SSH", "Key file", "Tried before your other keys", Kind::File { hint: "from ~/.ssh and the agent", folder: false }, key_file, true),
+    field("key-file", "SSH", "Key file", "", Kind::File { hint: "from ~/.ssh and the agent", folder: false }, key_file, true),
     field("ssh-engine", "SSH", "", "", Kind::Shared, |v| shared("ssh-engine", v), true),
-    field("compression", "SSH", "Compression", "Faster on slow links, slower on fast ones", Kind::Choice(|| pairs(COMPRESSION)), |v| one_of(COMPRESSION, v), true),
-    field("keepalive", "SSH", "Keep the connection alive", "For firewalls that drop quiet connections", Kind::Choice(|| pairs(KEEPALIVE)), |v| one_of(KEEPALIVE, v), true),
-    field("jump", "Network", "Jump host", "Reach the server through another one. Several are separated by commas", Kind::Text { hint: "user@gateway.example" }, jump, true),
-    field("proxy", "Network", "Proxy", "socks5:// or http://, without a login", Kind::Text { hint: "socks5://proxy.example:1080" }, proxy, true),
+    field("compression", "SSH", "Compression", "", Kind::Choice(|| pairs(COMPRESSION)), |v| one_of(COMPRESSION, v), true),
+    field("keepalive", "SSH", "Keep the connection alive", "", Kind::Choice(|| pairs(KEEPALIVE)), |v| one_of(KEEPALIVE, v), true),
+    field("jump", "Network", "Jump host", "Several are separated by commas", Kind::Text { hint: "user@gateway.example" }, jump, true),
+    field("proxy", "Network", "Proxy", "", Kind::Text { hint: "socks5:// or http://host:port" }, proxy, true),
     field("address-family", "Network", "Internet protocol", "", Kind::Choice(|| pairs(FAMILY)), |v| one_of(FAMILY, v), true),
     // Not shown.
     field(SAVED, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),

@@ -8,6 +8,8 @@ use shellship_model::askpass::Prompts;
 use shellship_model::secrets::LocalFuture;
 use gtk::{gio, glib};
 
+use crate::layout;
+
 pub use shellship_model::askpass::{client_main, remove_socket};
 
 struct Dialogs;
@@ -65,7 +67,7 @@ async fn host_key(host: &str, text: &str) -> bool {
         .heading(format!("Trust {host}?"))
         .body("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file.")
         .build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let b = layout::column(1);
     if let Some(f) = fingerprint {
         b.append(&gtk::Label::builder().label(f).selectable(true).wrap(true).wrap_mode(gtk::pango::WrapMode::Char).css_classes(["monospace"]).build());
     }
@@ -99,7 +101,7 @@ async fn secret(host: &str, prompt: &str, can_remember: bool, for_key: bool) -> 
         .label(if for_key { "Remember for this key in the keyring (all servers)" } else { "Remember in the keyring" })
         .active(false)
         .build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    let b = layout::column(2);
     b.append(&entry);
     if can_remember && crate::keyring::available().await {
         b.append(&remember);

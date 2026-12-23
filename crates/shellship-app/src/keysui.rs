@@ -8,6 +8,7 @@ use gtk::{gdk, gio, glib};
 
 use shellship_model::keystore::{self, State};
 
+use crate::layout;
 use crate::keys::{self, Key, KeyType};
 use crate::vfs::Server;
 
@@ -49,8 +50,8 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     keys_page.add(&agent_group);
 
     let hosts_page = adw::PreferencesPage::new();
-    let hosts_group = adw::PreferencesGroup::builder().title("Known Hosts").description("Servers whose keys you have trusted, from ~/.ssh/known_hosts").build();
-    let search = gtk::SearchEntry::builder().placeholder_text("Filter by host or fingerprint").margin_bottom(10).build();
+    let hosts_group = adw::PreferencesGroup::builder().title("Known Hosts").build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter by host or fingerprint").margin_bottom(layout::units(2)).build();
     let filter_box = adw::PreferencesGroup::new();
     filter_box.add(&search);
     hosts_page.add(&filter_box);
@@ -66,7 +67,8 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&toasts));
-    let dialog = adw::Dialog::builder().title("SSH Keys").content_width(760).content_height(680).child(&view).build();
+    let dialog = adw::Dialog::builder().title("SSH Keys").child(&view).build();
+    layout::size(&dialog, "keys");
 
     let ui = Rc::new(Ui { dialog: dialog.clone(), toasts, keys_group, store_group, agent_group, hosts_group, search: search.clone(), rows: Default::default(), server });
     refresh(&ui);
@@ -84,7 +86,7 @@ fn refresh(ui: &Rc<Ui>) {
     let agent = keys::agent_fingerprints();
     let list = keys::all_keys();
     if list.is_empty() {
-        ui.add(&ui.keys_group, &adw::ActionRow::builder().title("No keys yet").subtitle("Create one with New Key… and install it on your servers to log in without a password.").build());
+        ui.add(&ui.keys_group, &adw::ActionRow::builder().title("No keys yet").build());
     }
     for k in &list {
         ui.add(&ui.keys_group, &key_row(ui, k, agent.as_ref().is_some_and(|a| a.contains(&k.fingerprint))));
@@ -93,7 +95,7 @@ fn refresh(ui: &Rc<Ui>) {
     let agent_row = adw::ActionRow::builder().title("ssh-agent").build();
     match &agent {
         Some(a) => agent_row.set_subtitle(&format!("Running · {} key{} loaded", a.len(), if a.len() == 1 { "" } else { "s" })),
-        None => agent_row.set_subtitle("Not running (SSH_AUTH_SOCK is not set). Keys with a passphrase are asked for at each connection."),
+        None => agent_row.set_subtitle("Not running"),
     }
     ui.add(&ui.agent_group, &agent_row);
 
@@ -162,7 +164,7 @@ fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
     // Shown once the keyring answers: the passphrase is saved for this key (all servers).
     let saved = badge("Passphrase saved", "accent");
     saved.set_visible(false);
-    saved.set_tooltip_text(Some("ShellShip answers this key's passphrase from the keyring, for every server"));
+    saved.set_tooltip_text(Some("The passphrase is in the keyring"));
     row.add_suffix(&saved);
 
     let actions = gio::SimpleActionGroup::new();
@@ -337,7 +339,7 @@ fn import(ui: &Rc<Ui>, path: std::path::PathBuf) {
 async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: Option<&str>, may_be_empty: bool) -> Option<(String, String)> {
     let d = adw::AlertDialog::builder().heading(heading).body(body).build();
     let (old, new, again) = (password(current.unwrap_or_default()), password(if may_be_empty { "Passphrase (recommended)" } else { "Master password" }), password("Again"));
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let b = layout::column(1);
     if current.is_some() {
         b.append(&old);
         new.set_placeholder_text(Some("New master password"));
@@ -415,16 +417,15 @@ fn password(placeholder: &str) -> gtk::PasswordEntry {
 }
 
 fn labelled(label: &str, w: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).build();
     b.append(&gtk::Label::builder().label(label).xalign(0.0).css_classes(["caption", "dim-label"]).build());
     b.append(w);
     b
 }
 
-const FILE_NOTE: &str = "A passphrase protects the key if the file is ever copied; the agent or the keyring can remember it.";
 
 fn new_key_dialog(ui: &Rc<Ui>) {
-    let d = adw::AlertDialog::builder().heading("New SSH Key").body(FILE_NOTE).build();
+    let d = adw::AlertDialog::builder().heading("New SSH Key").build();
     let kinds = gtk::DropDown::from_strings(&KeyType::ALL.map(|k| k.label()));
     let free_name = |base: &str| -> String {
         let dir = keys::ssh_dir();
@@ -436,7 +437,7 @@ fn new_key_dialog(ui: &Rc<Ui>) {
     let pass = password("Passphrase (recommended)");
     let again = password("Passphrase again");
     let note = gtk::Label::builder().css_classes(["caption", "error"]).xalign(0.0).visible(false).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    let b = layout::column(2);
     let place = gtk::DropDown::from_strings(&["File in ~/.ssh", "Encrypted key store"]);
     b.append(&labelled("Type", &kinds));
     if matches!(keystore::state(), State::Locked | State::Unlocked) {
@@ -483,12 +484,10 @@ fn new_key_dialog(ui: &Rc<Ui>) {
     let c = check.clone();
     kinds.connect_selected_notify(move |_| c());
     let c = check.clone();
-    let body = d.clone();
     place.connect_selected_notify(move |p| {
         for w in [&file_box, &pass_box] {
             w.set_visible(p.selected() == 0);
         }
-        body.set_body(if p.selected() == 0 { FILE_NOTE } else { "The key stays in the key store, encrypted under its master password." });
         c();
     });
     let ui = ui.clone();
@@ -516,11 +515,11 @@ fn new_key_dialog(ui: &Rc<Ui>) {
 }
 
 fn passphrase_dialog(ui: &Rc<Ui>, key: &Key) {
-    let d = adw::AlertDialog::builder().heading(format!("Passphrase of {}", key.name())).body("Leave the new passphrase empty to remove it.").build();
+    let d = adw::AlertDialog::builder().heading(format!("Passphrase of {}", key.name())).build();
     let old = password("Current passphrase");
-    let new = password("New passphrase");
+    let new = password("New passphrase, empty for none");
     let again = password("New passphrase again");
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let b = layout::column(1);
     if key.encrypted == Some(true) {
         b.append(&old);
     }
@@ -591,13 +590,12 @@ fn install_dialog(ui: &Rc<Ui>, key: &Key) {
     }
     let d = adw::AlertDialog::builder()
         .heading(format!("Install {} on a Server", key.name()))
-        .body("Adds the public key to ~/.ssh/authorized_keys on the server, once, with the right permissions. You may be asked for the server's password one last time.")
         .build();
     let entry = gtk::Entry::builder().placeholder_text("alias, host or user@host[:port]").build();
     if let Some(s) = servers.first() {
         entry.set_text(&s.label());
     }
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let b = layout::column(1);
     if servers.len() > 1 {
         let names: Vec<String> = servers.iter().map(|s| s.label()).collect();
         let pick = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());

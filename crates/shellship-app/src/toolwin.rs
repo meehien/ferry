@@ -11,6 +11,7 @@ use shellship_model::settings;
 use shellship_model::tool::{Line, Mark, News, Tell, Tool};
 use gtk::glib;
 
+use crate::layout;
 use crate::optrows::{Form, Rows};
 use crate::pane::Ctx;
 
@@ -83,7 +84,7 @@ fn table(tool: &Rc<dyn Tool>, tell: Tell) -> (gtk::Widget, Rc<dyn Fn()>) {
             }
         });
         // The same least width and a share of the rest: columns of the same width.
-        list.append_column(&gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(80).expand(true).resizable(true).build());
+        list.append_column(&gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(layout::chars(10)).expand(true).resizable(true).build());
     }
     let t = Rc::downgrade(tool);
     list.connect_activate(move |_, n| {
@@ -92,7 +93,7 @@ fn table(tool: &Rc<dyn Tool>, tell: Tell) -> (gtk::Widget, Rc<dyn Fn()>) {
         }
     });
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card", settings::get().view.density.css_class()]).overflow(gtk::Overflow::Hidden).build();
-    b.append(&gtk::ScrolledWindow::builder().child(&list).vexpand(true).min_content_height(160).build());
+    b.append(&gtk::ScrolledWindow::builder().child(&list).vexpand(true).min_content_height(layout::lines(8)).build());
     let tool = Rc::downgrade(tool);
     let refresh = move || {
         let Some(tool) = tool.upgrade() else { return };
@@ -118,14 +119,12 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
     bar.pack_start(&cancel);
     bar.pack_end(&go);
     let status = gtk::Label::builder().xalign(0.0).wrap(true).build();
-    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(6).margin_bottom(12).margin_start(12).margin_end(12).build();
+    let body = layout::body();
     let view = adw::ToolbarView::builder().content(&body).build();
     view.add_top_bar(&bar);
     let has_table = !tool.columns().is_empty();
-    let dialog = adw::Dialog::builder().title(tool.title()).content_width(if has_table { 760 } else { 520 }).child(&view).default_widget(&go).build();
-    if has_table {
-        dialog.set_content_height(700);
-    }
+    let dialog = adw::Dialog::builder().title(tool.title()).child(&view).default_widget(&go).build();
+    layout::size(&dialog, if has_table { "tool-list" } else { "tool-form" });
 
     // What the window shows changes in one place, which the table needs to exist.
     let update: Rc<RefCell<Rc<dyn Fn()>>> = Rc::new(RefCell::new(Rc::new(|| {})));
@@ -190,9 +189,6 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
         group.add(&rows.row(&r));
     }
     let scroll = gtk::ScrolledWindow::builder().child(&group).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build();
-    if has_table {
-        scroll.set_max_content_height(330);
-    }
     body.append(&scroll);
     let show_table: Rc<dyn Fn()> = if has_table {
         let (w, show) = table(&tool, tell.clone());

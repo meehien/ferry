@@ -13,6 +13,7 @@ use shellship_model::commands::List;
 use shellship_model::options::{self, FrontEnd};
 use gtk::{cairo, gio, glib};
 
+use crate::layout;
 use crate::optrows::Rows;
 use crate::pane::Ctx;
 use crate::settings::{self, Change};
@@ -23,7 +24,9 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
     let stack = gtk::Stack::builder().vhomogeneous(false).build();
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&stack));
-    let dialog = adw::Dialog::builder().title("Settings").content_width(920).content_height(720).width_request(360).height_request(300).build();
+    let dialog = adw::Dialog::builder().title("Settings").build();
+    layout::size(&dialog, "settings");
+    dialog.set_size_request(layout::chars(40), layout::lines(15));
 
     let rows = {
         let toasts = toasts.downgrade();
@@ -37,7 +40,7 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
     // The pages.
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
     for p in options::PAGES {
-        let line = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).build();
+        let line = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build();
         line.append(&gtk::Image::from_icon_name(p.icons.0));
         line.append(&gtk::Label::builder().label(p.title).xalign(0.0).build());
         list.append(&gtk::ListBoxRow::builder().child(&line).build());
@@ -63,7 +66,7 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
         stack.add_named(&page, Some(p.id));
     }
 
-    let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build();
     let side = adw::ToolbarView::new();
     side.add_top_bar(&adw::HeaderBar::builder().show_end_title_buttons(false).build());
     side.add_top_bar(&search);
@@ -72,8 +75,9 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
     content.add_top_bar(&adw::HeaderBar::new());
     let shown = adw::NavigationPage::builder().title("General").child(&content).build();
     let split = adw::NavigationSplitView::builder()
-        .min_sidebar_width(210.0)
-        .max_sidebar_width(260.0)
+        .sidebar_width_unit(adw::LengthUnit::Px)
+        .min_sidebar_width(layout::chars(26).into())
+        .max_sidebar_width(layout::chars(32).into())
         .sidebar(&adw::NavigationPage::builder().title("Settings").child(&side).build())
         .content(&shown)
         .build();
@@ -163,7 +167,7 @@ fn found_page(rows: &Rows, text: &str, list: &gtk::ListBox) -> adw::PreferencesP
 
 fn customize_group() -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title("Items").build();
-    let row = adw::ActionRow::builder().title("Customize Toolbar…").subtitle("Add, remove and arrange toolbar items").activatable(true).build();
+    let row = adw::ActionRow::builder().title("Customize Toolbar…").activatable(true).build();
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
     g.add(&row);
@@ -182,7 +186,7 @@ fn ini_files() -> gio::ListStore {
 }
 
 fn all_settings_group(dialog: &adw::Dialog, toasts: &adw::ToastOverlay, ctx: &Rc<Ctx>) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title("All Settings").description("The file has favorites and connections too. Passwords and keys are not in it.").build();
+    let g = adw::PreferencesGroup::builder().title("All Settings").header_suffix(&layout::hint("With favorites and connections, without passwords and keys")).build();
     let export = adw::ActionRow::builder().title("Export…").activatable(true).build();
     let weak = toasts.downgrade();
     export.connect_activated(move |row| {
@@ -320,7 +324,7 @@ fn draw_mini(cr: &cairo::Context, w: f64, h: f64, c: &BTreeMap<&str, Rgb>) {
 }
 
 fn theme_card(id: &'static str, name: &str) -> (gtk::ToggleButton, gtk::DrawingArea) {
-    let area = gtk::DrawingArea::builder().content_width(104).content_height(68).build();
+    let area = gtk::DrawingArea::builder().content_width(layout::chars(13)).content_height(layout::lines(4)).build();
     area.set_draw_func(move |_, cr, w, h| {
         let s = settings::get();
         let (w, h) = (w as f64, h as f64);
@@ -337,7 +341,7 @@ fn theme_card(id: &'static str, name: &str) -> (gtk::ToggleButton, gtk::DrawingA
             draw_mini(cr, w, h, &theme::colors_of(&s, theme::preset(id)));
         }
     });
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(4).margin_start(6).margin_end(6).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(1)).margin_top(layout::units(1)).margin_bottom(layout::half()).margin_start(layout::units(1)).margin_end(layout::units(1)).build();
     b.append(&area);
     b.append(&gtk::Label::builder().label(name).build());
     let button = gtk::ToggleButton::builder().child(&b).css_classes(["flat", "shellship-theme-card"]).tooltip_text(name).build();
@@ -345,7 +349,7 @@ fn theme_card(id: &'static str, name: &str) -> (gtk::ToggleButton, gtk::DrawingA
 }
 
 fn swatch(colour: Rgb, name: &str) -> gtk::ToggleButton {
-    let dot = gtk::DrawingArea::builder().content_width(22).content_height(22).build();
+    let dot = gtk::DrawingArea::builder().content_width(layout::lines(1)).content_height(layout::lines(1)).build();
     dot.set_draw_func(move |_, cr, w, h| {
         cr.arc(w as f64 / 2.0, h as f64 / 2.0, (w.min(h) as f64) / 2.0, 0.0, std::f64::consts::TAU);
         set(cr, colour);
@@ -386,7 +390,8 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
 
     // Theme cards.
     let themes = adw::PreferencesGroup::builder().title("Theme").build();
-    let cards_box = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+    let space = layout::units(1) as u32;
+    let cards_box = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(space).row_spacing(space).homogeneous(true).min_children_per_line(2).max_children_per_line(theme::PRESETS.len() as u32 + 1).build();
     let mut cards: Vec<(&'static str, gtk::ToggleButton, gtk::DrawingArea)> = Vec::new();
     let mut entries: Vec<(&'static str, &'static str)> = theme::PRESETS.iter().map(|p| (p.id, p.name)).collect();
     entries.push(("system", "Automatic"));
@@ -401,22 +406,16 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
                 settings::update(Change::Theme, |s| s.theme = id.to_string());
             }
         });
-        cards_box.append(&button);
+        cards_box.append(&gtk::FlowBoxChild::builder().child(&button).focusable(false).halign(gtk::Align::Center).build());
         cards.push((id, button, area));
     }
     themes.add(&cards_box);
-    let automatic_note = gtk::Label::builder()
-        .label("Automatic follows the desktop: ShellShip Dark in dark mode, Light in light mode.")
-        .css_classes(["dim-label", "caption"])
-        .margin_top(8)
-        .build();
-    themes.add(&automatic_note);
     page.add(&themes);
 
     // Accent: swatches plus a custom colour.
     let accent_group = adw::PreferencesGroup::new();
-    let accent_row = adw::ActionRow::builder().title("Accent colour").subtitle("Selection, progress and focus").build();
-    let swatches_box = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+    let accent_row = adw::ActionRow::builder().title("Accent colour").build();
+    let swatches_box = gtk::Box::builder().spacing(layout::units(1)).valign(gtk::Align::Center).build();
     let mut swatches: Vec<(Rgb, gtk::ToggleButton)> = Vec::new();
     for (name, hex) in theme::ACCENTS {
         let c = Rgb::parse(hex).unwrap();
@@ -438,7 +437,7 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
             set_colour("accent", theme::from_rgba(&b.rgba()));
         }
     });
-    swatches_box.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(4).margin_end(4).build());
+    swatches_box.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(layout::half()).margin_end(layout::half()).build());
     swatches_box.append(&accent_custom);
     accent_row.add_suffix(&swatches_box);
     accent_group.add(&accent_row);
@@ -511,8 +510,7 @@ fn appearance_page(more: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
                 r.reset.set_opacity(if edits.is_some_and(|e| e.contains_key(r.key)) { 1.0 } else { 0.0 });
                 r.reset.set_sensitive(edits.is_some_and(|e| e.contains_key(r.key)));
             }
-            let which = if s.theme == "system" { format!("“{}” (Automatic, currently)", preset.name) } else { format!("“{}”", preset.name) };
-            groups[0].set_description(Some(&format!("Changes apply to the {which} theme. Every other colour in the window is derived from these.")));
+            groups[0].set_description(Some(preset.name));
             syncing.set(false);
         }
     };
@@ -538,7 +536,6 @@ fn columns_page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
         .title("List View Columns")
-        .description("Top to bottom is left to right. Local folders and servers each have their own set. In the list you can also drag a header to move it, drag its edge to resize it, or right-click it.")
         .build();
     let reset = gtk::Button::builder().label("Reset").valign(gtk::Align::Center).css_classes(["flat"]).build();
     reset.connect_clicked(|_| views::update(None, |v| v.columns = settings::ColumnLayout::default()));

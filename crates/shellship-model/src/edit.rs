@@ -50,7 +50,7 @@ pub trait EditUi {
     fn open_default(&self, path: &Path);
 }
 
-pub(crate) const EDITOR_HELP: &str = "For example kate {file}, or kate {files} to open all selected files at once. Without them, the files are added at the end. A terminal editor needs a terminal: konsole -e nvim {file}";
+pub(crate) const EDITOR_HELP: &str = "{file} is one file, {files} all that are selected. An editor in a terminal needs one: konsole -e nvim {file}";
 
 /// The line with a place for the files.
 pub(crate) fn with_file(line: &str) -> String {
@@ -87,7 +87,7 @@ pub enum With {
     Program { line: String, terminal: bool },
 }
 
-pub(crate) const COMPARE_HELP: &str = "For example meld {files}, or code --diff {files}. Without {files}, the two files are added at the end. A change to a file from a server is uploaded when the program saves it";
+pub(crate) const COMPARE_HELP: &str = "For example code --diff {files}";
 
 /// What compares two files: from the settings, or the first that is installed.
 fn comparer() -> Option<String> {

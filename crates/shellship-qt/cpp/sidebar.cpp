@@ -5,6 +5,7 @@
 #include <QStorageInfo>
 
 #include "bridge.h"
+#include "layout.h"
 #include "dialogs.h"
 #include "filemodel.h"
 
@@ -35,8 +36,8 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
     setRootIsDecorated(false);
     setIndentation(8);
     setFrameShape(QFrame::NoFrame);
-    setIconSize(QSize(22, 22));
-    setMinimumWidth(170);
+    setIconSize(QSize(ui::icon(), ui::icon()));
+    setMinimumWidth(ui::chars(22));
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *i) {
         const QString tag = i->data(0, TagRole).toString();

@@ -11,6 +11,7 @@ use shellship_model::commands::Draft;
 use shellship_model::sites::Editor;
 use gtk::{gio, glib};
 
+use crate::layout;
 use crate::settings;
 
 type Display = Rc<dyn Fn(&Row)>;
@@ -192,13 +193,23 @@ impl Rows {
         let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Reset to the default").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
         let (rows, id) = (self.clone(), r.id.clone());
         reset.connect_clicked(move |_| rows.store(&id, None));
-        match row.downcast_ref::<adw::ActionRow>() {
-            _ if example => {}
-            Some(r) => r.add_suffix(&reset),
+        let suffixes = match row.downcast_ref::<adw::ActionRow>() {
+            _ if example => None,
+            Some(r) => {
+                r.add_suffix(&reset);
+                reset.parent().and_downcast::<gtk::Box>()
+            }
+            // The end of the title's line, see below().
             None => {
-                if let Some(header) = row.child().and_downcast::<gtk::Box>() {
-                    header.append(&reset);
-                }
+                let end = row.child().and_then(|all| all.first_child()).and_then(|head| head.last_child()).and_downcast::<gtk::Box>();
+                end.inspect(|b| b.append(&reset))
+            }
+        };
+        if let Some(b) = suffixes {
+            // Before the control, so that all controls end at the same edge.
+            b.reorder_child_after(&reset, gtk::Widget::NONE);
+            if !r.help.is_empty() {
+                beside_title(&b, &layout::hint(&r.help));
             }
         }
         let weak = row.downgrade();
@@ -219,6 +230,20 @@ impl Rows {
     }
 }
 
+/// Put the sign right after the title, or before what is at the end of the row.
+fn beside_title(end: &gtk::Box, sign: &gtk::Image) {
+    let title = std::iter::successors(end.prev_sibling(), |w| w.prev_sibling()).find(|w| w.has_css_class("title"));
+    match (end.parent().and_downcast::<gtk::Box>(), title) {
+        (Some(row), Some(title)) => {
+            title.set_hexpand(false);
+            sign.set_hexpand(true);
+            sign.set_halign(gtk::Align::Start);
+            row.insert_child_after(sign, Some(&title));
+        }
+        _ => end.prepend(sign),
+    }
+}
+
 fn labels(all: &[(String, String)]) -> gtk::StringList {
     gtk::StringList::new(&all.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>())
 }
@@ -227,17 +252,16 @@ fn labels(all: &[(String, String)]) -> gtk::StringList {
 /// second part holds is weak: the row owns its handlers.
 fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&Row)>) {
     let title = glib::markup_escape_text(&r.title);
-    let help = glib::markup_escape_text(&r.help);
     match &r.kind {
         Shape::Switch => {
-            let row = adw::SwitchRow::builder().title(title).subtitle(help).build();
+            let row = adw::SwitchRow::builder().title(title).build();
             row.connect_active_notify(move |r| set(if r.is_active() { "true" } else { "false" }));
             let weak = row.downgrade();
             (row.upcast(), Box::new(move |r| if let Some(w) = weak.upgrade() { w.set_active(r.value == "true") }))
         }
         Shape::Choice(_) | Shape::Colour => {
             let choices: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
-            let row = adw::ComboRow::builder().title(title).subtitle(help).build();
+            let row = adw::ComboRow::builder().title(title).build();
             let all = choices.clone();
             row.connect_selected_notify(move |r| {
                 let value = all.borrow().get(r.selected() as usize).map(|(v, _)| v.clone());
@@ -263,7 +287,6 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
         Shape::Number { min, max, step, unit, zero } => {
             let row = adw::SpinRow::builder()
                 .title(title)
-                .subtitle(help)
                 .numeric(false)
                 .adjustment(&gtk::Adjustment::new(0.0, *min as f64, *max as f64, *step as f64, *step as f64, 0.0))
                 .build();
@@ -291,18 +314,17 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
             }))
         }
         Shape::Text { hint, .. } | Shape::File { hint, .. } => {
-            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(12).activates_default(true).build();
+            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(28).max_width_chars(28).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
             if let Shape::File { folder, .. } = r.kind {
                 choose_button(&entry, &r.title, folder);
             }
             // Command lines need the whole width.
             let row = if r.id.ends_with("command") || matches!(r.id.as_str(), "editor" | "leave-out") {
-                below(&r.title, &r.help, &entry)
+                below(&r.title, &entry)
             } else {
-                entry.set_max_width_chars(28);
                 // Tab goes to the field, not to the row first.
-                let row = adw::ActionRow::builder().title(title).subtitle(help).activatable_widget(&entry).focusable(false).build();
+                let row = adw::ActionRow::builder().title(title).activatable_widget(&entry).focusable(false).build();
                 row.add_suffix(&entry);
                 row.upcast()
             };
@@ -319,19 +341,22 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
     }
 }
 
-/// A row with its entry below the text. The style classes are those of an ActionRow.
-fn below(title: &str, help: &str, entry: &gtk::Entry) -> adw::PreferencesRow {
-    let label = |text: &str, class: &str| gtk::Label::builder().label(text).xalign(0.0).wrap(true).visible(!text.is_empty()).css_classes([class]).build();
-    let (name, about) = (label(title, "title"), label(help, "subtitle"));
-    entry.set_margin_top(6);
-    entry.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()]), gtk::accessible::Relation::DescribedBy(&[about.upcast_ref()])]);
-    let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).css_classes(["title"]).build();
-    texts.append(&name);
-    texts.append(&about);
-    texts.append(entry);
-    let header = gtk::Box::builder().css_classes(["header"]).margin_top(6).margin_bottom(6).build();
-    header.append(&texts);
-    adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&header).build()
+/// A row with its entry below the title. The style classes are those of an ActionRow.
+/// Its child is the line of the title, for the sign and the button of row().
+fn below(title: &str, entry: &gtk::Entry) -> adw::PreferencesRow {
+    let name = gtk::Label::builder().label(title).xalign(0.0).wrap(true).hexpand(true).css_classes(["title"]).build();
+    entry.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()])]);
+    let end = layout::line(1);
+    let head = layout::line(1);
+    head.append(&name);
+    head.append(&end);
+    let all = layout::column(1);
+    all.add_css_class("header");
+    all.set_margin_top(layout::units(1));
+    all.set_margin_bottom(layout::units(1));
+    all.append(&head);
+    all.append(entry);
+    adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&all).build()
 }
 
 /// A button in the entry that chooses a file, or a folder.

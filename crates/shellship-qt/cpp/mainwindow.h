@@ -82,7 +82,8 @@ private:
     void toClipboard(bool cut);
     void paste();
     void copyText(bool urls);
-    void copyAsText(QMenu *menu);
+    void fillMenu(QWidget *at, const char *name, int facts = 0);
+    void fillTags();
     void renameSelection();
     void compressSelection();
     void extractSelection();
@@ -135,6 +136,7 @@ private:
     QToolButton *m_transfersButton;
     QMenu *m_favorites;
     QMenu *m_commands;
+    QMenu *m_tags;
     QList<QAction *> m_ownCommands;
     QAction *m_hidden;
     QMenu *m_sortBy = nullptr;
@@ -150,7 +152,6 @@ private:
     bool m_quitConfirmed = false;
     QAction *m_syncBrowsing;
     QAction *m_marking = nullptr;
-    QMenu *m_panesMenu = nullptr;
     QActionGroup *m_layouts = nullptr;
     QString m_tag;
 };

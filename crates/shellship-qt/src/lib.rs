@@ -10,9 +10,11 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+mod actions;
 mod commands;
 mod exec;
 mod keys_sync;
+mod layout;
 mod log;
 mod more;
 mod ops;
@@ -28,6 +30,7 @@ mod ffi;
 pub use commands::*;
 pub use ffi::*;
 pub use keys_sync::*;
+pub use layout::*;
 pub use log::*;
 pub use more::*;
 pub use ops::*;

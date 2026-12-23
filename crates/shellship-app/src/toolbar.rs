@@ -13,6 +13,7 @@ use gtk::{gdk, gio, glib};
 
 use shellship_model::commands::{self, List};
 
+use crate::layout;
 use crate::settings::{self, Change, ToolbarLayout, ToolbarStyle, Zone};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,7 +107,7 @@ fn content(icon: &str, label: &str, style: ToolbarStyle) -> gtk::Widget {
     match style {
         ToolbarStyle::TextOnly => gtk::Label::new(Some(label)).upcast(),
         ToolbarStyle::TextUnderIcons => {
-            let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
+            let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).build();
             b.append(&gtk::Image::from_icon_name(icon));
             b.append(&gtk::Label::builder().label(label).css_classes(["caption"]).build());
             b.upcast()
@@ -204,7 +205,7 @@ fn build_widget(item: &Item, layout: &ToolbarLayout) -> gtk::Widget {
 }
 
 fn zone_box(ids: &[String], layout: &ToolbarLayout) -> gtk::Box {
-    let b = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).css_classes(["shellship-zone"]).build();
+    let b = gtk::Box::builder().spacing(layout::units(1)).valign(gtk::Align::Center).css_classes(["shellship-zone"]).build();
     for id in ids {
         if let Some(item) = find(id) {
             b.append(&build_item(&item, layout));
@@ -285,48 +286,7 @@ fn context_menu(item: Option<&Item>) -> gio::Menu {
 }
 
 fn main_menu() -> gtk::MenuButton {
-    let menu = gio::Menu::new();
-    let a = gio::Menu::new();
-    a.append(Some("New Tab"), Some("win.new-tab"));
-    a.append(Some("Connect to Server…"), Some("win.connect"));
-    a.append(Some("Quick Open…"), Some("win.quick-open"));
-    a.append(Some("Select by Pattern…"), Some("win.quick-select"));
-    a.append(Some("Invert Selection"), Some("win.select-invert"));
-    a.append(Some("Workspaces…"), Some("win.workspaces"));
-    a.append(Some("Compare and Sync…"), Some("win.sync"));
-    menu.append_section(None, &a);
-    crate::viewoptions::add_to(&menu);
-    let panes = gio::Menu::new();
-    let where_ = gio::Menu::new();
-    for (id, label) in [("side", "Side by Side"), ("stacked", "One Above the Other"), ("one", "Only One")] {
-        where_.append(Some(label), Some(&format!("win.panes::{id}")));
-    }
-    panes.append_section(None, &where_);
-    let more = gio::Menu::new();
-    more.append(Some("Swap"), Some("win.swap-panes"));
-    more.append(Some("Mark Differences"), Some("win.mark-differences"));
-    more.append(Some("Sync Browsing"), Some("win.sync-browsing"));
-    panes.append_section(None, &more);
-    let p = gio::Menu::new();
-    p.append(Some("Filter Names"), Some("win.filter"));
-    p.append_submenu(Some("Panes"), &panes);
-    menu.append_section(None, &p);
-    let b = gio::Menu::new();
-    b.append(Some("SSH Keys"), Some("win.ssh-keys"));
-    b.append(Some("Install SSH Key on This Server…"), Some("win.install-key"));
-    b.append(Some("Connection Settings…"), Some("win.connection-settings"));
-    b.append(Some("Server Information"), Some("win.server-information"));
-    b.append(Some("Log"), Some("win.show-log"));
-    b.append(Some("Settings"), Some("win.preferences"));
-    b.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
-    menu.append_section(None, &b);
-    let own = gio::Menu::new();
-    own.append_submenu(Some("Commands"), &crate::commands::menu());
-    menu.append_section(None, &own);
-    let c = gio::Menu::new();
-    c.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
-    c.append(Some("About ShellShip"), Some("win.about"));
-    menu.append_section(None, &c);
+    let menu = crate::actions::menu(shellship_model::actions::main_menu());
     // Submenus open beside it, as in the other menus.
     let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
     gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").popover(&popover).css_classes(["flat"]).primary(true).build()
@@ -404,8 +364,8 @@ fn preview(item: &Item) -> gtk::Widget {
     let icon = |name: &str| gtk::Image::builder().icon_name(name).pixel_size(16).build();
     let w: gtk::Widget = match item.kind {
         Kind::Search => {
-            let b = gtk::Box::builder().spacing(4).css_classes(["shellship-tb-search-chip"]).halign(gtk::Align::Center).build();
-            b.append(&icon("system-search-symbolic").tap(|i| i.set_margin_start(6)));
+            let b = gtk::Box::builder().spacing(layout::half()).css_classes(["shellship-tb-search-chip"]).halign(gtk::Align::Center).build();
+            b.append(&icon("system-search-symbolic").tap(|i| i.set_margin_start(layout::units(1))));
             b.upcast()
         }
         Kind::Space => gtk::Box::builder().css_classes(["shellship-tb-space-chip"]).halign(gtk::Align::Center).build().upcast(),
@@ -416,13 +376,13 @@ fn preview(item: &Item) -> gtk::Widget {
         }
         Kind::Separator => gtk::Box::builder().css_classes(["shellship-tb-separator-chip"]).halign(gtk::Align::Center).build().upcast(),
         Kind::BackForward => {
-            let b = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+            let b = gtk::Box::builder().spacing(layout::units(1)).halign(gtk::Align::Center).build();
             b.append(&icon("go-previous-symbolic"));
             b.append(&icon("go-next-symbolic"));
             b.upcast()
         }
         Kind::Views => {
-            let b = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+            let b = gtk::Box::builder().spacing(layout::units(1)).halign(gtk::Align::Center).build();
             for i in ["view-list-symbolic", "view-grid-symbolic", "shellship-view-columns-symbolic"] {
                 b.append(&icon(i));
             }
@@ -430,7 +390,7 @@ fn preview(item: &Item) -> gtk::Widget {
         }
         _ => icon(item.icon).upcast(),
     };
-    w.set_size_request(-1, 24);
+    w.set_size_request(-1, layout::lines(1));
     w.set_valign(gtk::Align::Center);
     w
 }
@@ -505,7 +465,7 @@ fn drag_source(widget: &impl IsA<gtk::Widget>, payload: String) {
 }
 
 fn chip(item: &Item, zone: Zone, index: usize) -> gtk::Widget {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).css_classes(["shellship-tb-chip"]).valign(gtk::Align::Center).tooltip_text(&*item.label).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).css_classes(["shellship-tb-chip"]).valign(gtk::Align::Center).tooltip_text(&*item.label).build();
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&preview(item)));
     let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove from the toolbar").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["shellship-tb-remove", "flat"]).build();
@@ -527,7 +487,7 @@ fn chip(item: &Item, zone: Zone, index: usize) -> gtk::Widget {
 }
 
 fn palette_item(item: &Item, used: bool) -> gtk::Widget {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(5).css_classes(["shellship-tb-item"]).tooltip_text(&*item.tooltip).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).css_classes(["shellship-tb-item"]).tooltip_text(&*item.tooltip).build();
     if used {
         b.add_css_class("used");
     }
@@ -570,23 +530,14 @@ fn fill(zones: &[(Zone, gtk::Box)], palette: &gtk::FlowBox, style: &gtk::DropDow
 /// "Customize Toolbar…": drag items from the palette into the toolbar, around
 /// in it, or back out; the real toolbar updates as you go.
 pub fn customize_dialog() -> adw::Dialog {
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(6).margin_bottom(18).margin_start(18).margin_end(18).build();
-    content.append(
-        &gtk::Label::builder()
-            .label("Drag items into the toolbar, drag them to rearrange them, or drag them back down to remove them. Click an item below to add it on the right.")
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["dim-label"])
-            .build(),
-    );
-
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(3)).margin_start(layout::units(3)).margin_end(layout::units(3)).build();
     // Toolbar preview: three zones as in the real header bar.
-    let preview_row = gtk::Box::builder().spacing(10).css_classes(["shellship-tb-preview"]).build();
+    let preview_row = gtk::Box::builder().spacing(layout::units(2)).css_classes(["shellship-tb-preview"]).build();
     let mut zones = Vec::new();
-    for (zone, title, expand) in [(Zone::Start, "LEFT", true), (Zone::Center, "CENTRE", false), (Zone::End, "RIGHT", true)] {
-        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(expand).build();
+    for (zone, title, expand) in [(Zone::Start, "Left", true), (Zone::Center, "Centre", false), (Zone::End, "Right", true)] {
+        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).hexpand(expand).build();
         col.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["shellship-tb-zone-title"]).build());
-        let b = gtk::Box::builder().spacing(4).css_classes(["shellship-tb-zone"]).build();
+        let b = gtk::Box::builder().spacing(layout::half()).css_classes(["shellship-tb-zone"]).build();
         if zone == Zone::End {
             b.set_halign(gtk::Align::Fill);
         }
@@ -600,14 +551,18 @@ pub fn customize_dialog() -> adw::Dialog {
         preview_row.append(&col);
         zones.push((zone, b));
     }
-    let menu_hint = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    let menu_hint = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).build();
     menu_hint.append(&gtk::Label::builder().label(" ").css_classes(["shellship-tb-zone-title"]).build());
-    menu_hint.append(&gtk::Image::builder().icon_name("open-menu-symbolic").tooltip_text("The main menu always stays here").valign(gtk::Align::Center).vexpand(true).css_classes(["dim-label"]).build());
+    menu_hint.append(&gtk::Image::builder().icon_name("open-menu-symbolic").valign(gtk::Align::Center).vexpand(true).css_classes(["dim-label"]).build());
     preview_row.append(&menu_hint);
     content.append(&preview_row);
 
-    content.append(&gtk::Label::builder().label("AVAILABLE ITEMS").xalign(0.0).css_classes(["shellship-tb-zone-title"]).margin_top(4).build());
-    let palette = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).max_children_per_line(8).min_children_per_line(4).row_spacing(2).column_spacing(2).activate_on_single_click(true).css_classes(["shellship-tb-palette"]).build();
+    let available = layout::line(1);
+    available.set_margin_top(layout::half());
+    available.append(&gtk::Label::builder().label("Available Items").css_classes(["shellship-tb-zone-title"]).build());
+    available.append(&layout::hint("Drag items to the toolbar and back"));
+    content.append(&available);
+    let palette = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).max_children_per_line(8).min_children_per_line(4).row_spacing(layout::half() as u32).column_spacing(layout::half() as u32).activate_on_single_click(true).css_classes(["shellship-tb-palette"]).build();
     palette.connect_child_activated(|_, child| {
         if let Some(id) = usize::try_from(child.index()).ok().and_then(|i| self::palette().into_iter().nth(i)).map(|i| i.id) {
             update_later(move |t| {
@@ -629,7 +584,7 @@ pub fn customize_dialog() -> adw::Dialog {
     });
     content.append(&palette);
 
-    let bottom = gtk::Box::builder().spacing(10).margin_top(4).build();
+    let bottom = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::half()).build();
     bottom.append(&gtk::Label::builder().label("Show").build());
     let names: Vec<&str> = ToolbarStyle::ALL.iter().map(|s| s.label()).collect();
     let style = gtk::DropDown::from_strings(&names);
@@ -661,7 +616,8 @@ pub fn customize_dialog() -> adw::Dialog {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&content));
-    let dialog = adw::Dialog::builder().title("Customize Toolbar").content_width(980).child(&view).build();
+    let dialog = adw::Dialog::builder().title("Customize Toolbar").child(&view).build();
+    layout::size(&dialog, "toolbar");
     // Keep the zone list alive exactly as long as the dialog.
     dialog.connect_closed(move |_| drop(zones.clone()));
     dialog

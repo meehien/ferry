@@ -12,6 +12,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-download-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-upload-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-failed-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-hint-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/shellship-done-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-archive.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/mimetypes/shellship-audio.svg</file>

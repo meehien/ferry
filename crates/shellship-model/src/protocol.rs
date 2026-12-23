@@ -8,7 +8,7 @@ use crate::vfs::Server;
 pub const CHOICES: &[(&str, &str)] = &[("", "Automatic"), ("sftp", "SFTP"), ("scp", "SCP")];
 
 /// Shown with the choice.
-pub const HINT: &str = "Automatic uses SFTP, and SCP on servers without SFTP";
+pub const HINT: &str = "Automatic is SFTP, or SCP on servers without it";
 
 pub(crate) fn for_server(server: &Server) -> Protocol {
     Protocol::parse(&crate::sites::value(&server.label(), "protocol"))
