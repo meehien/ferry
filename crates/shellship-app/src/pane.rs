@@ -1450,6 +1450,14 @@ impl Tab {
                 }
             });
         }
+        // Another width of the pane. Later: the list is being laid out.
+        if let Some(a) = self.cv.hadjustment() {
+            let weak = Rc::downgrade(self);
+            a.connect_page_size_notify(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || _ = weak.upgrade().map(|t| t.apply_columns()));
+            });
+        }
         let weak = Rc::downgrade(self);
         settings::listen(move |change| {
             let Some(t) = weak.upgrade() else { return false };
@@ -1465,26 +1473,32 @@ impl Tab {
     }
 
     /// Put the columns in the saved order, show the ones chosen for local
-    /// folders or servers, and restore dragged widths.
+    /// folders or servers, and restore dragged widths. The names keep some
+    /// room: without it the columns at the end give way.
     fn apply_columns(&self) {
-        let layout = self.look.view.borrow().columns.clone();
+        let wanted = self.look.view.borrow().columns.clone();
         let remote = self.loc.borrow().server().is_some();
         self.applying_columns.set(true);
         let columns = self.cv.columns();
-        for (pos, id) in layout.full_order().iter().enumerate() {
+        let room = self.cv.hadjustment().map_or(0.0, |a| a.page_size()) as i32;
+        let mut left = if room > 0 { room - layout::chars(16) } else { i32::MAX };
+        for (pos, id) in wanted.full_order().iter().enumerate() {
             let Some(col) = self.col(id) else { continue };
             if columns.item(pos as u32).as_ref() != Some(col.upcast_ref()) {
                 self.cv.insert_column(pos as u32, col);
             }
-            col.set_visible(layout.shows(id, remote));
             // Dragged widths, else the built-in ones (so Reset restores them).
-            if let Some(w) = layout.widths.get(id.as_str()).copied().or(default_width(id))
-                && col.fixed_width() != w
-            {
+            let width = wanted.widths.get(id.as_str()).copied().or(default_width(id));
+            if let Some(w) = width.filter(|w| col.fixed_width() != *w) {
                 col.set_fixed_width(w);
             }
+            let shown = wanted.shows(id, remote);
+            if shown {
+                left = left.saturating_sub(width.unwrap_or(0));
+            }
+            col.set_visible(shown && (left >= 0 || width.is_none()));
             if let Some(a) = self.col_actions.lookup_action(id).and_downcast::<gio::SimpleAction>() {
-                a.set_state(&layout.shows(id, remote).to_variant());
+                a.set_state(&wanted.shows(id, remote).to_variant());
             }
         }
         self.applying_columns.set(false);

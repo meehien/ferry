@@ -115,6 +115,7 @@ private:
     void rebuildPathBar();
     void setViewMode(ViewMode mode);
     void applyColumns();
+    void fitColumns();
     // Sort and filter again, with the titles of groups.
     void regroup();
     void showEmpty();
@@ -153,6 +154,7 @@ private:
     ViewMode m_mode = List;
     bool m_active = false;
     bool m_applying = false;
+    QHash<int, int> m_wanted; // the ones to show, with their widths
     // As shellship_view() gave them.
     QStringList m_shown;
 

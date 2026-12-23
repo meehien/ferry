@@ -67,6 +67,7 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
     }
 
     let search = gtk::SearchEntry::builder().placeholder_text("Search settings").margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build();
+    layout::escape(&search, &dialog);
     let side = adw::ToolbarView::new();
     side.add_top_bar(&adw::HeaderBar::builder().show_end_title_buttons(false).build());
     side.add_top_bar(&search);

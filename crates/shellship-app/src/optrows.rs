@@ -356,7 +356,8 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
             }))
         }
         Shape::Text { hint, .. } | Shape::File { hint, .. } => {
-            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(28).max_width_chars(28).activates_default(true).build();
+            // The same width with and without a button in it.
+            let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(1).max_width_chars(1).width_request(layout::chars(31)).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
             if let Shape::File { folder, keys, .. } = r.kind {
                 // The keys move at once, so not with each letter.

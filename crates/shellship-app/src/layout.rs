@@ -42,6 +42,18 @@ pub fn half() -> i32 {
     units(1) / 2
 }
 
+/// Escape in the search field of a window: what is typed goes first, then the window.
+pub fn escape(search: &gtk::SearchEntry, dialog: &adw::Dialog) {
+    let dialog = dialog.downgrade();
+    search.connect_stop_search(move |s| {
+        if !s.text().is_empty() {
+            s.set_text("");
+        } else if let Some(d) = dialog.upgrade() {
+            d.close();
+        }
+    });
+}
+
 /// The width of this many characters.
 pub fn chars(n: i32) -> i32 {
     n * font().0

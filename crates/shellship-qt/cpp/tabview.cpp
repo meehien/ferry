@@ -585,23 +585,47 @@ void TabView::applyColumns() {
     QHeaderView *h = m_view->header();
     const int cw = m_view->fontMetrics().averageCharWidth();
     int visual = 0;
+    m_wanted.clear();
     for (const QString &line : take(shellship_columns(m_id, remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QLatin1Char('\t'));
         const int c = FileModel::columnFor(f.value(0));
         if (c < 0)
             continue;
         const bool shown = f.value(2) == QLatin1String("1");
-        m_view->setColumnHidden(c, !shown);
+        const int own = f.value(3).toInt();
+        const int width = own > 0 ? own : FileModel::defaultWidth(c, cw);
+        if (shown)
+            m_wanted.insert(c, width);
+        else
+            m_view->setColumnHidden(c, true);
         h->moveSection(h->visualIndex(c), visual++);
         if (c == FileModel::Name) {
             h->setSectionResizeMode(c, QHeaderView::Stretch);
         } else {
             h->setSectionResizeMode(c, QHeaderView::Interactive);
-            const int w = f.value(3).toInt();
-            h->resizeSection(c, w > 0 ? w : FileModel::defaultWidth(c, cw));
+            h->resizeSection(c, width);
         }
     }
     m_applying = false;
+    fitColumns();
+}
+
+// The names keep some room: without it the columns at the end give way.
+void TabView::fitColumns() {
+    const bool before = std::exchange(m_applying, true);
+    QHeaderView *h = m_view->header();
+    int left = m_view->viewport()->width() - m_view->fontMetrics().averageCharWidth() * 16;
+    for (int v = 0; v < h->count(); ++v) {
+        const int c = h->logicalIndex(v);
+        if (!m_wanted.contains(c))
+            continue;
+        if (c != FileModel::Name)
+            left -= m_wanted.value(c);
+        const bool hidden = c != FileModel::Name && left < 0;
+        if (m_view->isColumnHidden(c) != hidden)
+            m_view->setColumnHidden(c, hidden);
+    }
+    m_applying = before;
 }
 
 void TabView::saveOrder() {
@@ -609,7 +633,7 @@ void TabView::saveOrder() {
     QStringList shown;
     for (int v = 0; v < h->count(); ++v) {
         const int c = h->logicalIndex(v);
-        if (!m_view->isColumnHidden(c))
+        if (m_wanted.contains(c))
             shown << QString::fromLatin1(FileModel::columnId(c));
     }
     shellship_column_order(m_id, u8(shown.join(QLatin1Char('\n'))).constData(), remote());
@@ -625,7 +649,7 @@ void TabView::headerMenu(const QPoint &pos) {
     for (int c = 1; c < FileModel::ColumnCount; ++c) {
         QAction *a = menu.addAction(m_model->headerData(c, Qt::Horizontal, Qt::DisplayRole).toString());
         a->setCheckable(true);
-        a->setChecked(!m_view->isColumnHidden(c));
+        a->setChecked(m_wanted.contains(c));
         connect(a, &QAction::toggled, this, [this, c, remote](bool on) {
             shellship_column_show(m_id, FileModel::columnId(c), remote, on);
         });
@@ -892,6 +916,8 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
             m_empty->setGeometry(m_views->rect());
         return false;
     }
+    if (watched == m_view->viewport() && event->type() == QEvent::Resize)
+        fitColumns();
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress)
         emit activated();
     if (event->type() == QEvent::MouseButtonPress && mouseButton(static_cast<QMouseEvent *>(event)))

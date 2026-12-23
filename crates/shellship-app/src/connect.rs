@@ -71,6 +71,7 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
         delete,
         filling: Default::default(),
     });
+    layout::escape(&w.search, &w.dialog);
     layout::size(&w.dialog, "connection");
     w.dialog.set_size_request(layout::chars(40), layout::lines(15));
 

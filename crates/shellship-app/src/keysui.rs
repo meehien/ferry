@@ -113,6 +113,7 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     view.add_top_bar(&header);
     view.set_content(Some(&toasts));
     let dialog = adw::Dialog::builder().title("SSH Keys").child(&view).build();
+    layout::escape(&search, &dialog);
     layout::size(&dialog, "keys");
 
     let ui = Rc::new(Ui {
