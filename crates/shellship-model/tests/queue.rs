@@ -469,3 +469,113 @@ async fn one_run(phase: &str, host: &str, to: &Path) {
     }
     shellship_model::conn::close_all();
 }
+
+/// The point is reached without anything else being done.
+async fn until(what: &str, point: impl Fn() -> bool) {
+    let wait = async {
+        while !point() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let end = tokio::time::timeout(Duration::from_secs(30), wait).await;
+    assert!(end.is_ok(), "{what}: {:?}", shellship_model::keeping::state("Test"));
+}
+
+#[test]
+fn folder_kept_in_sync() {
+    use shellship_core::sync::{Action, By, Mode, Opts, Scope};
+    use shellship_model::sync::{self, Plan};
+    use shellship_model::{keeping, saved};
+    use std::os::unix::fs::MetadataExt;
+
+    let (Ok(host), Ok(there)) = (std::env::var("SHELLSHIP_TEST_HOST"), std::env::var("SHELLSHIP_TEST_DIR")) else {
+        eprintln!("skipped: set SHELLSHIP_TEST_HOST and SHELLSHIP_TEST_DIR");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        exec::install(TestLoop);
+        let base = std::env::temp_dir().join(format!("shellship-queue-sync-{}", std::process::id()));
+        let there = PathBuf::from(there).join("kept");
+        for d in [&base, &there] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d.join("sub")).unwrap();
+        }
+        let write = |p: PathBuf, text: &str| std::fs::write(p, text).unwrap();
+        let read = |p: &str| std::fs::read_to_string(there.join(p)).ok();
+        let inode = |p: &str| std::fs::metadata(there.join(p)).map(|m| m.ino()).ok();
+        write(base.join("one"), "1");
+        write(base.join("sub/two"), "2");
+        write(base.join("sub/left.log"), "not copied");
+        write(there.join("deleted"), "x");
+        write(there.join("sub/stays.log"), "left out as well");
+        let server = Server::new(&host);
+        let plan = Plan {
+            left: Location::Local(base.clone()),
+            right: Location::Remote { server: server.clone(), path: there.to_string_lossy().into_owned() },
+            scope: Scope { masks: Masks::parse("*.log"), hidden: true, subfolders: true, only: None },
+            opts: Opts { mode: Mode::ToRight, delete: true, ..Default::default() },
+        };
+        saved::put("Test", "sync", plan.write());
+        keeping::keep("Test", true);
+        let in_sync = || keeping::state("Test").is_some_and(|(s, wrong)| !wrong && s.starts_with("Kept"));
+        until("the first comparison", in_sync).await;
+        assert_eq!((read("one"), read("sub/two"), read("deleted")), (Some("1".into()), Some("2".into()), None));
+        assert_eq!((read("sub/left.log"), read("sub/stays.log")), (None, Some("left out as well".into())));
+
+        write(base.join("new"), "new");
+        until("a new file", || read("new").as_deref() == Some("new")).await;
+        until("the new file is done", in_sync).await;
+        let was = inode("new");
+        std::fs::rename(base.join("new"), base.join("sub/moved")).unwrap();
+        until("another name", || read("sub/moved").is_some()).await;
+        assert_eq!((inode("sub/moved"), read("new")), (was, None), "it was copied again");
+        std::fs::remove_file(base.join("one")).unwrap();
+        until("a deleted file", || read("one").is_none()).await;
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        write(base.join("a/b/deep"), "deep");
+        until("a new folder", || read("a/b/deep").as_deref() == Some("deep")).await;
+        until("the new folder is done", in_sync).await;
+        let was = inode("a/b/deep");
+        std::fs::rename(base.join("a"), base.join("c")).unwrap();
+        until("another name of a folder", || read("c/b/deep").is_some() && !there.join("a").exists()).await;
+        assert_eq!(inode("c/b/deep"), was, "it was copied again");
+        until("the folder is done", in_sync).await;
+
+        // The connection ends, and the next change finds another one.
+        close(&server).await;
+        write(base.join("sub/left.log"), "still not copied");
+        write(base.join("sub/two"), "changed");
+        until("a change after the connection ended", || read("sub/two").as_deref() == Some("changed")).await;
+        until("that change is done", in_sync).await;
+        assert_eq!((read("sub/left.log"), read("sub/stays.log")), (None, Some("left out as well".into())));
+        std::fs::remove_dir_all(base.join("c")).unwrap();
+        until("a deleted folder", || !there.join("c").exists()).await;
+
+        // An empty folder is more likely a missing disk than a wish to delete all.
+        for f in ["sub/two", "sub/moved", "sub/left.log"] {
+            keeping::keep("Test", false);
+            std::fs::remove_file(base.join(f)).unwrap();
+        }
+        std::fs::remove_dir(base.join("sub")).unwrap();
+        keeping::keep("Test", true);
+        until("the refusal", || keeping::state("Test").is_some_and(|s| s.1)).await;
+        assert_eq!(read("sub/two").as_deref(), Some("changed"));
+        keeping::keep("Test", false);
+        assert_eq!(keeping::state("Test"), None);
+
+        // The same size and time: only the checksums tell.
+        std::fs::create_dir(base.join("sub")).unwrap();
+        write(base.join("sub/two"), "CHANGED");
+        let time = std::fs::metadata(there.join("sub/two")).unwrap().modified().unwrap();
+        std::fs::File::options().write(true).open(base.join("sub/two")).unwrap().set_modified(time).unwrap();
+        for (by, differs) in [(By::Time, false), (By::Content, true)] {
+            let plan = Plan { opts: Opts { by, ..plan.opts.clone() }, ..plan.clone() };
+            let diffs = sync::look(&plan, &Default::default(), |_| ()).await.unwrap().compare(&plan.opts);
+            assert_eq!(diffs.iter().any(|d| d.rel == "sub/two" && d.action == Action::CopyRight), differs, "{by:?}: {diffs:?}");
+        }
+        for d in [&base, &there] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    });
+}

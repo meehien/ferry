@@ -48,6 +48,16 @@ impl Rules {
         !self.hidden && name.starts_with('.') || self.masks.matches(&path.to_string_lossy(), folder)
     }
 
+    /// For the folder `inside` of the one that the masks were written for.
+    #[must_use]
+    pub fn within(&self, inside: &str) -> Rules {
+        let mut r = self.clone();
+        if !r.masks.is_empty() {
+            r.masks.inside = inside.into();
+        }
+        r
+    }
+
     /// Where a path from a server goes on this computer.
     pub(crate) fn local<'a>(&self, rel: &'a Path) -> Cow<'a, Path> {
         if !self.safe_names {
@@ -102,7 +112,11 @@ pub fn safe_name(name: &str) -> String {
 /// these. With a `/` at the end only folders match, and with one elsewhere the
 /// path from the copied folder on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Masks(Vec<Mask>);
+pub struct Masks {
+    all: Vec<Mask>,
+    /// The folder that is copied is this one of the folder that the paths count from.
+    inside: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Mask {
@@ -113,33 +127,30 @@ struct Mask {
 
 impl Masks {
     pub fn parse(text: &str) -> Masks {
-        Masks(
-            text.split([';', '\n'])
-                .map(str::trim)
-                .filter_map(|m| {
-                    let bare = m.trim_end_matches('/');
-                    let pattern = bare.trim_start_matches('/');
-                    (!pattern.is_empty()).then(|| Mask { pattern: pattern.chars().collect(), path: bare.contains('/'), folders: bare.len() < m.len() })
-                })
-                .collect(),
-        )
+        let mask = |m: &str| {
+            let bare = m.trim_end_matches('/');
+            let pattern = bare.trim_start_matches('/');
+            (!pattern.is_empty()).then(|| Mask { pattern: pattern.chars().collect(), path: bare.contains('/'), folders: bare.len() < m.len() })
+        };
+        Masks { all: text.split([';', '\n']).map(str::trim).filter_map(mask).collect(), inside: String::new() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     pub fn matches(&self, path: &str, folder: bool) -> bool {
-        let whole: Vec<char> = path.chars().collect();
+        let between = if self.inside.is_empty() { "" } else { "/" };
+        let whole: Vec<char> = self.inside.chars().chain(between.chars()).chain(path.chars()).collect();
         let name = whole.rsplit(|c| *c == '/').next().unwrap_or(&[]);
-        self.0.iter().any(|m| (folder || !m.folders) && wild(&m.pattern, if m.path { &whole } else { name }))
+        self.all.iter().any(|m| (folder || !m.folders) && wild(&m.pattern, if m.path { &whole } else { name }))
     }
 }
 
 /// The text to [`Masks::parse`].
 impl std::fmt::Display for Masks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (i, m) in self.0.iter().enumerate() {
+        for (i, m) in self.all.iter().enumerate() {
             let pattern: String = m.pattern.iter().collect();
             let (between, start) = (if i > 0 { "; " } else { "" }, if m.path && !pattern.contains('/') { "/" } else { "" });
             write!(f, "{between}{start}{pattern}{}", if m.folders { "/" } else { "" })?;
@@ -228,6 +239,8 @@ mod tests {
             assert!(!m.matches(path, folder), "{path}");
         }
         assert_eq!(Masks::parse(&m.to_string()), m);
+        let r = Rules { masks: m, ..Rules::default() }.within("docs/x");
+        assert!(r.leaves_out(Path::new("a.tmp"), false) && r.leaves_out(Path::new("a.log"), false) && !r.leaves_out(Path::new("build"), true));
         assert_eq!(Masks::parse("/build/;a/b;*.o").to_string(), "/build/; a/b; *.o");
         assert!(Masks::parse(" ; / ").is_empty());
         assert!(Masks::parse("[!0-9]").matches("a", false) && !Masks::parse("[!0-9]").matches("5", false));

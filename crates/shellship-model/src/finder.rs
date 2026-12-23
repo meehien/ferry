@@ -10,6 +10,7 @@ use shellship_core::transfer::Progress;
 
 use crate::fmt;
 use crate::options::Row;
+use crate::saved::{self, Values};
 use crate::tool::{self, Line, News, Tell, Tool};
 use crate::vfs::Location;
 
@@ -49,12 +50,36 @@ pub struct Finder {
     progress: RefCell<Arc<Progress>>,
     /// Counts the searches: what an older one finds is dropped.
     turn: Cell<u64>,
+    /// Its name, when it is saved.
+    name: RefCell<String>,
+    at_once: bool,
 }
 
 impl Finder {
     pub fn open(dir: &Location) -> Rc<dyn Tool> {
         let form = Form { any_case: true, hidden: crate::settings::get().view.show_hidden, ..Form::default() };
-        Rc::new(Finder { dir: dir.clone(), form: RefCell::new(form), found: RefCell::default(), more: Cell::new(0), state: RefCell::default(), progress: RefCell::default(), turn: Cell::new(0) })
+        Rc::new(Finder::new(dir, form, "", false))
+    }
+
+    /// It begins when its window opens.
+    pub(crate) fn saved(name: &str, v: &Values) -> Option<Rc<dyn Tool>> {
+        let f = Finder::new(&Location::decode(v.get("folder")?)?, Form::default(), name, true);
+        v.iter().for_each(|(id, value)| f.set(id, value));
+        Some(Rc::new(f))
+    }
+
+    fn new(dir: &Location, form: Form, name: &str, at_once: bool) -> Finder {
+        Finder {
+            dir: dir.clone(),
+            form: RefCell::new(form),
+            found: RefCell::default(),
+            more: Cell::new(0),
+            state: RefCell::default(),
+            progress: RefCell::default(),
+            turn: Cell::new(0),
+            name: RefCell::new(name.into()),
+            at_once,
+        }
     }
 
     fn runs(&self) -> bool {
@@ -228,6 +253,33 @@ impl Tool for Finder {
         if self.runs() { ("Stop".into(), true) } else { ("Find".into(), self.query().is_ok()) }
     }
 
+    fn buttons(&self) -> Vec<(&'static str, &'static str, bool)> {
+        vec![("save", "Save…", self.query().is_ok())]
+    }
+
+    fn act(self: Rc<Self>, id: &str, _lines: &[usize], tell: &Tell) {
+        if id == "save" {
+            let name = self.name.borrow().clone();
+            let names = self.form.borrow().names.clone();
+            let what = if names.is_empty() { "Files" } else { &names };
+            let value = if name.is_empty() { saved::free_name(&format!("{what} in {}", self.dir.name())) } else { name };
+            tell(News::Ask { title: "Save Search".into(), value });
+        }
+    }
+
+    fn answered(self: Rc<Self>, text: &str, _tell: &Tell) {
+        let mut v: Values = self.rows().into_iter().map(|r| (r.id, r.value)).collect();
+        v.insert("folder".into(), self.dir.encode());
+        saved::put(text, "search", v);
+        *self.name.borrow_mut() = text.into();
+    }
+
+    fn begin(self: Rc<Self>, tell: Tell) {
+        if self.at_once {
+            self.press(tell);
+        }
+    }
+
     fn press(self: Rc<Self>, tell: Tell) {
         if self.runs() {
             self.progress.borrow().cancel();
@@ -335,7 +387,7 @@ mod tests {
     #[test]
     fn form() {
         crate::options::tests::in_a_file(|_| {
-            let f = Finder { dir: Location::Local("/srv/www".into()), form: RefCell::default(), found: RefCell::default(), more: Cell::new(0), state: RefCell::default(), progress: RefCell::default(), turn: Cell::new(0) };
+            let f = Finder::new(&Location::Local("/srv/www".into()), Form::default(), "", false);
             assert_eq!((f.title().as_str(), f.button()), ("Find in “www”", ("Find".to_string(), true)));
             f.set("size", "big");
             assert!(f.status().contains("“big”") && !f.button().1);

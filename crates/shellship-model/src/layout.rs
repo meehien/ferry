@@ -26,7 +26,8 @@ const WINDOWS: &[(&str, i32, i32)] = &[
     ("settings", 116, 36),
     ("keys", 116, 38),
     ("connection", 128, 40),
-    ("sync", 134, 36),
+    ("sync", 134, 44),
+    ("saved", 124, 24),
     ("toolbar", 130, 32),
     ("preview", 120, 38),
 ];

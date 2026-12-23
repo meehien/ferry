@@ -62,6 +62,7 @@ pub(crate) fn start() {
     jobs::watch_settings();
     crate::log::start();
     jobs::restore();
+    shellship_model::keeping::start_all();
     settings::listen(|change| {
         (host().event)(0, EVENT_SETTINGS, CString::new(format!("{change:?}")).unwrap_or_default().as_ptr());
         true

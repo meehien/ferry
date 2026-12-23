@@ -25,7 +25,7 @@ typedef struct {
 
 enum { SHELLSHIP_PROMPT_NOTICE = 0, SHELLSHIP_PROMPT_CONFIRM = 1, SHELLSHIP_PROMPT_HOST_KEY = 2, SHELLSHIP_PROMPT_SECRET = 3, SHELLSHIP_PROMPT_CHANGED = 4 };
 enum { SHELLSHIP_EVENT_MOVED = 0, SHELLSHIP_EVENT_LOADING = 1, SHELLSHIP_EVENT_LOADED = 2, SHELLSHIP_EVENT_FAILED = 3, SHELLSHIP_EVENT_SIZES = 4, SHELLSHIP_EVENT_LOOK = 5, SHELLSHIP_EVENT_JOBS = 10, SHELLSHIP_EVENT_REFRESH = 11,
-       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_SYNC = 13, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
+       SHELLSHIP_EVENT_KEYS = 12, SHELLSHIP_EVENT_DONE = 14, SHELLSHIP_EVENT_LISTED = 15, SHELLSHIP_EVENT_SETTINGS = 16,
        SHELLSHIP_EVENT_OUTPUT_OPENS = 17, SHELLSHIP_EVENT_OUTPUT = 18, SHELLSHIP_EVENT_OUTPUT_ENDS = 19,
        SHELLSHIP_EVENT_ENDED = 20, SHELLSHIP_EVENT_LOG = 21 };
 enum { SHELLSHIP_TRANSFER_REFUSED = 0, SHELLSHIP_TRANSFER_NOTHING = 1, SHELLSHIP_TRANSFER_QUEUED = 2, SHELLSHIP_TRANSFER_ASK = 3, SHELLSHIP_TRANSFER_ASK_OLDER = 4 };
@@ -127,10 +127,23 @@ void shellship_tool_link(uint64_t id, const char *to);
 void shellship_tool_change_link(uint64_t req, uint64_t id, const char *name); // answered with "" once it is open, or an error
 void shellship_tool_tab_options(uint64_t id);
 void shellship_tool_copy_to(uint64_t id, const uint32_t *idx, uint32_t n, const char *tabs, bool is_move);
+void shellship_tool_sync(uint64_t left, uint64_t right, uint64_t active, const uint32_t *idx, uint32_t n);
+void shellship_tool_saved(void);
 void shellship_tool_open_with(uint64_t id, const uint32_t *idx, uint32_t n);
 int32_t shellship_tool_transfer(uint64_t *plan, char **heading, char **body);
 void shellship_tool_close(void);
-void shellship_tool_wait(uint64_t req); // "changed", "done\x1ffolder\x1fname", "failed\x1ferrors", "show\x1ffolder\x1fname", "options", "transfer" or "close"
+void shellship_tool_wait(uint64_t req); // "changed", "done\x1ffolder\x1fname", "failed\x1ferrors", "show\x1ffolder\x1fname", "ask\x1ftitle\x1fvalue", "options", "transfer", "started", "replace" or "close"
+bool shellship_tool_replace(void); // the tool of the news "replace" is the open one now
+char *shellship_tool_window(void); // its name in layout.rs
+bool shellship_tool_halves(void);
+bool shellship_tool_checks(void);
+void shellship_tool_begin(void);
+char *shellship_tool_menu(const uint32_t *lines, uint32_t n); // rows: id, label
+char *shellship_tool_buttons(void); // rows: id, label, 1 when it can be pressed
+void shellship_tool_act(const char *id, const uint32_t *lines, uint32_t n);
+void shellship_tool_answered(const char *text);
+// For the main window; empty when no folder is kept in sync, and with "!" before it when something is wrong.
+char *shellship_kept(void);
 char *shellship_tool_title(void);
 char *shellship_tool_rows(void);
 char *shellship_tool_row(const char *id);
@@ -290,12 +303,6 @@ void shellship_keystore_export(const char *id, const char *path, const char *pas
 void shellship_keystore_remove(const char *id);
 char *shellship_known_hosts(void);
 char *shellship_forget_known_host(uint32_t line);
-
-// Compare and Sync.
-void shellship_sync_compare(uint64_t left, uint64_t right, uint32_t mode, bool subfolders, bool hidden, bool delete_orphans, bool size_only);
-uint32_t shellship_sync_count(void);
-char *shellship_sync_item(uint32_t index);
-void shellship_sync_run(const uint32_t *idx, uint32_t n);
 
 // Columns, tags, workspaces.
 // `id`: of a tab, for the options its folder uses; 0 for the general ones.

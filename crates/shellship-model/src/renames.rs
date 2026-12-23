@@ -330,7 +330,7 @@ impl Tool for Renames {
         let Some(r) = p.rows.get(n) else { return Line::default() };
         let mark = if r.problem.is_some() { Mark::Problem } else if r.new == r.old { Mark::Dim } else { Mark::None };
         let new = r.problem.map_or(r.new.clone(), |why| format!("{} ({why})", r.new));
-        Line { cells: vec![r.old.clone(), new.trim_start().into()], mark, hint: r.problem.unwrap_or_default().into() }
+        Line { cells: vec![r.old.clone(), new.trim_start().into()], mark, check: None, hint: r.problem.unwrap_or_default().into() }
     }
 
     fn status(&self) -> String {

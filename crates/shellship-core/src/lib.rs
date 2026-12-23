@@ -39,8 +39,10 @@ mod ranges;
 pub mod serverinfo;
 pub mod ssh;
 pub mod sums;
+pub mod sync;
 pub mod tarstream;
 pub mod transfer;
+pub mod watch;
 
 /// For names that nobody else can know or has.
 pub fn random() -> u64 {

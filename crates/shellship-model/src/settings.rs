@@ -357,6 +357,8 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Saved sets of tabs.
     pub workspaces: Vec<Workspace>,
+    /// Syncs and searches with a name (saved.rs).
+    pub saved: Vec<BTreeMap<String, String>>,
     /// What belongs to one connection: server label → id → value (see sites.rs).
     pub servers: BTreeMap<String, BTreeMap<String, String>>,
     /// Jobs running at once; more wait in the queue.
@@ -433,6 +435,7 @@ impl Default for Settings {
             parent_row: true,
             recent: Vec::new(),
             workspaces: Vec::new(),
+            saved: Vec::new(),
             servers: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 3,
@@ -587,6 +590,12 @@ impl Settings {
                 }
             }
         }
+        for group in kf.groups().iter().filter(|g| g.starts_with("saved:")) {
+            let values: BTreeMap<String, String> = kf.keys(group).unwrap_or_default().into_iter().filter_map(|k| Some((k.clone(), get(group, &k)?))).collect();
+            if values.get("name").is_some_and(|n| !n.is_empty()) {
+                s.saved.push(values);
+            }
+        }
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
@@ -678,6 +687,11 @@ impl Settings {
         kf.set_integer("general", "settings-version", SETTINGS_VERSION);
         for (id, line) in &self.terminal_lines {
             kf.set_string("terminals", id, line);
+        }
+        for (i, values) in self.saved.iter().enumerate() {
+            for (id, v) in values {
+                kf.set_string(&format!("saved:{}", i + 1), id, v);
+            }
         }
         for (kind, list) in LISTS {
             for (i, f) in if list == List::Commands { &self.commands } else { &self.editors }.iter().enumerate() {

@@ -24,7 +24,6 @@ mod preview;
 mod quickopen;
 mod serverinfo;
 mod shortcuts;
-mod sync;
 mod sidebar;
 mod theme;
 mod toolbar;
@@ -79,6 +78,7 @@ fn main() -> glib::ExitCode {
         jobs::watch_settings();
         shellship_model::log::start();
         jobs::restore();
+        shellship_model::keeping::start_all();
     });
     app.connect_activate(|app| {
         let window = main_window(app);

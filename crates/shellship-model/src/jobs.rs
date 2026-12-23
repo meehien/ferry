@@ -83,6 +83,8 @@ pub struct Job {
     properties: Option<Properties>,
     /// Which files are copied, and what they get.
     rules: Arc<Rules>,
+    /// One of those that keep a folder in sync: it is compared again at the next start.
+    quiet: bool,
     /// Every single thing that went wrong, when there are several.
     pub errors: RefCell<Vec<String>>,
     pub state: RefCell<State>,
@@ -317,7 +319,8 @@ fn changed() {
     announce();
 }
 
-fn announce() {
+/// Something else that the main window shows is different, too.
+pub(crate) fn announce() {
     let listeners = LISTENERS.with(|l| std::mem::take(&mut *l.borrow_mut()));
     let kept: Vec<Listener> = listeners.into_iter().filter(|l| l()).collect();
     LISTENERS.with(|l| {
@@ -357,6 +360,34 @@ pub fn add(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool) -> Rc<
     enqueue(op, items, dest, trash, None, rules)
 }
 
+/// A part of what keeps a folder in sync. It is not in the queue's file, and no
+/// notification tells of its end. The result is None when it went well.
+pub(crate) async fn quietly(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, rules: Rules) -> Option<String> {
+    let mut job = new_job(op, items, dest, trash, None, rules);
+    Rc::get_mut(&mut job).expect("nobody else has it yet").quiet = true;
+    put(&job);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (j, tx) = (job.clone(), Cell::new(Some(tx)));
+    listen(move || {
+        let state = j.state.borrow().clone();
+        // A job that was removed from the list ends as well.
+        if !state.finished() && jobs().iter().any(|other| other.id == j.id) {
+            return true;
+        }
+        if let Some(tx) = tx.take() {
+            let _ = tx.send(state);
+        }
+        false
+    });
+    let state = rx.await.ok()?;
+    remove(&job);
+    match state {
+        State::Failed(why) => Some(why),
+        State::Stopped => Some("It was stopped".into()),
+        _ => None,
+    }
+}
+
 pub fn add_with(op: Op, items: Vec<Item>, dest: Location, rules: Rules) -> Rc<Job> {
     enqueue(op, items, Some(dest), false, None, rules)
 }
@@ -377,10 +408,14 @@ pub fn add_properties(items: Vec<Item>, properties: Properties) -> Rc<Job> {
 
 fn enqueue(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>, rules: Rules) -> Rc<Job> {
     let job = new_job(op, items, dest, trash, properties, rules);
+    put(&job);
+    job
+}
+
+fn put(job: &Rc<Job>) {
     JOBS.with(|j| j.borrow_mut().push(job.clone()));
     changed();
     schedule();
-    job
 }
 
 fn new_job(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, properties: Option<Properties>, rules: Rules) -> Rc<Job> {
@@ -397,6 +432,7 @@ fn new_job(op: Op, items: Vec<Item>, dest: Option<Location>, trash: bool, proper
         trash,
         properties,
         rules: Arc::new(rules),
+        quiet: false,
         errors: RefCell::default(),
         state: RefCell::new(State::Queued),
         progress: RefCell::new(Arc::new(Progress::default())),
@@ -501,7 +537,9 @@ fn start(job: &Rc<Job>) {
         });
         changed();
         schedule();
-        afterwards::count(failed, busy() == 0);
+        if !job.quiet {
+            afterwards::count(failed, busy() == 0);
+        }
     });
 }
 
@@ -766,7 +804,7 @@ fn queue_text() -> String {
     let mut out = String::new();
     for (n, j) in jobs().iter().enumerate() {
         let state = j.state.borrow().clone();
-        if matches!(state, State::Done | State::Stopped) || j.op == Op::Properties {
+        if matches!(state, State::Done | State::Stopped) || j.op == Op::Properties || j.quiet {
             continue;
         }
         let Some(fixed) = j.text.get_or_init(|| queuefile::fixed(j.op, &j.items, j.dest.as_ref(), j.trash, &j.rules)) else { continue };
@@ -1032,17 +1070,24 @@ async fn execute_item(job: &Job, n: usize, progress: &Arc<Progress>) -> Result<(
             let dest = job.dest.clone().expect("copy and move have a destination");
             let target = dest.join(&item.target_name);
             let within = job.done.borrow_mut().part(n).within.clone();
+            let rules = &rules_of(item, &job.rules);
             match (&item.src, &target) {
                 (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
-                    if a == b && on_server(a, from, to, item, job.op == Op::Move, &job.rules, &within, progress).await? {
+                    if a == b && on_server(a, from, to, item, job.op == Op::Move, rules, &within, progress).await? {
                         return Ok(());
                     }
-                    relay(job, n, &target, progress).await
+                    relay(job, n, &target, rules, progress).await
                 }
-                _ => transfer_item(item, &target, job.op == Op::Move, false, &job.rules, &within, progress).await,
+                _ => transfer_item(item, &target, job.op == Op::Move, false, rules, &within, progress).await,
             }
         }
     }
+}
+
+/// An item with a target such as "a/b" is in the folder "a" of what a sync
+/// compared, and its masks count from there.
+fn rules_of(item: &Item, rules: &Arc<Rules>) -> Arc<Rules> {
+    if item.is_dir && item.target_name.contains('/') && !rules.masks.is_empty() { Arc::new(rules.within(&item.target_name)) } else { rules.clone() }
 }
 
 /// An item that is done, for the log.
@@ -1102,7 +1147,7 @@ async fn checked(from: Option<&Pool>, to: Option<&Pool>, o: &Options, progress: 
 }
 
 /// Between two servers: through a temporary folder on this computer.
-async fn relay(job: &Job, n: usize, target: &Location, progress: &Arc<Progress>) -> Result<(), Failure> {
+async fn relay(job: &Job, n: usize, target: &Location, rules: &Arc<Rules>, progress: &Arc<Progress>) -> Result<(), Failure> {
     let item = &job.items[n];
     let (within, folder, fetched) = {
         let mut done = job.done.borrow_mut();
@@ -1116,16 +1161,16 @@ async fn relay(job: &Job, n: usize, target: &Location, progress: &Arc<Progress>)
     };
     let here = Item { src: Location::Local(folder.join(item.src.name())), ..item.clone() };
     if fetched {
-        progress.skip(size_of(std::slice::from_ref(&here), &job.rules).await.unwrap_or(0));
+        progress.skip(size_of(std::slice::from_ref(&here), rules).await.unwrap_or(0));
     } else {
         // What is already at the target counts there.
-        let first = Arc::new(Rules { replace: Replace::All, ..(*job.rules).clone() });
+        let first = Arc::new(Rules { replace: Replace::All, ..(**rules).clone() });
         transfer_item(item, &here.src, false, true, &first, &within, progress).await?;
         if let Some(r) = &mut job.done.borrow_mut().part(n).relay {
             r.fetched = true;
         }
     }
-    transfer_item(&here, target, false, false, &job.rules, &within, progress).await?;
+    transfer_item(&here, target, false, false, rules, &within, progress).await?;
     if job.op == Op::Move {
         delete(item, false, progress).await?;
     }
@@ -1136,19 +1181,18 @@ async fn relay(job: &Job, n: usize, target: &Location, progress: &Arc<Progress>)
 async fn size_of(items: &[Item], rules: &Arc<Rules>) -> Option<u64> {
     let some_stay = !rules.masks.is_empty() || !rules.hidden;
     let mut total = 0u64;
-    let mut local: Vec<PathBuf> = Vec::new();
+    let mut local: Vec<(PathBuf, Arc<Rules>)> = Vec::new();
     let mut remote: std::collections::HashMap<crate::vfs::Server, Vec<String>> = Default::default();
     for i in items {
         match (&i.src, i.is_dir) {
             (_, false) => total += i.size,
-            (Location::Local(p), true) => local.push(p.clone()),
+            (Location::Local(p), true) => local.push((p.clone(), rules_of(i, rules))),
             (Location::Remote { .. }, true) if some_stay => return None,
             (Location::Remote { server, path }, true) => remote.entry(server.clone()).or_default().push(path.clone()),
         }
     }
     if !local.is_empty() {
-        let rules = rules.clone();
-        total += crate::rt::blocking(move || local.iter().map(|p| size_with(p, Path::new(""), &rules)).sum::<u64>()).await;
+        total += crate::rt::blocking(move || local.iter().map(|(p, rules)| size_with(p, Path::new(""), rules)).sum::<u64>()).await;
     }
     for (server, paths) in remote {
         let conn = crate::conn::get(&server).await.ok()?;

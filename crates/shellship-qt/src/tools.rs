@@ -13,12 +13,14 @@ use shellship_model::fileops;
 use shellship_model::jobs::Item;
 use shellship_model::links::Link;
 use shellship_model::renames::Renames;
+use shellship_model::saved::Saved;
+use shellship_model::sync::Sync;
 use shellship_model::tool::{Mark, News, Tell, Tool};
 use shellship_model::vfs::Location;
 
 use crate::ffi::{arg, browser, out};
 use crate::more::done;
-use crate::ops::{TRANSFER_NOTHING, answer, chosen};
+use crate::ops::{TRANSFER_NOTHING, answer, chosen, indices};
 use crate::options::{FIELD, ROW, lines};
 
 /// The open tool, and what its window was not told yet.
@@ -38,6 +40,8 @@ struct Wanted {
 
 thread_local! {
     static WANTED: RefCell<Option<Wanted>> = const { RefCell::new(None) };
+    /// The one to open next.
+    static NEXT: RefCell<Option<Rc<dyn Tool>>> = const { RefCell::new(None) };
     static OPEN: RefCell<Option<Rc<Open>>> = const { RefCell::new(None) };
 }
 
@@ -60,6 +64,12 @@ impl Open {
                 News::Failed(errors) => format!("failed{FIELD}{}", errors.join("\n")),
                 News::Options => "options".to_string(),
                 News::Close => "close".to_string(),
+                News::Started => "started".to_string(),
+                News::Replace(tool) => {
+                    NEXT.with(|n| *n.borrow_mut() = Some(tool));
+                    "replace".to_string()
+                }
+                News::Ask { title, value } => format!("ask{FIELD}{title}{FIELD}{value}"),
                 News::Transfer { items, dest, taken, is_move } => {
                     WANTED.with(|w| *w.borrow_mut() = Some(Wanted { items, dest, taken, is_move }));
                     "transfer".to_string()
@@ -96,6 +106,19 @@ pub unsafe extern "C" fn shellship_tool_rename(id: u64, idx: *const u32, n: u32)
     let Some(b) = browser(id) else { return };
     let taken = b.entries().iter().map(|e| e.name.clone()).collect();
     open(Renames::open(&b.location(), unsafe { chosen(id, idx, n) }, taken));
+}
+
+/// Compare the folders of browsers `left` and `right`; `idx`: selected entries of `active`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_sync(left: u64, right: u64, active: u64, idx: *const u32, n: u32) {
+    let (Some(l), Some(r)) = (browser(left), browser(right)) else { return };
+    let selected = unsafe { chosen(active, idx, n) }.into_iter().map(|e| e.name).collect();
+    open(Sync::open(&l.location(), &r.location(), selected));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_saved() {
+    open(Saved::open());
 }
 
 /// Pack entries `idx` of browser `id` into an archive.
@@ -155,6 +178,75 @@ pub extern "C" fn shellship_tool_close() {
     }
 }
 
+/// The tool of the news "replace" is the open one now.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_replace() -> bool {
+    let Some(next) = NEXT.with(|n| n.borrow_mut().take()) else { return false };
+    shellship_tool_close();
+    open(next);
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_window() -> *mut c_char {
+    out(now().map_or("tool-form", |o| o.tool.window()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_halves() -> bool {
+    now().is_some_and(|o| o.tool.halves())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_checks() -> bool {
+    now().is_some_and(|o| o.tool.checks())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_begin() {
+    if let Some(o) = now() {
+        o.tool.clone().begin(o.tell());
+    }
+}
+
+/// What can be done with these lines: an id and a label each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_menu(lines: *const u32, n: u32) -> *mut c_char {
+    let lines: Vec<usize> = unsafe { indices(lines, n) }.iter().map(|n| *n as usize).collect();
+    let menu = now().map(|o| o.tool.menu(&lines)).unwrap_or_default();
+    out(menu.iter().map(|(id, label)| format!("{id}{FIELD}{label}")).collect::<Vec<_>>().join(ROW))
+}
+
+/// The further buttons: an id, a label, and 1 when it can be pressed.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_buttons() -> *mut c_char {
+    let all = now().map(|o| o.tool.buttons()).unwrap_or_default();
+    out(all.iter().map(|(id, label, on)| format!("{id}{FIELD}{label}{FIELD}{}", *on as u8)).collect::<Vec<_>>().join(ROW))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_act(id: *const c_char, lines: *const u32, n: u32) {
+    if let Some(o) = now() {
+        let lines: Vec<usize> = unsafe { indices(lines, n) }.iter().map(|n| *n as usize).collect();
+        o.tool.clone().act(&unsafe { arg(id) }, &lines, &o.tell());
+    }
+}
+
+/// The name that the news "ask" asked for.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_answered(text: *const c_char) {
+    if let Some(o) = now() {
+        o.tool.clone().answered(&unsafe { arg(text) }, &o.tell());
+    }
+}
+
+/// Which folders are kept in sync, for the main window; "!" before it when something is wrong.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_kept() -> *mut c_char {
+    let (text, wrong) = shellship_model::keeping::summary();
+    out(format!("{}{text}", if wrong { "!" } else { "" }))
+}
+
 /// Start what the news "transfer" is about; the result is that of shellship_transfer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_tool_transfer(plan: *mut u64, heading: *mut *mut c_char, body: *mut *mut c_char) -> i32 {
@@ -162,7 +254,7 @@ pub unsafe extern "C" fn shellship_tool_transfer(plan: *mut u64, heading: *mut *
     unsafe { answer(fileops::transfer(w.items, &w.dest, w.taken, w.is_move, None), plan, heading, body) }
 }
 
-/// `req` is answered with the next news: changed, options, done, failed, show, transfer or close.
+/// `req` is answered with the next news, see bridge.h.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_tool_wait(req: u64) {
     if let Some(o) = now() {
@@ -206,7 +298,7 @@ pub extern "C" fn shellship_tool_count() -> u32 {
     now().map_or(0, |o| o.tool.count() as u32)
 }
 
-/// 0 plain, 1 dim or 2 a problem, the hint, then the cells.
+/// 0 plain, 1 dim or 2 a problem, then " " without a box, "0" or "1" for its box, the hint and the cells.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_tool_line(n: u32) -> *mut c_char {
     let Some(o) = now() else { return out("") };
@@ -216,7 +308,8 @@ pub extern "C" fn shellship_tool_line(n: u32) -> *mut c_char {
         Mark::Dim => 1,
         Mark::Problem => 2,
     };
-    out(format!("{mark}{FIELD}{}{FIELD}{}", l.hint, l.cells.join(FIELD)))
+    let check = l.check.map_or(" ", |on| if on { "1" } else { "0" });
+    out(format!("{mark}{check}{FIELD}{}{FIELD}{}", l.hint, l.cells.join(FIELD)))
 }
 
 #[unsafe(no_mangle)]

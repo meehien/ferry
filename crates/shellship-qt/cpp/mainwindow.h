@@ -133,6 +133,8 @@ private:
     QSplitter *m_vertical;
     Sidebar *m_sidebar;
     TransfersPanel *m_transfers;
+    void showKept();
+    QToolButton *m_kept = nullptr;
     QToolButton *m_transfersButton;
     QMenu *m_favorites;
     QMenu *m_commands;

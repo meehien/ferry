@@ -70,9 +70,6 @@ void event(uint64_t id, int32_t kind, const char *text) {
     case SHELLSHIP_EVENT_KEYS:
         emit Hub::instance()->keysChanged(t);
         return;
-    case SHELLSHIP_EVENT_SYNC:
-        emit Hub::instance()->syncDone(t);
-        return;
     case SHELLSHIP_EVENT_LOG:
         emit Hub::instance()->logChanged(t.toInt());
         return;

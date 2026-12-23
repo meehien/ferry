@@ -13,7 +13,7 @@
 mod actions;
 mod commands;
 mod exec;
-mod keys_sync;
+mod keys;
 mod layout;
 mod log;
 mod more;
@@ -29,7 +29,7 @@ mod ffi;
 
 pub use commands::*;
 pub use ffi::*;
-pub use keys_sync::*;
+pub use keys::*;
 pub use layout::*;
 pub use log::*;
 pub use more::*;

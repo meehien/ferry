@@ -1,15 +1,13 @@
-//! The C interface for the SSH Keys window and Compare and Sync.
+//! The C interface for the SSH Keys window.
 
-use std::cell::RefCell;
 use std::ffi::{CString, c_char};
 use std::path::PathBuf;
 
 use shellship_model::keys::{self, KeyType};
 use shellship_model::keystore;
-use shellship_model::sync::{self, Action, Diff, Meta, Mode, Opts};
 use shellship_model::vfs::{Location, Server};
 
-use crate::ffi::{EVENT_KEYS, EVENT_SYNC, arg, browser, host, out};
+use crate::ffi::{EVENT_KEYS, arg, host, out};
 
 fn toast(text: &str) {
     let t = CString::new(text.replace('\0', "")).unwrap_or_default();
@@ -270,96 +268,4 @@ pub extern "C" fn shellship_forget_known_host(line: u32) -> *mut c_char {
         Ok(()) => std::ptr::null_mut(),
         Err(e) => out(e),
     }
-}
-
-// ---- compare and sync -------------------------------------------------------------------------
-
-struct Compared {
-    left: Location,
-    right: Location,
-    diffs: Vec<Diff>,
-}
-
-thread_local! {
-    static COMPARED: RefCell<Option<Compared>> = const { RefCell::new(None) };
-}
-
-/// Compare the folders of browsers `left` and `right` (mode 0 left→right,
-/// 1 right→left, 2 both ways). The result comes as EVENT_SYNC (text: an
-/// error, or null); read it with shellship_sync_count/shellship_sync_item.
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_sync_compare(left: u64, right: u64, mode: u32, subfolders: bool, hidden: bool, delete_orphans: bool, size_only: bool) {
-    let (Some(l), Some(r)) = (browser(left), browser(right)) else { return };
-    let (left, right) = (l.location(), r.location());
-    let done = |err: Option<String>| {
-        let t = err.map(|e| CString::new(e.replace('\0', "")).unwrap_or_default());
-        (host().event)(0, EVENT_SYNC, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
-    };
-    if [&left, &right].iter().any(|l| matches!(l, Location::Remote { path, .. } if path.is_empty())) {
-        done(Some("Wait until both folders have opened".into()));
-        return;
-    }
-    let mode = [Mode::LeftToRight, Mode::RightToLeft, Mode::Both].get(mode as usize).copied().unwrap_or(Mode::LeftToRight);
-    let opts = Opts { mode, delete_orphans: delete_orphans && mode != Mode::Both, size_only };
-    shellship_model::exec::spawn_local(async move {
-        let (a, b) = (sync::scan(&left, subfolders, hidden).await, sync::scan(&right, subfolders, hidden).await);
-        match (a, b) {
-            (Ok(a), Ok(b)) => {
-                let diffs = sync::compare(&a, &b, &opts);
-                COMPARED.with(|c| *c.borrow_mut() = Some(Compared { left, right, diffs }));
-                done(None);
-            }
-            (Err(e), _) | (_, Err(e)) => done(Some(format!("Can't compare: {e}"))),
-        }
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_sync_count() -> u32 {
-    COMPARED.with(|c| c.borrow().as_ref().map_or(0, |c| c.diffs.len() as u32))
-}
-
-fn describe(m: Option<Meta>) -> String {
-    match m {
-        None => "—".into(),
-        Some(m) if m.is_dir => "folder".into(),
-        Some(m) => format!("{} · {}", shellship_model::fmt::human_size(m.size), shellship_model::fmt::time(m.mtime)),
-    }
-}
-
-/// Difference `i`: "relative path\taction\treason\tleft\tright\tsize", action
-/// one of copy-right, copy-left, delete-right, delete-left, conflict; size is
-/// what a copy moves (bytes).
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_sync_item(i: u32) -> *mut c_char {
-    COMPARED.with(|c| {
-        let c = c.borrow();
-        let Some(d) = c.as_ref().and_then(|c| c.diffs.get(i as usize)) else { return std::ptr::null_mut() };
-        let action = match d.action {
-            Action::CopyRight => "copy-right",
-            Action::CopyLeft => "copy-left",
-            Action::DeleteRight => "delete-right",
-            Action::DeleteLeft => "delete-left",
-            Action::Conflict => "conflict",
-        };
-        let size = match d.action {
-            Action::CopyRight => d.left.map_or(0, |m| m.size),
-            Action::CopyLeft => d.right.map_or(0, |m| m.size),
-            _ => 0,
-        };
-        let rel = format!("{}{}", d.rel, if d.is_dir { "/" } else { "" });
-        out(format!("{}\t{action}\t{}\t{}\t{}\t{size}", clean(&rel), d.reason, describe(d.left), describe(d.right)))
-    })
-}
-
-/// Queue the chosen differences (indices) as jobs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_sync_run(idx: *const u32, n: u32) {
-    let idx = if idx.is_null() || n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(idx, n as usize) } };
-    COMPARED.with(|c| {
-        let c = c.borrow();
-        let Some(c) = c.as_ref() else { return };
-        let chosen: Vec<Diff> = idx.iter().filter_map(|&i| c.diffs.get(i as usize)).filter(|d| d.action != Action::Conflict).cloned().collect();
-        sync::queue(&chosen, &c.left, &c.right);
-    });
 }

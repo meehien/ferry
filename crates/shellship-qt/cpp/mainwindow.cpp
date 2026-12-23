@@ -38,7 +38,6 @@
 #include "logwindow.h"
 #include "messagebox.h"
 #include "optionrow.h"
-#include "syncdialog.h"
 #include "pane.h"
 #include "quickopen.h"
 #include "settingsdialog.h"
@@ -111,7 +110,12 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
     m_transfersButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_transfersButton->setIcon(QIcon::fromTheme(QStringLiteral("folder-download")));
     m_transfersButton->setText(tr("No transfers"));
+    m_kept = new QToolButton(this);
+    m_kept->setAutoRaise(true);
+    m_kept->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    statusBar()->addPermanentWidget(m_kept);
     statusBar()->addPermanentWidget(m_transfersButton);
+    showKept();
     connect(m_transfers, &TransfersPanel::summaryChanged, this, [this](const QString &summary, int percent) {
         QString text = summary.isEmpty() ? tr("No transfers") : summary;
         if (!summary.isEmpty() && percent >= 0)
@@ -136,7 +140,19 @@ TabView *MainWindow::activeTab() const { return m_active ? m_active->current() :
 
 void MainWindow::toast(const QString &text) { statusBar()->showMessage(text, 6000); }
 
-void MainWindow::jobsChanged() { m_transfers->update(); }
+void MainWindow::jobsChanged() {
+    m_transfers->update();
+    showKept();
+}
+
+// Folders that are kept in sync, in the status bar.
+void MainWindow::showKept() {
+    const QString text = take(shellship_kept());
+    const bool wrong = text.startsWith(QLatin1Char('!'));
+    m_kept->setIcon(QIcon::fromTheme(wrong ? QStringLiteral("dialog-warning") : QStringLiteral("folder-sync")));
+    m_kept->setText(wrong ? text.mid(1) : text);
+    m_kept->setVisible(!text.isEmpty());
+}
 
 void MainWindow::folderChanged(const QString &encoded) {
     for (TabView *t : TabView::all())
@@ -231,6 +247,11 @@ void MainWindow::buildActions() {
     act("document-encrypt", "checksums", [this] { checksums(); });
     act("document-preview", "preview", [this] { preview(); }, {Qt::Key_Space});
     act("folder-sync", "sync", [this] { compareAndSync(); });
+    QAction *saved = act("folder-saved-search", "saved", [this] {
+        shellship_tool_saved();
+        showTool();
+    });
+    connect(m_kept, &QToolButton::clicked, saved, &QAction::trigger);
     act("dialog-password", "ssh-keys", [this] { sshKeys(); });
     act("project-development", "workspaces", [this] { workspaces(); });
     act("edit-select", "quick-select", [this] { if (auto *t = activeTab()) quickSelect(t, this); });
@@ -1476,6 +1497,8 @@ void MainWindow::showTool() {
         const int r = shellship_tool_transfer(&plan, &heading, &body);
         transferAnswer(r, plan, take(heading), take(body));
     });
+    connect(w, &ToolWindow::started, this, [this] { m_transfersAction->setChecked(true); });
+    connect(w, &ToolWindow::replaced, this, &MainWindow::showTool);
     connect(w, &ToolWindow::wanted, this, [this](const QString &folder, const QString &name) {
         if (TabView *t = activeTab())
             t->navigateSelecting(folder, name);
@@ -1512,10 +1535,9 @@ void MainWindow::compareAndSync() {
     TabView *r = m_panes[1]->current();
     if (!l || !r)
         return;
-    auto *d = new SyncDialog(l->id(), r->id(), l->display(), r->display(), activeTab()->viewOption(TabView::ShowHidden) == QLatin1String("1"), this);
-    d->setAttribute(Qt::WA_DeleteOnClose);
-    connect(d, &SyncDialog::synced, this, [this] { m_transfersAction->setChecked(true); });
-    d->open();
+    const QVector<quint32> idx = activeTab()->selectedIndices();
+    shellship_tool_sync(l->id(), r->id(), activeTab()->id(), idx.constData(), idx.size());
+    showTool();
 }
 
 void MainWindow::sshKeys() {

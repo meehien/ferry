@@ -114,7 +114,7 @@ crates/shellship-qt/src/actions.rs	unsafe: 7
 crates/shellship-qt/src/commands.rs	unsafe: 28
 crates/shellship-qt/src/exec.rs	unsafe: 2
 crates/shellship-qt/src/ffi.rs	unsafe: 71
-crates/shellship-qt/src/keys_sync.rs	unsafe: 52
+crates/shellship-qt/src/keys.rs	unsafe: 46
 crates/shellship-qt/src/layout.rs	unsafe: 6
 crates/shellship-qt/src/log.rs	unsafe: 18
 crates/shellship-qt/src/more.rs	unsafe: 80
@@ -123,6 +123,6 @@ crates/shellship-qt/src/options.rs	unsafe: 59
 crates/shellship-qt/src/sums.rs	unsafe: 18
 crates/shellship-qt/src/tabs.rs	unsafe: 23
 crates/shellship-qt/src/toolbar.rs	unsafe: 21
-crates/shellship-qt/src/tools.rs	unsafe: 35
+crates/shellship-qt/src/tools.rs	unsafe: 56
 crates/shellship-qt/src/views.rs	unsafe: 26
 crates/shellship-qt/src/watch.rs	unsafe: 7

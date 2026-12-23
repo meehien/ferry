@@ -99,6 +99,7 @@ pub const ACTIONS: &[Action] = &[
     a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
     a(SERVERS, "open-vscode", "Open in VS Code", ""),
     a(SERVERS, "sync", "Compare and Sync…", "Ctrl+Shift+Y"),
+    a(SERVERS, "saved", "Saved Syncs and Searches…", "Ctrl+Alt+S"),
     a(SERVERS, "workspaces", "Workspaces…", "Ctrl+Alt+W"),
     a(SERVERS, "show-log", "Log", "Ctrl+Shift+L"),
     a(SERVERS, "edit-commands", "Edit Commands…", ""),
@@ -300,7 +301,7 @@ pub fn main_menu() -> Vec<Entry> {
     let mut m = acts(&["new-tab", "connect", "quick-open", "-"]);
     m.push(Entry::Sub("View", view()));
     m.push(Entry::Sub("Selection", acts(&["select-all", "select-invert", "quick-select"])));
-    let mut tools = acts(&["find", "sync", "open-vscode", "workspaces", "show-log"]);
+    let mut tools = acts(&["find", "sync", "saved", "open-vscode", "workspaces", "show-log"]);
     tools.push(Entry::Own("commands"));
     m.push(Entry::Sub("Tools", tools));
     m.push(Entry::Sub("Server", acts(&["connection-settings", "server-information", "ssh-keys", "disconnect"])));
@@ -324,7 +325,7 @@ pub fn menu_bar() -> Vec<Entry> {
     let mut go = acts(&["back", "forward", "go-up", "go-home", "-", "quick-open"]);
     go.push(Entry::Own("favorites"));
     go.push(act("add-favorite"));
-    let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "workspaces", "terminal", "open-vscode"]);
+    let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "terminal", "open-vscode"]);
     tools.extend([Entry::Own("commands"), Entry::Line]);
     tools.extend(acts(&["ssh-keys", "connection-settings", "server-information", "show-log"]));
     vec![

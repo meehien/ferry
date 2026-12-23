@@ -3,10 +3,12 @@
 #pragma once
 
 #include <QDialog>
+#include <QVector>
 
 class LineModel;
 class QLabel;
 class QPushButton;
+class QTreeView;
 
 class ToolWindow : public QDialog {
     Q_OBJECT
@@ -22,14 +24,26 @@ signals:
     void wanted(const QString &folder, const QString &name);
     // Call shellship_tool_transfer.
     void transferWanted();
+    // Transfers run now.
+    void started();
+    // Another tool is open instead, and needs a window.
+    void replaced();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void refresh();
     void reloadOptions();
     void wait();
     void news(const QString &text);
+    void menu(const QPoint &at);
+    QVector<quint32> chosen() const;
 
     LineModel *m_lines = nullptr;
     QLabel *m_status;
     QPushButton *m_go;
+    QTreeView *m_view = nullptr;
+    QList<QPushButton *> m_further;
+    bool m_replaced = false;
 };

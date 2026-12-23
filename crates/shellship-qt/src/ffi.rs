@@ -253,7 +253,6 @@ pub const EVENT_REFRESH: i32 = 11;
 /// For id 0: keys, the agent or known_hosts changed (text: "passphrase:<path>" after a passphrase change).
 pub const EVENT_KEYS: i32 = 12;
 /// For id 0: Compare finished (text: an error, or null).
-pub const EVENT_SYNC: i32 = 13;
 /// For id 0: a request finished (text: "req\t<result>").
 pub const EVENT_DONE: i32 = 14;
 /// For id 0: a folder listing is ready (text: "req" or "req\t<error>").

@@ -320,6 +320,8 @@ pub fn activity_bar() -> gtk::Box {
     b.append(&progress);
     b.append(&meta);
     b.append(&gtk::Box::builder().hexpand(true).build());
+    let kept = gtk::Button::builder().action_name("win.saved").css_classes(["flat", "meta"]).visible(false).build();
+    b.append(&kept);
     b.append(&queued);
     b.append(&pause);
     b.append(&gtk::ToggleButton::builder().icon_name("shellship-activities-symbolic").tooltip_text("Transfers (Ctrl+Shift+T)").action_name("win.show-transfers").css_classes(["flat"]).build());
@@ -329,6 +331,10 @@ pub fn activity_bar() -> gtk::Box {
         if weak.upgrade().is_none() {
             return false;
         }
+        let (text, wrong) = shellship_model::keeping::summary();
+        kept.set_visible(!text.is_empty());
+        kept.set_label(&text);
+        if wrong { kept.add_css_class("error") } else { kept.remove_css_class("error") }
         let all = jobs::shown();
         let active: Vec<_> = all.iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Paused)).collect();
         let waiting = all.iter().filter(|j| *j.state.borrow() == State::Queued).count();

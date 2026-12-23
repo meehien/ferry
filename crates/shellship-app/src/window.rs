@@ -543,7 +543,13 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     });
 
     // M5: compare and sync, info, and helpers for the context menu.
-    add(window, ctx, "sync", crate::sync::dialog);
+    add(window, ctx, "sync", |c| {
+        let (Some(l), Some(r), Some(t)) = (c.pane(0).current(), c.pane(1).current(), c.active_tab()) else { return };
+        let selected = t.selected_entries().into_iter().map(|e| e.name).collect();
+        let (l, r) = (l.loc.borrow().clone(), r.loc.borrow().clone());
+        crate::toolwin::present(c, shellship_model::sync::Sync::open(&l, &r, selected));
+    });
+    add(window, ctx, "saved", |c| crate::toolwin::present(c, shellship_model::saved::Saved::open()));
     add(window, ctx, "get-info", crate::info::dialog);
     add(window, ctx, "checksums", crate::checksums::dialog);
     add(window, ctx, "open-selected", with_tab(|t| t.open_selected()));
