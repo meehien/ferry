@@ -70,6 +70,10 @@ public:
     void invertSelection();
     // The line with the text that names must have.
     void toggleFilter();
+    // The text that the list is narrowed to
+    QString filter() const;
+    void setFilter(const QString &text);
+    void closeFilter();
     // Its folder was read.
     bool listed() const { return m_listed; }
     // Mark what differs from the list of `other`; null: nothing.
@@ -80,6 +84,7 @@ public:
     static QList<TabView *> all();
 
 signals:
+    void filterChanged();
     // The location or the listing changed (tab title, status line).
     void changed();
     // The location changed from `from` to `to` (Sync Browsing).
@@ -102,12 +107,11 @@ protected:
     void keyboardMenu(QAbstractItemView *view);
     bool eventFilter(QObject *watched, QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
-    // A new highlight colour (Settings, or the desktop's): tint the path bar again.
+    // New colours (Settings, or the desktop's) for the path bar.
     void changeEvent(QEvent *event) override;
 
 private:
     bool mouseButton(QMouseEvent *event);
-    void closeFilter();
     void focusFirst();
     void askFree();
     void showListing(bool again);

@@ -328,7 +328,7 @@ pub fn scenes() -> Vec<Scene> {
         a.menus.hover(0, 4, (0.0, 0.0));
     }));
     add("menu-of-connections", Box::new(|a| {
-        a.menus.open(act::entries(shellship_model::actions::connections_button()), (420.0, 60.0), 0.0, 0.0);
+        a.menus.open(act::entries(shellship_model::actions::connections_button(false)), (420.0, 60.0), 0.0, 0.0);
         settle();
         let n = a.menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
         a.menus.hover(0, n.expect("all connections"), (0.0, 0.0));
@@ -340,7 +340,7 @@ pub fn scenes() -> Vec<Scene> {
     }));
     add("menu-of-the-folder", Box::new(|_| act::context_menu(false, (300.0, 200.0))));
     add("menu-of-a-column", Box::new(|_| act::head_menu("size", (400.0, 120.0))));
-    add("menu-of-the-toolbar", Box::new(|_| bars::bar_menu(500.0, 60.0)));
+    add("menu-of-the-toolbar", Box::new(|_| bars::bar_menu("end:2", 500.0, 60.0)));
     add("log", Box::new(|a| a.bottom.open(1)));
     add("path", Box::new(|a| {
         a.bottom.toggle(1);
@@ -399,7 +399,12 @@ pub fn scenes() -> Vec<Scene> {
     add("quick-select", run("quick-select"));
     add("view-options", run("view-options"));
     add("tab-options", run("tab-options"));
-    add("connections", run("connect"));
+    add("connect", run("connect"));
+    add("connections", run("manage-connections"));
+    add("menu-of-favorites", Box::new(|a| {
+        a.menus.open(bars::favorites(), (420.0, 60.0), 0.0, 0.0);
+        a.menus.hover(0, 0, (0.0, 0.0));
+    }));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
     add("server", Box::new(|_| sheets::small::server(&shellship_model::vfs::Server::new("web"))));
     add("keys", Box::new(|_| drop(keys())));
@@ -461,6 +466,13 @@ pub fn scenes() -> Vec<Scene> {
         act::run("show-status-bar");
         a.ui.set_mac(true);
         a.change(crate::app::TOOLS);
+    }));
+    for style in settings::ToolbarStyle::ALL {
+        add(&format!("toolbar-on-macos-{}", style.id()), Box::new(move |_| settings::update(Change::Toolbar, |s| s.toolbar.set_style(style))));
+    }
+    add("toolbar-menu-on-macos", Box::new(|_| {
+        settings::update(Change::Toolbar, |s| s.toolbar.set_style(settings::ToolbarStyle::ActionLabels));
+        bars::bar_menu("", 600.0, 30.0);
     }));
     add("settings-on-macos", run("preferences"));
     add("no-toolbar-on-macos", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.visible = false)));

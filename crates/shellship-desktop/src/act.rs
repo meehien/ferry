@@ -37,7 +37,7 @@ pub fn run(id: &str) {
         "quick-open" => sheets::small::quick_open(""),
         "add-favorite" => {
             let loc = t.loc();
-            let on = !settings::peek(|s| s.favorites.contains(&loc.encode()));
+            let on = !places::is_favorite(&loc);
             places::set_favorite(&loc, on);
             a.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
         }
@@ -135,7 +135,8 @@ pub fn run(id: &str) {
             a.toast(if on { "Sync Browsing on: steps repeat in the other pane" } else { "Sync Browsing off" });
             a.change(TOOLS);
         }
-        "connect" => sheets::connection::open(None),
+        "connect" => sheets::connection::quick(),
+        "manage-connections" => sheets::connection::open(None),
         "favorite-connection" => on_server(|s| {
             let on = !sites::is_favorite(&s);
             sites::set_favorite(&s, on);
@@ -218,7 +219,7 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "show-status-bar" => settings::peek(|s| s.status_bar),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
-        "favorite-connection" => return t.loc().server().map_or((false, Some(false)), |s| (true, Some(sites::is_favorite(s)))),
+        "favorite-connection" => return t.loc().server().map_or((false, None), |_| (true, None)),
         "go-up" => return (t.loc().parent().is_some(), None),
         _ => match id.split_once("::") {
             Some(("view-mode", m)) => t.view.borrow().mode == m,
@@ -248,6 +249,12 @@ fn named(id: &'static str, label: &str) -> Item {
     }
 }
 
+/// Is the server of the tab a favorite?
+#[must_use]
+pub fn on_favorite() -> bool {
+    app().tab().loc().server().is_some_and(sites::is_favorite)
+}
+
 /// macOS always shows the menus.
 #[must_use]
 pub fn is_here(id: &str) -> bool {
@@ -269,8 +276,8 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                         app().go(crate::bars::home_of(&s.server), false);
                     }
                 }),
-                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own))),
-                Entry::Own(own @ "favorite-connections") => Item::sub("Favorite Connections", move || entries(actions::connections(own))),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own, on_favorite()))),
+                Entry::Own(own @ "favorite-connections") => Item::sub("Favorite Connections", move || entries(actions::connections(own, on_favorite()))),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
                 Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),
@@ -359,7 +366,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
         f.archive = all.iter().any(|e| !e.is_dir && shellship_model::archives::is_archive(e));
         entries(actions::selection_menu(f))
     } else {
-        f.favorite = settings::peek(|s| s.favorites.contains(&loc.encode()));
+        f.favorite = places::is_favorite(&loc);
         let mut m = entries(actions::folder_menu(f));
         // A way back while a bar is hidden.
         let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.mac(), s.toolbar.visible));

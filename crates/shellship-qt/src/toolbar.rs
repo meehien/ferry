@@ -5,9 +5,9 @@
 use std::ffi::c_char;
 
 use shellship_model::options::show_bars;
-use shellship_model::settings::{self, Change, ToolbarStyle, Zone};
+use shellship_model::settings::{self, Change, Zone};
 use shellship_model::theme::{self, Rgb};
-use shellship_model::toolbar::{self, Kind, Payload, apply_drop, parse_payload};
+use shellship_model::toolbar::{self, Kind, MenuLine, Payload, apply_drop, parse_payload};
 use shellship_model::icons;
 
 use crate::ffi::{arg, out};
@@ -41,23 +41,14 @@ pub unsafe extern "C" fn shellship_toolbar_set_label(id: *const c_char, shown: i
     });
 }
 
-/// "style" (a ToolbarStyle id), "position" (top/bottom/left/right),
 /// "visible" or "menu-bar" (true/false).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_toolbar_set(name: *const c_char, value: *const c_char) {
     let (name, value) = unsafe { (arg(name), arg(value)) };
-    settings::update(Change::Toolbar, |s| {
-        match name.as_str() {
-            "visible" => return show_bars(s, Some(value == "true"), None),
-            "menu-bar" => return show_bars(s, None, Some(value == "true")),
-            _ => {}
-        }
-        let t = &mut s.toolbar;
-        match name.as_str() {
-            "style" => t.set_style(ToolbarStyle::parse(&value)),
-            "position" if ["top", "bottom", "left", "right"].contains(&value.as_str()) => t.position = value.clone(),
-            _ => {}
-        }
+    settings::update(Change::Toolbar, |s| match name.as_str() {
+        "visible" => show_bars(s, Some(value == "true"), None),
+        "menu-bar" => show_bars(s, None, Some(value == "true")),
+        _ => {}
     });
 }
 
@@ -109,10 +100,32 @@ pub extern "C" fn shellship_toolbar_items() -> *mut c_char {
     out(toolbar::items().into_iter().map(line).collect::<Vec<_>>().join(ROW))
 }
 
-/// What the buttons show: "id\tlabel" per line.
+/// The menu of the item at `place` ("end:2", or empty): rows of do (id, label, and 1 or 0 for one of a choice),
+/// action (id), sub (label) up to its end, and line.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_toolbar_styles() -> *mut c_char {
-    out(ToolbarStyle::ALL.iter().map(|s| format!("{}\t{}", s.id(), s.label())).collect::<Vec<_>>().join("\n"))
+pub unsafe extern "C" fn shellship_toolbar_menu(place: *const c_char) -> *mut c_char {
+    fn add(menu: Vec<MenuLine>, rows: &mut Vec<String>) {
+        for l in menu {
+            match l {
+                MenuLine::Do { id, label, on } => rows.push(["do", &id, &label, on.map_or("", |on| if on { "1" } else { "0" })].join(FIELD)),
+                MenuLine::Action(id) => rows.push(["action", id].join(FIELD)),
+                MenuLine::Sub(label, inside) => {
+                    rows.push(["sub", label].join(FIELD));
+                    add(inside, rows);
+                    rows.push("end".into());
+                }
+                MenuLine::Line => rows.push("line".into()),
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    add(toolbar::menu(toolbar::parse_place(&unsafe { arg(place) })), &mut rows);
+    out(rows.join(ROW))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_toolbar_act(place: *const c_char, id: *const c_char) {
+    toolbar::act(toolbar::parse_place(&unsafe { arg(place) }), &unsafe { arg(id) });
 }
 
 /// The colours of the theme, those that are derived from them too: "name\t#rrggbb" per line. Empty: the desktop's.

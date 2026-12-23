@@ -725,8 +725,9 @@ impl Tab {
         keys.connect_key_pressed(move |keys, key, _, mods| {
             let Some(t) = weak.upgrade() else { return glib::Propagation::Proceed };
             match key {
-                gdk::Key::Escape if mods.is_empty() && t.filter_bar.is_search_mode() => {
+                gdk::Key::Escape if mods.is_empty() && (t.filter_bar.is_search_mode() || !t.filter().is_empty()) => {
                     t.filter_bar.set_search_mode(false);
+                    t.set_filter("");
                     glib::Propagation::Stop
                 }
                 gdk::Key::space if mods.is_empty() => {
@@ -1106,6 +1107,7 @@ impl Tab {
         if self.loaded.replace(Some(loc.clone())).is_some_and(|l| l != loc) {
             self.free.set(None);
             self.filter_bar.set_search_mode(false);
+            self.set_filter("");
         }
         self.update_chrome();
 
@@ -1682,6 +1684,9 @@ impl Tab {
                 if t.narrow.borrow().text != text {
                     t.narrow.borrow_mut().text = text;
                     t.regroup();
+                    if let Some(c) = t.ctx() {
+                        c.show_state();
+                    }
                 }
             }
         });
@@ -1712,6 +1717,17 @@ impl Tab {
                 t.focus();
             }
         });
+    }
+
+    /// The text that the list is narrowed to.
+    pub fn filter(&self) -> String {
+        self.filter_text.text().into()
+    }
+
+    pub fn set_filter(&self, text: &str) {
+        if self.filter_text.text() != text {
+            self.filter_text.set_text(text);
+        }
     }
 
     /// Open the bar for the text, or close it.
@@ -2104,7 +2120,7 @@ fn context_menu(tab: &Tab) -> gio::Menu {
         link: matches!(&entries[..], [one] if one.is_link),
         archive: entries.iter().any(shellship_model::archives::is_archive),
         remote: here.server().is_some(),
-        favorite: settings::get().favorites.contains(&here.encode()),
+        favorite: crate::favorites::is_favorite(&here),
     };
     crate::actions::menu(if entries.is_empty() { actions::folder_menu(facts) } else { actions::selection_menu(facts) })
 }

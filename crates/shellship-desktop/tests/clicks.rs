@@ -44,6 +44,17 @@ fn on(s: &Stage, label: &str) {
     press(s, at.x + size.width / 2.0, at.y + size.height / 2.0);
 }
 
+/// The right button, on a button of the window.
+fn menu_of(s: &Stage, label: &str) {
+    let b = button(label);
+    let position = LogicalPosition::new(b.absolute_position().x + b.size().width / 2.0, b.absolute_position().y + b.size().height / 2.0);
+    stage::point(&s.window, position.x, position.y);
+    s.window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    s.window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    stage::settle();
+    let _ = s.draw();
+}
+
 #[test]
 fn everything_is_pressed_where_it_is() {
     let s = stage::open(1280.0, 800.0, 1.0);
@@ -55,11 +66,15 @@ fn everything_is_pressed_where_it_is() {
     assert!(!a.sidebar.get());
     on(&s, "Connections");
     on(&s, "Connect to Server…");
-    assert!(a.sheets.top().is_some(), "the window of the connections");
+    let title = || a.sheets.top().map(|o| o.sheet.view().title).unwrap_or_default();
+    assert_eq!(title(), "Connect to Server", "a small window");
+    let _ = s.draw();
+    on(&s, "More Options…");
+    assert_eq!(title(), "Connections");
     stage::clear();
     // On macOS the system shows the menus.
     if !a.mac() {
-        on(&s, "Settings");
+        on(&s, "Tools");
         assert!(a.menus.is_open(), "a menu of the bar");
         on(&s, "Settings…");
         assert!(a.sheets.top().is_some(), "an entry of a menu");
@@ -173,6 +188,83 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!((count(&l), count(&r)), (1, right + 2), "a pane keeps one");
     stage::clear();
 
+    // The menu of the toolbar changes what its buttons show, for one of them and for all.
+    let wide = || button("Terminal").size().width > 60.0;
+    let choose = |entries: &[&str]| {
+        menu_of(&s, "Terminal");
+        entries.iter().for_each(|e| on(&s, e));
+        let _ = s.draw();
+    };
+    assert!(wide());
+    choose(&["Hide Text on “Terminal”"]);
+    assert!(!wide());
+    choose(&["Show Text on “Terminal”"]);
+    assert!(wide());
+    choose(&["Icons and Text", "Icons Only"]);
+    assert!(!wide());
+    choose(&["Icons and Text", "Text Beside Icons"]);
+    assert!(wide());
+    choose(&["Remove “Terminal”"]);
+    assert!(!settings::peek(|s| s.toolbar.contains("terminal")));
+    settings::update(settings::Change::Toolbar, |s| s.toolbar = settings::ToolbarLayout::default());
+    // Separators and spaces are added there, too, and a flexible space takes what is free.
+    let right = || button("Terminal").absolute_position().x;
+    stage::settle();
+    let _ = s.draw();
+    let x = right();
+    menu_of(&s, "Connections");
+    on(&s, "Add to Toolbar");
+    on(&s, "Separator");
+    let _ = s.draw();
+    assert_eq!(settings::peek(|s| s.toolbar.end[1..4].join(" ")), "connections separator terminal");
+    assert!((right() - x).abs() < 1.0 && button("Connections").absolute_position().x < x, "the end stays where it is");
+    let left = button("Refresh").absolute_position().x;
+    menu_of(&s, "Back");
+    on(&s, "Add to Toolbar");
+    on(&s, "Flexible Space");
+    let _ = s.draw();
+    assert!(button("Refresh").absolute_position().x > left + 60.0, "it is flexible");
+    settings::update(settings::Change::Toolbar, |s| s.toolbar = settings::ToolbarLayout::default());
+
+    // The search field takes text, and Return searches.
+    let _ = s.draw();
+    let field = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::TextInput).find_all();
+    let field = field.into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "Search")).expect("the search field");
+    press(&s, field.absolute_position().x + 60.0, field.absolute_position().y + 12.0);
+    assert!(a.sheets.top().is_none(), "a click only puts the cursor there");
+    let keys = |all: &[&str]| {
+        for key in all {
+            s.window.dispatch_event(WindowEvent::KeyPressed { text: (*key).into() });
+            s.window.dispatch_event(WindowEvent::KeyReleased { text: (*key).into() });
+        }
+        stage::settle();
+        let _ = s.draw();
+    };
+    let narrowed = || a.tab().narrow.borrow().text.clone();
+    keys(&["r", "e"]);
+    assert_eq!((narrowed().as_str(), field.accessible_value().as_deref()), ("re", Some("re")), "while it is typed");
+    keys(&["\u{1b}"]);
+    assert_eq!((narrowed().as_str(), field.accessible_value().as_deref()), ("", Some("")), "Escape shows everything");
+    press(&s, field.absolute_position().x + 60.0, field.absolute_position().y + 12.0);
+    keys(&["r", "e", "p", "\n"]);
+    assert_eq!((narrowed().as_str(), field.accessible_value().as_deref()), ("", Some("")));
+    let o = a.sheets.top().expect("the search");
+    assert!(o.sheet.view().rows.iter().any(|r| r.value == "rep"), "for what was typed");
+    stage::clear();
+
+    // A favorite is removed in the menu of the star, which stays open.
+    let folders = || shellship_model::places::places().len();
+    let before = folders();
+    on(&s, "Favorites");
+    a.menus.key("Down");
+    stage::settle();
+    let _ = s.draw();
+    let first = shellship_model::places::places()[0].name.clone();
+    on(&s, &format!("Remove “{first}”"));
+    assert!(a.menus.is_open() && folders() == before - 1);
+    a.menus.close();
+    stage::settle();
+    let _ = s.draw();
     // An item of the toolbar is dragged from one part to another.
     let row = |label: &str| {
         let all = ElementHandle::find_by_element_type_name(&app().ui, "FormRow").filter(|e| e.accessible_label().is_some_and(|l| l == label)).collect::<Vec<_>>();
@@ -216,7 +308,7 @@ fn everything_is_pressed_where_it_is() {
         let e = all.into_iter().rfind(|e| e.accessible_label().is_some_and(|l| l == label) && e.size().width > 1.0)?;
         Some((e.absolute_position().x + 40.0, e.absolute_position().y + e.size().height / 2.0))
     };
-    shellship_desktop::act::run("connect");
+    shellship_desktop::act::run("manage-connections");
     stage::settle();
     let _ = s.draw();
     assert!(line("Staging").is_some() && line("Backup").is_some());

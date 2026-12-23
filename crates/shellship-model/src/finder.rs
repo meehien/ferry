@@ -62,6 +62,12 @@ impl Finder {
         Rc::new(Finder::new(dir, form, "", false))
     }
 
+    /// Looks for this name as soon as its window opens.
+    pub fn named(dir: &Location, name: &str) -> Rc<dyn Tool> {
+        let form = Form { names: name.into(), any_case: true, hidden: crate::settings::get().view.show_hidden, ..Form::default() };
+        Rc::new(Finder::new(dir, form, "", true))
+    }
+
     /// It begins when its window opens.
     pub(crate) fn saved(name: &str, v: &Values) -> Option<Rc<dyn Tool>> {
         let f = Finder::new(&Location::decode(v.get("folder")?)?, Form::default(), name, true);

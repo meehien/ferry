@@ -89,6 +89,7 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
         m_proxy->setText(text);
         regroup();
         emit changed();
+        emit filterChanged();
     });
     connect(m_filter, &QLineEdit::returnPressed, this, &TabView::focusFirst);
 
@@ -370,6 +371,14 @@ void TabView::toggleFilter() {
         m_filterBar->show();
         m_filter->setFocus();
     }
+}
+
+QString TabView::filter() const {
+    return m_filter->text();
+}
+
+void TabView::setFilter(const QString &text) {
+    m_filter->setText(text);
 }
 
 void TabView::closeFilter() {
@@ -961,7 +970,7 @@ bool TabView::eventFilter(QObject *watched, QEvent *event) {
             up();
             return true;
         }
-        if (k->key() == Qt::Key_Escape && m_filterBar->isVisible()) {
+        if (k->key() == Qt::Key_Escape && (m_filterBar->isVisible() || !m_filter->text().isEmpty())) {
             closeFilter();
             return true;
         }

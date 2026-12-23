@@ -1,7 +1,11 @@
 //! What macOS draws around the window: the menu bar at the top of the screen, filled from the same lists as the menus
 //! in the window, and the title bar, whose buttons are in our toolbar.
 
+use std::cell::Cell;
+use std::ptr::NonNull;
 use std::rc::Rc;
+
+use block2::RcBlock;
 
 use shellship_model::actions::{self, Entry};
 use objc2::rc::Retained;
@@ -9,12 +13,14 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::encode::{Encode, Encoding};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBezierPath, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSBezierPath, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowStyleMask,
     NSWindowTitleVisibility, NSWindowToolbarStyle,
 };
 use objc2_foundation::{NSAppleEventManager, NSPoint, NSRect, NSSize, NSString, NSUserDefaults, ns_string};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Window;
+use slint::{ComponentHandle, LogicalPosition};
 
 use crate::act;
 use crate::app::app;
@@ -280,6 +286,7 @@ const TOOLBAR: f32 = 50.0;
 
 pub fn dress(window: &Window, bar: Bar) {
     let (Some(w), Some(mtm)) = (native(window), MainThreadMarker::new()) else { return };
+    right_clicks(&w);
     let ours = matches!(bar, Bar::Ours(_));
     let mask = w.styleMask();
     let full = NSWindowStyleMask::FullSizeContentView;
@@ -295,6 +302,50 @@ pub fn dress(window: &Window, bar: Bar) {
         w.setToolbar(high.then(|| NSToolbar::new(mtm)).as_deref());
         w.setToolbarStyle(NSWindowToolbarStyle::Unified);
     }
+}
+
+/// The toolbar of macOS has a menu of its own about icons and text, which changes nothing in ours. The right button is
+/// therefore for the window there as well, and so is a click with Control everywhere.
+fn right_clicks(window: &NSWindow) {
+    thread_local! {
+        static WINDOW: Cell<isize> = const { Cell::new(0) };
+        /// The button is down, and its release goes the same way.
+        static DOWN: Cell<bool> = const { Cell::new(false) };
+    }
+    if WINDOW.replace(window.windowNumber()) != 0 {
+        return;
+    }
+    let handler = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: macOS gives a valid event, on the thread of the interface.
+        let e = unsafe { event.as_ref() };
+        let window = MainThreadMarker::new().filter(|_| e.windowNumber() == WINDOW.get()).and_then(|mtm| e.window(mtm));
+        let Some(w) = window else { return event.as_ptr() };
+        let at = e.locationInWindow();
+        let pressed = match e.r#type() {
+            NSEventType::RightMouseDown => w.toolbar().is_some() && at.y >= w.contentLayoutRect().size.height,
+            NSEventType::LeftMouseDown => e.modifierFlags().contains(NSEventModifierFlags::Control),
+            _ if DOWN.take() => false,
+            _ => return event.as_ptr(),
+        };
+        let down = matches!(e.r#type(), NSEventType::RightMouseDown | NSEventType::LeftMouseDown);
+        if down && !pressed {
+            return event.as_ptr();
+        }
+        DOWN.set(pressed);
+        let height = w.contentView().map_or(0.0, |v| v.frame().size.height);
+        let (position, button) = (LogicalPosition::new(at.x as f32, (height - at.y) as f32), PointerEventButton::Right);
+        // After this event of macOS, as the other events of the window.
+        _ = slint::invoke_from_event_loop(move || {
+            let e = if pressed { WindowEvent::PointerPressed { position, button } } else { WindowEvent::PointerReleased { position, button } };
+            app().ui.window().dispatch_event(e);
+        });
+        std::ptr::null_mut()
+    });
+    let kinds = NSEventMask::RightMouseDown | NSEventMask::RightMouseUp | NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp;
+    // SAFETY: the handler returns the event that it got, or none.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(kinds, &handler) };
+    // For as long as the program runs.
+    std::mem::forget(monitor);
 }
 
 /// A double click on a title bar does what the user chose for all programs.

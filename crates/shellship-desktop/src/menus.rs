@@ -28,6 +28,15 @@ pub struct Item {
     pub radio: bool,
     pub dot: Option<Color>,
     pub what: What,
+    pub edits: Option<Edits>,
+}
+
+/// The buttons of an entry that can be edited and removed.
+#[derive(Clone)]
+pub struct Edits {
+    pub edit: Rc<dyn Fn()>,
+    /// It gives the menu as it is afterwards.
+    pub remove: Rc<dyn Fn() -> Vec<Item>>,
 }
 
 impl Item {
@@ -35,7 +44,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, what }
+        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, what, edits: None }
     }
     pub fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -65,6 +74,11 @@ impl Item {
     #[must_use]
     pub fn dot(mut self, colour: Color) -> Item {
         self.dot = Some(colour);
+        self
+    }
+    #[must_use]
+    pub fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() -> Vec<Item> + 'static) -> Item {
+        self.edits = Some(Edits { edit: Rc::new(edit), remove: Rc::new(remove) });
         self
     }
     #[must_use]
@@ -263,6 +277,23 @@ impl Menus {
         }
     }
 
+    /// The button "edit" or "remove" of an entry. The menu stays open when something is removed from it.
+    pub fn press(&self, level: usize, n: usize, what: &str) {
+        let Some(edits) = self.levels.borrow().get(level).and_then(|l| l.items.get(n)).and_then(|i| i.edits.clone()) else { return };
+        if what == "edit" {
+            self.close();
+            return (edits.edit)();
+        }
+        let items = (edits.remove)();
+        let mut all = self.levels.borrow_mut();
+        if let Some(l) = all.get_mut(level) {
+            l.current = items.get(n).filter(|i| i.usable()).map(|_| n);
+            (l.id, l.items) = (self.new_id(), items);
+            all.truncate(level + 1);
+        }
+        app().change(MENUS);
+    }
+
     /// All keys are for the menu while one is open.
     pub fn key(&self, key: &str) {
         self.away.stop();
@@ -286,6 +317,12 @@ impl Menus {
                     && !self.unfold(level, true)
                 {
                     self.pick(level, n);
+                }
+            }
+            "F2" | "Delete" => {
+                let current = self.levels.borrow().get(level).and_then(|l| l.current);
+                if let Some(n) = current {
+                    self.press(level, n, if key == "F2" { "edit" } else { "remove" });
                 }
             }
             "Escape" if level > 0 => {
@@ -334,6 +371,7 @@ impl Menus {
             dot: i.dot.is_some(),
             colour: i.dot.unwrap_or_default(),
             heading: matches!(i.what, What::Heading),
+            edits: i.edits.is_some(),
         };
         let levels = self.levels.borrow();
         for n in (levels.len()..shown.row_count()).rev() {

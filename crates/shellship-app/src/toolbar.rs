@@ -5,13 +5,14 @@
 //! rebuilt toolbar needs no rewiring. The menus are always in one of the bars,
 //! so settings can never be lost.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use shellship_model::actions::tip;
-use shellship_model::toolbar::{self, Item, Kind, Payload, apply_drop};
+use shellship_model::toolbar::{self, Item, Kind, MenuLine, Payload, apply_drop};
 
 use crate::icons;
 use crate::layout;
@@ -48,13 +49,6 @@ fn iconic(b: &impl IsA<gtk::Button>, icon: &str) {
 }
 
 fn build_item(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> gtk::Widget {
-    let w = build_widget(item, layout, way);
-    // Found again by the right-click menu (Show Text on this item).
-    w.set_widget_name(&format!("tb-{}", item.id));
-    w
-}
-
-fn build_widget(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> gtk::Widget {
     let side = way == gtk::Orientation::Vertical;
     // At the side there is only room for the icons.
     let labelled = !side && layout.shows_label(&item.id, item.main);
@@ -109,7 +103,7 @@ fn build_widget(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> g
             b.upcast()
         }
         Kind::Connections => {
-            let b = menu_button(shellship_model::actions::connections_button());
+            let b = menu_button(shellship_model::actions::connections_button(false));
             b.set_tooltip_text(Some(&item.tip));
             b.set_child(Some(&if labelled { content() } else { icons::icon(item.icon) }));
             if labelled {
@@ -118,21 +112,62 @@ fn build_widget(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> g
             b.upcast()
         }
         Kind::Search if side => {
-            let b = gtk::Button::builder().tooltip_text(&item.tip).action_name("win.quick-open").css_classes(["flat"]).build();
+            let b = gtk::Button::builder().tooltip_text(&item.tip).action_name("win.find").css_classes(["flat"]).build();
             iconic(&b, item.icon);
             b.upcast()
         }
         Kind::Search => {
-            let e = gtk::SearchEntry::builder().placeholder_text(tip("Search or jump to… ", "quick-open")).max_width_chars(28).css_classes(["shellship-search"]).build();
-            // Typing here opens Quick Open with what was typed.
-            e.connect_search_changed(|e| {
-                let text = e.text().to_string();
+            let e = gtk::SearchEntry::builder().placeholder_text(&item.label).tooltip_text(&item.tip).max_width_chars(28).css_classes(["shellship-search"]).build();
+            // It is about the active tab, whose text it shows.
+            e.set_search_delay(0);
+            // What is typed goes to the tab. Its answer would move the cursor.
+            let typed = Rc::new(Cell::new(false));
+            let t = typed.clone();
+            e.connect_changed(move |e| {
+                let before = t.replace(true);
+                let _ = e.activate_action("win.narrow", Some(&e.text().to_variant()));
+                t.set(before);
+            });
+            e.connect_realize(move |e| {
+                let Some(w) = e.root().and_downcast::<gtk::ApplicationWindow>() else { return };
+                let show = |e: &gtk::SearchEntry, state: &glib::Variant| {
+                    if let Some(text) = state.str().filter(|t| *t != e.text()) {
+                        e.set_text(text);
+                    }
+                };
+                if let Some(now) = w.action_state("narrow") {
+                    show(e, &now);
+                }
+                let typed = typed.clone();
+                let changed = glib::closure_local!(#[watch] e, move |_: gtk::ApplicationWindow, _: &str, state: glib::Variant| {
+                    if !typed.get() {
+                        show(e, &state);
+                    }
+                });
+                w.connect_closure("action-state-changed::narrow", false, changed);
+            });
+            // Return looks in everything below the folder.
+            e.connect_activate(|e| {
+                let text = e.text().trim().to_string();
                 if !text.is_empty() {
                     e.set_text("");
-                    let _ = e.activate_action("win.quick-open-with", Some(&text.to_variant()));
+                    let _ = e.activate_action("win.find-named", Some(&text.to_variant()));
                 }
             });
-            e.set_search_delay(0);
+            e.connect_stop_search(|e| {
+                e.set_text("");
+                let _ = e.activate_action("win.focus-pane", None);
+            });
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(|keys, key, _, _| {
+                if key != gdk::Key::Down {
+                    return glib::Propagation::Proceed;
+                }
+                _ = keys.widget().map(|w| w.activate_action("win.focus-pane", None));
+                glib::Propagation::Stop
+            });
+            e.add_controller(keys);
             // It has a width of its own, and does not push the others aside.
             e.set_hexpand(false);
             e.upcast()
@@ -146,14 +181,17 @@ fn build_widget(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> g
     }
 }
 
-fn zone_box(ids: &[String], layout: &ToolbarLayout, way: gtk::Orientation) -> gtk::Box {
+fn zone_box(zone: Zone, layout: &ToolbarLayout, way: gtk::Orientation) -> gtk::Box {
     let b = gtk::Box::builder().orientation(way).spacing(layout::units(1)).css_classes(["shellship-zone"]).build();
     if way == gtk::Orientation::Horizontal {
         b.set_valign(gtk::Align::Center);
     }
-    for id in ids {
+    for (n, id) in layout.zone(zone).iter().enumerate() {
         if let Some(item) = find(id) {
-            b.append(&build_item(&item, layout, way));
+            let w = build_item(&item, layout, way);
+            // Its place, for the right-click menu.
+            w.set_widget_name(&format!("tb-{}:{n}", zone.id()));
+            b.append(&w);
         }
     }
     b
@@ -178,12 +216,12 @@ fn bars(layout: &ToolbarLayout) -> Bars {
     if layout.blend && on_top && menus.is_none() {
         // One bar for all.
         title.pack_start(&program_icon(&title));
-        title.pack_start(&zone_box(&layout.start, layout, gtk::Orientation::Horizontal));
+        title.pack_start(&zone_box(Zone::Start, layout, gtk::Orientation::Horizontal));
         title.pack_end(&main_menu());
-        title.pack_end(&zone_box(&layout.end, layout, gtk::Orientation::Horizontal));
+        title.pack_end(&zone_box(Zone::End, layout, gtk::Orientation::Horizontal));
         title.set_show_title(!layout.center.is_empty());
         if !layout.center.is_empty() {
-            title.set_title_widget(Some(&zone_box(&layout.center, layout, gtk::Orientation::Horizontal)));
+            title.set_title_widget(Some(&zone_box(Zone::Center, layout, gtk::Orientation::Horizontal)));
         }
         b.items = Some(title.upcast());
         return b;
@@ -223,13 +261,13 @@ fn bars(layout: &ToolbarLayout) -> Bars {
 fn tools(layout: &ToolbarLayout, more: Option<gtk::MenuButton>) -> gtk::Widget {
     let side = matches!(layout.position.as_str(), "left" | "right");
     let way = if side { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
-    let last = zone_box(&layout.end, layout, way);
+    let last = zone_box(Zone::End, layout, way);
     if let Some(m) = more {
         last.append(&m);
     }
-    let all = gtk::CenterBox::builder().orientation(way).start_widget(&zone_box(&layout.start, layout, way)).end_widget(&last).css_classes(["shellship-tools", &layout.position]).build();
+    let all = gtk::CenterBox::builder().orientation(way).start_widget(&zone_box(Zone::Start, layout, way)).end_widget(&last).css_classes(["shellship-tools", &layout.position]).build();
     if !layout.center.is_empty() {
-        all.set_center_widget(Some(&zone_box(&layout.center, layout, way)));
+        all.set_center_widget(Some(&zone_box(Zone::Center, layout, way)));
     }
     if !side {
         return all.upcast();
@@ -238,70 +276,56 @@ fn tools(layout: &ToolbarLayout, more: Option<gtk::MenuButton>) -> gtk::Widget {
     gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::External).child(&all).build().upcast()
 }
 
-/// Right-click: what the buttons show, where the bars are and Customize Toolbar…
+/// Right-click: to edit the toolbar, and where the bars are.
 fn with_menu(bar: &gtk::Widget) {
     // Capture phase and claimed, so the title bar's own window menu does not open instead.
     let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).propagation_phase(gtk::PropagationPhase::Capture).build();
     click.connect_pressed(|gesture, _, x, y| {
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let Some(bar) = gesture.widget() else { return };
-        // The item under the pointer, if any (its widget is named "tb-<id>").
-        let mut under = bar.pick(x, y, gtk::PickFlags::DEFAULT);
-        let mut item = None;
-        while let Some(w) = under {
-            if let Some(found) = w.widget_name().strip_prefix("tb-").and_then(find) {
-                item = Some(found);
-                break;
-            }
-            under = w.parent();
-        }
-        crate::menus::popup_at(&bar, &context_menu(item.as_ref()), x, y);
+        // The item under the pointer, if any.
+        let under = std::iter::successors(bar.pick(x, y, gtk::PickFlags::DEFAULT), |w| w.parent());
+        let place = under.map(|w| w.widget_name()).find_map(|n| n.strip_prefix("tb-").map(String::from)).unwrap_or_default();
+        crate::menus::popup_at(&bar, &context_menu(&place, toolbar::menu(toolbar::parse_place(&place))), x, y);
     });
     bar.add_controller(click);
-    // tb.item-label(id): show or hide that item's label, whatever the style says.
-    let group = gio::SimpleActionGroup::new();
-    let label = gio::SimpleAction::new("item-label", Some(glib::VariantTy::STRING));
-    label.connect_activate(|_, id| {
-        let Some(id) = id.and_then(|v| v.get::<String>()) else { return };
-        let Some(item) = find(&id) else { return };
-        update_later(move |t| {
-            let shown = t.shows_label(&item.id, item.main);
-            t.labels.insert(item.id, !shown);
-        });
+    let act = gio::SimpleAction::new("act", Some(glib::VariantTy::STRING));
+    act.connect_activate(|_, what| {
+        if let Some((place, id)) = what.and_then(|v| v.str()).and_then(|v| v.split_once('|')) {
+            let (place, id) = (toolbar::parse_place(place), id.to_string());
+            // Later: the bar with this menu is built anew.
+            glib::idle_add_local_once(move || toolbar::act(place, &id));
+        }
     });
-    group.add_action(&label);
+    let group = gio::SimpleActionGroup::new();
+    group.add_action(&act);
     bar.insert_action_group("tb", Some(&group));
 }
 
-fn context_menu(item: Option<&Item>) -> gio::Menu {
+fn context_menu(place: &str, lines: Vec<MenuLine>) -> gio::Menu {
     let menu = gio::Menu::new();
-    if let Some(item) = item.filter(|i| i.has_text()) {
-        let shown = settings::get().toolbar.shows_label(&item.id, item.main);
-        let one = gio::Menu::new();
-        let text = if shown { format!("Hide Text on “{}”", item.label) } else { format!("Show Text on “{}”", item.label) };
-        one.append(Some(&text), Some(&format!("tb.item-label::{}", item.id)));
-        menu.append_section(None, &one);
+    for part in lines.split(|l| *l == MenuLine::Line) {
+        let section = gio::Menu::new();
+        for l in part {
+            match l {
+                // The actions with the present choice.
+                MenuLine::Do { id, label, on: Some(_) } => {
+                    if let Some((what, id)) = id.split_once(':') {
+                        section.append(Some(label), Some(&format!("win.toolbar-{what}::{id}")));
+                    }
+                }
+                MenuLine::Do { id, label, on: None } => {
+                    let item = gio::MenuItem::new(Some(&crate::actions::plain(label)), None);
+                    item.set_action_and_target_value(Some("tb.act"), Some(&format!("{place}|{id}").to_variant()));
+                    section.append_item(&item);
+                }
+                MenuLine::Action(id) => section.append(Some(shellship_model::actions::label(id)), Some(&format!("win.{id}"))),
+                MenuLine::Sub(label, inside) => section.append_submenu(Some(label), &context_menu(place, inside.clone())),
+                MenuLine::Line => {}
+            }
+        }
+        menu.append_section(None, &section);
     }
-    let styles = gio::Menu::new();
-    for s in ToolbarStyle::ALL {
-        styles.append(Some(s.label()), Some(&format!("win.toolbar-style::{}", s.id())));
-    }
-    let show = gio::Menu::new();
-    show.append_submenu(Some("Icons and Text"), &styles);
-    let places = gio::Menu::new();
-    for (id, label) in [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")] {
-        places.append(Some(label), Some(&format!("win.toolbar-position::{id}")));
-    }
-    show.append_submenu(Some("Toolbar Position"), &places);
-    menu.append_section(None, &show);
-    let shown = gio::Menu::new();
-    for id in ["show-menu-bar", "show-toolbar", "show-status-bar"] {
-        shown.append(Some(shellship_model::actions::label(id)), Some(&format!("win.{id}")));
-    }
-    menu.append_section(None, &shown);
-    let custom = gio::Menu::new();
-    custom.append(Some("Customize Toolbar…"), Some("win.customize-toolbar"));
-    menu.append_section(None, &custom);
     menu
 }
 

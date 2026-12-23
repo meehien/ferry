@@ -13,7 +13,8 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **View options (Ctrl+J):** view, order, groups, folders first, hidden files, sizes of folders, row height and columns. They are the same for all folders until a folder gets its own, with or without its subfolders. A button returns it to the general options, and Apply to All Folders makes the options of this folder the general ones. A click on a header changes the order only in that tab.
 - **Look:** dark by default, with themes (ShellShip Dark, Flat, Midnight, Light, Nord, Automatic), an accent colour, a colour for each part of the window and a text size for the lists.
 - **Top of the window:** the toolbar or the menu bar is also the title bar. Settings > Toolbar brings the desktop's title bar back, and hides the toolbar or the menu bar (Ctrl+M; ☰ at the right end of the toolbar has the menus while it is hidden). The status bar can be hidden too.
-- **Toolbar:** Customize Toolbar arranges items in left, centre and right zones by drag and drop, also from one zone to another, with fixed spaces, flexible spaces and separators; text beside or under the icons, icons only or text only, and per button (right-click it). It can be at any edge of the window.
+- **Toolbar:** a right click on it adds, moves and removes items, separators, spaces and flexible spaces (as many as you like), and chooses text beside or under the icons, icons only or text only, for all or for one button. Customize Toolbar does the same by drag and drop. The toolbar can be at any edge of the window.
+- **Search field in the toolbar:** typing narrows the list of the active pane down, Return looks in all folders below it, and Escape shows everything again.
 - **Tabs** can be dragged to another place or into the other pane.
 - **Panes and tabs:**
   - a double click on the divider makes both panes equal;
@@ -22,16 +23,16 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - folders open in a new tab (Ctrl+Return) or in the other pane (Ctrl+Shift+O), and the back and forward buttons of a mouse work;
   - Mark Differences (Ctrl+Shift+M) shows in both lists which files are newer, older, of another size, or not in the other pane;
   - the line under a pane has the free space, also for servers that can tell it.
-- **Typing in a list** shows only the names with that text (or with a pattern like `*.log`), and Escape shows all of them again. Settings > File Lists can make it jump to the name instead.
+- **Typing in a list** shows only the names with that text (or with a pattern like `*.log`), and Escape shows all of them again. Settings > Files can make it jump to the name instead.
 - **Settings (Ctrl+,):** pages at the left with a search over all of them. Each option that differs from its default has a reset button, and changes are active at once. They are the general options and the defaults for all connections. All settings can be exported to a file and imported on another computer.
 - **Shortcuts:** Settings > Shortcuts changes the keys of every action. ShellShip asks before it takes keys from another action or command.
-- **Questions:** Settings > General lists what ShellShip asks before it does something (delete, quit during transfers, names that exist at the target), and each can be turned off. The question before a permanent delete always stays, because that cannot be undone.
+- **Confirmations:** Settings > General lists what ShellShip asks before it does something (e.g. delete, or quit during transfers), and each can be turned off. What happens when a file already exists at the target is in Settings > Transfers. The question before a permanent delete always stays, because that cannot be undone.
 - **Portable mode:** with a folder `shellship-data` beside the program, the settings, the queue and the key store are kept in it. On Windows ShellShip makes this folder at the first start and takes over the settings from the profile, except below `Program Files` or where it can't write. Keys are only stored encrypted there, and saved passwords stay in the computer's own password store. On a removable drive (and in portable mode on Linux and macOS) `~/.ssh/config` is not changed, so there only ShellShip uses the key store.
-- **Connections (Ctrl+K):** one window lists the saved connections in a tree of groups that open and close (`Work/Web` is a group in a group), and the hosts from `~/.ssh/config`. Everything about a server is set there:
+- **Connections:** Connect to Server (Ctrl+K) is a small window with host, port, user and key file. Connections > All Connections > Manage Connections opens a window that lists the saved connections in a tree of groups that open and close (`Work/Web` is a group in a group), and the hosts from `~/.ssh/config`. Everything about a server is set there:
   - name, address, user, key file, note, and the folders that open on the server and in the other pane;
   - protocol, SSH engine, file-name encoding, compression, keepalive, jump host, proxy (SOCKS 5 or HTTP), IPv4 or IPv6, and the command that answers SFTP (for example with `sudo -n`). An option that is not set follows Settings or `~/.ssh/config`;
   - a key file can be chosen from the keys that ShellShip knows. A relative path starts at ShellShip's folder, i.e. beside the program in portable mode;
-  - the Connections menu, also in ☰ and on the toolbar, opens each of them. Favorite Connections has those that you marked with a right click;
+  - the Connections menu, also in ☰ and on the toolbar, opens each of them. Favorite Connections has those that were added with Add to Favorites;
   - ShellShip keeps these values in its own settings and leaves the hosts in `~/.ssh/config` as they are;
   - Import reads connections from WinSCP, PuTTY and FileZilla. Passwords are left out;
   - Server Information in the menu shows what the server can do, the ciphers in use and the fingerprint of its key.
@@ -64,7 +65,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **Files:** copy and move in every direction (F5, F6, drag and drop), with Replace / Replace Older / Keep Both / Skip; delete (to the Trash locally), rename, new folder, Preview (Space), Quick Open (Ctrl+P), select by pattern, colour tags, file-name encodings for legacy servers.
 - **Copy To and Move To** (Ctrl+F5, Ctrl+F6): into a folder that you type or choose from open tabs, favorites and recent folders. One file can get a new name on the way.
 - **Open With** lists the programs of this computer that can open the file, or takes a command. Files from a server are uploaded again when they are saved.
-- **Sizes of folders** in the list (Settings > File Lists, or the view options of one folder). They come in after the list, and the order by size uses them. On a server they need one that runs commands.
+- **Sizes of folders** in the list (Settings > Files, or the view options of one folder). They come in after the list, and the order by size uses them. On a server they need one that runs commands.
 - **Rename Many** (F2 with several files): find and replace (also with a regular expression), text before and after, a number, upper or lower case and the date. A name can also have what is in a photo, song or video: the date when it was taken, camera, width, height, title, artist, album and track number, for example `{taken:%Y-%m-%d} {camera} {nnn}`. This works for files on a server too, and only the part of a file that has it is read. Files without it keep their names. The window shows the new names before anything is renamed, and the ones that are taken.
 - **Find Files** (Ctrl+F): by name pattern, text in the file, size, date and kind, below the folder of the pane. On a server that runs commands `find` and `grep` do it there. A result opens in its folder.
 - **Archives:** Compress packs the selected files into a zip, tar.gz, tar.xz, tar.zst, tar.bz2 or tar, and Extract unpacks one. On a server this is done by its own programs, so nothing is sent over the network. An archive with a name or a link that leads out of the folder is refused before anything is extracted.
@@ -84,7 +85,8 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - when ShellShip does not run, `ssh` and VS Code ask for the passphrase themselves;
   - keys can be created in the store, imported from a file and exported with another passphrase. A key in the folder can have its own passphrase;
   - a host with `IdentitiesOnly yes` or its own `IdentityAgent` needs an `IdentityFile` line with the key from the store's folder. FIDO keys can't be stored.
-- **Workspaces and favorites**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
+- **Favorites:** folders of this computer and of servers. The menu of the star in the toolbar edits and removes them, also the ones of the system.
+- **Workspaces**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
 ## Install
 Arch Linux:

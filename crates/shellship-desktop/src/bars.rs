@@ -12,9 +12,9 @@ use shellship_model::jobs::{self, Job, State};
 use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, ToolbarStyle, Zone};
 use shellship_model::vfs::{Location, Server};
-use shellship_model::toolbar::{self, Kind as Shape};
-use shellship_model::{options, places, tags};
-use slint::{Model, ModelRc};
+use shellship_model::toolbar::{self, Kind as Shape, MenuLine};
+use shellship_model::{places, tags};
+use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::act;
 use crate::app::{JOBS, LAYOUT, SIDE, TOOLS, app};
@@ -59,51 +59,71 @@ pub fn beside(step: i32) {
 
 fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
     let (enabled, on) = act::state(id);
-    ui::Tool { id: id.into(), label: label.into(), icon: icon.into(), tip: tip.into(), shown: false, on: on == Some(true), enabled, kind: "".into() }
+    ui::Tool { id: id.into(), label: label.into(), icon: icon.into(), tip: tip.into(), shown: false, on: on == Some(true), enabled, kind: "".into(), place: "".into() }
 }
 
 fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<ui::Tool> {
     let l = settings::peek(|s| s.toolbar.clone());
     let mut out = Vec::new();
-    for p in l.zone(z).iter().filter_map(|id| all.iter().find(|p| p.id == *id)) {
+    for (n, p) in l.zone(z).iter().enumerate().filter_map(|(n, id)| Some((n, all.iter().find(|p| p.id == *id)?))) {
         let with_keys = |label: &str, id: &str| crate::menus::keys(&actions::tip(label, id));
+        let text = l.shows_label(&p.id, p.main);
+        let from = out.len();
         match p.kind {
-            Shape::Action | Shape::Toggle => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
-            Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("favorites", &p.label, p.icon, &p.tip) }),
-            Shape::Connections => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("connections", &p.label, p.icon, &p.tip) }),
+            Shape::Action | Shape::Toggle => out.push(ui::Tool { shown: text, ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
+            Shape::Favorites => out.push(ui::Tool { shown: text, ..tool("favorites", &p.label, p.icon, &p.tip) }),
+            Shape::Connections => out.push(ui::Tool { shown: text, ..tool("connections", &p.label, p.icon, &p.tip) }),
             Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
                 tool(&action, label, &format!("view-{id}"), &with_keys(label, &action))
             })),
-            Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool("quick-open", &crate::menus::keys(&p.tip), "search", "") }),
+            Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
             Shape::Separator => out.push(ui::Tool { kind: "separator".into(), ..ui::Tool::default() }),
-            Shape::Space | Shape::Flexible => out.push(ui::Tool { kind: "space".into(), ..ui::Tool::default() }),
+            Shape::Space => out.push(ui::Tool { kind: "space".into(), ..ui::Tool::default() }),
+            Shape::Flexible => out.push(ui::Tool { kind: "flexible".into(), ..ui::Tool::default() }),
         }
+        // For the menu of the right button.
+        out[from..].iter_mut().for_each(|t| t.place = format!("{}:{n}", z.id()).into());
     }
     out
 }
 
-/// The menu of the bars themselves.
-pub fn bar_menu(x: f32, y: f32) {
-    let now = settings::peek(|s| s.toolbar.style);
-    let styles = move || {
-        ToolbarStyle::ALL.iter().map(|s| Item::new(s.label(), move || settings::update(settings::Change::Toolbar, |t| t.toolbar.set_style(*s))).radio(*s == now)).collect()
-    };
-    let at = settings::peek(|s| s.toolbar.position.clone());
-    let places = move || {
-        let all = [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")];
-        all.into_iter().map(|(id, label)| Item::new(label, move || drop(options::set("toolbar-position", id))).radio(id == at)).collect()
-    };
-    let mut menu = vec![Item::sub("Text Position", styles), Item::sub("Toolbar Position", places), Item::line()];
-    menu.extend(["show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar"].into_iter().filter(|id| act::is_here(id)).map(act::item));
-    app().menus.open(menu, (x, y), 0.0, 0.0);
+/// Return in the search field of the toolbar.
+pub fn search(text: &str) {
+    let t = app().tab();
+    app().focus();
+    if !text.trim().is_empty() {
+        t.end_filter();
+        crate::sheets::tool::open(shellship_model::finder::Finder::named(&t.loc(), text.trim()));
+    }
+}
+
+/// The menu to edit the toolbar; `place`: of the item under the pointer, or "".
+pub fn bar_menu(place: &str, x: f32, y: f32) {
+    fn items(at: Option<toolbar::Place>, lines: Vec<MenuLine>) -> Vec<Item> {
+        lines
+            .into_iter()
+            .filter(|l| !matches!(l, MenuLine::Action(id) if !act::is_here(id)))
+            .map(|l| match l {
+                MenuLine::Do { id, label, on } => {
+                    let i = Item::new(label, move || toolbar::act(at, &id));
+                    on.map_or(i.clone(), |on| i.radio(on))
+                }
+                MenuLine::Action(id) => act::item(id),
+                MenuLine::Sub(label, inside) => Item::sub(label, move || items(at, inside.clone())),
+                MenuLine::Line => Item::line(),
+            })
+            .collect()
+    }
+    let at = toolbar::parse_place(place);
+    app().menus.open(items(at, toolbar::menu(at)), (x, y), 0.0, 0.0);
 }
 
 /// The buttons that have no room, from number `from`.
 pub fn rest_menu(from: usize, x: f32, y: f32) {
     let all = toolbar::items();
-    let rest = [Zone::Start, Zone::Center, Zone::End].into_iter().flat_map(|z| zone(z, &all)).skip(from);
+    let rest = [Zone::Start, Zone::Center, Zone::End].into_iter().flat_map(|z| zone(z, &all)).skip(from).filter(|t| !["space", "flexible"].contains(&t.kind.as_str()));
     let items = rest.map(|t| match t.kind.as_str() {
         "separator" => Item::line(),
         _ => Item::new(t.label.as_str(), move || tool_pressed(&t.id, x, y)).on(t.on).when(t.enabled),
@@ -116,18 +136,30 @@ pub fn tool_pressed(id: &str, x: f32, y: f32) {
     let a = app();
     match id {
         "menu" => a.menus.open(act::entries(actions::main_menu()), (x, y), 30.0, 0.0),
-        "connections" => a.menus.open(act::entries(actions::connections_button()), (x, y), 30.0, 0.0),
+        "connections" => a.menus.open(act::entries(actions::connections_button(act::on_favorite())), (x, y), 30.0, 0.0),
         "favorites" => a.menus.open(favorites(), (x, y), 30.0, 0.0),
         _ => act::run(id),
     }
 }
 
-/// Places, servers, and what is done with them.
+/// The favorites, which can be edited and removed there, and the folder that is shown.
 #[must_use]
 pub fn favorites() -> Vec<Item> {
-    let mut all: Vec<Item> = places::places().into_iter().map(|p| Item::new(p.name, move || app().go(p.loc.clone(), false))).collect();
-    let here = app().tab().loc();
-    let is = settings::peek(|s| s.favorites.contains(&here.encode()));
+    let mut all: Vec<Item> = places::places()
+        .into_iter()
+        .map(|p| {
+            let (a, b, c) = (p.loc.clone(), p.loc.clone(), p.loc);
+            let i = Item::new(p.name, move || app().go(a.clone(), false));
+            if !p.shellship {
+                return i;
+            }
+            i.edits(move || crate::sheets::small::favorite(&b), move || {
+                places::set_favorite(&c, false);
+                favorites()
+            })
+        })
+        .collect();
+    let is = places::is_favorite(&app().tab().loc());
     all.push(Item::line());
     all.push(Item::new(if is { "Remove Current Folder from Favorites" } else { "Add Current Folder to Favorites" }, || act::run("add-favorite")));
     all
@@ -171,6 +203,7 @@ pub struct Bars {
 impl Bars {
     pub fn show_tools(&self, ui: &ui::AppWindow) {
         let l = settings::peek(|s| s.toolbar.clone());
+        ui.global::<ui::Act>().set_narrowed(app().tab().narrow.borrow().text.as_str().into());
         ui.set_blend(l.blend);
         ui.set_tools_at(l.position.as_str().into());
         ui.set_menu_bar(l.menu_bar && !app().mac());
@@ -178,8 +211,8 @@ impl Bars {
         ui.set_tools(l.visible);
         ui.set_tools_under(l.style == ToolbarStyle::TextUnderIcons);
         ui.set_tools_pictures(l.style != ToolbarStyle::TextOnly);
-        // One of the two always has every menu.
-        ui.set_tools_more(!l.menu_bar && !app().mac());
+        // One of the two always has every menu. The menu bar of macOS is at the top of the screen, often far away.
+        ui.set_tools_more(!l.menu_bar || app().mac());
         let all = toolbar::items();
         ui.set_tools_start(reuse(Some(&ui.get_tools_start()), zone(Zone::Start, &all)));
         ui.set_tools_center(reuse(Some(&ui.get_tools_center()), zone(Zone::Center, &all)));

@@ -50,7 +50,8 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_She
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 i-slint-backend-winit = "=1.19.1"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBezierPath", "NSButton", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSToolbar", "NSView", "NSWindow", "objc2-core-foundation"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSBezierPath", "NSButton", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSToolbar", "NSView", "NSWindow", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSUserDefaults", "NSValue", "NSData", "objc2-core-foundation"] }
 
 [build-dependencies]

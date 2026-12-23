@@ -74,7 +74,7 @@ pub fn open_action(widget: &impl IsA<gtk::Widget>, loc: &Location) {
 
 // ---- star button ---------------------------------------------------------------------
 
-fn fill_popover(list: &gtk::ListBox) {
+fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
     while let Some(c) = list.first_child() {
         list.remove(&c);
     }
@@ -100,7 +100,9 @@ fn fill_popover(list: &gtk::ListBox) {
         unsafe { r.set_data("shellship-location", target) };
         list.append(&r);
     };
-    heading("FOLDERS");
+    if with_servers {
+        heading("FOLDERS");
+    }
     for p in places() {
         let suffix = p.shellship.then(|| {
             let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).build();
@@ -117,6 +119,9 @@ fn fill_popover(list: &gtk::ListBox) {
             let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove from Favorites").css_classes(["flat", "circular"]).build();
             remove.connect_clicked(move |b| {
                 let _ = b.activate_action("win.remove-favorite", Some(&enc.to_variant()));
+                if let Some(row) = b.ancestor(gtk::ListBoxRow::static_type()) {
+                    row.set_visible(false);
+                }
             });
             buttons.append(&edit);
             buttons.append(&remove);
@@ -124,7 +129,7 @@ fn fill_popover(list: &gtk::ListBox) {
         });
         row(p.icon, &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.loc);
     }
-    let servers = servers();
+    let servers = if with_servers { servers() } else { Vec::new() };
     if !servers.is_empty() {
         heading("SERVERS");
         for s in servers {
@@ -135,9 +140,9 @@ fn fill_popover(list: &gtk::ListBox) {
     }
 }
 
-/// The favorites popover: places, servers, then New Connection… and Add
-/// Current Folder. With `new_tab`, a pick opens a new tab of the active pane
-/// (the tab bar's "+"); otherwise `win.open-location` decides (the star button).
+/// The favorites, then Add Current Folder (the star button). With `new_tab`, a
+/// pick opens a new tab of the active pane, and there are the servers and
+/// Connect to Server… too (the tab bar's "+").
 pub fn popover(new_tab: bool) -> gtk::Popover {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     let footer = |icon: &str, label: &str, action: &str| {
@@ -145,19 +150,21 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
         b.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
         b
     };
-    let connect = footer("network-server-symbolic", "New Connection…", "win.connect");
+    let connect = footer("network-server-symbolic", "Connect to Server…", "win.connect");
     let add = footer("starred-symbolic", "Add Current Folder to Favorites", "win.add-favorite");
     add.add_css_class("shellship-favadd");
 
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).width_request(layout::chars(36)).css_classes(["shellship-favorites"]).build();
     content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(26)).build());
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&connect);
+    if new_tab {
+        content.append(&connect);
+    }
     content.append(&add);
     let popover = gtk::Popover::builder().child(&content).build();
     // Fresh contents every time it opens.
     let l = list.clone();
-    popover.connect_show(move |_| fill_popover(&l));
+    popover.connect_show(move |_| fill_popover(&l, new_tab));
     let p = popover.clone();
     list.connect_row_activated(move |_, row| {
         // SAFETY: set in fill_popover with this type.

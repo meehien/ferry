@@ -147,7 +147,7 @@ fn level() -> gtk::Box {
     pick.connect_selected_notify(move |p| {
         let _ = options::set("log-level", &ids[p.selected() as usize]);
     });
-    b.append(&gtk::Label::new(Some("Write down")));
+    b.append(&gtk::Label::new(Some("Log level")));
     b.append(&pick);
     b
 }

@@ -41,7 +41,13 @@ export global Act {
 
     // ---- toolbar and sidebar
     callback tool(string, length, length);
-    callback bar-menu(length, length);
+    // The button under the pointer, or ""
+    callback bar-menu(string, length, length);
+    // The search field: what the active pane is narrowed to; Return, with everything below; and back to the files
+    in property <string> narrowed;
+    callback narrow(string);
+    callback search(string);
+    callback search-leave;
     callback status-menu(length, length);
     callback tools-rest(int, length, length);
     callback crumbs(int, length, length);
@@ -66,6 +72,8 @@ export global Act {
     callback menu-title(int, length, length, bool);
     callback menu-hover(int, int, length, length);
     callback menu-pick(int, int);
+    // One of the buttons in an entry: "edit" or "remove"
+    callback menu-button(int, int, string);
     callback menu-close();
     callback menu-place(int, length, length, length);
 

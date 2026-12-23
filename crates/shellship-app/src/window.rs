@@ -285,29 +285,41 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&pinned);
-    let favorite = toggle_action("favorite-connection", false, {
+    let favorite = ["favorite-connection", "unfavorite-connection"].map(|name| gio::SimpleAction::new(name, None));
+    for (a, on) in favorite.iter().zip([true, false]) {
         let c = ctx.clone();
-        move |on| {
-            if let Some(s) = c.active_tab().and_then(|t| t.loc.borrow().server().cloned())
-                && sites::is_favorite(&s) != on
-            {
+        a.connect_activate(move |_, _| {
+            if let Some(s) = c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
                 sites::set_favorite(&s, on);
             }
-        }
-    });
-    window.add_action(&favorite);
-    let (weak, a) = (Rc::downgrade(ctx), favorite.clone());
+        });
+        window.add_action(a);
+    }
+    let weak = Rc::downgrade(ctx);
     let show_favorite = move || {
         let Some(c) = weak.upgrade() else { return false };
-        let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
-        a.set_enabled(server.is_some());
-        a.set_state(&server.is_some_and(|s| sites::is_favorite(&s)).to_variant());
+        let is = c.active_tab().and_then(|t| t.loc.borrow().server().map(sites::is_favorite));
+        favorite[0].set_enabled(is == Some(false));
+        favorite[1].set_enabled(is == Some(true));
         true
     };
     let show = show_favorite.clone();
     settings::listen(move |change| change != Change::Favorites || show());
+    // What the search field has.
+    let narrow = gio::SimpleAction::new_stateful("narrow", Some(glib::VariantTy::STRING), &"".to_variant());
+    let c = ctx.clone();
+    narrow.connect_change_state(move |_, v| {
+        if let (Some(t), Some(text)) = (c.active_tab(), v.and_then(|v| v.str())) {
+            t.set_filter(text);
+        }
+    });
+    window.add_action(&narrow);
+    let weak = Rc::downgrade(ctx);
     ctx.follow(move |v, tab| {
         show_favorite();
+        if let Some(t) = weak.upgrade().and_then(|c| c.active_tab()) {
+            narrow.set_state(&t.filter().to_variant());
+        }
         pinned.set_state(&tab.pinned.to_variant());
         hidden.set_state(&v.show_hidden.to_variant());
         for (a, now) in [(&mode, v.mode.as_str()), (&group, v.group.id()), (&sort, &v.sort), (&order, if v.descending { "descending" } else { "ascending" })] {
@@ -470,7 +482,9 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // Servers.
     let w = window.clone();
-    add(window, ctx, "connect", move |c| crate::connect::dialog(c, None).present(Some(&w)));
+    add(window, ctx, "connect", move |c| crate::connect::quick(c).present(Some(&w)));
+    let w = window.clone();
+    add(window, ctx, "manage-connections", move |c| crate::connect::dialog(c, None).present(Some(&w)));
     let w = window.clone();
     add(window, ctx, "connection-settings", move |c| match c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
         Some(s) => crate::connect::dialog(c, Some(&s.label())).present(Some(&w)),
@@ -501,7 +515,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "add-favorite", |c| {
         if let Some(t) = c.active_tab() {
             let loc = t.loc.borrow().clone();
-            let on = !settings::get().favorites.contains(&loc.encode());
+            let on = !crate::favorites::is_favorite(&loc);
             crate::favorites::set_favorite(&loc, on);
             c.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
         }
@@ -694,10 +708,15 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     // Preview, Quick Open, Select by Pattern, workspaces.
     add(window, ctx, "preview", crate::preview::preview);
     add(window, ctx, "quick-open", |c| crate::quickopen::open(c, ""));
-    let qo = gio::SimpleAction::new("quick-open-with", Some(glib::VariantTy::STRING));
+    add(window, ctx, "focus-pane", with_tab(|t| t.focus()));
+    let named = gio::SimpleAction::new("find-named", Some(glib::VariantTy::STRING));
     let c = ctx.clone();
-    qo.connect_activate(move |_, v| crate::quickopen::open(&c, v.and_then(|v| v.str()).unwrap_or("")));
-    window.add_action(&qo);
+    named.connect_activate(move |_, v| {
+        if let (Some(t), Some(name)) = (c.active_tab(), v.and_then(|v| v.str())) {
+            crate::toolwin::present(&c, shellship_model::finder::Finder::named(&t.loc.borrow(), name));
+        }
+    });
+    window.add_action(&named);
     add(window, ctx, "quick-select", crate::quickopen::quick_select);
     add(window, ctx, "select-all", with_tab(|t| t.select_all()));
     add(window, ctx, "delete-permanently", |c| crate::fileops::delete(c, true));

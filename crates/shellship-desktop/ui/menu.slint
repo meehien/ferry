@@ -3,18 +3,39 @@ import { Menu, MenuEntry } from "types.slint";
 import { Act } from "act.slint";
 import { Grip } from "top.slint";
 
+component EntryButton inherits Rectangle {
+    in property <string> sign;
+    in property <string> label;
+    in property <color> tone;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background: ta.has-hover ? root.tone.transparentize(0.75) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Picture { name: root.sign; size: 14px; tone: root.tone; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 component EntryRow inherits Rectangle {
     in property <MenuEntry> e;
     in property <bool> current;
     in property <bool> signs;
     callback hover(length, length);
     callback pick;
+    callback press(string);
     height: e.line ? 9px : 24px;
     background: current && !e.line && !e.heading ? C.accent : transparent;
     border-radius: 4px;
     // In a colour of its own: opacity would need a picture of its own for each such line.
     property <color> fg: e.heading ? C.secondary : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
+    // Beside the buttons
+    property <length> own: self.width - (e.edits && current ? 48px + M.unit : 0);
     if !e.line: Rectangle {
+        x: 0;
+        width: root.own;
         accessible-role: button;
         accessible-label: e.label;
         accessible-enabled: e.enabled;
@@ -22,7 +43,7 @@ component EntryRow inherits Rectangle {
     }
     if e.line: Rectangle { height: 1px; background: C.border; }
     // Not conditional: it says how wide the menu has to be.
-    HorizontalLayout {
+    row := HorizontalLayout {
         visible: !e.line;
         padding-left: M.unit;
         padding-right: M.unit;
@@ -34,13 +55,22 @@ component EntryRow inherits Rectangle {
         }
         Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
         if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : e.enabled ? C.secondary : C.secondary.transparentize(0.55); } }
+        if e.edits: Rectangle { width: 48px; }
         if e.sub: VerticalLayout { alignment: center; Picture { name: "right"; size: 14px; tone: current ? C.on-accent : C.secondary; } }
     }
     TouchArea {
+        x: 0;
+        width: root.own;
         clicked => { root.pick(); }
         function here() { root.hover(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
         changed has-hover => { if (self.has-hover) { self.here(); } }
         pointer-event(e) => { if (e.kind == PointerEventKind.move) { self.here(); } }
+    }
+    if e.edits && current: HorizontalLayout {
+        x: parent.width - self.width - M.unit;
+        width: 48px;
+        VerticalLayout { alignment: center; EntryButton { sign: "edit"; label: "Edit “" + e.label + "”"; tone: root.fg; clicked => { root.press("edit"); } } }
+        VerticalLayout { alignment: center; EntryButton { sign: "close"; label: "Remove “" + e.label + "”"; tone: root.fg; clicked => { root.press("remove"); } } }
     }
 }
 
@@ -85,6 +115,7 @@ export component MenuPanel inherits Rectangle {
                 signs: root.signs;
                 hover(x, y) => { Act.menu-hover(root.level, i, x, y); }
                 pick => { Act.menu-pick(root.level, i); }
+                press(what) => { Act.menu-button(root.level, i, what); }
             }
         }
     }

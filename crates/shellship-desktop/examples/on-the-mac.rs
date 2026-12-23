@@ -1,4 +1,4 @@
-//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | select:NAME,NAME | Menu>Entry ...]` presses at each
+//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | right:x,y | control:x,y | type:TEXT | key:NAME | select:NAME,NAME | Menu>Entry ...]` presses at each
 //! place of the window (from its top left corner), selects files or uses an entry of the menu bar, says what
 //! arrived, and puts pictures of the window in the folder. SHELLSHIP_OPEN is the folder that it shows.
 //! It needs no permission, because it only touches and photographs its own window.
@@ -22,6 +22,7 @@ mod mac {
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
     use objc2_foundation::{NSData, NSPoint, NSRect, NSString};
     use slint::ComponentHandle;
+    use slint::platform::{Key, WindowEvent};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -54,18 +55,29 @@ mod mac {
     }
 
     fn mouse(kind: NSEventType, x: f64, y: f64) {
+        mouse_with(kind, NSEventModifierFlags::empty(), x, y);
+    }
+
+    fn mouse_with(kind: NSEventType, keys: NSEventModifierFlags, x: f64, y: f64) {
         let mtm = MainThreadMarker::new().unwrap();
         let w = window();
         let at = NSPoint::new(x, w.frame().size.height - y);
         let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind, at, NSEventModifierFlags::empty(), 0.0, w.windowNumber(), None, 0, 1, 1.0,
+            kind, at, keys, 0.0, w.windowNumber(), None, 0, 1, 1.0,
         );
         NSApplication::sharedApplication(mtm).postEvent_atStart(&e.expect("an event"), false);
     }
 
+    fn key(text: slint::SharedString) {
+        let a = app();
+        a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        a.ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
     fn state(what: &str) {
         let a = app();
-        println!("{what}: sheets {}, menu {}, sidebar {}, files {}", a.sheets.top().is_some(), a.menus.is_open(), a.sidebar.get(), a.tab().chosen().len());
+        let style = shellship_model::settings::peek(|s| s.toolbar.style.id());
+        println!("{what}: sheets {}, menu {}, sidebar {}, files {}, toolbar {style}", a.sheets.top().is_some(), a.menus.is_open(), a.sidebar.get(), a.tab().chosen().len());
     }
 
     /// An entry of the menu bar, as the system uses it when it is chosen.
@@ -121,6 +133,19 @@ mod mac {
                     step(100, Box::new(move || mouse(NSEventType::MouseMoved, x, y)));
                     step(50, Box::new(move || mouse(NSEventType::LeftMouseDown, x, y)));
                     step(50, Box::new(move || mouse(NSEventType::LeftMouseUp, x, y)));
+                } else if let Some((x, y)) = what.strip_prefix("right:").and_then(|at| at.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    step(100, Box::new(move || mouse(NSEventType::MouseMoved, x, y)));
+                    step(50, Box::new(move || mouse(NSEventType::RightMouseDown, x, y)));
+                    step(50, Box::new(move || mouse(NSEventType::RightMouseUp, x, y)));
+                } else if let Some((x, y)) = what.strip_prefix("control:").and_then(|at| at.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    step(100, Box::new(move || mouse(NSEventType::MouseMoved, x, y)));
+                    step(50, Box::new(move || mouse_with(NSEventType::LeftMouseDown, NSEventModifierFlags::Control, x, y)));
+                    step(50, Box::new(move || mouse_with(NSEventType::LeftMouseUp, NSEventModifierFlags::Control, x, y)));
+                } else if let Some(text) = what.strip_prefix("type:").map(String::from) {
+                    step(100, Box::new(move || text.chars().for_each(|c| key(c.into()))));
+                } else if let Some(name) = what.strip_prefix("key:") {
+                    let k = if name == "Return" { Key::Return } else { Key::Escape };
+                    step(100, Box::new(move || key(k.into())));
                 } else if let Some(names) = what.strip_prefix("select:").map(String::from) {
                     step(100, Box::new(move || {
                         while let Some(o) = app().sheets.top() {

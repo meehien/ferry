@@ -1,9 +1,11 @@
 //! What can be on the toolbar, and editing its layout (`settings::ToolbarLayout`)
 //! in Customize Toolbar: dropping items into the three zones, moving them,
-//! removing them. Spacers and separators may appear more than once.
+//! removing them, and the menu of the right button. Spacers and separators may
+//! appear more than once.
 
 use crate::commands::{self, List};
-use crate::settings::{ToolbarLayout, Zone};
+use crate::options;
+use crate::settings::{self, Change, ToolbarLayout, ToolbarStyle, Zone};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -52,7 +54,7 @@ pub fn items() -> Vec<Item> {
         ("back-forward", "Back/Forward", "back", "Back and forward", BackForward, "", false),
         ("up", "Enclosing Folder", "folder-up", "Enclosing folder", Action, "go-up", false),
         ("views", "View", "view-list", "List, icons or columns", Views, "", false),
-        ("search", "Search", "search", "Search or jump to…", Search, "quick-open", false),
+        ("search", "Search", "search", "Narrow this folder down. Return looks in its folders as well", Search, "find", false),
         ("favorites", "Favorites", "star", "Favorites", Favorites, "", true),
         ("connections", "Connections", "server", "Favorite and other connections", Connections, "", true),
         ("connect", "Connect", "connect", "Connect to a server", Action, "connect", true),
@@ -71,14 +73,14 @@ pub fn items() -> Vec<Item> {
         ("mark-differences", "Differences", "differences", "Mark what differs between the panes", Toggle, "mark-differences", false),
         ("swap-panes", "Swap Panes", "swap", "Swap the panes", Action, "swap-panes", false),
         ("filter", "Filter", "filter", "Filter names", Action, "filter", false),
-        ("reload", "Reload", "reload", "Reload", Action, "reload", false),
+        ("reload", "Refresh", "reload", "Refresh the active pane", Action, "reload", false),
         ("new-tab", "New Tab", "add", "New tab", Action, "new-tab", false),
         ("transfers", "Transfers", "transfers", "Transfers", Toggle, "show-transfers", false),
         ("keys", "SSH Keys", "key", "SSH keys and known hosts", Action, "ssh-keys", false),
         ("preferences", "Settings", "settings", "Settings", Action, "preferences", false),
+        ("separator", "Separator", "separator", "Line", Separator, "", false),
         ("space", "Space", "space", "Space", Space, "", false),
         ("flex-space", "Flexible Space", "flex-space", "Space that takes the free width", Flexible, "", false),
-        ("separator", "Separator", "separator", "Line", Separator, "", false),
     ];
     let own = own.into_iter().map(|(id, label, icon, tip, kind, action, main)| Item {
         id: id.into(),
@@ -162,6 +164,112 @@ pub fn apply_drop(layout: &mut ToolbarLayout, payload: Payload, target: Option<(
     list.insert(index, id);
 }
 
+// ---- the menu of the right button --------------------------------------------------------------
+
+/// The place of an item on the toolbar.
+pub type Place = (Zone, usize);
+
+/// "end:2" as a place.
+#[must_use]
+pub fn parse_place(s: &str) -> Option<Place> {
+    let (z, i) = s.split_once(':')?;
+    Some((Zone::parse(z)?, i.parse().ok()?))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuLine {
+    /// Something for [`act`]; `on`: it is one of a choice, and chosen or not.
+    Do { id: String, label: String, on: Option<bool> },
+    /// One of actions.rs
+    Action(&'static str),
+    Sub(&'static str, Vec<MenuLine>),
+    Line,
+}
+
+/// Where the item goes with one step, over the end of its zone too.
+fn step(l: &ToolbarLayout, (z, i): Place, on: bool) -> Option<Place> {
+    let zone = Zone::ALL.iter().position(|o| *o == z)?;
+    match (on, i) {
+        (true, _) if i + 1 < l.zone(z).len() => Some((z, i + 2)),
+        (true, _) => Zone::ALL.get(zone + 1).map(|z| (*z, 0)),
+        (false, 1..) => Some((z, i - 1)),
+        (false, 0) => zone.checked_sub(1).map(|n| (Zone::ALL[n], usize::MAX)),
+    }
+}
+
+/// `at`: the item under the pointer.
+#[must_use]
+pub fn menu(at: Option<Place>) -> Vec<MenuLine> {
+    let l = settings::peek(|s| s.toolbar.clone());
+    let all = items();
+    let entry = |id: String, label: String| MenuLine::Do { id, label, on: None };
+    let mut m = Vec::new();
+    let under = at.and_then(|p| l.zone(p.0).get(p.1).map(|id| (p, id)));
+    if let Some((p, i)) = under.and_then(|(p, id)| all.iter().find(|i| i.id == *id).map(|i| (p, i))) {
+        if i.has_text() {
+            m.push(entry("text".into(), format!("{} Text on “{}”", if l.shows_label(&i.id, i.main) { "Hide" } else { "Show" }, i.label)));
+        }
+        let side = matches!(l.position.as_str(), "left" | "right");
+        for (id, on, label) in [("back", false, if side { "Move Up" } else { "Move Left" }), ("on", true, if side { "Move Down" } else { "Move Right" })] {
+            if step(&l, p, on).is_some() {
+                m.push(entry(id.into(), label.into()));
+            }
+        }
+        m.push(entry("remove".into(), format!("Remove “{}”", i.label)));
+        m.push(MenuLine::Line);
+    }
+    let (again, once): (Vec<_>, Vec<_>) = all.iter().filter(|i| repeatable(&i.id) || !l.contains(&i.id)).partition(|i| repeatable(&i.id));
+    let add = |i: &Item| entry(format!("add:{}", i.id), i.label.clone());
+    let mut new: Vec<_> = again.into_iter().map(add).collect();
+    if !once.is_empty() {
+        new.push(MenuLine::Line);
+        new.extend(once.into_iter().map(add));
+    }
+    m.push(MenuLine::Sub("Add to Toolbar", new));
+    let choice = |id: String, label: &str, on: bool| MenuLine::Do { id, label: label.into(), on: Some(on) };
+    m.push(MenuLine::Sub("Icons and Text", ToolbarStyle::ALL.iter().map(|s| choice(format!("style:{}", s.id()), s.label(), *s == l.style)).collect()));
+    let edges = [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")];
+    m.push(MenuLine::Sub("Toolbar Position", edges.iter().map(|(id, label)| choice(format!("position:{id}"), label, *id == l.position)).collect()));
+    m.push(MenuLine::Line);
+    m.extend(["show-menu-bar", "show-toolbar", "show-status-bar"].map(MenuLine::Action));
+    m.extend([MenuLine::Line, MenuLine::Action("customize-toolbar")]);
+    m
+}
+
+/// What an entry of [`menu`] does. A new item goes behind the one under the pointer, or to the end.
+pub fn act(at: Option<Place>, id: &str) {
+    if let Some(edge) = id.strip_prefix("position:") {
+        let _ = options::set("toolbar-position", edge);
+        return;
+    }
+    let all = items();
+    settings::update(Change::Toolbar, |s| {
+        let l = &mut s.toolbar;
+        if let Some(style) = id.strip_prefix("style:") {
+            return l.set_style(ToolbarStyle::parse(style));
+        }
+        if let Some(new) = id.strip_prefix("add:") {
+            return apply_drop(l, Payload::New(new.into()), Some(at.map_or((Zone::End, usize::MAX), |(z, i)| (z, i + 1))));
+        }
+        let Some((z, i)) = at.filter(|(z, i)| *i < l.zone(*z).len()) else { return };
+        match id {
+            "text" => {
+                if let Some(item) = all.iter().find(|a| a.id == l.zone(z)[i]) {
+                    let shown = l.shows_label(&item.id, item.main);
+                    l.labels.insert(item.id.clone(), !shown);
+                }
+            }
+            "remove" => apply_drop(l, Payload::Placed(z, i), None),
+            "back" | "on" => {
+                if let Some(to) = step(l, (z, i), id == "on") {
+                    apply_drop(l, Payload::Placed(z, i), Some(to));
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +291,43 @@ mod tests {
         l.labels.insert("sync".into(), true);
         l.set_style(crate::settings::ToolbarStyle::IconsOnly);
         assert!(items().iter().all(|i| !l.shows_label(&i.id, i.main)));
+    }
+
+    #[test]
+    fn the_menu_of_the_right_button() {
+        crate::sites::tests::alone("", |_| {
+            let label = |m: &[MenuLine], n: usize| if let MenuLine::Do { label, .. } = &m[n] { label.clone() } else { String::new() };
+            let end = || settings::peek(|s| s.toolbar.end.join(" "));
+            let m = menu(Some((Zone::End, 0)));
+            assert_eq!([0, 1, 2, 3].map(|n| label(&m, n)), ["Hide Text on “Favorites”", "Move Left", "Move Right", "Remove “Favorites”"]);
+            assert!(menu(None).iter().all(|l| !matches!(l, MenuLine::Do { .. })), "nothing under the pointer");
+            assert_eq!(menu(Some((Zone::End, 99))), menu(None));
+            settings::update(Change::Toolbar, |s| s.toolbar.end = ["favorites", "terminal"].map(String::from).to_vec());
+            // As many separators and spaces as one likes, where the pointer is.
+            act(Some((Zone::End, 0)), "add:separator");
+            act(Some((Zone::End, 0)), "add:separator");
+            act(None, "add:flex-space");
+            assert_eq!(end(), "favorites separator separator terminal flex-space");
+            act(Some((Zone::End, 2)), "on");
+            assert_eq!(end(), "favorites separator terminal separator flex-space");
+            act(Some((Zone::End, 3)), "back");
+            act(Some((Zone::End, 1)), "remove");
+            assert_eq!(end(), "favorites separator terminal flex-space");
+            // Over the end of the zone and back.
+            act(Some((Zone::End, 0)), "back");
+            assert_eq!(settings::peek(|s| s.toolbar.center.join(" ")), "favorites");
+            act(Some((Zone::Center, 0)), "on");
+            assert_eq!(end(), "favorites separator terminal flex-space");
+            assert_eq!(menu(Some((Zone::Start, 0))).iter().filter(|l| matches!(l, MenuLine::Do { id, .. } if id == "back")).count(), 0);
+            act(Some((Zone::End, 0)), "text");
+            assert_eq!(label(&menu(Some((Zone::End, 0))), 0), "Show Text on “Favorites”");
+            act(None, "style:text");
+            act(None, "position:left");
+            assert!(settings::peek(|s| s.toolbar.style == ToolbarStyle::TextOnly && s.toolbar.position == "left" && s.toolbar.labels.is_empty()));
+            // An item that is there is not offered, and nothing happens to one that has gone.
+            assert!(!format!("{:?}", menu(None)).contains("add:terminal"));
+            act(Some((Zone::End, 99)), "remove");
+        });
     }
 
     #[test]

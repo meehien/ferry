@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QKeySequence>
 #include <QMainWindow>
+#include <QLineEdit>
 #include <QPointer>
 
 #include "tabview.h"
@@ -15,6 +16,7 @@ class QLabel;
 class QSplitter;
 class QToolButton;
 class QToolBar;
+class FavoritesMenu;
 class QMenu;
 class Pane;
 class Sidebar;
@@ -52,7 +54,7 @@ private:
     void rebuildToolbar();
     void buildMenuBar();
     // The toolbar menu; `item`/`zone`/`index`: the toolbar item right-clicked, if any.
-    QMenu *toolbarMenu(const QString &item = QString(), const QString &zone = QString(), int index = -1);
+    QMenu *toolbarMenu(const QString &place);
     void toolbarChanged();
     void commandsChanged();
     void buildActions();
@@ -62,7 +64,9 @@ private:
     void activate(Pane *pane);
     void openHere(const QString &encoded);
 
-    void connectDialog(Pane *pane, const QString &label = QString());
+    void connectDialog(Pane *pane, const QString &label);
+    void quickConnect(Pane *pane);
+    template <typename Window> void present(Window *d, Pane *pane);
     void connectionSettings();
     void serverInformation();
     void openFile(const QString &encoded, bool editor);
@@ -77,7 +81,7 @@ private:
     void deleteSelection(bool permanent);
     enum { NewFolder, NewFile, FolderWith };
     void create(int kind);
-    void find();
+    void find(const QString &name = QString());
     void newLink();
     QString selectedLink();
     void changeLink();
@@ -108,7 +112,8 @@ private:
     void swapPanes();
     // Mark Differences, for the two tabs in front.
     void markDifferences();
-    void quickOpen(const QString &initial = QString());
+    void quickOpen();
+    void showFilter();
     void showSettings(const QString &page = QString());
     void settingsChanged(const QString &kind);
     static QString browsingTexts();
@@ -151,8 +156,9 @@ private:
     QPointer<QWidget> m_icon;
     QToolButton *m_kept = nullptr;
     QToolButton *m_transfersButton;
-    QMenu *m_favorites;
+    FavoritesMenu *m_favorites;
     QMenu *m_connections;
+    QPointer<QLineEdit> m_search;
     QMenu *m_commands;
     QMenu *m_tags;
     QList<QAction *> m_ownCommands;

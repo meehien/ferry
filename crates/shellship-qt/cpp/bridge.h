@@ -122,7 +122,7 @@ void shellship_delete(uint64_t id, const uint32_t *idx, uint32_t n, bool permane
 void shellship_tool_rename(uint64_t id, const uint32_t *idx, uint32_t n);
 void shellship_tool_compress(uint64_t id, const uint32_t *idx, uint32_t n);
 bool shellship_archives(uint64_t id, const uint32_t *idx, uint32_t n, bool extract);
-void shellship_tool_find(uint64_t id);
+void shellship_tool_find(uint64_t id, const char *name);
 void shellship_tool_link(uint64_t id, const char *to);
 void shellship_tool_change_link(uint64_t req, uint64_t id, const char *name); // answered with "" once it is open, or an error
 void shellship_tool_tab_options(uint64_t id);
@@ -263,6 +263,7 @@ void shellship_site_begin(const char *label);
 void shellship_site_show(const char *label);
 char *shellship_site_state(void);
 char *shellship_site_rows(void);
+char *shellship_site_quick_rows(void);
 char *shellship_site_row(const char *id);
 void shellship_site_set(const char *id, const char *value);
 char *shellship_site_save(bool list, char **problem);
@@ -377,7 +378,10 @@ void shellship_toolbar_set(const char *name, const char *value);
 bool shellship_toolbar_drop(const char *payload, const char *zone, uint32_t index);
 void shellship_toolbar_reset(void);
 char *shellship_toolbar_items(void); // id, label, icon, tip, kind, action, main button (1/0); fields and rows as in options.rs
-char *shellship_toolbar_styles(void); // id \t label per line
+// The menu of the item at a place ("end:2", or empty): rows of do (id, label, 1 or 0 for one of a choice), action (id),
+// sub (label) up to its end, and line.
+char *shellship_toolbar_menu(const char *place);
+void shellship_toolbar_act(const char *place, const char *id);
 // The colours of the theme: name \t #rrggbb per line; empty: the desktop's.
 char *shellship_theme(void);
 void shellship_theme_reset(void);

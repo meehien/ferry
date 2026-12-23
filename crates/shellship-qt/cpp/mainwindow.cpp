@@ -35,6 +35,7 @@
 #include "hub.h"
 #include "layout.h"
 #include "look.h"
+#include "favoritesmenu.h"
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "logwindow.h"
@@ -79,6 +80,8 @@ private:
 };
 }
 
+static QString plain(QString name) { return name.replace(QLatin1Char('&'), QStringLiteral("&&")); }
+
 MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("ShellShip"));
     setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.meehien.ShellShip"), QIcon(QStringLiteral(":/io.github.meehien.ShellShip.svg"))));
@@ -109,12 +112,13 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         m_panes[i] = new Pane(m_split);
         m_split->addWidget(m_panes[i]);
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
-        connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { connectDialog(p); });
+        connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { quickConnect(p); });
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
         connect(m_panes[i], &Pane::allOpened, this, &MainWindow::openAll);
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
         connect(m_panes[i], &Pane::tabShown, this, [this] {
             showView();
+            showFilter();
             markDifferences();
         });
         connect(m_panes[i], &Pane::tabMenuRequested, this, &MainWindow::tabMenu);
@@ -290,7 +294,8 @@ void MainWindow::buildActions() {
     act("go-next", "forward", [this] { if (auto *t = activeTab()) t->forward(); });
     act("go-up", "go-up", [this] { if (auto *t = activeTab()) t->up(); });
     act("view-refresh", "reload", [this] { if (auto *t = activeTab()) t->reload(); });
-    act("network-connect", "connect", [this] { connectDialog(m_active); });
+    act("network-connect", "connect", [this] { quickConnect(m_active); });
+    act("network-server", "manage-connections", [this] { connectDialog(m_active, QLatin1String("")); });
     act("go-home", "go-home", [this] { if (auto *t = activeTab()) t->navigate(QStringLiteral("local|") + QDir::homePath()); });
     act("edit-copy-path", "copy-path", [this] { copyPath(); });
     act("application-exit", "quit", [this] { close(); });
@@ -313,11 +318,14 @@ void MainWindow::buildActions() {
             toast(tr("This tab is not on a server"));
     });
     act("network-server", "connection-settings", [this] { connectionSettings(); });
-    m_favoriteConnection = act("starred", "favorite-connection", [] {});
-    m_favoriteConnection->setCheckable(true);
-    connect(m_favoriteConnection, &QAction::triggered, this, [this](bool on) {
-        if (TabView *t = activeTab())
-            shellship_server_set_favorite(utf8(t->encoded()).constData(), on);
+    m_favoriteConnection = act("starred", "favorite-connection", [this] {
+        TabView *t = activeTab();
+        const QByteArray here = t ? utf8(t->encoded()) : QByteArray();
+        const int is = shellship_server_favorite(here.constData());
+        if (is < 0)
+            toast(tr("This tab is not on a server"));
+        else
+            shellship_server_set_favorite(here.constData(), is == 0);
     });
     act("help-about", "server-information", [this] { serverInformation(); });
     act("view-list-text", "show-log", [this] { LogWindow::present(this); });
@@ -499,18 +507,18 @@ void MainWindow::buildToolbar() {
     // and the ☰ menu with it, with nothing left to bring them back.
     m_toolbar->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_toolbar, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        // The item under the pointer, if any: its button carries its id and place.
+        // The item under the pointer, if any: its widget has its place.
         QWidget *w = m_toolbar->childAt(pos);
         while (w && w != m_toolbar && !w->property("tbItem").isValid())
             w = w->parentWidget();
-        QMenu *menu = w && w != m_toolbar ? toolbarMenu(w->property("tbItem").toString(), w->property("tbZone").toString(), w->property("tbIndex").toInt())
-                                          : toolbarMenu();
+        QMenu *menu = toolbarMenu(w && w != m_toolbar ? w->property("tbItem").toString() : QString());
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->popup(m_toolbar->mapToGlobal(pos));
     });
-    m_favorites = new QMenu(tr("&Favorites"), this);
+    m_favorites = new FavoritesMenu(tr("&Favorites"), this);
     m_favorites->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
     connect(m_favorites, &QMenu::aboutToShow, this, &MainWindow::fillFavoritesMenu);
+    connect(m_favorites, &FavoritesMenu::removed, this, &MainWindow::fillFavoritesMenu);
 
     m_favorites->setObjectName(QStringLiteral("menu-favorites"));
     ownMenu("favorite-connections", tr("Favorite Connections"), "starred");
@@ -556,15 +564,9 @@ void MainWindow::rebuildToolbar() {
         addToolBar(area, m_toolbar);
     }
     const bool vertical = area == Qt::LeftToolBarArea || area == Qt::RightToolBarArea;
-    auto tag = [](QWidget *w, const char *id, int zone, int index) {
-        w->setProperty("tbOwned", true);
-        w->setProperty("tbItem", QString::fromLatin1(id));
-        w->setProperty("tbZone", QString::fromLatin1(ZONE_IDS[zone]));
-        w->setProperty("tbIndex", index);
-    };
+    auto tag = [](QWidget *w, int zone, int index) { w->setProperty("tbItem", QStringLiteral("%1:%2").arg(QLatin1String(ZONE_IDS[zone])).arg(index)); };
     auto spacer = [this](bool flexible) {
         auto *w = new QWidget(m_toolbar);
-        w->setProperty("tbOwned", true);
         if (flexible)
             w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         else
@@ -608,7 +610,7 @@ void MainWindow::rebuildToolbar() {
                 if (!a)
                     break;
                 QToolButton *b = button(a, it->icon, it->text(), QString::fromUtf8(it->tooltip), vertical ? Qt::ToolButtonIconOnly : ::toolButtonStyle(*it, l.style));
-                tag(b, it->id, z, i);
+                tag(b, z, i);
                 m_toolbar->addWidget(b);
                 break;
             }
@@ -616,7 +618,7 @@ void MainWindow::rebuildToolbar() {
                 for (const char *name : {"back", "forward"}) {
                     QAction *a = findChild<QAction *>(QString::fromLatin1(name));
                     QToolButton *b = button(a, name, a->text(), a->text(), Qt::ToolButtonIconOnly);
-                    tag(b, it->id, z, i);
+                    tag(b, z, i);
                     m_toolbar->addWidget(b);
                 }
                 break;
@@ -626,7 +628,7 @@ void MainWindow::rebuildToolbar() {
                     static const char *const icons[] = {"view-list", "view-icons", "view-columns"};
                     QToolButton *b = button(a, icons[v], a->text(), a->text() + QStringLiteral(" (") + a->shortcut().toString(QKeySequence::NativeText) + QLatin1Char(')'),
                                             Qt::ToolButtonIconOnly);
-                    tag(b, it->id, z, i);
+                    tag(b, z, i);
                     m_toolbar->addWidget(b);
                 }
                 break;
@@ -641,47 +643,64 @@ void MainWindow::rebuildToolbar() {
                 b->setToolButtonStyle(vertical ? Qt::ToolButtonIconOnly : ::toolButtonStyle(*it, l.style));
                 b->setIconSize(m_toolbar->iconSize());
                 b->setMenu(it->kind == ToolItem::Favorites ? m_favorites : m_connections);
-                tag(b, it->id, z, i);
+                tag(b, z, i);
                 m_toolbar->addWidget(b);
                 break;
             }
             case ToolItem::Search: {
                 // At the side there is only room for the icons.
                 if (vertical) {
-                    QToolButton *b = button(findChild<QAction *>(QStringLiteral("quick-open")), it->icon, it->text(), QString::fromUtf8(it->tooltip), Qt::ToolButtonIconOnly);
-                    tag(b, it->id, z, i);
+                    QToolButton *b = button(findChild<QAction *>(QStringLiteral("find")), it->icon, it->text(), QString::fromUtf8(it->tooltip), Qt::ToolButtonIconOnly);
+                    tag(b, z, i);
                     m_toolbar->addWidget(b);
                     break;
                 }
-                // Typing here opens Quick Open with what was typed.
                 auto *e = new QLineEdit(m_toolbar);
-                e->setPlaceholderText(take(shellship_tip(tr("Search or jump to… ").toUtf8().constData(), "quick-open")));
+                e->setPlaceholderText(it->text());
                 e->setClearButtonEnabled(false);
                 e->addAction(look::tool(it->icon), QLineEdit::LeadingPosition);
-                // The hint and the icon fit.
-                const int all = e->fontMetrics().horizontalAdvance(e->placeholderText()) + 2 * ui::icon() + 2 * ui::unit();
-                e->setMinimumWidth(all);
+                e->setToolTip(QString::fromUtf8(it->tooltip));
+                e->setMinimumWidth(ui::chars(24));
                 e->setMaximumWidth(ui::chars(55));
                 e->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-                connect(e, &QLineEdit::textEdited, this, [this, e](const QString &text) {
-                    if (text.isEmpty())
-                        return;
-                    e->clear();
-                    quickOpen(text);
+                // It narrows the active tab, whose text it shows. Return looks in everything below the folder.
+                m_search = e;
+                connect(e, &QLineEdit::textEdited, this, [this](const QString &text) {
+                    if (TabView *t = activeTab())
+                        t->setFilter(text);
                 });
-                tag(e, it->id, z, i);
+                connect(e, &QLineEdit::returnPressed, this, [this, e] {
+                    const QString text = e->text().trimmed();
+                    TabView *t = activeTab();
+                    if (text.isEmpty() || !t)
+                        return;
+                    t->closeFilter();
+                    find(text);
+                });
+                for (const Qt::Key key : {Qt::Key_Escape, Qt::Key_Down}) {
+                    connect(new QShortcut(key, e, nullptr, nullptr, Qt::WidgetShortcut), &QShortcut::activated, this, [this, key] {
+                        TabView *t = activeTab();
+                        if (!t)
+                            return;
+                        if (key == Qt::Key_Escape)
+                            t->closeFilter();
+                        t->focusList();
+                    });
+                }
+                showFilter();
+                tag(e, z, i);
                 m_toolbar->addWidget(e);
                 break;
             }
             case ToolItem::Space:
             case ToolItem::FlexSpace: {
                 QWidget *w = spacer(it->kind == ToolItem::FlexSpace);
-                tag(w, it->id, z, i);
+                tag(w, z, i);
                 m_toolbar->addWidget(w);
                 break;
             }
             case ToolItem::Separator:
-                m_toolbar->addSeparator();
+                tag(m_toolbar->widgetForAction(m_toolbar->addSeparator()), z, i);
                 break;
             }
         }
@@ -721,63 +740,38 @@ void MainWindow::dressTop() {
     m_top->place(menuBar(), m_menuBarAction->isChecked(), m_toolbar, m_toolbarAction->isChecked() && toolBarArea(m_toolbar) == Qt::TopToolBarArea);
 }
 
-QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int index) {
-    auto *menu = new QMenu(this);
-    const std::optional<ToolItem> it = findToolItem(item);
-    if (it) {
-        if (it->hasLabel()) {
-            const QByteArray id(it->id);
-            const bool shown = shellship_toolbar_shows_label(it->id, it->actionLabel);
-            menu->addAction(shown ? tr("Hide Text on “%1”").arg(it->text()) : tr("Show Text on “%1”").arg(it->text()), this, [this, id, shown] {
-                shellship_toolbar_set_label(id.constData(), shown ? 0 : 1);
+// `place`: of the item under the pointer.
+QMenu *MainWindow::toolbarMenu(const QString &place) {
+    auto *all = new QMenu(this);
+    QList<QMenu *> open{all};
+    for (const QString &line : take(shellship_toolbar_menu(utf8(place).constData())).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QChar(0x1f));
+        QMenu *menu = open.last();
+        if (f[0] == QLatin1String("line")) {
+            menu->addSeparator();
+        } else if (f[0] == QLatin1String("end")) {
+            open.removeLast();
+        } else if (f[0] == QLatin1String("sub")) {
+            open << menu->addMenu(f[1]);
+        } else if (f[0] == QLatin1String("action")) {
+            menu->addAction(findChild<QAction *>(f[1]));
+        } else {
+            QAction *a = menu->addAction(plain(f[2]), this, [this, place, id = f[1]] {
+                shellship_toolbar_act(utf8(place).constData(), utf8(id).constData());
                 toolbarChanged();
             });
+            if (f[3].isEmpty())
+                continue;
+            auto *choice = menu->findChild<QActionGroup *>(Qt::FindDirectChildrenOnly);
+            a->setCheckable(true);
+            a->setChecked(f[3] == QLatin1String("1"));
+            (choice ? choice : new QActionGroup(menu))->addAction(a);
         }
-        const QByteArray payload = QStringLiteral("tb:%1:%2").arg(zone).arg(index).toUtf8();
-        menu->addAction(QIcon::fromTheme(QStringLiteral("list-remove")), tr("Remove “%1” from Toolbar").arg(it->text()), this, [this, payload] {
-            if (shellship_toolbar_drop(payload.constData(), "", 0))
-                toolbarChanged();
-        });
-        menu->addSeparator();
     }
-    const ToolLayout l = ToolLayout::load();
-    QMenu *text = menu->addMenu(tr("Icons and Text"));
-    auto *styles = new QActionGroup(text);
-    for (const QString &style : take(shellship_toolbar_styles()).split(QLatin1Char('\n'))) {
-        const QString id = style.section(QLatin1Char('\t'), 0, 0);
-        QAction *a = text->addAction(style.section(QLatin1Char('\t'), 1));
-        a->setCheckable(true);
-        a->setChecked(l.style == id);
-        styles->addAction(a);
-        const QByteArray v = id.toUtf8();
-        connect(a, &QAction::triggered, this, [this, v] {
-            shellship_toolbar_set("style", v.constData());
-            toolbarChanged();
-        });
-    }
-    QMenu *where = menu->addMenu(tr("Toolbar Position"));
-    auto *positions = new QActionGroup(where);
-    const QList<QPair<QString, QString>> places{{QStringLiteral("top"), tr("Top")}, {QStringLiteral("bottom"), tr("Bottom")}, {QStringLiteral("left"), tr("Left")}, {QStringLiteral("right"), tr("Right")}};
-    for (const auto &[id, label] : places) {
-        QAction *a = where->addAction(label);
-        a->setCheckable(true);
-        a->setChecked(l.position == id);
-        positions->addAction(a);
-        const QByteArray v = id.toUtf8();
-        connect(a, &QAction::triggered, this, [this, v] {
-            shellship_toolbar_set("position", v.constData());
-            toolbarChanged();
-        });
-    }
-    menu->addSeparator();
-    menu->addAction(m_menuBarAction);
-    menu->addAction(m_toolbarAction);
-    menu->addAction(m_statusAction);
-    menu->addAction(findChild<QAction *>(QStringLiteral("customize-toolbar")));
-    return menu;
+    return all;
 }
 
-QMenu *MainWindow::createPopupMenu() { return toolbarMenu(); }
+QMenu *MainWindow::createPopupMenu() { return toolbarMenu(QString()); }
 
 // The toolbar settings changed (its menu, the Settings).
 void MainWindow::toolbarChanged() {
@@ -818,6 +812,7 @@ void MainWindow::watchTab(TabView *view) {
         if (view == activeTab())
             showView();
     });
+    connect(view, &TabView::filterChanged, this, &MainWindow::showFilter);
     connect(view, &TabView::loaded, this, [this, view] {
         if (view == m_panes[0]->current() || view == m_panes[1]->current())
             markDifferences();
@@ -826,6 +821,14 @@ void MainWindow::watchTab(TabView *view) {
         if (view == activeTab())
             showView();
     });
+}
+
+// The search field has the text of the active tab.
+void MainWindow::showFilter() {
+    TabView *t = m_active ? activeTab() : nullptr;
+    const QString text = t ? t->filter() : QString();
+    if (m_search && m_search->text() != text)
+        m_search->setText(text);
 }
 
 void MainWindow::activate(Pane *pane) {
@@ -837,6 +840,7 @@ void MainWindow::activate(Pane *pane) {
     if (take(shellship_setting("panes")) == QLatin1String("one"))
         arrange();
     showView();
+    showFilter();
 }
 
 void MainWindow::openHere(const QString &encoded) {
@@ -851,16 +855,28 @@ void MainWindow::openHere(const QString &encoded) {
 void MainWindow::connectDialog(Pane *pane, const QString &label) {
     if (!pane)
         pane = m_panes[0];
-    auto *d = new ConnectionWindow(label, this);
+    present(new ConnectionWindow(label, this), pane);
+}
+
+// Connect to Server…
+void MainWindow::quickConnect(Pane *pane) {
+    if (!pane)
+        pane = m_panes[0];
+    auto *d = new QuickConnect(this);
+    connect(d, &QuickConnect::more, this, [this, pane] { connectDialog(pane, QString()); });
+    present(d, pane);
+}
+
+template <typename Window> void MainWindow::present(Window *d, Pane *pane) {
     d->setAttribute(Qt::WA_DeleteOnClose);
-    connect(d, &ConnectionWindow::connectTo, this, [this, pane](const QString &server, const QString &local) {
+    connect(d, &Window::connectTo, this, [this, pane](const QString &server, const QString &local) {
         // The other pane first: the server's tab is the one to work in.
         if (!local.isEmpty())
             m_panes[pane == m_panes[0] ? 1 : 0]->openLocation(local);
         activate(pane);
         pane->openTab(server);
     });
-    connect(d, &ConnectionWindow::closed, this, [](const QString &server) {
+    connect(d, &Window::closed, this, [](const QString &server) {
         for (TabView *t : TabView::all())
             if (shellship_browser_on_server(t->id(), utf8(server).constData()))
                 t->reload();
@@ -925,7 +941,8 @@ QMenu *MainWindow::ownMenu(const char *name, const QString &title, const char *i
     connect(menu, &QMenu::aboutToShow, this, [this, menu, name] {
         menu->clear();
         qDeleteAll(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly));
-        fillMenu(menu, name);
+        TabView *t = activeTab();
+        fillMenu(menu, name, t && shellship_server_favorite(utf8(t->encoded()).constData()) == 1 ? SHELLSHIP_MENU_FAVORITE : 0);
     });
     return menu;
 }
@@ -934,14 +951,12 @@ void MainWindow::fillFavoritesMenu() {
     m_favorites->clear();
     for (const QString &line : take(shellship_places()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QLatin1Char('\t'));
-        if (f.size() < 5)
+        if (f.value(4) != QLatin1String("place"))
             continue;
         QString icon = f[2];
         icon.remove(QLatin1String("-symbolic"));
-        QAction *a = m_favorites->addAction(QIcon::fromTheme(icon), f[0]);
-        a->setToolTip(f[1]);
-        const QString enc = f[3];
-        connect(a, &QAction::triggered, this, [this, enc] { openHere(enc); });
+        QAction *a = m_favorites->add(QIcon::fromTheme(icon), plain(f[0]), f[3]);
+        connect(a, &QAction::triggered, this, [this, enc = f[3]] { openHere(enc); });
     }
     m_favorites->addSeparator();
     TabView *t = activeTab();
@@ -949,8 +964,6 @@ void MainWindow::fillFavoritesMenu() {
     QAction *toggle = m_favorites->addAction(QIcon::fromTheme(fav ? QStringLiteral("bookmark-remove") : QStringLiteral("bookmark-new")),
                                              fav ? tr("Remove Current Folder from Favorites") : tr("Add Current Folder to Favorites"));
     connect(toggle, &QAction::triggered, this, &MainWindow::toggleFavorite);
-    QAction *c = m_favorites->addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("New Connection…"));
-    connect(c, &QAction::triggered, this, [this] { connectDialog(m_active); });
 }
 
 void MainWindow::toggleFavorite() {
@@ -965,12 +978,12 @@ void MainWindow::toggleFavorite() {
         m_sidebar->reload();
 }
 
-void MainWindow::quickOpen(const QString &initial) {
+void MainWindow::quickOpen() {
     TabView *a = activeTab();
     TabView *o = otherPane()->current();
     if (!a)
         return;
-    auto *q = new QuickOpen(a->id(), o ? o->id() : 0, initial, this);
+    auto *q = new QuickOpen(a->id(), o ? o->id() : 0, QString(), this);
     q->setAttribute(Qt::WA_DeleteOnClose);
     connect(q, &QuickOpen::chosen, this, [this](const QString &enc, const QString &name) {
         TabView *t = activeTab();
@@ -1279,9 +1292,9 @@ void MainWindow::create(int kind) {
         shellship_make(t->id(), kind, utf8(name).constData(), idx.constData(), idx.size());
 }
 
-void MainWindow::find() {
+void MainWindow::find(const QString &name) {
     if (TabView *t = activeTab()) {
-        shellship_tool_find(t->id());
+        shellship_tool_find(t->id(), utf8(name).constData());
         showTool();
     }
 }
@@ -1436,7 +1449,6 @@ void MainWindow::openVsCode() {
 }
 
 // A name as the text of a menu entry, where & marks a key.
-static QString plain(QString name) { return name.replace(QLatin1Char('&'), QStringLiteral("&&")); }
 
 // A menu of actions.rs. One is a menu or the menu bar.
 void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
@@ -1574,7 +1586,7 @@ void MainWindow::openLocations(const QStringList &encoded) {
 
 void MainWindow::showConnect() {
     // After the current event: a modal dialog inside a D-Bus call would block the reply.
-    QTimer::singleShot(0, this, [this] { connectDialog(m_active); });
+    QTimer::singleShot(0, this, [this] { quickConnect(m_active); });
 }
 
 // ---- more windows ------------------------------------------------------------------------------
@@ -1761,9 +1773,7 @@ void MainWindow::showView() {
     TabView *t = activeTab();
     if (!t || !m_sortBy)
         return;
-    const int favorite = shellship_server_favorite(utf8(t->encoded()).constData());
-    m_favoriteConnection->setEnabled(favorite >= 0);
-    m_favoriteConnection->setChecked(favorite == 1);
+    m_favoriteConnection->setEnabled(t->remote());
     m_hidden->setChecked(t->viewOption(TabView::ShowHidden) == QLatin1String("1"));
     const QStringList now{t->viewOption(TabView::Mode), t->viewOption(TabView::Sort), t->viewOption(TabView::Descending), t->viewOption(TabView::GroupBy)};
     for (QAction *a : m_viewActions + m_sortBy->actions() + m_groupBy->actions())

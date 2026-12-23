@@ -179,7 +179,10 @@ fn typed_path(here: &Location, text: &str) -> Option<Location> {
 
 fn around(a: &ui::Act) {
     a.on_tool(|id, x, y| bars::tool_pressed(&id, x, y));
-    a.on_bar_menu(bars::bar_menu);
+    a.on_narrow(|text| app().tab().filter(&text));
+    a.on_search(|text| bars::search(&text));
+    a.on_search_leave(|| app().focus());
+    a.on_bar_menu(|on, x, y| bars::bar_menu(&on, x, y));
     a.on_status_menu(|x, y| app().menus.open(vec![act::item("show-status-bar")], (x, y), 0.0, 0.0));
     a.on_tools_rest(|from, x, y| bars::rest_menu(n(from), x, y));
     a.on_window_drag(top::drag);
@@ -214,6 +217,7 @@ fn menus(a: &ui::Act) {
     a.on_menu_title(bars::title);
     a.on_menu_hover(|level, i, x, y| app().menus.hover(n(level), n(i), (x, y)));
     a.on_menu_pick(|level, i| app().menus.pick(n(level), n(i)));
+    a.on_menu_button(|level, i, what| app().menus.press(n(level), n(i), &what));
     a.on_menu_close(|| app().menus.close());
     a.on_menu_place(|level, x, y, w| app().menus.placed(n(level), x, y, w));
 }
@@ -476,7 +480,7 @@ fn list_key(key: &str, held: Held) -> bool {
         "Home" => t.step(-FAR, held.shift),
         "End" => t.step(FAR, held.shift),
         "Tab" | "Backtab" => a.activate(1 - a.active()),
-        "Escape" if t.filtering.get() => t.end_filter(),
+        "Escape" if t.filtering.get() || !t.narrow.borrow().text.is_empty() => t.end_filter(),
         "Escape" => a.end_toast(None),
         "Menu" => list_menu(),
         "F10" if held.shift => list_menu(),

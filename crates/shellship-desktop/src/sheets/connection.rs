@@ -1,5 +1,5 @@
-//! Connect to Server: the saved connections at the side, the one that is
-//! edited beside them.
+//! Connect to Server, a small window with what is needed to get there; and
+//! all connections, with the one that is edited beside them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,8 +27,99 @@ struct Window {
 pub fn open(label: Option<&str>) {
     let mut editor = Editor::default();
     editor.show(label);
+    open_with(editor);
+}
+
+fn open_with(editor: Editor) {
     super::show(Rc::new(Window { editor: RefCell::new(editor), search: RefCell::default(), said: RefCell::default(), may_go: Cell::new(false) }), "host");
 }
+
+/// The folders of a server were shown with other settings: connect again.
+fn again(done: &Saved) {
+    if done.closed {
+        conn::disconnect(&done.server);
+        app().tabs().iter().filter(|t| t.loc().server() == Some(&done.server)).for_each(|t| t.browser.reload());
+    }
+}
+
+/// Open the server of a connection.
+fn go(done: Saved) {
+    // The other pane first: the server's tab is the one to work in.
+    if let Some(folder) = done.local_folder {
+        let (pane, to) = (app().other(), Location::Local(folder));
+        let t = pane.tab();
+        if t.loc().server().is_none() { t.browser.navigate(to) } else { drop(pane.open(to)) }
+    }
+    app().pane().open(Location::Remote { server: done.server, path: String::new() });
+}
+
+// ---- Connect to Server ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Quick {
+    editor: RefCell<Editor>,
+    wrong: RefCell<String>,
+}
+
+pub fn quick() {
+    super::show(Rc::<Quick>::default(), "host");
+}
+
+impl Sheet for Quick {
+    fn size(&self) -> &'static str {
+        "answer"
+    }
+    fn view(&self) -> View {
+        View {
+            title: "Connect to Server".into(),
+            rows: Row::options(&self.editor.borrow_mut().draft().quick_rows()),
+            status: self.wrong.borrow().clone(),
+            bad: true,
+            left: vec![btn("more", "More Options…")],
+            right: vec![btn("close", "Cancel"), btn("connect", "Connect").primary()],
+            ..View::default()
+        }
+    }
+    fn set(self: Rc<Self>, id: &str, value: &str) {
+        self.editor.borrow_mut().draft().set(id, value);
+        self.wrong.take();
+        app().change(SHEETS);
+    }
+    fn typed(self: Rc<Self>, id: &str, value: &str) {
+        self.set(id, value);
+    }
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
+        let (row, me, id) = (self.editor.borrow_mut().draft().row_of(id), self.clone(), id.to_string());
+        super::press(row, button, at, move |v| me.clone().set(&id, v));
+    }
+    fn button(self: Rc<Self>, id: &str, _at: At) {
+        if id != "connect" {
+            app().sheets.close_this(&self);
+            if id == "more" {
+                // With what was typed here.
+                open_with(self.editor.take());
+            }
+            return;
+        }
+        let done = self.editor.borrow_mut().save(false);
+        match done {
+            Ok(done) => {
+                app().sheets.close_this(&self);
+                again(&done);
+                go(done);
+            }
+            Err(p) => {
+                self.wrong.replace(p.text);
+                if let Some(o) = app().sheets.of(&self) {
+                    o.focus(p.id);
+                }
+                app().change(SHEETS);
+            }
+        }
+    }
+}
+
+// ---- all connections -------------------------------------------------------------------------------
 
 /// Before a connection is deleted, unless the settings say otherwise.
 pub async fn may_remove(name: &str, text: &str) -> bool {
@@ -61,11 +152,7 @@ impl Window {
         let done = self.editor.borrow_mut().save(list);
         match done {
             Ok(done) => {
-                if done.closed {
-                    let a = app();
-                    conn::disconnect(&done.server);
-                    a.tabs().iter().filter(|t| t.loc().server() == Some(&done.server)).for_each(|t| t.browser.reload());
-                }
+                again(&done);
                 Some(done)
             }
             Err(p) => {
@@ -89,13 +176,7 @@ impl Window {
     fn connect(self: &Rc<Self>) {
         let Some(done) = self.keep(false) else { return };
         app().sheets.close_this(self);
-        // The other pane first: the server's tab is the one to work in.
-        if let Some(folder) = done.local_folder {
-            let (pane, to) = (app().other(), Location::Local(folder));
-            let t = pane.tab();
-            if t.loc().server().is_none() { t.browser.navigate(to) } else { drop(pane.open(to)) }
-        }
-        app().pane().open(Location::Remote { server: done.server, path: String::new() });
+        go(done);
     }
 
     fn remove(self: Rc<Self>) {
@@ -153,7 +234,7 @@ impl Sheet for Window {
         let (status, bad) = self.said.borrow().clone();
         View {
             resets: true,
-            title: "Connect to Server".into(),
+            title: "Connections".into(),
             side: Some(side),
             side_width: 34.0,
             side_tree: true,

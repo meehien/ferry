@@ -16,7 +16,7 @@ pub struct Place {
     pub detail: String,
     pub icon: &'static str,
     pub loc: Location,
-    /// One of ShellShip's own favorites (can be edited and removed).
+    /// A favorite, which can be edited and removed. Devices are none.
     pub shellship: bool,
 }
 
@@ -59,21 +59,22 @@ pub fn user_dir(name: &str) -> Option<PathBuf> {
     found.or_else(|| (name == "DESKTOP").then(|| home().join("Desktop")))
 }
 
-/// Favorite folders, in sidebar order.
-pub fn places() -> Vec<Place> {
-    let mut out = Vec::new();
-    let add = |name: String, icon: &'static str, loc: Location, shellship: bool, out: &mut Vec<Place>| {
-        if out.iter().any(|p: &Place| p.loc == loc) {
-            return;
-        }
-        let detail = match &loc {
-            Location::Local(p) => tilde(p),
-            l => l.display(),
-        };
-        out.push(Place { name, detail, icon, loc, shellship });
+fn add(name: String, icon: &'static str, loc: Location, out: &mut Vec<Place>) {
+    if out.iter().any(|p: &Place| p.loc == loc) {
+        return;
+    }
+    let detail = match &loc {
+        Location::Local(p) => tilde(p),
+        l => l.display(),
     };
+    out.push(Place { name, detail, icon, loc, shellship: true });
+}
+
+/// The folders that every user has, and the bookmarks of the desktop.
+fn of_the_system() -> Vec<Place> {
+    let mut out = Vec::new();
     let user = shellship_core::os::user_name();
-    add(user, "user-home-symbolic", Location::Local(home()), false, &mut out);
+    add(user, "user-home-symbolic", Location::Local(home()), &mut out);
     for (dir, icon) in [
         ("DESKTOP", "user-desktop-symbolic"),
         ("DOCUMENTS", "folder-documents-symbolic"),
@@ -81,7 +82,7 @@ pub fn places() -> Vec<Place> {
     ] {
         if let Some(p) = user_dir(dir).filter(|p| p.is_dir() && *p != home()) {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            add(name, icon, Location::Local(p), false, &mut out);
+            add(name, icon, Location::Local(p), &mut out);
         }
     }
     // GTK bookmarks (shared with Files and Dolphin's GTK dialogs).
@@ -90,16 +91,23 @@ pub fn places() -> Vec<Place> {
             let (uri, label) = line.split_once(' ').unwrap_or((line, ""));
             if let Some(Location::Local(path)) = uri.starts_with("file://").then(|| Location::from_uri(uri)).flatten() {
                 let name = if label.is_empty() { path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { label.to_string() };
-                add(name, "folder-symbolic", Location::Local(path), false, &mut out);
+                add(name, "folder-symbolic", Location::Local(path), &mut out);
             }
         }
     }
+    out
+}
+
+/// Favorite folders, in sidebar order.
+pub fn places() -> Vec<Place> {
     let s = settings::get();
+    let mut out = of_the_system();
+    out.retain(|p| !s.hidden_places.contains(&p.loc.encode()));
     for enc in &s.favorites {
         if let Some(loc) = Location::decode(enc) {
             let name = s.favorite_names.get(enc).cloned().unwrap_or_else(|| default_name(&loc));
             let icon = if loc.server().is_some() { "folder-remote-symbolic" } else { "folder-symbolic" };
-            add(name, icon, loc, true, &mut out);
+            add(name, icon, loc, &mut out);
         }
     }
     out
@@ -142,14 +150,24 @@ pub(crate) fn forget_summaries() {
 /// Add or remove a ShellShip favorite.
 pub fn set_favorite(loc: &Location, on: bool) {
     let enc = loc.encode();
+    let of_the_system = of_the_system().iter().any(|p| p.loc == *loc);
     settings::update(Change::Favorites, |s| {
         s.favorites.retain(|f| *f != enc);
-        if on {
-            s.favorites.push(enc);
-        } else {
+        s.hidden_places.retain(|f| *f != enc);
+        if !on {
             s.favorite_names.remove(&enc);
         }
+        match (of_the_system, on) {
+            (true, false) => s.hidden_places.push(enc),
+            (false, true) => s.favorites.push(enc),
+            _ => {}
+        }
     });
+}
+
+#[must_use]
+pub fn is_favorite(loc: &Location) -> bool {
+    places().iter().any(|p| p.loc == *loc)
 }
 
 /// Change a favorite's location and name in place (same position in the list).
@@ -158,7 +176,12 @@ pub fn replace_favorite(old: &Location, new: &Location, name: &str) {
     let (old_enc, new_enc) = (old.encode(), new.encode());
     let name = name.trim();
     let custom = !(name.is_empty() || name == default_name(new) || name == default_name(old));
+    let of_the_system = of_the_system().iter().any(|p| p.loc == *old);
     settings::update(Change::Favorites, |s| {
+        // From now on it is one of ShellShip's own.
+        if of_the_system && !s.hidden_places.contains(&old_enc) {
+            s.hidden_places.push(old_enc.clone());
+        }
         s.favorite_names.remove(&old_enc);
         match s.favorites.iter().position(|f| *f == old_enc) {
             Some(i) => s.favorites[i] = new_enc.clone(),
@@ -304,5 +327,22 @@ mod tests {
         set_favorite(&c, false);
         assert_eq!(settings::get().favorites, [a.encode()]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folders_of_the_system_can_go() {
+        crate::sites::tests::alone("", |dir| {
+            let home = Location::Local(dir.into());
+            assert!(is_favorite(&home) && places()[0].loc == home);
+            set_favorite(&home, false);
+            settings::forget();
+            assert!(!is_favorite(&home) && settings::get().favorites.is_empty());
+            set_favorite(&home, true);
+            assert!(places()[0].loc == home && settings::peek(|s| s.favorites.is_empty() && s.hidden_places.is_empty()));
+            replace_favorite(&home, &home, "Mine");
+            assert_eq!(places().iter().filter(|p| p.loc == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Mine"]);
+            set_favorite(&home, false);
+            assert!(!is_favorite(&home));
+        });
     }
 }

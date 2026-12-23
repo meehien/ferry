@@ -543,6 +543,12 @@ impl Draft {
         FIELDS[..1].iter().chain(&ADDRESS).chain(&FIELDS[1..]).filter(|f| !f.section.is_empty()).map(|f| self.row(f)).collect()
     }
 
+    /// Of the small window: what is needed to get to a server.
+    pub fn quick_rows(&self) -> Vec<Row> {
+        let few = ADDRESS.iter().chain(FIELDS.iter().filter(|f| f.id == "key-file"));
+        few.map(|f| Row { section: String::new(), changed: false, ..self.row(f) }).collect()
+    }
+
     fn row(&self, f: &Field) -> Row {
         let value = self.get(f.id).to_string();
         let mut row = Row {
@@ -1060,6 +1066,7 @@ pub(crate) mod tests {
                     assert_eq!(all[0].0, "", "{}: the default comes first", r.id);
                 }
             }
+            assert_eq!(d.quick_rows().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["host", "port", "user", "key-file"]);
             d.save(true).unwrap();
             assert_eq!(Draft::load(Some("box")).get("tar-folders"), "true");
         });

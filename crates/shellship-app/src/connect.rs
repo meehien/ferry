@@ -1,5 +1,6 @@
-//! "Connect to Server" (Ctrl+K): the connections at the left, and at the right
-//! everything that belongs to the one that is selected, or to a new one.
+//! "Connect to Server" (Ctrl+K) asks only for what is needed to get there. The
+//! window of all connections has them at the left, and at the right everything
+//! that belongs to the one that is selected, or to a new one.
 //! What the form has is described in shellship_model::sites.
 
 use std::cell::RefCell;
@@ -48,20 +49,101 @@ pub async fn confirm_remove(over: &impl IsA<gtk::Widget>, name: &str, text: &str
     ask.choose_future(Some(over)).await == "delete"
 }
 
+/// Open the server of a connection.
+fn go(ctx: &Rc<Ctx>, done: Saved) {
+    // The other pane first: the server's tab is the one to work in.
+    if let Some(folder) = done.local_folder {
+        let (pane, to) = (ctx.other(), Location::Local(folder));
+        match pane.current().filter(|t| t.loc.borrow().server().is_none()) {
+            Some(t) => t.navigate(to),
+            None => drop(pane.open_tab(to)),
+        }
+    }
+    ctx.active_pane().open_tab(Location::Remote { server: done.server, path: String::new() });
+}
+
+/// Connect to Server…
+pub fn quick(ctx: &Rc<Ctx>) -> adw::Dialog {
+    let dialog = adw::Dialog::builder().title("Connect to Server").build();
+    layout::size(&dialog, "answer");
+    let editor: Rc<RefCell<Editor>> = Rc::default();
+    let error = gtk::Label::builder().css_classes(["error"]).xalign(0.0).wrap(true).visible(false).build();
+    let e = error.clone();
+    let rows = Rows::form(editor.clone(), move || e.set_visible(false));
+    let form = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(2)).build();
+    for g in rows.groups(&editor.borrow_mut().draft().quick_rows(), |r| r.section.clone()) {
+        form.append(&g);
+    }
+    let more = gtk::Button::builder().label("More Options…").hexpand(true).halign(gtk::Align::Start).build();
+    let connect = gtk::Button::builder().label("Connect").css_classes(["suggested-action"]).build();
+    let buttons = gtk::Box::builder().spacing(layout::units(1)).build();
+    buttons.append(&more);
+    buttons.append(&connect);
+    form.append(&error);
+    form.append(&buttons);
+    let space = layout::units(3);
+    for side in [gtk::Box::set_margin_start, gtk::Box::set_margin_end, gtk::Box::set_margin_top, gtk::Box::set_margin_bottom] {
+        side(&form, space);
+    }
+    let view = adw::ToolbarView::builder().content(&form).build();
+    view.add_top_bar(&adw::HeaderBar::new());
+    dialog.set_child(Some(&view));
+    dialog.set_default_widget(Some(&connect));
+
+    let rows = Rc::new(rows);
+    let (c, weak, r, ed) = (ctx.clone(), dialog.downgrade(), rows.clone(), editor.clone());
+    connect.connect_clicked(move |_| {
+        let done = ed.borrow_mut().save(false);
+        match done {
+            Ok(done) => {
+                if done.closed {
+                    c.reconnect(&done.server);
+                }
+                if let Some(d) = weak.upgrade() {
+                    d.close();
+                }
+                go(&c, done);
+            }
+            Err(p) => {
+                error.set_label(&p.text);
+                error.set_visible(true);
+                r.focus(p.id);
+            }
+        }
+    });
+    let (c, weak) = (ctx.clone(), dialog.downgrade());
+    more.connect_clicked(move |b| {
+        // With what was typed here.
+        let (root, editor) = (b.root(), editor.take());
+        if let Some(d) = weak.upgrade() {
+            d.close();
+        }
+        window(&c, editor).present(root.as_ref());
+    });
+    dialog.connect_map(move |_| rows.focus("host"));
+    dialog
+}
+
 /// `label`: the connection to show, instead of a new one.
 pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
+    let mut editor = Editor::default();
+    editor.show(label);
+    window(ctx, editor)
+}
+
+fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
     let button = |text: &str| gtk::Button::builder().label(text).build();
     let (save, delete, connect, copy) = (button("Save"), button("Delete"), button("Connect"), button("Duplicate"));
     connect.add_css_class("suggested-action");
     let form = adw::Bin::new();
     let w = Rc::new(Window {
         ctx: ctx.clone(),
-        dialog: adw::Dialog::builder().title("Connect to Server").build(),
+        dialog: adw::Dialog::builder().title("Connections").build(),
         toasts: adw::ToastOverlay::new(),
         split: adw::NavigationSplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).min_sidebar_width(layout::chars(26).into()).max_sidebar_width(layout::chars(36).into()).build(),
         list: gtk::ListBox::builder().css_classes(["navigation-sidebar", "shellship-connections"]).activate_on_single_click(false).build(),
         search: gtk::SearchEntry::builder().placeholder_text("Search connections").margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build(),
-        editor: Rc::default(),
+        editor: Rc::new(RefCell::new(editor)),
         rows: RefCell::default(),
         lines: RefCell::default(),
         content: adw::NavigationPage::builder().title("New Connection").child(&form).build(),
@@ -231,7 +313,6 @@ pub fn dialog(ctx: &Rc<Ctx>, label: Option<&str>) -> adw::Dialog {
         keep.borrow_mut().take();
     });
 
-    w.editor.borrow_mut().show(label);
     w.fill();
     w.form();
     w.split.set_show_content(true);
@@ -401,15 +482,7 @@ impl Window {
     fn connect(self: &Rc<Self>) {
         let Some(done) = self.keep(false) else { return };
         self.dialog.force_close();
-        // The other pane first: the server's tab is the one to work in.
-        if let Some(folder) = done.local_folder {
-            let (pane, to) = (self.ctx.other(), Location::Local(folder));
-            match pane.current().filter(|t| t.loc.borrow().server().is_none()) {
-                Some(t) => t.navigate(to),
-                None => drop(pane.open_tab(to)),
-            }
-        }
-        self.ctx.active_pane().open_tab(Location::Remote { server: done.server, path: String::new() });
+        go(&self.ctx, done);
     }
 
     fn ask_delete(self: &Rc<Self>) {

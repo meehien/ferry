@@ -659,7 +659,7 @@ pub unsafe extern "C" fn shellship_save_session(left: *const c_char, left_select
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_is_favorite(encoded: *const c_char) -> bool {
     let enc = unsafe { arg(encoded) };
-    settings::get().favorites.contains(&enc)
+    Location::decode(&enc).is_some_and(|l| shellship_model::places::is_favorite(&l))
 }
 
 #[unsafe(no_mangle)]

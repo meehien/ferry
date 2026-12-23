@@ -160,7 +160,7 @@ impl Default for ToolbarLayout {
     fn default() -> Self {
         let v = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
         ToolbarLayout {
-            start: v(&["sidebar", "back-forward", "views"]),
+            start: v(&["sidebar", "back-forward", "reload", "views"]),
             center: Vec::new(),
             end: v(&["favorites", "connections", "terminal", "edit", "vscode", "sync", "search"]),
             style: ToolbarStyle::default(),
@@ -387,6 +387,8 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// Names given to favorites in Edit Favorite (encoded location → name).
     pub favorite_names: BTreeMap<String, String>,
+    /// Folders of the system (Documents, Downloads…) that the user took from the favorites, encoded.
+    pub hidden_places: Vec<String>,
     /// Tabs per pane (encoded locations) and the selected tab, from the last run.
     pub session: Vec<(Vec<String>, u32)>,
     pub active_pane: u32,
@@ -490,6 +492,7 @@ impl Default for Settings {
             toolbar: ToolbarLayout::default(),
             favorites: Vec::new(),
             favorite_names: BTreeMap::new(),
+            hidden_places: Vec::new(),
             session: Vec::new(),
             active_pane: 0,
             panes: "side".into(),
@@ -540,7 +543,7 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 7;
+const SETTINGS_VERSION: i32 = 8;
 
 /// Groups with a number each: command:1, command:2, …
 const LISTS: [(&str, List); 2] = [("command", List::Commands), ("editor", List::Editors)];
@@ -598,6 +601,9 @@ impl Settings {
         }
         if let Ok(list) = kf.string_list("places", "favorites") {
             s.favorites = list.iter().map(|v| v.to_string()).collect();
+        }
+        if let Ok(list) = kf.string_list("places", "hidden") {
+            s.hidden_places = list.iter().map(|v| v.to_string()).collect();
         }
         // Names are kept in step with the favorites list ("" = the folder's own name).
         if let Ok(names) = kf.string_list("places", "favorite-names") {
@@ -731,16 +737,22 @@ impl Settings {
             // 95 % of the desktop's text was what is 100 % now.
             s.list_text = ((s.list_text as f32 / 0.95 / 5.0).round() as u32 * 5).clamp(70, 160);
             let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
-            if t.start == new.start && t.center == ["search"] && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync"] {
+            if t.start == ["sidebar", "back-forward", "views"] && t.center == ["search"] && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync"] {
                 (t.center, t.end) = (new.center, new.end);
             }
         }
         // Until version 6 there was no menu of connections.
         if kf.integer("general", "settings-version").unwrap_or(1) < 6 {
             let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
-            if t.start == new.start && t.center == new.center && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"] {
+            if t.start == ["sidebar", "back-forward", "views"] && t.center == new.center && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"] {
                 t.end = new.end;
             }
+        }
+        // Until version 8 the toolbar had no Refresh.
+        if kf.integer("general", "settings-version").unwrap_or(1) < 8 && !s.toolbar.contains("reload") {
+            let start = &mut s.toolbar.start;
+            let at = start.iter().position(|i| i == "back-forward").map_or(start.len(), |n| n + 1);
+            start.insert(at, "reload".into());
         }
         s
     }
@@ -776,6 +788,7 @@ impl Settings {
         kf.set_boolean("toolbar", "visible", t.visible);
         kf.set_boolean("toolbar", "menu-bar", t.menu_bar);
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("places", "hidden", &self.hidden_places.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
         kf.set_string_list("places", "favorite-names", &names);
         let c = &self.view.columns;

@@ -195,6 +195,12 @@ pub extern "C" fn shellship_site_rows() -> *mut c_char {
     lines(&edit(|e| e.draft().rows()))
 }
 
+/// Of the small window.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_site_quick_rows() -> *mut c_char {
+    lines(&edit(|e| e.draft().quick_rows()))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_site_row(id: *const c_char) -> *mut c_char {
     let id = unsafe { arg(id) };

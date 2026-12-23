@@ -137,11 +137,12 @@ pub unsafe extern "C" fn shellship_archives(id: u64, idx: *const u32, n: u32, ex
     if extract { archives::extract(&b.location(), &entries) } else { entries.iter().any(archives::is_archive) }
 }
 
-/// Find files in the folder of browser `id`.
+/// Find files in the folder of browser `id`. With a `name`, it looks for that at once.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_tool_find(id: u64) {
+pub unsafe extern "C" fn shellship_tool_find(id: u64, name: *const c_char) {
     if let Some(b) = browser(id) {
-        open(Finder::open(&b.location()));
+        let name = unsafe { arg(name) };
+        open(if name.is_empty() { Finder::open(&b.location()) } else { Finder::named(&b.location(), &name) });
     }
 }
 

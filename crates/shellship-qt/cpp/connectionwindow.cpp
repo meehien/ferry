@@ -36,10 +36,70 @@ QByteArray u8(const QString &s) { return s.toUtf8(); }
 // Label, title, changed, unsaved, saved.
 QStringList state() { return take(shellship_site_state()).split(FieldEnd); }
 
+// Keep the values. Gives the server and the folder for the other pane; empty: `problem` is the row and why.
+QStringList store(bool list, QString *problem) {
+    char *wrong = nullptr;
+    const QStringList done = take(shellship_site_save(list, &wrong)).split(FieldEnd);
+    if (wrong)
+        *problem = take(wrong);
+    return wrong ? QStringList() : done;
+}
+
+// Its connection was closed for the new values.
+QString closedServer(const QStringList &done) {
+    return done.value(2) == QLatin1String("1") ? take(shellship_location_server(u8(done.value(0)).constData())) : QString();
+}
+
 } // namespace
 
-ConnectionWindow::ConnectionWindow(const QString &label, QWidget *parent) : QDialog(parent) {
+QuickConnect::QuickConnect(QWidget *parent) : QDialog(parent) {
     setWindowTitle(tr("Connect to Server"));
+    auto *layout = new QVBoxLayout(this);
+    m_form = new QWidget(this);
+    auto *rows = new QVBoxLayout(m_form);
+    rows->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_form);
+    m_message = ui::problem(this);
+    layout->addWidget(m_message);
+    shellship_site_begin("");
+    for (const QString &line : take(shellship_site_quick_rows()).split(RowEnd, Qt::SkipEmptyParts)) {
+        auto *row = new OptionRow(line.split(FieldEnd), OptionRow::Connection, m_form);
+        connect(row, &OptionRow::edited, m_message, &QWidget::hide);
+        rows->addWidget(row);
+    }
+    auto *all = ui::button("configure", tr("More Options…"), this);
+    connect(all, &QPushButton::clicked, this, [this] {
+        accept();
+        emit more();
+    });
+    QPushButton *go;
+    QDialogButtonBox *buttons = ui::answer(this, tr("Connect"), &go, "network-connect");
+    // It stays open when something is wrong.
+    disconnect(buttons, &QDialogButtonBox::accepted, this, nullptr);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QuickConnect::connectNow);
+    layout->addLayout(ui::bottom({all}, buttons));
+    ui::size(this, "answer");
+    if (auto *host = m_form->findChild<OptionRow *>(QStringLiteral("host")))
+        host->control()->setFocus();
+}
+
+void QuickConnect::connectNow() {
+    QString problem;
+    const QStringList done = store(false, &problem);
+    if (!problem.isEmpty()) {
+        ui::showProblem(m_message, problem.section(FieldEnd, 1));
+        if (auto *row = m_form->findChild<OptionRow *>(problem.section(FieldEnd, 0, 0)))
+            row->control()->setFocus();
+        return;
+    }
+    if (const QString server = closedServer(done); !server.isEmpty())
+        emit closed(server);
+    accept();
+    emit connectTo(done.value(0), done.value(1));
+}
+
+ConnectionWindow::ConnectionWindow(const QString &label, QWidget *parent) : QDialog(parent) {
+    setWindowTitle(tr("Connections"));
     auto *layout = new QVBoxLayout(this);
     auto *sides = new QSplitter(Qt::Horizontal, this);
     sides->setChildrenCollapsible(false);
@@ -51,7 +111,8 @@ ConnectionWindow::ConnectionWindow(const QString &label, QWidget *parent) : QDia
     connect(new QShortcut(QKeySequence::Save, this), &QShortcut::activated, this, &ConnectionWindow::save);
     ui::size(this, "connection");
 
-    shellship_site_begin(u8(label).constData());
+    if (!label.isNull())
+        shellship_site_begin(u8(label).constData());
     fillList();
     fillForm();
     focusRow(QStringLiteral("host"));
@@ -296,16 +357,15 @@ void ConnectionWindow::focusRow(const QString &id) {
 
 // False: something in the form is wrong, and shown.
 bool ConnectionWindow::store(bool list, QStringList *done) {
-    char *problem = nullptr;
-    *done = take(shellship_site_save(list, &problem)).split(FieldEnd);
-    if (problem) {
-        const QString text = take(problem);
-        ui::showProblem(m_message, text.section(FieldEnd, 1));
-        focusRow(text.section(FieldEnd, 0, 0));
+    QString problem;
+    *done = ::store(list, &problem);
+    if (!problem.isEmpty()) {
+        ui::showProblem(m_message, problem.section(FieldEnd, 1));
+        focusRow(problem.section(FieldEnd, 0, 0));
         return false;
     }
-    if (done->value(2) == QLatin1String("1"))
-        emit closed(take(shellship_location_server(u8(done->value(0)).constData())));
+    if (const QString server = closedServer(*done); !server.isEmpty())
+        emit closed(server);
     return true;
 }
 

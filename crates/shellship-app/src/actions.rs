@@ -63,6 +63,14 @@ pub fn menu(entries: Vec<Entry>) -> gio::Menu {
         let section = gio::Menu::new();
         for e in part {
             match e {
+                // Which of the two there is changes with the tab.
+                Entry::Do { id: "favorite-connection", .. } => {
+                    for (label, action) in [("Add to Favorites", "win.favorite-connection"), ("Remove from Favorites", "win.unfavorite-connection")] {
+                        let item = gio::MenuItem::new(Some(label), Some(action));
+                        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+                        section.append_item(&item);
+                    }
+                }
                 Entry::Do { id, label } => {
                     let item = gio::MenuItem::new(Some(label), Some(&format!("win.{id}")));
                     // Keys of the list alone, which the application does not know.
@@ -80,8 +88,8 @@ pub fn menu(entries: Vec<Entry>) -> gio::Menu {
                         section.append_item(&item);
                     }
                 }
-                Entry::Own(which @ "connections") => section.append_submenu(Some("All Connections"), &self::menu(actions::connections(which))),
-                Entry::Own(which @ "favorite-connections") => section.append_submenu(Some("Favorite Connections"), &self::menu(actions::connections(which))),
+                Entry::Own(which @ "connections") => section.append_submenu(Some("All Connections"), &self::menu(actions::connections(which, false))),
+                Entry::Own(which @ "favorite-connections") => section.append_submenu(Some("Favorite Connections"), &self::menu(actions::connections(which, false))),
                 Entry::Own("commands") => section.append_submenu(Some("Commands"), &crate::commands::menu()),
                 Entry::Own("tags") => {
                     let tags = gio::Menu::new();

@@ -1,4 +1,5 @@
-// The connection window (Ctrl+K): the connections at the left, and at the
+// Connect to Server (Ctrl+K): only what is needed to get there.
+// The window of all connections: the connections at the left, and at the
 // right everything that belongs to the one selected, or to a new one. What the
 // form has is described in shellship-model (sites.rs), as for the GTK version.
 #pragma once
@@ -13,10 +14,29 @@ class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+class QuickConnect : public QDialog {
+    Q_OBJECT
+public:
+    explicit QuickConnect(QWidget *parent = nullptr);
+
+signals:
+    // As those of the ConnectionWindow.
+    void connectTo(const QString &server, const QString &local);
+    void closed(const QString &server);
+    // All options, with what was typed here.
+    void more();
+
+private:
+    void connectNow();
+
+    QWidget *m_form;
+    QLabel *m_message;
+};
+
 class ConnectionWindow : public QDialog {
     Q_OBJECT
 public:
-    // `label`: the connection to show; empty: a new one.
+    // `label`: the connection to show; empty: a new one; null: the one of the QuickConnect.
     explicit ConnectionWindow(const QString &label, QWidget *parent = nullptr);
     void reject() override;
 

@@ -34,7 +34,7 @@ pub const ACTIONS: &[Action] = &[
     a(GO, "forward", "Forward", "Alt+Right"),
     a(GO, "go-up", "Enclosing Folder", "Alt+Up"),
     a(GO, "go-home", "Home Folder", "Alt+Home"),
-    a(GO, "reload", "Reload", "Ctrl+R"),
+    a(GO, "reload", "Refresh", "Ctrl+R"),
     a(GO, "quick-open", "Quick Open…", "Ctrl+P"),
     a(GO, "add-favorite", "Add to Favorites", "Ctrl+D"),
     a(FILES, "open-selected", "Open", ""),
@@ -80,6 +80,7 @@ pub const ACTIONS: &[Action] = &[
     a(VIEW, "filter", "Filter Names", "Ctrl+Shift+F"),
     a(VIEW, "show-sidebar", "Show Sidebar", "F9"),
     a(VIEW, "show-transfers", "Show Transfers", "Ctrl+Shift+T"),
+    a(VIEW, "show-log", "Show Log", "Ctrl+Shift+L"),
     a(TABS, "new-tab", "New Tab", "Ctrl+T"),
     a(TABS, "close-tab", "Close Tab", "Ctrl+W"),
     a(TABS, "close-other-tabs", "Close Other Tabs", ""),
@@ -96,17 +97,17 @@ pub const ACTIONS: &[Action] = &[
     a(TABS, "mark-differences", "Mark Differences", "Ctrl+Shift+M"),
     a(TABS, "sync-browsing", "Sync Browsing", "Ctrl+Shift+B"),
     a(SERVERS, "connect", "Connect to Server…", "Ctrl+K"),
+    a(SERVERS, "manage-connections", "Manage Connections…", ""),
     a(SERVERS, "disconnect", "Disconnect", ""),
     a(SERVERS, "connection-settings", "Connection Settings…", ""),
     a(SERVERS, "server-information", "Server Information", ""),
-    a(SERVERS, "favorite-connection", "Current Server in Favorites", ""),
+    a(SERVERS, "favorite-connection", "Add Server to Favorites", ""),
     a(SERVERS, "ssh-keys", "SSH Keys…", "Ctrl+Shift+K"),
     a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
     a(SERVERS, "open-vscode", "Open in VS Code", ""),
     a(SERVERS, "sync", "Compare and Sync…", "Ctrl+Shift+Y"),
     a(SERVERS, "saved", "Saved Syncs and Searches…", "Ctrl+Alt+S"),
     a(SERVERS, "workspaces", "Workspaces…", "Ctrl+Alt+W"),
-    a(SERVERS, "show-log", "Log", "Ctrl+Shift+L"),
     a(SERVERS, "edit-commands", "Edit Commands…", ""),
     a(APP, "show-menu-bar", "Show Menu Bar", "Ctrl+M"),
     a(APP, "show-toolbar", "Show Toolbar", ""),
@@ -328,9 +329,9 @@ fn panes() -> Entry {
 
 fn view() -> Vec<Entry> {
     let mut v = vec![Entry::Own("sort-by"), Entry::Own("group-by")];
-    v.extend(acts(&["show-hidden", "view-options", "filter", "-"]));
+    v.extend(acts(&["show-hidden", "view-options", "-", "filter", "reload", "-"]));
     v.push(panes());
-    v.extend(acts(&["show-sidebar", "show-transfers"]));
+    v.extend(acts(&["-", "show-menu-bar", "show-toolbar", "customize-toolbar", "show-sidebar", "show-status-bar", "show-transfers", "show-log"]));
     v
 }
 
@@ -367,7 +368,7 @@ pub fn selection_menu(f: Facts) -> Vec<Entry> {
     if !f.remote {
         tools.extend(acts(&["-", "delete-permanently"]));
     }
-    m.push(Entry::Sub("Tools", tools));
+    m.push(Entry::Sub("More", tools));
     m.push(Entry::Own("commands"));
     if !f.remote {
         m.push(Entry::Own("tags"));
@@ -395,8 +396,9 @@ pub fn tab_menu() -> Vec<Entry> {
 }
 
 /// The menu "connections" with all of them in their groups, or "favorite-connections".
+/// `favorite`: the server of the active tab is one.
 #[must_use]
-pub fn connections(which: &str) -> Vec<Entry> {
+pub fn connections(which: &str, favorite: bool) -> Vec<Entry> {
     fn entries(from: Vec<Branch>) -> Vec<Entry> {
         from.into_iter()
             .map(|b| match b {
@@ -408,47 +410,42 @@ pub fn connections(which: &str) -> Vec<Entry> {
     let (all, last) = if which == "favorite-connections" {
         let mut all: Vec<_> = sites::all().into_iter().filter(|s| s.favorite).collect();
         all.sort_by_key(|s| s.title.to_lowercase());
-        (all.into_iter().map(Branch::One).collect(), "favorite-connection")
+        (all.into_iter().map(Branch::One).collect(), named("favorite-connection", if favorite { "Remove from Favorites" } else { "Add to Favorites" }))
     } else {
-        (sites::branches(sites::all()), "connect")
+        (sites::branches(sites::all()), act("manage-connections"))
     };
     let mut m = entries(all);
     if !m.is_empty() {
         m.push(Entry::Line);
     }
-    m.push(act(last));
+    m.push(last);
     m
 }
 
 /// Of the toolbar's button for connections.
 #[must_use]
-pub fn connections_button() -> Vec<Entry> {
-    let mut m = connections("favorite-connections");
+pub fn connections_button(favorite: bool) -> Vec<Entry> {
+    let mut m = connections("favorite-connections", favorite);
     m.extend([Entry::Line, Entry::Own("connections")]);
     m.extend(acts(&["connect"]));
     m
 }
 
-/// The menu of the window when it has no menu bar.
+/// The menu of the toolbar: the menus of the menu bar, one below the other. What the program itself has is at the end.
 #[must_use]
 pub fn main_menu() -> Vec<Entry> {
-    let mut m = acts(&["new-tab", "quick-open", "-"]);
-    m.push(Entry::Sub("Connections", vec![act("connect"), Entry::Own("connections"), Entry::Line, act("connection-settings"), act("server-information"), act("disconnect"), Entry::Line, act("ssh-keys")]));
-    m.extend([Entry::Own("favorite-connections"), Entry::Line]);
-    m.push(Entry::Sub("View", view()));
-    m.push(Entry::Sub("Selection", acts(&["select-all", "select-invert", "quick-select"])));
-    let mut tools = acts(&["find", "sync", "saved", "open-vscode", "workspaces", "show-log"]);
-    tools.push(Entry::Own("commands"));
-    m.push(Entry::Sub("Tools", tools));
-    m.extend(acts(&["-", "show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "preferences", "-", "shortcuts", "about", "quit"]));
+    let end = ["preferences", "shortcuts", "about", "quit"];
+    let mut m = only(menu_bar(), &|id| !end.contains(&id));
+    m.extend(acts(&["-", "preferences", "shortcuts", "about", "-", "quit"]));
     m
 }
 
+/// The same menus everywhere. macOS has Settings, About and Quit in the menu of the program.
 #[must_use]
 pub fn menu_bar() -> Vec<Entry> {
-    let mut file = acts(&["new-tab", "connect"]);
+    let mut file = acts(&["new-tab"]);
     file.push(Entry::Sub("New", vec![named("new-folder", "Folder…"), named("new-file", "File…"), named("new-link", "Symbolic Link…"), named("new-folder-with", "Folder With Selection…")]));
-    file.extend(acts(&["-", "open-selected", "edit", "open-default", "open-with", "preview", "open-in-new-tab", "open-in-other", "-", "rename", "duplicate", "delete", "delete-permanently", "-", "get-info"]));
+    file.extend(acts(&["-", "open-selected", "open-in-new-tab", "open-in-other", "edit", "open-default", "open-with", "preview", "-", "rename", "duplicate", "delete", "delete-permanently", "-", "get-info"]));
     file.push(Entry::Sub("Tab", acts(&["duplicate-tab", "tab-options", "close-other-tabs"])));
     file.extend(acts(&["-", "close-tab", "quit"]));
     let mut edit = acts(&["clipboard-cut", "clipboard-copy", "clipboard-paste"]);
@@ -456,14 +453,13 @@ pub fn menu_bar() -> Vec<Entry> {
     edit.extend(acts(&["-", "copy-to-other", "move-to-other", "copy-with-options", "copy-to", "move-to", "-", "select-all", "select-invert", "quick-select", "-", "find"]));
     let mut look = acts(&["view-mode::list", "view-mode::icons", "view-mode::columns", "-"]);
     look.extend(view());
-    look.extend(acts(&["-", "reload"]));
     let mut go = acts(&["back", "forward", "go-up", "go-home", "-", "quick-open"]);
     go.push(Entry::Own("favorites"));
     go.push(act("add-favorite"));
-    let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "terminal", "open-vscode"]);
-    tools.extend([Entry::Own("commands"), Entry::Line, act("show-log")]);
-    let mut servers = vec![act("connect"), Entry::Own("connections"), Entry::Own("favorite-connections"), Entry::Line];
-    servers.extend(acts(&["favorite-connection", "connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
+    let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "-", "terminal", "open-vscode"]);
+    tools.extend([Entry::Own("commands"), Entry::Line, act("preferences")]);
+    let mut servers = vec![act("connect"), Entry::Line, Entry::Own("favorite-connections"), Entry::Own("connections"), Entry::Line];
+    servers.extend(acts(&["connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
     vec![
         Entry::Sub("File", file),
         Entry::Sub("Edit", edit),
@@ -471,7 +467,6 @@ pub fn menu_bar() -> Vec<Entry> {
         Entry::Sub("Go", go),
         Entry::Sub("Connections", servers),
         Entry::Sub("Tools", tools),
-        Entry::Sub("Settings", acts(&["show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "-", "preferences"])),
         Entry::Sub("Help", acts(&["shortcuts", "about"])),
     ]
 }
@@ -535,12 +530,12 @@ mod tests {
             settings::forget();
             assert_eq!(get("key:find").unwrap(), "Ctrl+Alt+J");
             assert!(row_of("key:find").unwrap().changed && tip("Find", "find") == "Find (Ctrl+Alt+J)");
-            // Ctrl+R goes from Reload to Find, and back.
-            assert_eq!(takes_from("key:find", Some("Ctrl+R")).unwrap().0, "Ctrl+R is used by “Reload”");
-            assert_eq!(takes_from("key:find", Some("<Control>r")).unwrap().0, "Ctrl+R is used by “Reload”");
+            // Ctrl+R goes from Refresh to Find, and back.
+            assert_eq!(takes_from("key:find", Some("Ctrl+R")).unwrap().0, "Ctrl+R is used by “Refresh”");
+            assert_eq!(takes_from("key:find", Some("<Control>r")).unwrap().0, "Ctrl+R is used by “Refresh”");
             assert!(takes_from("key:find", Some("Ctrl+Alt+J")).is_none() && takes_from("key:find", Some("")).is_none());
             set("key:find", "Ctrl+R").unwrap();
-            assert!(keys("reload").is_empty() && tip("Reload", "reload") == "Reload");
+            assert!(keys("reload").is_empty() && tip("Refresh", "reload") == "Refresh");
             assert_eq!(takes_from("key:reload", None).unwrap().0, "Ctrl+R is used by “Find”");
             reset("key:reload").unwrap();
             assert!(keys("find").is_empty() && keys("reload") == ["Ctrl+R"]);
@@ -584,7 +579,7 @@ mod tests {
         all(&menu_bar(), &mut bar);
         all(&tab_menu(), &mut bar);
         for a in ACTIONS {
-            let elsewhere = ["change-link", "edit-commands"].contains(&a.id);
+            let elsewhere = ["change-link", "edit-commands", "favorite-connection", "manage-connections"].contains(&a.id);
             assert!(bar.contains(&a.id) || elsewhere, "{}", a.id);
         }
         let facts = Facts { files: true, folders: true, link: true, archive: true, ..Facts::default() };
@@ -597,6 +592,21 @@ mod tests {
         for id in rest.iter().chain(&bar) {
             assert!(find(id).is_some(), "{id}");
         }
+    }
+
+    // An action has one place, and the menu of the toolbar has the menus of the menu bar.
+    #[test]
+    fn menus_are_alike() {
+        let (mut bar, mut main) = (Vec::new(), Vec::new());
+        all(&menu_bar(), &mut bar);
+        all(&main_menu(), &mut main);
+        bar.sort_unstable();
+        main.sort_unstable();
+        assert_eq!(bar, main);
+        bar.dedup();
+        assert_eq!(bar.len(), main.len(), "twice in the menus");
+        let titles = |m: Vec<Entry>| m.into_iter().filter_map(|e| if let Entry::Sub(t, _) = e { Some(t) } else { None }).collect::<Vec<_>>();
+        assert_eq!(titles(main_menu()), titles(menu_bar())[..6]);
     }
 
     #[test]
