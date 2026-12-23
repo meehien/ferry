@@ -2,6 +2,8 @@
 
 #include <QPainter>
 #include <QStyleOptionMenuItem>
+#include <QStyleOptionTab>
+#include <QWidget>
 
 namespace {
 QColor chosen;
@@ -24,6 +26,16 @@ QSize ShellShipStyle::sizeFromContents(ContentsType type, const QStyleOption *op
 }
 
 void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
+    // The tab of a pane: a bar above it in the pane that is used, and none in the other one (Breeze has one in both).
+    const auto *tab = element == CE_TabBarTabShape ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;
+    if (tab && widget && widget->property("used").isValid()) {
+        QStyleOptionTab plain(*tab);
+        plain.palette.setColor(QPalette::Highlight, tab->palette.color(QPalette::Window));
+        QProxyStyle::drawControl(element, &plain, painter, widget);
+        if ((tab->state & State_Selected) && widget->property("used").toBool())
+            painter->fillRect(QRect(tab->rect.topLeft(), QSize(tab->rect.width(), 2)), tab->palette.color(QPalette::Active, QPalette::Highlight));
+        return;
+    }
     const bool menu = element == CE_MenuItem || element == CE_MenuBarItem;
     const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
     const bool hot = item && (option->state & State_Enabled) && (option->state & (State_Selected | State_Sunken)) &&

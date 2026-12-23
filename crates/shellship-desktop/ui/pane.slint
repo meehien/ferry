@@ -9,19 +9,22 @@ component TabHead inherits Rectangle {
     in property <int> pane;
     in property <int> n;
     in property <int> count;
+    // Of the pane that is used: the bar above it says so.
+    in property <bool> active;
     // It gives way when the tabs do not fit.
     horizontal-stretch: 0;
     min-width: 60px;
     preferred-width: min(260px, lay.preferred-width);
     height: 27px;
     background: t.on ? C.tab : ta.has-hover ? C.tint : transparent;
-    border-top-left-radius: M.radius;
-    border-top-right-radius: M.radius;
+    border-top-left-radius: t.on && root.active ? 0 : M.radius;
+    border-top-right-radius: self.border-top-left-radius;
     accessible-role: tab;
     accessible-label: t.title;
     accessible-item-selected: t.on;
     accessible-action-default => { Act.tab(pane, n); }
-    if t.coloured: Rectangle { y: 0; height: 2px; background: t.colour; }
+    if t.on && root.active: Rectangle { y: 0; height: 2px; background: C.accent; }
+    if t.coloured: Rectangle { y: parent.height - 2px; height: 2px; background: t.colour; }
     ta := TouchArea {
         property <bool> drags;
         pointer-event(e) => {
@@ -279,17 +282,17 @@ export component PaneView inherits Rectangle {
     VerticalLayout {
         // Tabs
         Rectangle {
-            height: 30px;
+            height: 31px;
             background: C.window;
             TouchArea {
                 double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             HorizontalLayout {
                 padding-left: M.unit;
-                padding-top: 3px;
+                padding-top: 4px;
                 spacing: 2px;
                 alignment: start;
-                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; }
+                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; }
                 add := Button {
                     icon: "add";
                     kind: "flat";
@@ -303,8 +306,8 @@ export component PaneView inherits Rectangle {
         // Where it is
         Rectangle {
             height: 28px;
-            background: p.active ? C.window.mix(C.accent, 0.78) : C.window;
-            Rectangle { y: parent.height - 2px; height: 2px; background: p.active ? C.accent : C.border; }
+            background: C.window;
+            Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
             if !p.editing: TouchArea {
                 clicked => { Act.touch(root.n); }
                 double-clicked => { Act.path-edit(root.n, true); }
@@ -346,7 +349,7 @@ export component PaneView inherits Rectangle {
                                 HorizontalLayout {
                                     padding-left: M.unit;
                                     padding-right: M.unit;
-                                    Label { text: c.text; max-width: c.last ? root.width - 56px - 8 * M.unit : 100000px; overflow: elide; may-elide: c.last; font-weight: c.last ? 600 : 400; color: !p.active ? C.secondary : c.last ? C.text : C.secondary; }
+                                    Label { text: c.text; max-width: c.last ? root.width - 56px - 8 * M.unit : 100000px; overflow: elide; may-elide: c.last; font-weight: c.last ? 600 : 400; color: c.last ? C.text : C.secondary; }
                                 }
                                 ct := TouchArea {
                                     clicked => { Act.crumb(root.n, i); }

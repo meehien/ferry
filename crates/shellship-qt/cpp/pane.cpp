@@ -50,6 +50,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_tabs->setExpanding(false);
     m_tabs->setElideMode(Qt::ElideMiddle);
     m_tabs->setUsesScrollButtons(true);
+    m_tabs->setProperty("used", false);
     m_tabs->installEventFilter(this);
     rowLayout->addWidget(m_tabs, 1);
     m_add = new QToolButton(row);
@@ -259,6 +260,8 @@ void Pane::updateStatus() {
 
 void Pane::setActive(bool active) {
     m_active = active;
+    m_tabs->setProperty("used", active); // ShellShipStyle draws the bar above the tab
+    m_tabs->update();
     if (TabView *v = current())
         v->setActive(active);
 }

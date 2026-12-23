@@ -528,22 +528,11 @@ void TabView::setViewMode(ViewMode mode) {
         fillColumns();
 }
 
-// The active pane's path bar is tinted with the selection colour and its
-// current folder in it; the other pane's is plain, its crumbs dimmed.
+// The lists of the other pane have the grey selection. Which pane is used is shown by its tab.
 void TabView::setActive(bool active) {
     m_active = active;
     const QColor window = look::colour("bars", palette().color(QPalette::Window));
-    const QColor highlight = palette().color(QPalette::Active, QPalette::Highlight);
-    const QColor line = palette().color(QPalette::Mid);
-    if (active) {
-        const qreal t = 0.18;
-        QColor tint;
-        tint.setRgbF(window.redF() + (highlight.redF() - window.redF()) * t, window.greenF() + (highlight.greenF() - window.greenF()) * t,
-                     window.blueF() + (highlight.blueF() - window.blueF()) * t);
-        m_pathBar->setStyleSheet(QStringLiteral("#pathbar { background: %1; border-bottom: 2px solid %2; }").arg(tint.name(), highlight.name()));
-    } else {
-        m_pathBar->setStyleSheet(QStringLiteral("#pathbar { background: %1; border-bottom: 2px solid %2; }").arg(window.name(), line.name()));
-    }
+    m_pathBar->setStyleSheet(QStringLiteral("#pathbar { background: %1; border-bottom: 1px solid %2; }").arg(window.name(), palette().color(QPalette::Mid).name()));
     rebuildPathBar();
 }
 
@@ -554,7 +543,6 @@ void TabView::rebuildPathBar() {
     }
     const quint32 n = shellship_browser_crumb_count(m_id);
     const QColor dim = palette().color(QPalette::Disabled, QPalette::WindowText);
-    const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
     for (quint32 i = 0; i < n; ++i) {
         char *label = nullptr;
         char *target = nullptr;
@@ -578,10 +566,8 @@ void TabView::rebuildPathBar() {
             b->setFont(f);
         }
         QPalette bp = b->palette();
-        if (!m_active)
+        if (!last)
             bp.setColor(QPalette::ButtonText, dim);
-        else if (last)
-            bp.setColor(QPalette::ButtonText, accent);
         b->setPalette(bp);
         connect(b, &QToolButton::clicked, this, [this, enc, last] {
             emit activated();
