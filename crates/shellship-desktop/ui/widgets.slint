@@ -3,6 +3,9 @@ import { Btn } from "types.slint";
 
 // What is pressed: takes the pointer, the keyboard (Tab, Space, Return) and shows a tooltip.
 export component Press {
+    // Without a size of its own it would have none at all.
+    width: 100%;
+    height: 100%;
     in property <bool> enabled: true;
     in property <string> tip;
     in property <bool> keys: true;
