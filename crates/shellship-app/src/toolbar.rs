@@ -122,17 +122,25 @@ fn build_item(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> gtk
             e.set_search_delay(0);
             // What is typed goes to the tab. Its answer would move the cursor.
             let typed = Rc::new(Cell::new(false));
-            let t = typed.clone();
+            // The text of the tab is not sent back to it: a new text comes as two changes, and the first is empty.
+            let shown = Rc::new(Cell::new(false));
+            let (t, from_tab) = (typed.clone(), shown.clone());
             e.connect_changed(move |e| {
+                if from_tab.get() {
+                    return;
+                }
                 let before = t.replace(true);
                 let _ = e.activate_action("win.narrow", Some(&e.text().to_variant()));
                 t.set(before);
             });
             e.connect_realize(move |e| {
                 let Some(w) = e.root().and_downcast::<gtk::ApplicationWindow>() else { return };
-                let show = |e: &gtk::SearchEntry, state: &glib::Variant| {
+                let shown = shown.clone();
+                let show = move |e: &gtk::SearchEntry, state: &glib::Variant| {
                     if let Some(text) = state.str().filter(|t| *t != e.text()) {
+                        shown.set(true);
                         e.set_text(text);
+                        shown.set(false);
                     }
                 };
                 if let Some(now) = w.action_state("narrow") {
