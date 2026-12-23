@@ -295,13 +295,20 @@ impl Pane {
         });
         bar.add_controller(dbl);
 
-        // A click anywhere makes this the active pane.
+        // A click anywhere makes this the active pane. The tabs and the status bar
+        // take no keys, so the files get them.
         let click = gtk::GestureClick::new();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&pane);
-        click.connect_pressed(move |_, _, _, _| {
-            if let Some(p) = weak.upgrade() {
-                p.activate();
+        click.connect_pressed(move |g, _, x, y| {
+            let (Some(p), Some(root)) = (weak.upgrade(), g.widget()) else { return };
+            p.activate();
+            let on = std::iter::successors(root.pick(x, y, gtk::PickFlags::DEFAULT), |w| w.parent()).take_while(|w| *w != root);
+            let on: Vec<_> = on.collect();
+            let button = on.iter().any(|w| w.is::<gtk::Button>() || w.is::<gtk::MenuButton>());
+            if !button && on.iter().any(|w| w.is::<adw::TabBar>() || *w == p.status) {
+                // A tab takes the focus when it is pressed.
+                glib::idle_add_local_once(move || p.focus());
             }
         });
         pane.root.add_controller(click);

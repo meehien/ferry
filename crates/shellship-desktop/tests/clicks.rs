@@ -160,6 +160,17 @@ fn everything_is_pressed_where_it_is() {
     let area = (a.ui.get_area_x(), a.ui.get_area_y());
     press(&s, area.0 + 60.0, area.1 + 130.0);
     assert_eq!(a.tab().chosen().len(), 1, "a row of a list");
+    // Beside the tabs and on the status bar a click makes the pane the active one.
+    for (x, active) in [(area.0 + a.ui.get_area_width() * 0.95, 1), (area.0 + a.ui.get_area_width() * 0.45, 0)] {
+        for y in [area.1 + 15.0, area.1 + a.ui.get_area_height() - 10.0] {
+            a.activate(1 - active);
+            stage::settle();
+            let _ = s.draw();
+            let shown = a.panes()[active].at.get();
+            press(&s, x, y);
+            assert_eq!((a.active(), a.panes()[active].at.get()), (active, shown), "at {x}, {y}");
+        }
+    }
     // A tab goes to the other pane, where it is let go.
     let [l, r] = a.panes();
     let extra = l.open(a.tab().loc());

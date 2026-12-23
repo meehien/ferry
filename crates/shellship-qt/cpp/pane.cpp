@@ -66,6 +66,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_add->setMenu(menu);
     rowLayout->addWidget(m_add);
     layout->addWidget(row);
+    row->installEventFilter(this);
 
     m_stack = new QStackedWidget(this);
     layout->addWidget(m_stack, 1);
@@ -75,6 +76,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_status->setForegroundRole(QPalette::PlaceholderText);
     m_status->setContextMenuPolicy(Qt::ActionsContextMenu);
     layout->addWidget(m_status);
+    m_status->installEventFilter(this);
 
     connect(m_tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>())) {
@@ -320,8 +322,12 @@ void Pane::popupPlaces(const QPoint &globalPos) {
 }
 
 bool Pane::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == m_tabs && event->type() == QEvent::MouseButtonPress)
+    // The tabs, what is beside them and the status bar: a click there makes this the
+    // active pane, and the files get the keys.
+    if (event->type() == QEvent::MouseButtonPress)
         emit activated(this);
+    else if (event->type() == QEvent::MouseButtonRelease && current())
+        current()->focusList();
     if (watched == m_tabs && event->type() == QEvent::MouseButtonPress) {
         auto *e = static_cast<QMouseEvent *>(event);
         m_pressed = e->button() == Qt::LeftButton ? m_tabs->tabAt(e->position().toPoint()) : -1;

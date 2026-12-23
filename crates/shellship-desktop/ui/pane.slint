@@ -295,6 +295,8 @@ export component PaneView inherits Rectangle {
                 for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; }
                 add := Button {
                     icon: "add";
+                // Beside the tabs: the pane becomes the active one with the tab it shows.
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.touch(root.n); } }
                     kind: "flat";
                     enabled: true;
                     keys: false;
@@ -522,3 +524,4 @@ export component PaneView inherits Rectangle {
         }
     }
 }
+                    if (e.kind == PointerEventKind.down) { Act.touch(root.n); }
