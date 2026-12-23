@@ -464,7 +464,7 @@ pub fn scenes() -> Vec<Scene> {
     add("without-status-bar", run("show-status-bar"));
     add("as-on-macos", Box::new(|a| {
         act::run("show-status-bar");
-        a.ui.set_mac(true);
+        a.set_mac(true);
         a.change(crate::app::TOOLS);
     }));
     for style in settings::ToolbarStyle::ALL {
@@ -475,9 +475,11 @@ pub fn scenes() -> Vec<Scene> {
         bars::bar_menu("", 600.0, 30.0);
     }));
     add("settings-on-macos", run("preferences"));
+    add("connect-on-macos", run("connect"));
+    add("question-on-macos", Box::new(|_| ask::say("Can't Connect", "ssh: connect to host web.example.org port 22: Connection timed out")));
     add("no-toolbar-on-macos", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.visible = false)));
     add("title-bar-of-the-system", Box::new(|a| {
-        a.ui.set_mac(false);
+        a.set_mac(false);
         settings::update(Change::Toolbar, |s| {
             s.toolbar.visible = true;
             s.toolbar.menu_bar = true;

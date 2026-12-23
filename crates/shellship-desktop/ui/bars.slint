@@ -352,8 +352,9 @@ export component Bottom inherits Rectangle {
                         padding-left: M.unit;
                         padding-right: M.unit;
                         spacing: 2px;
+                        if p.closes && M.mac: VerticalLayout { alignment: center; Button { height: 24px; min-width: 24px; text: ""; icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close"; clicked => { Act.panel-close(i); } } }
                         Label { text: p.title; color: i == root.current ? C.text : pt.has-hover ? C.text : C.secondary; font-weight: i == root.current ? 600 : 400; }
-                        if p.closes: VerticalLayout { alignment: center; Button { height: 24px; min-width: 24px; text: ""; icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close"; clicked => { Act.panel-close(i); } } }
+                        if p.closes && !M.mac: VerticalLayout { alignment: center; Button { height: 24px; min-width: 24px; text: ""; icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close"; clicked => { Act.panel-close(i); } } }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }

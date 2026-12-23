@@ -28,6 +28,7 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 
 - A text of more than one line goes on in the next one. Only what is in a column, a list or a title is shortened.
 - The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end. ☰ is the last one, before the buttons of the window.
+- What closes a window, a tab or a panel is where the system has it: on the left on macOS (the windows inside the main one have its round buttons too), and on the right on Windows and Linux.
 - The path loses its first folders. They are in a menu in front of it.
 - The last columns of a list go first, never the name.
 

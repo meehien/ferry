@@ -47,6 +47,8 @@ export global M {
     // In the toolbar
     out property <length> tool: 18px;
     out property <length> radius: 5px;
+    // What closes something is on the left, as everywhere on macOS.
+    in property <bool> mac;
 }
 
 // Switched on by the layout test: every Label then says whether its text is cut.

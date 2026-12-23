@@ -101,7 +101,7 @@ impl App {
             due: Cell::new(false),
             focus: Cell::new(0),
         });
-        app.ui.set_mac(cfg!(target_os = "macos"));
+        app.set_mac(cfg!(target_os = "macos"));
         app.ui.set_menus(app.menus.model());
         APP.with(|a| a.replace(Some(app.clone())));
         app
@@ -269,6 +269,12 @@ impl App {
         let most = (self.room().1 * 0.6).max(120.0);
         self.sizes.set(Sizes { bottom: (self.began.get().bottom - by).clamp(100.0, most), ..self.sizes.get() });
         self.change(LAYOUT);
+    }
+
+    /// Bars and buttons as macOS has them.
+    pub fn set_mac(&self, on: bool) {
+        self.ui.set_mac(on);
+        self.ui.global::<ui::M>().set_mac(on);
     }
 
     /// The menus are where macOS has them.

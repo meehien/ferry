@@ -54,6 +54,7 @@ export component Button inherits Rectangle {
     in property <bool> on: b.on;
     in property <string> tip: b.tip;
     in property <bool> keys: true;
+    out property <bool> hover: p.hover;
     callback clicked;
     callback opened(length, length);
     public function take() { p.take(); }

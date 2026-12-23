@@ -1,5 +1,5 @@
 // The title bar, where ShellShip draws it: what moves the window, and the buttons of the window.
-import { C, Picture } from "theme.slint";
+import { C, M, Picture } from "theme.slint";
 import { Act } from "act.slint";
 
 // An empty place of a bar: it moves the window, and a double click makes it large.
@@ -26,6 +26,24 @@ component WindowButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Picture { name: root.sign; tone: root.hover && root.closes ? white : C.text; }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Of a window inside the window, at the place where macOS has them. It can only be closed.
+export component MacButtons inherits Rectangle {
+    callback clicked;
+    width: 76px;
+    Rectangle {
+        x: 8px;
+        width: 24px;
+        height: 24px;
+        accessible-role: button;
+        accessible-label: "Close (Esc)";
+        accessible-action-default => { root.clicked(); }
+        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: ta.pressed ? #bf4943 : #ff5f57; }
+        if ta.has-hover: Picture { name: "close"; size: 10px; tone: #4d0000; }
+        ta := TouchArea { clicked => { root.clicked(); } }
+    }
+    for i in 2: Rectangle { x: 34px + i * 20px; width: 12px; height: 12px; border-radius: 6px; background: C.tint-strong; }
 }
 
 // As Windows has them: at the end, as high as the bar.

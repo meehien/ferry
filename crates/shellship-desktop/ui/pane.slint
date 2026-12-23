@@ -4,6 +4,16 @@ import { Press, Button, Field, Spinner } from "widgets.slint";
 import { Pane, Tab, Entry, Column, Crumb } from "types.slint";
 import { Act } from "act.slint";
 
+component TabClose inherits Button {
+    height: 24px;
+    min-width: 24px;
+    icon: "close";
+    kind: "flat";
+    enabled: true;
+    keys: false;
+    tip: "Close";
+}
+
 component TabHead inherits Rectangle {
     in property <Tab> t;
     in property <int> pane;
@@ -51,21 +61,21 @@ component TabHead inherits Rectangle {
         padding-left: 1.5 * M.unit;
         padding-right: 3px;
         spacing: M.unit;
-        VerticalLayout { alignment: center; Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; } }
+        // On macOS the button takes the place of the picture under the pointer.
+        VerticalLayout {
+            alignment: center;
+            if !M.mac || t.pinned: Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
+            if M.mac && !t.pinned: Rectangle {
+                width: 14px;
+                height: 24px;
+                Picture { visible: button.opacity == 0; name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
+                button := TabClose { width: 24px; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
+            }
+        }
         Label { text: t.title; color: t.off ? C.faint : t.on ? C.text : C.secondary; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
         VerticalLayout {
             alignment: center;
-            if !t.pinned: Button {
-                height: 24px;
-                min-width: 24px;
-                icon: "close";
-                kind: "flat";
-                enabled: true;
-                keys: false;
-                tip: "Close";
-                opacity: t.on || ta.has-hover ? 1 : 0;
-                clicked => { Act.tab-close(pane, n); }
-            }
+            if !t.pinned && !M.mac: TabClose { opacity: t.on || ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
             if t.pinned: Rectangle { width: 24px; height: 24px; Picture { name: "pin"; size: 12px; } }
         }
     }
@@ -285,6 +295,8 @@ export component PaneView inherits Rectangle {
             height: 31px;
             background: C.window;
             TouchArea {
+                // Beside the tabs: the pane becomes the active one with the tab it shows.
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.touch(root.n); } }
                 double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             HorizontalLayout {
@@ -295,8 +307,6 @@ export component PaneView inherits Rectangle {
                 for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; }
                 add := Button {
                     icon: "add";
-                // Beside the tabs: the pane becomes the active one with the tab it shows.
-                pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.touch(root.n); } }
                     kind: "flat";
                     enabled: true;
                     keys: false;
@@ -517,6 +527,7 @@ export component PaneView inherits Rectangle {
             Rectangle { y: 0; height: 1px; background: C.border; }
             TouchArea {
                 pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { Act.touch(root.n); }
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.status-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
                 }
             }
@@ -524,4 +535,3 @@ export component PaneView inherits Rectangle {
         }
     }
 }
-                    if (e.kind == PointerEventKind.down) { Act.touch(root.n); }
