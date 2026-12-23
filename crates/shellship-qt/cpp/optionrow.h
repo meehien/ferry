@@ -34,6 +34,7 @@ private:
     void report(const QString &error);
     void fillColours();
     void choose(bool folder);
+    void chooseKey();
     void buildKeys();
     bool mayTakeKeys(const char *keys);
     bool isText() const;

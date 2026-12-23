@@ -34,6 +34,21 @@ fn moves(first: bool, last: bool) -> [Btn; 2] {
     [sign("up", "up", "Move Up").when(!first), sign("down", "down", "Move Down").when(!last)]
 }
 
+/// The title of rows that can be put into another order.
+fn begin(title: &str, among: &str) -> Row {
+    Row { id: "begin:".to_string() + among, ..Row::heading(title) }.among(among)
+}
+
+/// The steps from place `at` to the one where a row was dropped, among `count`; `to`: the place of that one, None: the end or the beginning.
+fn steps(at: usize, to: Option<usize>, behind: bool, count: usize) -> isize {
+    let gap = match to {
+        Some(n) => n + usize::from(behind),
+        None if behind => 0,
+        None => count,
+    };
+    (gap - usize::from(gap > at)) as isize - at as isize
+}
+
 // ---- colours ---------------------------------------------------------------------------------------
 
 fn colours() -> Vec<Row> {
@@ -62,19 +77,23 @@ fn columns() -> Vec<Row> {
     let c = settings::peek(|s| s.view.columns.clone());
     let mut out = Vec::new();
     for (remote, title) in [(false, "In Local Folders"), (true, "On Servers")] {
-        out.push(Row::heading(title));
         let place = if remote { "server" } else { "local" };
-        let shown: Vec<String> = c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote)).collect();
+        out.push(begin(title, &format!("columns:{place}")));
+        let shown = shown_columns(&c, remote);
         for (i, id) in shown.iter().enumerate() {
             let label = ColumnLayout::ALL.iter().find(|(k, _)| k == id).map_or(id.as_str(), |(_, t)| t);
             let mut b = moves(i == 0, i + 1 == shown.len()).to_vec();
             b.push(sign("hide", "close", "Hide"));
-            out.push(Row::new("item", &format!("column:{place}:{id}"), label).buttons(b));
+            out.push(Row::new("item", &format!("column:{place}:{id}"), label).buttons(b).among(format!("columns:{place}")));
         }
-        out.push(Row::new("buttons", &format!("columns:{place}"), "").buttons(vec![btn("add", "Add Column…").when(shown.len() + 1 < ColumnLayout::of(remote).count())]));
+        out.push(Row::new("buttons", &format!("columns:{place}"), "").among(format!("columns:{place}")).buttons(vec![btn("add", "Add Column…").when(shown.len() + 1 < ColumnLayout::of(remote).count())]));
     }
     out.push(Row::new("buttons", "columns", "").buttons(vec![btn("reset", "Reset Columns").when(c != ColumnLayout::default())]));
     out
+}
+
+fn shown_columns(c: &ColumnLayout, remote: bool) -> Vec<String> {
+    c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote)).collect()
 }
 
 fn change_columns(f: impl FnOnce(&mut ColumnLayout)) {
@@ -90,17 +109,15 @@ fn tools() -> Vec<Row> {
     let all = toolbar::items();
     let mut out = Vec::new();
     for (zone, title) in ZONES {
-        out.push(Row::heading(title));
+        out.push(Row { id: format!("begin:tools:{}", zone.id()), ..begin(title, "tools") });
         let ids = l.zone(zone);
         for (i, p) in ids.iter().enumerate().filter_map(|(i, id)| Some((i, all.iter().find(|p| p.id == *id)?))) {
-            let mut b = moves(i == 0, i + 1 == ids.len()).to_vec();
-            b.push(sign("more", "more", "More"));
-            b.push(sign("hide", "close", "Remove from Toolbar"));
-            let mut r = Row::new("item", &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b);
+            let b = vec![sign("more", "more", "More"), sign("hide", "close", "Remove from Toolbar")];
+            let mut r = Row::new("item", &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b).among("tools");
             r.icon = p.icon;
             out.push(r);
         }
-        out.push(Row::new("buttons", &format!("tools:{}", zone.id()), "").buttons(vec![btn("add", "Add Item…")]));
+        out.push(Row::new("buttons", &format!("tools:{}", zone.id()), "").among("tools").buttons(vec![btn("add", "Add Item…")]));
     }
     out.push(Row::new("buttons", "tools", "").buttons(vec![btn("reset", "Restore Default Items")]));
     out
@@ -125,7 +142,11 @@ fn new_tools(zone: Zone) -> Vec<Item> {
 fn tool_menu(zone: Zone, at: usize) -> Vec<Item> {
     let l = settings::peek(|s| s.toolbar.clone());
     let Some(id) = l.zone(zone).get(at).cloned() else { return Vec::new() };
-    let mut m = Vec::new();
+    let mut m: Vec<Item> = [("Move Up", at.checked_sub(1)), ("Move Down", Some(at + 1).filter(|n| *n < l.zone(zone).len()))]
+        .into_iter()
+        .map(|(label, to)| Item::new(label, move || change_tools(|l| if let Some(to) = to { l.zone_mut(zone).swap(at, to) })).when(to.is_some()))
+        .collect();
+    m.push(Item::line());
     if toolbar::items().iter().any(|p| p.id == id && p.has_text()) {
         let now = l.labels.get(&id).copied();
         for (label, to) in [("Text as Set for the Whole Toolbar", None), ("Show Text", Some(true)), ("Hide Text", Some(false))] {
@@ -156,16 +177,17 @@ fn command_list(list: List) -> Vec<Row> {
         List::Editors => ("editors", "Editors for File Types", "Add Editor…"),
     };
     let all = commands::all(list);
-    let mut out = vec![Row::heading(title)];
+    let among = format!("commands:{name}");
+    let mut out = vec![begin(title, &among)];
     for (i, e) in all.iter().enumerate() {
         let mut b = vec![sign("edit", "edit", "Edit…")];
         b.extend(moves(i == 0, i + 1 == all.len()));
         b.push(sign("remove", "trash", "Delete"));
-        let mut r = Row::new("item", &format!("command:{name}:{}", e.id), &e.title).value(crate::menus::keys(&e.shortcut)).buttons(b);
+        let mut r = Row::new("item", &format!("command:{name}:{}", e.id), &e.title).value(crate::menus::keys(&e.shortcut)).buttons(b).among(&*among);
         r.detail.clone_from(&e.line);
         out.push(r);
     }
-    out.push(Row::new("buttons", &format!("commands:{name}"), "").buttons(vec![btn("add", add)]));
+    out.push(Row::new("buttons", &among, "").among(&*among).buttons(vec![btn("add", add)]));
     out
 }
 
@@ -331,13 +353,7 @@ impl Sheet for Window {
                 let (z, at) = (zone(), parts[2].parse::<usize>().unwrap_or(0));
                 match what {
                     "more" => menu(tool_menu(z, at)),
-                    "hide" => change_tools(|l| toolbar::apply_drop(l, Payload::Placed(z, at), None)),
-                    _ => change_tools(|l| {
-                        let to = at.saturating_add_signed(step);
-                        if to < l.zone(z).len() {
-                            l.zone_mut(z).swap(at, to);
-                        }
-                    }),
+                    _ => change_tools(|l| toolbar::apply_drop(l, Payload::Placed(z, at), None)),
                 }
             }
             ("commands", _) => super::command::open(List::parse(parts[1]), None),
@@ -351,8 +367,43 @@ impl Sheet for Window {
             }
             _ => {
                 let (me, own) = (self.clone(), id.to_string());
-                super::press(options::row_of(id), button, move |v| me.set(&own, v));
+                super::press(options::row_of(id), button, at, move |v| me.clone().set(&own, v));
             }
+        }
+        app().change(SHEETS);
+    }
+
+    fn moved(self: Rc<Self>, row: &str, to: &str, behind: bool) {
+        // "begin:" and the others of the list are its ends.
+        let (from, to): (Vec<&str>, Vec<&str>) = (row.splitn(3, ':').collect(), to.trim_start_matches("begin:").splitn(3, ':').collect());
+        let [kind, place, id] = from[..] else { return };
+        let there = to.get(2).copied();
+        match kind {
+            "tool" => {
+                let (Some(z), Some(into)) = (Zone::parse(place), to.get(1).and_then(|z| Zone::parse(z))) else { return };
+                let at = match there.and_then(|n| n.parse::<usize>().ok()) {
+                    Some(n) => n + usize::from(behind),
+                    None if behind => 0,
+                    None => usize::MAX,
+                };
+                change_tools(|l| toolbar::apply_drop(l, Payload::Placed(z, id.parse().unwrap_or(usize::MAX)), Some((into, at))));
+            }
+            "column" => change_columns(|c| {
+                let (remote, all) = (place == "server", shown_columns(c, place == "server"));
+                let of = |id: &str| all.iter().position(|x| x == id);
+                if let Some(at) = of(id) {
+                    c.move_shown(id, remote, steps(at, there.and_then(of), behind, all.len()));
+                }
+            }),
+            "command" => {
+                let list = List::parse(place);
+                let all = commands::all(list);
+                let of = |id: &str| all.iter().position(|e| e.id == id);
+                if let Some(at) = of(id) {
+                    commands::shift(list, id, steps(at, there.and_then(of), behind, all.len()));
+                }
+            }
+            _ => {}
         }
         app().change(SHEETS);
     }
@@ -370,5 +421,27 @@ impl Sheet for Window {
     }
     fn button(self: Rc<Self>, _id: &str, _at: At) {
         app().sheets.close_this(&self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::steps;
+
+    #[test]
+    fn a_row_goes_where_it_is_dropped() {
+        let to = |at: usize, to, behind| {
+            let mut v = vec!['a', 'b', 'c', 'd'];
+            let c = v.remove(at);
+            v.insert(at.saturating_add_signed(steps(at, to, behind, 4)), c);
+            v.into_iter().collect::<String>()
+        };
+        assert_eq!(to(0, Some(2), false), "bacd");
+        assert_eq!(to(0, Some(2), true), "bcad");
+        assert_eq!(to(3, Some(1), false), "adbc");
+        assert_eq!(to(3, Some(1), true), "abdc");
+        assert_eq!(to(1, Some(1), true), "abcd");
+        assert_eq!(to(2, None, true), "cabd");
+        assert_eq!(to(1, None, false), "acdb");
     }
 }

@@ -272,12 +272,11 @@ impl Browser {
     }
 }
 
-/// The name a tab shows: this computer's host name (as GLib's g_get_host_name
-/// gives it), or the server's.
+/// The name a tab shows: "Local" for this computer, or the server's.
 pub fn device_name(loc: &Location) -> String {
     match loc.server() {
         Some(s) => crate::sites::title(s),
-        None => shellship_core::os::computer_name(),
+        None => "Local".into(),
     }
 }
 

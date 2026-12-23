@@ -57,6 +57,10 @@ export component Button inherits Rectangle {
     callback clicked;
     callback opened(length, length);
     public function take() { p.take(); }
+    function press() {
+        root.opened(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+        root.clicked();
+    }
     property <bool> strong: kind == "primary" || kind == "danger";
     property <color> fg: strong ? (kind == "primary" ? C.on-accent : white) : on ? C.accent-text : C.text;
     height: M.control;
@@ -72,7 +76,7 @@ export component Button inherits Rectangle {
     accessible-role: button;
     accessible-label: text != "" ? text : tip;
     accessible-enabled: enabled;
-    accessible-action-default => { if (enabled) { clicked(); } }
+    accessible-action-default => { if (enabled) { press(); } }
     lay := HorizontalLayout {
         padding-left: root.text == "" ? M.unit : 2 * M.unit;
         padding-right: self.padding-left;
@@ -85,10 +89,7 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         keys: root.keys;
         tip: root.tip;
-        clicked => {
-            root.opened(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
-            root.clicked();
-        }
+        clicked => { root.press(); }
     }
 }
 

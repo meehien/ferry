@@ -16,7 +16,6 @@ class QSplitter;
 class QToolButton;
 class QToolBar;
 class QMenu;
-class ToolbarEditor;
 class Pane;
 class Sidebar;
 
@@ -56,7 +55,6 @@ private:
     QMenu *toolbarMenu(const QString &item = QString(), const QString &zone = QString(), int index = -1);
     void toolbarChanged();
     void commandsChanged();
-    void customizeToolbar();
     void buildActions();
     void restoreSession(const QStringList &open);
     void saveSession();
@@ -68,7 +66,10 @@ private:
     void connectionSettings();
     void serverInformation();
     void openFile(const QString &encoded, bool editor);
-    void openSelection(bool editor);
+    // The selected files.
+    void openFiles(bool editor);
+    // All that is selected, and it is not one item: files as the settings say, folders in new tabs.
+    void openAll();
     void copyToOther(bool move);
     void copyWithOptions();
     void transferAnswer(int result, quint64 plan, const QString &heading, const QString &body);
@@ -94,6 +95,8 @@ private:
     QString askName(TabView *view, const QString &title, const QString &button, const QString &initial, bool rename, bool selectStem);
     void contextMenu(TabView *view, const QPoint &pos, bool onItem);
     void fillFavoritesMenu();
+    // A menu that is filled whenever it opens; `name`: in actions.rs.
+    QMenu *ownMenu(const char *name, const QString &title, const char *icon);
     void tabMenu(const QPoint &pos);
     // The selected folders, or that of the tab.
     QStringList chosenFolders() const;
@@ -144,9 +147,12 @@ private:
     // The bars as the title bar; null while the desktop draws one.
     WindowTop *m_top = nullptr;
     void dressTop();
+    // In the menu bar, while m_top does not put it there.
+    QPointer<QWidget> m_icon;
     QToolButton *m_kept = nullptr;
     QToolButton *m_transfersButton;
     QMenu *m_favorites;
+    QMenu *m_connections;
     QMenu *m_commands;
     QMenu *m_tags;
     QList<QAction *> m_ownCommands;
@@ -154,6 +160,7 @@ private:
     QHash<QAction *, QList<QKeySequence>> m_fixedKeys;
     void setKeys(QAction *action);
     QAction *m_hidden;
+    QAction *m_favoriteConnection;
     QMenu *m_sortBy = nullptr;
     QMenu *m_groupBy = nullptr;
     QAction *m_sidebarAction;
@@ -162,7 +169,7 @@ private:
     QAction *m_toolbarAction = nullptr;
     QToolBar *m_toolbar = nullptr;
     QMenu *m_appMenu = nullptr;
-    QPointer<ToolbarEditor> m_editor;
+    QPointer<QToolButton> m_menuButton;
     QList<QAction *> m_viewActions;
     bool m_quitConfirmed = false;
     QAction *m_syncBrowsing;

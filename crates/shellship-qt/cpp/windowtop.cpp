@@ -17,6 +17,7 @@
 #include <QWindow>
 
 #include "layout.h"
+#include "toolbar.h"
 
 namespace {
 constexpr int Reach = 5;   // How near to an edge the pointer changes the size
@@ -92,6 +93,15 @@ QString sides(bool left) {
 bool isLarge(const QWidget *w) { return w->windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen); }
 } // namespace
 
+QWidget *programIcon(QWidget *parent) {
+    auto *l = new QLabel(parent);
+    l->setPixmap(parent->window()->windowIcon().pixmap(16));
+    l->setContentsMargins(ui::unit(), 0, ui::unit() / 2, 0);
+    // The window is moved by it, as by the rest of the bar.
+    l->setAttribute(Qt::WA_TransparentForMouseEvents);
+    return l;
+}
+
 WindowTop::WindowTop(QMainWindow *window) : QObject(window), m_window(window) {
     const auto l = Qt::LeftEdge, r = Qt::RightEdge, t = Qt::TopEdge, b = Qt::BottomEdge;
     for (const Qt::Edges e : {Qt::Edges(l), Qt::Edges(r), Qt::Edges(t), Qt::Edges(b), l | t, r | t, l | b, r | b})
@@ -146,11 +156,11 @@ void WindowTop::clear() {
 
 QWidget *WindowTop::buttons(bool left, QWidget *parent) {
     const QString which = sides(left);
-    if (which.isEmpty())
+    if (which.isEmpty() && !left)
         return nullptr;
     auto *box = new QWidget(parent);
     auto *row = new QHBoxLayout(box);
-    row->setContentsMargins(left ? 0 : ui::unit(), 0, left ? ui::unit() : 0, 0);
+    row->setContentsMargins(left ? 0 : ui::unit(), 0, 0, 0);
     row->setSpacing(0);
     for (const QChar c : which) {
         auto *b = new QToolButton(box);
@@ -171,6 +181,8 @@ QWidget *WindowTop::buttons(bool left, QWidget *parent) {
         b->setAccessibleName(b->toolTip());
         row->addWidget(b, 0, Qt::AlignVCenter);
     }
+    if (left)
+        row->addWidget(programIcon(box), 0, Qt::AlignVCenter);
     m_made << box;
     return box;
 }
@@ -193,10 +205,9 @@ void WindowTop::place(QMenuBar *menu, bool menuShown, QToolBar *tools, bool tool
         m_own->setVisible(own);
     if (byMenu) {
         m_bar = menu;
-        if (QWidget *b = buttons(true, menu)) {
-            menu->setCornerWidget(b, Qt::TopLeftCorner);
-            b->show();
-        }
+        QWidget *left = buttons(true, menu);
+        menu->setCornerWidget(left, Qt::TopLeftCorner);
+        left->show();
         if (QWidget *b = buttons(false, menu)) {
             menu->setCornerWidget(b, Qt::TopRightCorner);
             b->show();
@@ -213,12 +224,10 @@ void WindowTop::place(QMenuBar *menu, bool menuShown, QToolBar *tools, bool tool
             bar->addWidget(title);
             m_made << title;
         }
-        if (QWidget *b = buttons(true, bar)) {
-            const QList<QAction *> all = bar->actions();
-            bar->insertWidget(all.isEmpty() ? nullptr : all.first(), b);
-        }
+        const QList<QAction *> all = bar->actions();
+        bar->insertWidget(all.isEmpty() ? nullptr : all.first(), buttons(true, bar));
         if (QWidget *b = buttons(false, bar))
-            bar->addWidget(b);
+            BarEnd::of(bar)->add(b);
     }
     m_bar->installEventFilter(this);
     // Breeze would move the window by itself.

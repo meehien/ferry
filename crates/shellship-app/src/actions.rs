@@ -4,6 +4,8 @@ use shellship_model::actions::{self, Entry};
 use shellship_model::shortcut::Shortcut;
 use gtk::{gio, prelude::*};
 
+use crate::vfs::{Location, Server};
+
 fn is_here(id: &str) -> bool {
     actions::is_in(shellship_model::options::FrontEnd::Gtk, id)
 }
@@ -50,6 +52,11 @@ pub fn without_keys(app: &gtk::Application) -> impl FnOnce() + 'static {
     move || all.iter().for_each(|(k, a)| app.set_accels_for_action(a, &k.iter().map(|k| k.as_str()).collect::<Vec<_>>()))
 }
 
+/// A name in a menu, where "_" would mark the letter that chooses the item.
+pub fn plain(name: &str) -> String {
+    name.replace('_', "__")
+}
+
 pub fn menu(entries: Vec<Entry>) -> gio::Menu {
     let menu = gio::Menu::new();
     for part in actions::only(entries, &is_here).split(|e| *e == Entry::Line) {
@@ -65,6 +72,16 @@ pub fn menu(entries: Vec<Entry>) -> gio::Menu {
                     section.append_item(&item);
                 }
                 Entry::Sub(label, inside) => section.append_submenu(Some(label), &self::menu(inside.clone())),
+                Entry::Group(title, inside) => section.append_submenu(Some(&plain(title)), &self::menu(inside.clone())),
+                Entry::Site(label, title) => {
+                    if let Some(server) = Server::parse(label) {
+                        let item = gio::MenuItem::new(Some(&plain(title)), None);
+                        item.set_action_and_target_value(Some("win.open-location"), Some(&Location::Remote { server, path: String::new() }.encode().to_variant()));
+                        section.append_item(&item);
+                    }
+                }
+                Entry::Own(which @ "connections") => section.append_submenu(Some("All Connections"), &self::menu(actions::connections(which))),
+                Entry::Own(which @ "favorite-connections") => section.append_submenu(Some("Favorite Connections"), &self::menu(actions::connections(which))),
                 Entry::Own("commands") => section.append_submenu(Some("Commands"), &crate::commands::menu()),
                 Entry::Own("tags") => {
                     let tags = gio::Menu::new();

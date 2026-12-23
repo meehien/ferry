@@ -219,6 +219,27 @@ fn sorted(names: &[String], types: &Types, all: Vec<Program>, defaults: impl Fn(
     (all.into_iter().map(|a| a.2).collect(), n)
 }
 
+/// What opens plain text on this computer, as a command, or "".
+pub(crate) fn text_editor() -> &'static str {
+    static LINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LINE.get_or_init(|| {
+        if cfg!(target_os = "macos") {
+            return "open -t {files}".into();
+        }
+        let names = ["text.txt".to_string()];
+        let line = match crate::platform::programs(&names) {
+            Some(apps) => apps.into_iter().find(|a| a.fits).map(|a| a.line),
+            None if cfg!(windows) => None,
+            None => {
+                let dirs = data_dirs();
+                let (all, fitting) = sorted(&names, &Types::read(&dirs), programs(&dirs), |t| defaults(t, &dirs));
+                all.into_iter().take(fitting).find(|p| !p.terminal).map(|p| p.line)
+            }
+        };
+        line.or_else(|| crate::util::find_program("notepad").map(|_| "notepad {file}".into())).unwrap_or_default()
+    })
+}
+
 // ---- the window ----------------------------------------------------------------------------
 
 pub struct OpenWith {

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use shellship_model::options::{self, Row, Shape};
 use shellship_model::commands::Draft;
+use shellship_model::places;
 use shellship_model::sites::Editor;
 use gtk::{gio, glib};
 
@@ -357,10 +358,10 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
         Shape::Text { hint, .. } | Shape::File { hint, .. } => {
             let entry = gtk::Entry::builder().placeholder_text(hint).tooltip_text(hint).valign(gtk::Align::Center).width_chars(28).max_width_chars(28).activates_default(true).build();
             entry.connect_changed(move |e| set(&e.text()));
-            if let Shape::File { folder, .. } = r.kind {
+            if let Shape::File { folder, keys, .. } = r.kind {
                 // The keys move at once, so not with each letter.
                 entry.set_editable(r.id != "key-store-folder");
-                choose_button(&entry, &r.title, folder);
+                choose_button(&entry, &r.title, folder, keys);
             }
             // Command lines need the whole width.
             let row = if r.id.ends_with("command") || matches!(r.id.as_str(), "editor" | "leave-out") {
@@ -450,16 +451,20 @@ fn below(title: &str, entry: &gtk::Entry) -> adw::PreferencesRow {
 }
 
 /// A button in the entry that chooses a file, or a folder.
-fn choose_button(entry: &gtk::Entry, title: &str, folder: bool) {
-    let what = if folder { "Choose Folder…" } else { "Choose File…" };
+fn choose_button(entry: &gtk::Entry, title: &str, folder: bool, keys: bool) {
+    let what = match () {
+        () if keys => "Choose…",
+        () if folder => "Choose Folder…",
+        () => "Choose File…",
+    };
     let at = gtk::EntryIconPosition::Secondary;
     entry.set_icon_from_icon_name(at, Some("folder-open-symbolic"));
     entry.set_icon_tooltip_text(at, Some(what));
     let title = title.to_string();
-    entry.connect_icon_press(move |entry, _| {
+    let browse = move |entry: &gtk::Entry| {
         let dialog = gtk::FileDialog::builder().title(&title).modal(true).build();
-        let now = shellship_model::places::expand_home(&entry.text());
-        let start = if folder { now } else { now.parent().filter(|p| p.is_dir()).map_or_else(|| shellship_model::places::home().join(".ssh"), |p| p.to_path_buf()) };
+        let now = places::expand(&entry.text());
+        let start = if folder { now } else { now.parent().filter(|p| p.is_dir() && !entry.text().is_empty()).map_or_else(|| places::home().join(".ssh"), |p| p.to_path_buf()) };
         if start.is_dir() {
             dialog.set_initial_folder(Some(&gio::File::for_path(start)));
         }
@@ -467,7 +472,7 @@ fn choose_button(entry: &gtk::Entry, title: &str, folder: bool) {
         let weak = entry.downgrade();
         let done = move |r: Result<gio::File, glib::Error>| {
             if let (Some(entry), Some(p)) = (weak.upgrade(), r.ok().and_then(|f| f.path())) {
-                entry.set_text(&shellship_model::places::tilde(&p));
+                entry.set_text(&places::tilde(&p));
             }
         };
         if folder {
@@ -475,5 +480,47 @@ fn choose_button(entry: &gtk::Entry, title: &str, folder: bool) {
         } else {
             dialog.open(window.as_ref(), gio::Cancellable::NONE, done);
         }
+    };
+    if !keys {
+        entry.connect_icon_press(move |entry, _| browse(entry));
+        return;
+    }
+    let actions = gio::SimpleActionGroup::new();
+    let key = gio::SimpleAction::new_stateful("key", Some(glib::VariantTy::STRING), &"".to_variant());
+    let weak = entry.downgrade();
+    key.connect_activate(move |_, path| {
+        if let (Some(e), Some(p)) = (weak.upgrade(), path.and_then(|p| p.str())) {
+            e.set_text(p);
+        }
+    });
+    let file = gio::SimpleAction::new("file", None);
+    let weak = entry.downgrade();
+    file.connect_activate(move |_, _| {
+        if let Some(e) = weak.upgrade() {
+            browse(&e);
+        }
+    });
+    actions.add_action(&key);
+    actions.add_action(&file);
+    entry.insert_action_group("choose", Some(&actions));
+    entry.connect_icon_press(move |entry, at| {
+        let (all, now) = (shellship_model::keys::choices(), places::expand(&entry.text()));
+        let present = all.iter().find(|(p, _)| places::expand(p) == now).map_or("", |(p, _)| p.as_str());
+        key.set_state(&present.to_variant());
+        let menu = gio::Menu::new();
+        let own = gio::Menu::new();
+        for (path, name) in &all {
+            // ShellShip's keys and those in ~/.ssh can have the same name.
+            let label = if all.iter().filter(|(_, n)| n == name).count() > 1 { path } else { name };
+            let item = gio::MenuItem::new(Some(&crate::actions::plain(label)), None);
+            item.set_action_and_target_value(Some("choose.key"), Some(&path.to_variant()));
+            own.append_item(&item);
+        }
+        menu.append_section(None, &own);
+        let other = gio::Menu::new();
+        other.append(Some("From a File…"), Some("choose.file"));
+        menu.append_section(None, &other);
+        let place = entry.icon_area(at);
+        crate::menus::popup_at(entry, &menu, place.x().into(), (place.y() + place.height()).into());
     });
 }

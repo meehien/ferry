@@ -265,6 +265,7 @@ fn sheets(a: &ui::Act) {
         });
     });
 
+    a.on_row_moved(|row, to, behind| top(|_, s| s.moved(&row, &to, behind)));
     a.on_side(|i| top(|_, s| s.side(n(i))));
     a.on_side_open(|i| top(|_, s| s.side_open(n(i))));
     a.on_side_find(|text| top(|_, s| s.side_find(&text)));

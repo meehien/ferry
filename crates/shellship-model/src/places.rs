@@ -184,6 +184,25 @@ pub fn expand_home(p: &str) -> PathBuf {
     }
 }
 
+/// The folder where relative paths start: the one with the program when ShellShip is portable, otherwise that of its settings.
+pub fn shellship_dir() -> PathBuf {
+    settings::folder()
+}
+
+/// A path as the user types it: also "~/…", and relative to ShellShip's folder.
+pub fn expand(p: &str) -> PathBuf {
+    let path = expand_home(p.trim());
+    if path.as_os_str().is_empty() || path.is_absolute() { path } else { shellship_dir().join(path) }
+}
+
+/// The shortest text for a path that [`expand`] reads: it still fits when ShellShip's folder goes to another place.
+pub fn shorten(path: &std::path::Path) -> String {
+    match path.strip_prefix(shellship_dir()) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
+        _ => tilde(path),
+    }
+}
+
 /// Why a text is no folder on this computer.
 pub const FULL_PATH: &str = if cfg!(windows) { r"Enter a full folder path, like C:\Projects or ~\projects." } else { "Enter a full folder path, like /home/you/projects or ~/projects." };
 

@@ -41,7 +41,7 @@ pub fn keys() -> &'static Arc<Keys> {
     static KEYS: OnceLock<Arc<Keys>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let own = settings::peek(|s| s.key_store_folder.clone());
-        let store = Store::new(if own.is_empty() { usual_folder() } else { places::expand_home(&own) });
+        let store = Store::new(if own.is_empty() { usual_folder() } else { places::expand(&own) });
         Arc::new(Keys::new(store, Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false }))
     })
 }
@@ -65,12 +65,14 @@ pub(crate) fn folder_hint() -> String {
 
 /// Take the store to another folder ("": the usual one).
 pub(crate) fn move_to(folder: &str) -> Result<(), String> {
-    let to = if folder.is_empty() { portable_dir().map_or_else(beside_ssh, |d| d.join("keys")) } else { places::expand_home(folder) };
-    if !to.is_absolute() {
-        return Err(format!("“{folder}” is not a full path"));
-    }
+    let to = if folder.is_empty() { portable_dir().map_or_else(beside_ssh, |d| d.join("keys")) } else { places::expand(folder) };
+    let from: Vec<PathBuf> = store().list().unwrap_or_default().into_iter().map(|e| e.path).collect();
     let now = text(store().move_to(&to))?;
-    settings::update(Change::Session, |s| s.key_store_folder = if folder.is_empty() && now == to { String::new() } else { places::tilde(&now) });
+    settings::update(Change::Session, |s| s.key_store_folder = if folder.is_empty() && now == to { String::new() } else { places::shorten(&now) });
+    // Where another store was there already the keys have stayed.
+    let moved: Vec<_> = from.into_iter().filter(|p| !p.exists()).filter_map(|p| Some((p.clone(), now.join(p.file_name()?)))).collect();
+    crate::sites::keys_moved(&moved);
+    crate::secrets::moved(moved);
     share()
 }
 
@@ -177,13 +179,11 @@ pub async fn change_password(old: String, new: String) -> Result<(), String> {
     }
 }
 
-/// The store's keys, for the list of keys. Their names are their comments.
+/// ShellShip's own keys, also those that were imported without a master password.
 pub fn list() -> Vec<Key> {
-    if matches!(state(), State::Off | State::New) {
-        return Vec::new();
-    }
+    let on = in_use();
     let keys = store().list().unwrap_or_default();
-    keys.iter().filter_map(|k| Key::stored(&k.public.to_openssh().ok()?)).collect()
+    keys.into_iter().filter_map(|k| Key::own(k.path, &k.public.to_openssh().ok()?, on)).collect()
 }
 
 /// A new key that never leaves the store.
@@ -194,18 +194,35 @@ pub async fn generate(kind: KeyType, comment: String) -> Result<(), String> {
     share()
 }
 
-/// Copy a key file into the store.
-pub async fn import(path: PathBuf) -> Result<(), String> {
-    opened().await?;
-    let ask = Prompter { env: crate::askpass::env(PROMPT_HOST), silent: false };
-    let r = crate::rt::run(async move {
-        let (key, comment) = native::read(&path, &ask).await?;
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let comment = if comment.is_empty() { name.clone() } else { comment };
-        store().add(key, &comment, &name)
-    });
-    text(r.await)?;
-    share()
+/// A key file that is to be imported: whether it needs a passphrase, or why it can't be read.
+pub fn look_at(path: &Path) -> Result<bool, String> {
+    text(native::is_locked(path))
+}
+
+/// Copy a key file to ShellShip's keys, of OpenSSH, PuTTY or another program. It gets the master password when the key store is on,
+/// and otherwise keeps its passphrase, which can be saved. The result is the new file.
+pub async fn import(path: PathBuf, passphrase: String, save: bool) -> Result<PathBuf, String> {
+    let sealed = in_use();
+    if sealed {
+        opened().await?;
+    }
+    let pass = passphrase.clone();
+    let (new, locked) = text(
+        crate::rt::blocking(move || {
+            let locked = native::is_locked(&path)?;
+            let (key, comment) = native::open(&path, &pass)?;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let comment = if comment.is_empty() { name.clone() } else { comment };
+            let new = if sealed { store().add(key, &comment, &name)? } else { store().keep(key, &comment, &name, if locked { &pass } else { "" })? };
+            anyhow::Ok((new, locked))
+        })
+        .await,
+    )?;
+    share()?;
+    if locked && save && !sealed {
+        crate::secrets::keep_for_key(&new, passphrase).await.map_err(|e| format!("The key was imported, but its passphrase can't be saved: {e}"))?;
+    }
+    Ok(new)
 }
 
 /// Write a key of the store to `path` (and `path.pub`).
@@ -219,7 +236,11 @@ pub async fn export(id: String, path: PathBuf, passphrase: String) -> Result<(),
     text(r.await)
 }
 
+/// Delete one of ShellShip's keys; connections that used it have none then.
 pub async fn remove(id: String) -> Result<(), String> {
+    if let Some(k) = list().into_iter().find(|k| k.id() == id) {
+        crate::sites::use_key(&k.private, &[]);
+    }
     text(crate::rt::blocking(move || store().remove(&id)).await)?;
     share()
 }

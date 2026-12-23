@@ -86,6 +86,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
         connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { connectDialog(p); });
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
+        connect(m_panes[i], &Pane::allOpened, this, &MainWindow::openAll);
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
         connect(m_panes[i], &Pane::tabShown, this, [this] {
             showView();
@@ -220,8 +221,12 @@ void MainWindow::buildActions() {
     act("edit-delete-shred", "delete-permanently", [this] { deleteSelection(true); }, {QKeySequence(Qt::SHIFT | Qt::Key_Delete)});
     act("edit-rename", "rename", [this] { renameSelection(); });
     act("edit-duplicate", "duplicate", [this] { duplicateSelection(); });
-    act("document-edit", "edit", [this] { openSelection(true); });
-    act("document-open", "open-selected", [this] { openSelection(false); });
+    act("document-edit", "edit", [this] { openFiles(true); });
+    act("document-open", "open-selected", [this] {
+        if (TabView *t = activeTab())
+            t->openSelected();
+    });
+    act("document-open", "open-default", [this] { openFiles(false); });
     act("document-open", "open-with", [this] { openWith(); });
     act("tab-new", "open-in-new-tab", [this] {
         for (const QString &enc : chosenFolders())
@@ -282,6 +287,12 @@ void MainWindow::buildActions() {
             toast(tr("This tab is not on a server"));
     });
     act("network-server", "connection-settings", [this] { connectionSettings(); });
+    m_favoriteConnection = act("starred", "favorite-connection", [] {});
+    m_favoriteConnection->setCheckable(true);
+    connect(m_favoriteConnection, &QAction::triggered, this, [this](bool on) {
+        if (TabView *t = activeTab())
+            shellship_server_set_favorite(utf8(t->encoded()).constData(), on);
+    });
     act("help-about", "server-information", [this] { serverInformation(); });
     act("view-list-text", "show-log", [this] { LogWindow::present(this); });
     act("help-keyboard-shortcuts", "shortcuts", [this] {
@@ -390,7 +401,7 @@ void MainWindow::buildActions() {
     statusBar()->addAction(m_statusAction);
     for (Pane *p : m_panes)
         p->statusLine()->addAction(m_statusAction);
-    act("configure-toolbars", "customize-toolbar", [this] { customizeToolbar(); });
+    act("configure-toolbars", "customize-toolbar", [this] { showSettings(QStringLiteral("toolbar")); });
     act("system-run", "edit-commands", [this] { showSettings(QStringLiteral("commands")); });
     act("help-about", "about", [this] {
         const QStringList f = take(shellship_about()).split(QLatin1Char('\n'));
@@ -476,6 +487,9 @@ void MainWindow::buildToolbar() {
     connect(m_favorites, &QMenu::aboutToShow, this, &MainWindow::fillFavoritesMenu);
 
     m_favorites->setObjectName(QStringLiteral("menu-favorites"));
+    ownMenu("favorite-connections", tr("Favorite Connections"), "starred");
+    ownMenu("connections", tr("All Connections"), "network-server");
+    m_connections = ownMenu("connections-button", tr("Connections"), "network-server");
     // The ☰ menu, as Dolphin's while its menu bar is hidden.
     m_appMenu = new QMenu(this);
     fillMenu(m_appMenu, "main");
@@ -498,6 +512,10 @@ void MainWindow::buildMenuBar() {
 void MainWindow::rebuildToolbar() {
     const ToolLayout l = ToolLayout::load();
     m_toolbar->clear();
+    if (m_menuButton) {
+        m_menuButton->hide();
+        m_menuButton->deleteLater();
+    }
     // The widgets and separators the last build added (not the show/hide action Qt keeps here).
     for (QAction *a : m_toolbar->findChildren<QAction *>(Qt::FindDirectChildrenOnly))
         if (a != m_toolbar->toggleViewAction())
@@ -586,7 +604,8 @@ void MainWindow::rebuildToolbar() {
                     m_toolbar->addWidget(b);
                 }
                 break;
-            case ToolItem::Favorites: {
+            case ToolItem::Favorites:
+            case ToolItem::Connections: {
                 auto *b = new QToolButton(m_toolbar);
                 b->setAutoRaise(true);
                 b->setIcon(look::tool(it->icon));
@@ -595,7 +614,7 @@ void MainWindow::rebuildToolbar() {
                 b->setPopupMode(QToolButton::InstantPopup);
                 b->setToolButtonStyle(vertical ? Qt::ToolButtonIconOnly : ::toolButtonStyle(*it, l.style));
                 b->setIconSize(m_toolbar->iconSize());
-                b->setMenu(m_favorites);
+                b->setMenu(it->kind == ToolItem::Favorites ? m_favorites : m_connections);
                 tag(b, it->id, z, i);
                 m_toolbar->addWidget(b);
                 break;
@@ -645,15 +664,14 @@ void MainWindow::rebuildToolbar() {
         m_toolbar->addWidget(spacer(true));
     // ☰, only while the menu bar is hidden: one of the two always holds every menu.
     if (!m_menuBarAction->isChecked()) {
-        auto *menuButton = new QToolButton(m_toolbar);
-        menuButton->setProperty("tbOwned", true);
-        menuButton->setIcon(look::tool("menu"));
-        menuButton->setToolTip(tr("Menu"));
-        menuButton->setPopupMode(QToolButton::InstantPopup);
-        menuButton->setMenu(m_appMenu);
-        menuButton->setAutoRaise(true);
-        menuButton->setIconSize(m_toolbar->iconSize());
-        m_toolbar->addWidget(menuButton);
+        m_menuButton = new QToolButton(m_toolbar);
+        m_menuButton->setIcon(look::tool("menu"));
+        m_menuButton->setToolTip(tr("Menu"));
+        m_menuButton->setPopupMode(QToolButton::InstantPopup);
+        m_menuButton->setMenu(m_appMenu);
+        m_menuButton->setAutoRaise(true);
+        m_menuButton->setIconSize(m_toolbar->iconSize());
+        BarEnd::of(m_toolbar)->add(m_menuButton, true);
     }
     m_toolbar->setVisible(m_toolbarAction->isChecked());
     dressTop();
@@ -666,8 +684,15 @@ void MainWindow::dressTop() {
         m_top = new WindowTop(this);
     else if (!blend && m_top)
         delete std::exchange(m_top, nullptr);
-    if (m_top)
-        m_top->place(menuBar(), m_menuBarAction->isChecked(), m_toolbar, m_toolbarAction->isChecked() && toolBarArea(m_toolbar) == Qt::TopToolBarArea);
+    if (!m_top && !m_icon) {
+        m_icon = programIcon(this);
+        menuBar()->setCornerWidget(m_icon, Qt::TopLeftCorner);
+        m_icon->show();
+    }
+    if (!m_top)
+        return;
+    delete m_icon;
+    m_top->place(menuBar(), m_menuBarAction->isChecked(), m_toolbar, m_toolbarAction->isChecked() && toolBarArea(m_toolbar) == Qt::TopToolBarArea);
 }
 
 QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int index) {
@@ -728,27 +753,10 @@ QMenu *MainWindow::toolbarMenu(const QString &item, const QString &zone, int ind
 
 QMenu *MainWindow::createPopupMenu() { return toolbarMenu(); }
 
-// The toolbar settings changed (its menu, Customize Toolbar).
+// The toolbar settings changed (its menu, the Settings).
 void MainWindow::toolbarChanged() {
     // Later: this can run from a button of the toolbar being rebuilt.
-    QTimer::singleShot(0, this, [this] {
-        rebuildToolbar();
-        if (m_editor)
-            m_editor->refill();
-    });
-}
-
-void MainWindow::customizeToolbar() {
-    if (!m_toolbarAction->isChecked())
-        m_toolbarAction->setChecked(true);
-    if (!m_editor) {
-        m_editor = new ToolbarEditor(this);
-        m_editor->setAttribute(Qt::WA_DeleteOnClose);
-        connect(m_editor, &ToolbarEditor::changed, this, &MainWindow::toolbarChanged);
-    }
-    m_editor->show();
-    m_editor->raise();
-    m_editor->activateWindow();
+    QTimer::singleShot(0, this, [this] { rebuildToolbar(); });
 }
 
 // Tabs from the last run (or the command line), else home in both panes.
@@ -779,7 +787,11 @@ void MainWindow::saveSession() {
 void MainWindow::watchTab(TabView *view) {
     connect(view, &TabView::contextMenuRequested, this, [this, view](const QPoint &pos, bool onItem) { contextMenu(view, pos, onItem); });
     connect(view, &TabView::dropped, this, [this, view](const QString &payload, bool move) { dropOn(view, payload, move); });
-    connect(view, &TabView::moved, this, [this, view](const QString &from, const QString &to) { mirror(view, from, to); });
+    connect(view, &TabView::moved, this, [this, view](const QString &from, const QString &to) {
+        mirror(view, from, to);
+        if (view == activeTab())
+            showView();
+    });
     connect(view, &TabView::loaded, this, [this, view] {
         if (view == m_panes[0]->current() || view == m_panes[1]->current())
             markDifferences();
@@ -880,6 +892,18 @@ QString MainWindow::askName(TabView *view, const QString &title, const QString &
     return edit->text().trimmed();
 }
 
+QMenu *MainWindow::ownMenu(const char *name, const QString &title, const char *icon) {
+    auto *menu = new QMenu(title, this);
+    menu->setObjectName(QStringLiteral("menu-") + QLatin1String(name));
+    menu->setIcon(QIcon::fromTheme(QString::fromLatin1(icon)));
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, name] {
+        menu->clear();
+        qDeleteAll(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly));
+        fillMenu(menu, name);
+    });
+    return menu;
+}
+
 void MainWindow::fillFavoritesMenu() {
     m_favorites->clear();
     for (const QString &line : take(shellship_places()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
@@ -938,7 +962,6 @@ void MainWindow::quickOpen(const QString &initial) {
 void MainWindow::showSettings(const QString &page) {
     auto *d = new SettingsDialog(this, page);
     d->setAttribute(Qt::WA_DeleteOnClose);
-    connect(d, &SettingsDialog::customizeToolbar, this, &MainWindow::customizeToolbar);
     d->open();
 }
 
@@ -977,6 +1000,10 @@ void MainWindow::settingsChanged(const QString &kind) {
         if (texts != std::exchange(m_browsingTexts, texts))
             for (TabView *t : TabView::all())
                 t->refresh();
+    } else if (kind == QLatin1String("Favorites")) {
+        showView();
+        if (m_sidebar->isVisible())
+            m_sidebar->reload();
     }
 }
 
@@ -989,30 +1016,27 @@ QString MainWindow::browsingTexts() {
 
 void MainWindow::openFile(const QString &encoded, bool editor) { shellship_open_file(utf8(encoded).constData(), editor); }
 
-void MainWindow::openSelection(bool editor) {
+void MainWindow::openFiles(bool editor) {
     TabView *t = activeTab();
     if (!t)
         return;
-    const QString dir = t->encoded();
-    QString name;
-    bool isDir = false;
-    if (!t->singleSelection(&name, &isDir)) {
-        const QVector<FileItem> all = t->selectedItems();
-        if (std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; })) {
-            const QVector<quint32> idx = t->selectedIndices();
-            shellship_open_files(t->id(), idx.constData(), idx.size(), editor);
-        } else {
-            toast(tr("Select a file"));
-        }
-        return;
-    }
-    // The item's location: the folder's with the name appended (encoded
-    // locations, local or remote, end with the path).
-    const QString child = dir + (dir.endsWith(QLatin1Char('/')) ? QString() : QStringLiteral("/")) + name;
-    if (isDir)
-        t->navigate(child);
-    else
-        openFile(child, editor);
+    const QVector<FileItem> all = t->selectedItems();
+    if (std::all_of(all.begin(), all.end(), [](const FileItem &f) { return f.isDir; }))
+        return toast(tr("Select a file to open"));
+    const QVector<quint32> idx = t->selectedIndices();
+    shellship_open_files(t->id(), idx.constData(), idx.size(), editor);
+}
+
+void MainWindow::openAll() {
+    const QVector<FileItem> all = activeTab()->selectedItems();
+    const bool files = std::any_of(all.begin(), all.end(), [](const FileItem &f) { return !f.isDir; });
+    const bool folders = std::any_of(all.begin(), all.end(), [](const FileItem &f) { return f.isDir; });
+    const QStringList places = chosenFolders();
+    if (files || !folders)
+        openFiles(shellship_double_click_edits());
+    if (folders)
+        for (const QString &enc : places)
+            m_active->openTab(enc);
 }
 
 void MainWindow::copyToOther(bool move) {
@@ -1385,6 +1409,9 @@ void MainWindow::openVsCode() {
     }
 }
 
+// A name as the text of a menu entry, where & marks a key.
+static QString plain(QString name) { return name.replace(QLatin1Char('&'), QStringLiteral("&&")); }
+
 // A menu of actions.rs. One is a menu or the menu bar.
 void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
     auto *bar = qobject_cast<QMenuBar *>(at);
@@ -1398,6 +1425,10 @@ void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
             open.removeLast();
         } else if (f[0] == QLatin1String("sub")) {
             open << (menu ? menu->addMenu(f[1]) : bar->addMenu(QLatin1Char('&') + f[1]));
+        } else if (f[0] == QLatin1String("group")) {
+            open << menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")), plain(f[1]));
+        } else if (f[0] == QLatin1String("site")) {
+            menu->addAction(QIcon::fromTheme(QStringLiteral("network-server")), plain(f[2]), this, [this, label = f[1]] { openHere(take(shellship_site_location(utf8(label).constData()))); });
         } else if (f[0] == QLatin1String("own")) {
             if (auto *m = findChild<QMenu *>(QStringLiteral("menu-") + f[1]))
                 menu->addMenu(m);
@@ -1704,6 +1735,9 @@ void MainWindow::showView() {
     TabView *t = activeTab();
     if (!t || !m_sortBy)
         return;
+    const int favorite = shellship_server_favorite(utf8(t->encoded()).constData());
+    m_favoriteConnection->setEnabled(favorite >= 0);
+    m_favoriteConnection->setChecked(favorite == 1);
     m_hidden->setChecked(t->viewOption(TabView::ShowHidden) == QLatin1String("1"));
     const QStringList now{t->viewOption(TabView::Mode), t->viewOption(TabView::Sort), t->viewOption(TabView::Descending), t->viewOption(TabView::GroupBy)};
     for (QAction *a : m_viewActions + m_sortBy->actions() + m_groupBy->actions())

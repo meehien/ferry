@@ -108,6 +108,15 @@ fn build_widget(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> g
             }
             b.upcast()
         }
+        Kind::Connections => {
+            let b = menu_button(shellship_model::actions::connections_button());
+            b.set_tooltip_text(Some(&item.tip));
+            b.set_child(Some(&if labelled { content() } else { icons::icon(item.icon) }));
+            if labelled {
+                b.add_css_class("shellship-action");
+            }
+            b.upcast()
+        }
         Kind::Search if side => {
             let b = gtk::Button::builder().tooltip_text(&item.tip).action_name("win.quick-open").css_classes(["flat"]).build();
             iconic(&b, item.icon);
@@ -168,6 +177,7 @@ fn bars(layout: &ToolbarLayout) -> Bars {
     let more = |here: bool| (here && menus.is_none()).then(main_menu);
     if layout.blend && on_top && menus.is_none() {
         // One bar for all.
+        title.pack_start(&program_icon(&title));
         title.pack_start(&zone_box(&layout.start, layout, gtk::Orientation::Horizontal));
         title.pack_end(&main_menu());
         title.pack_end(&zone_box(&layout.end, layout, gtk::Orientation::Horizontal));
@@ -182,10 +192,15 @@ fn bars(layout: &ToolbarLayout) -> Bars {
     // The menus are in the title bar, or below it with the toolbar.
     let in_tools = !layout.blend && layout.visible;
     if let Some(m) = &menus {
+        let icon = program_icon(&title);
         if layout.blend {
+            title.pack_start(&icon);
             title.pack_start(m);
         } else {
-            b.top.push(gtk::WindowHandle::builder().child(m).css_classes(["shellship-tools"]).build().upcast());
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            line.append(&icon);
+            line.append(m);
+            b.top.push(gtk::WindowHandle::builder().child(&line).css_classes(["shellship-tools"]).build().upcast());
         }
     } else if let Some(m) = more(!in_tools) {
         title.pack_end(&m);
@@ -290,11 +305,27 @@ fn context_menu(item: Option<&Item>) -> gio::Menu {
     menu
 }
 
-fn main_menu() -> gtk::MenuButton {
-    let menu = crate::actions::menu(shellship_model::actions::main_menu());
+fn menu_button(entries: Vec<shellship_model::actions::Entry>) -> gtk::MenuButton {
     // Submenus open beside it, as in the other menus.
-    let popover = gtk::PopoverMenu::from_model_full(&menu, gtk::PopoverMenuFlags::NESTED);
-    gtk::MenuButton::builder().child(&icons::icon("menu")).tooltip_text("Menu").popover(&popover).css_classes(["flat"]).primary(true).build()
+    let popover = gtk::PopoverMenu::from_model_full(&crate::actions::menu(entries), gtk::PopoverMenuFlags::NESTED);
+    gtk::MenuButton::builder().popover(&popover).css_classes(["flat"]).build()
+}
+
+fn main_menu() -> gtk::MenuButton {
+    let b = menu_button(shellship_model::actions::main_menu());
+    b.set_child(Some(&icons::icon("menu")));
+    b.set_tooltip_text(Some("Menu"));
+    b.set_primary(true);
+    b
+}
+
+/// For the left end of the bar with the menus. The title bar then goes without the one that some desktops put there.
+fn program_icon(title: &adw::HeaderBar) -> gtk::Image {
+    if let Some(l) = gtk::Settings::default().and_then(|s| s.gtk_decoration_layout()) {
+        let sides: Vec<String> = l.split(':').map(|side| side.split(',').filter(|b| *b != "icon").collect::<Vec<_>>().join(",")).collect();
+        title.set_decoration_layout(Some(&sides.join(":")));
+    }
+    gtk::Image::builder().icon_name("io.github.meehien.ShellShip").pixel_size(16).margin_start(layout::units(1)).margin_end(layout::units(1)).build()
 }
 
 fn menu_bar() -> gtk::PopoverMenuBar {
@@ -393,7 +424,8 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView, edges: 
         if st.view.upgrade().is_none() {
             return false;
         }
-        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys) {
+        // The menus show the connections.
+        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys | Change::Favorites) {
             rebuild(&st);
         }
         true
@@ -450,41 +482,56 @@ fn update_later(f: impl FnOnce(&mut ToolbarLayout) + 'static) {
     glib::idle_add_local_once(move || settings::update(Change::Toolbar, |s| f(&mut s.toolbar)));
 }
 
-/// Index in `zone` for a drop at x: before the first child whose centre is right of x.
-fn drop_index(zone: &gtk::Box, x: f64) -> usize {
-    let mut i = 0;
-    let mut child = zone.first_child();
-    while let Some(c) = child {
-        if let Some(b) = c.compute_bounds(zone)
-            && x < (b.x() + b.width() / 2.0) as f64
-        {
-            return i;
-        }
-        i += 1;
-        child = c.next_sibling();
-    }
-    i
+fn children(b: &impl IsA<gtk::Widget>) -> impl Iterator<Item = gtk::Widget> {
+    std::iter::successors(b.as_ref().first_child(), |c| c.next_sibling())
 }
 
-fn drop_target<F: Fn(&str, f64) + 'static>(widget: &impl IsA<gtk::Widget>, on_drop: F) {
+/// Index in `zone` for a drop at x, y: before the first item of that line whose centre is right of x.
+fn drop_index(zone: &gtk::Widget, x: f64, y: f64) -> usize {
+    children(zone)
+        .position(|c| {
+            c.compute_bounds(zone).is_some_and(|b| {
+                let (top, bottom, centre) = (f64::from(b.y()), f64::from(b.y() + b.height()), f64::from(b.x() + b.width() / 2.0));
+                y < top || (y < bottom && x < centre)
+            })
+        })
+        .unwrap_or_else(|| children(zone).count())
+}
+
+/// Show where a drop would put the item: a line before the item at `index`, or behind the last one.
+fn mark(zone: &gtk::Widget, index: Option<usize>) {
+    let n = children(zone).count();
+    for (i, c) in children(zone).enumerate() {
+        for (class, on) in [("before", index == Some(i)), ("behind", i + 1 == n && index == Some(n))] {
+            if on { c.add_css_class(class) } else { c.remove_css_class(class) }
+        }
+    }
+}
+
+/// `on_drop` gets the payload and the place, which shows while something is dragged over it.
+fn drop_target(widget: &impl IsA<gtk::Widget>, places: bool, on_drop: impl Fn(&str, usize) + 'static) {
     let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE | gdk::DragAction::COPY);
-    let w = widget.as_ref().clone();
-    target.connect_enter(move |_, _, _| {
-        w.add_css_class("drop-hover");
+    let show = move |t: &gtk::DropTarget, at: Option<(f64, f64)>| {
+        let Some(w) = t.widget() else { return };
+        if at.is_some() { w.add_css_class("drop-hover") } else { w.remove_css_class("drop-hover") }
+        if places {
+            mark(&w, at.map(|(x, y)| drop_index(&w, x, y)));
+        }
+    };
+    target.connect_enter(move |t, x, y| {
+        show(t, Some((x, y)));
         gdk::DragAction::MOVE
     });
-    let w = widget.as_ref().clone();
-    target.connect_leave(move |_| w.remove_css_class("drop-hover"));
-    let w = widget.as_ref().clone();
-    target.connect_drop(move |_, value, x, _| {
-        w.remove_css_class("drop-hover");
-        match value.get::<String>() {
-            Ok(s) => {
-                on_drop(&s, x);
-                true
-            }
-            Err(_) => false,
-        }
+    target.connect_motion(move |t, x, y| {
+        show(t, Some((x, y)));
+        gdk::DragAction::MOVE
+    });
+    target.connect_leave(move |t| show(t, None));
+    target.connect_drop(move |t, value, x, y| {
+        show(t, None);
+        let (Some(w), Ok(s)) = (t.widget(), value.get::<String>()) else { return false };
+        on_drop(&s, drop_index(&w, x, y));
+        true
     });
     widget.as_ref().add_controller(target);
 }
@@ -494,7 +541,8 @@ fn drag_source(widget: &impl IsA<gtk::Widget>, payload: String) {
     source.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&payload.to_value())));
     let w = widget.as_ref().clone();
     source.connect_drag_begin(move |src, _| {
-        src.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 20, 16);
+        // Beside the pointer, so that the insertion line stays in sight.
+        src.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), -12, -12);
     });
     widget.as_ref().add_controller(source);
 }
@@ -532,23 +580,17 @@ fn palette_item(item: &Item, used: bool) -> gtk::Widget {
     b.upcast()
 }
 
-fn clear(b: &impl IsA<gtk::Widget>) {
-    while let Some(c) = b.as_ref().first_child() {
-        c.unparent();
-    }
-}
-
-fn fill(zones: &[(Zone, gtk::Box)], palette: &gtk::FlowBox, style: &gtk::DropDown) {
+fn fill(zones: &[(Zone, adw::WrapBox)], palette: &gtk::FlowBox, style: &gtk::DropDown) {
     let s = settings::get();
     for (zone, b) in zones {
-        clear(b);
+        children(b).collect::<Vec<_>>().iter().for_each(|c| b.remove(c));
         for (i, id) in s.toolbar.zone(*zone).iter().enumerate() {
             if let Some(item) = find(id) {
                 b.append(&chip(&item, *zone, i));
             }
         }
         if s.toolbar.zone(*zone).is_empty() {
-            b.append(&gtk::Label::builder().label("Drop items here").css_classes(["dim-label"]).hexpand(true).build());
+            b.append(&gtk::Label::builder().label("Drop items here").css_classes(["dim-label", "shellship-tb-empty"]).hexpand(true).build());
         }
     }
     palette.remove_all();
@@ -562,34 +604,37 @@ fn fill(zones: &[(Zone, gtk::Box)], palette: &gtk::FlowBox, style: &gtk::DropDow
     }
 }
 
-/// "Customize Toolbar…": drag items from the palette into the toolbar, around
-/// in it, or back out; the real toolbar updates as you go.
-pub fn customize_dialog() -> adw::Dialog {
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(3)).margin_start(layout::units(3)).margin_end(layout::units(3)).build();
+/// Drag items from the palette into the toolbar, around in it, or back out; the
+/// real toolbar updates as you go. `narrow`: the zones are one below the other,
+/// for the settings, which have the style themselves.
+pub fn customizer(narrow: bool) -> gtk::Box {
+    let content = layout::column(2);
+    if narrow {
+        content.add_css_class("shellship-tb-narrow");
+    }
     // Toolbar preview: three zones as in the real header bar.
-    let preview_row = gtk::Box::builder().spacing(layout::units(2)).css_classes(["shellship-tb-preview"]).build();
+    let way = if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+    let preview_row = gtk::Box::builder().orientation(way).spacing(layout::units(2)).css_classes(["shellship-tb-preview"]).build();
     let mut zones = Vec::new();
+    let titles = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
     for (zone, title, expand) in [(Zone::Start, "Left", true), (Zone::Center, "Center", false), (Zone::End, "Right", true)] {
-        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).hexpand(expand).build();
-        col.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["shellship-tb-zone-title"]).build());
-        let b = gtk::Box::builder().spacing(layout::half()).css_classes(["shellship-tb-zone"]).build();
-        if zone == Zone::End {
-            b.set_halign(gtk::Align::Fill);
+        // The title is above its zone, or at its left when these are one below the other.
+        let across = if narrow { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical };
+        let col = gtk::Box::builder().orientation(across).spacing(layout::half()).hexpand(expand).build();
+        let title = gtk::Label::builder().label(title).xalign(0.0).css_classes(["shellship-tb-zone-title"]).build();
+        if narrow {
+            titles.add_widget(&title);
         }
-        let target = b.clone();
-        drop_target(&b, move |payload, x| {
+        col.append(&title);
+        let b = adw::WrapBox::builder().hexpand(true).child_spacing(layout::half()).line_spacing(layout::half()).css_classes(["shellship-tb-zone"]).build();
+        drop_target(&b, true, move |payload, index| {
             let Some(p) = parse_payload(payload) else { return };
-            let index = drop_index(&target, x);
             update_later(move |t| apply_drop(t, p, Some((zone, index))));
         });
         col.append(&b);
         preview_row.append(&col);
         zones.push((zone, b));
     }
-    let menu_hint = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).build();
-    menu_hint.append(&gtk::Label::builder().label(" ").css_classes(["shellship-tb-zone-title"]).build());
-    menu_hint.append(&icons::icon("menu"));
-    preview_row.append(&menu_hint);
     content.append(&preview_row);
 
     let available = layout::line(1);
@@ -608,7 +653,7 @@ pub fn customize_dialog() -> adw::Dialog {
             });
         }
     });
-    drop_target(&palette, |payload, _| {
+    drop_target(&palette, false, |payload, _| {
         if let Some(Payload::Placed(z, i)) = parse_payload(payload) {
             update_later(move |t| {
                 if i < t.zone(z).len() {
@@ -620,7 +665,6 @@ pub fn customize_dialog() -> adw::Dialog {
     content.append(&palette);
 
     let bottom = gtk::Box::builder().spacing(layout::units(2)).margin_top(layout::half()).build();
-    bottom.append(&gtk::Label::builder().label("Show").build());
     let names: Vec<&str> = ToolbarStyle::ALL.iter().map(|s| s.label()).collect();
     let style = gtk::DropDown::from_strings(&names);
     style.connect_selected_notify(|d| {
@@ -629,31 +673,40 @@ pub fn customize_dialog() -> adw::Dialog {
             settings::update(Change::Toolbar, |s| s.toolbar.set_style(want));
         }
     });
-    bottom.append(&style);
+    if !narrow {
+        bottom.append(&gtk::Label::new(Some("Show")));
+        bottom.append(&style);
+    }
     bottom.append(&gtk::Box::builder().hexpand(true).build());
     let reset = gtk::Button::builder().label("Restore Defaults").build();
     reset.connect_clicked(|_| update_later(|t| *t = t.with_usual_items()));
     bottom.append(&reset);
     content.append(&bottom);
 
-    let zones: Rc<Vec<(Zone, gtk::Box)>> = Rc::new(zones);
     fill(&zones, &palette, &style);
-    let (pw, sw) = (palette.downgrade(), style.downgrade());
-    let zw = Rc::downgrade(&zones);
+    let weak = content.downgrade();
     settings::listen(move |change| {
-        let (Some(p), Some(s), Some(z)) = (pw.upgrade(), sw.upgrade(), zw.upgrade()) else { return false };
+        if weak.upgrade().is_none() {
+            return false;
+        }
         if matches!(change, Change::Toolbar | Change::Commands | Change::Keys) {
-            fill(&z, &p, &s);
+            fill(&zones, &palette, &style);
         }
         true
     });
+    content
+}
 
+pub fn customize_dialog() -> adw::Dialog {
+    let content = customizer(false);
+    content.set_margin_top(layout::units(1));
+    content.set_margin_bottom(layout::units(3));
+    content.set_margin_start(layout::units(3));
+    content.set_margin_end(layout::units(3));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&content));
     let dialog = adw::Dialog::builder().title("Customize Toolbar").child(&view).build();
     layout::size(&dialog, "toolbar");
-    // Keep the zone list alive exactly as long as the dialog.
-    dialog.connect_closed(move |_| drop(zones.clone()));
     dialog
 }

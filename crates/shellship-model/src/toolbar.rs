@@ -13,6 +13,7 @@ pub enum Kind {
     BackForward,
     Views,
     Favorites,
+    Connections,
     Search,
     Space,
     Flexible,
@@ -38,14 +39,14 @@ impl Item {
     /// It can have a text beside its icon.
     #[must_use]
     pub fn has_text(&self) -> bool {
-        matches!(self.kind, Kind::Action | Kind::Toggle | Kind::Favorites)
+        matches!(self.kind, Kind::Action | Kind::Toggle | Kind::Favorites | Kind::Connections)
     }
 }
 
 /// ShellShip's items, then the user's commands.
 #[must_use]
 pub fn items() -> Vec<Item> {
-    use Kind::{Action, BackForward, Favorites, Flexible, Search, Separator, Space, Toggle, Views};
+    use Kind::{Action, BackForward, Connections, Favorites, Flexible, Search, Separator, Space, Toggle, Views};
     let own = [
         ("sidebar", "Sidebar", "sidebar", "Show the sidebar", Toggle, "show-sidebar", false),
         ("back-forward", "Back/Forward", "back", "Back and forward", BackForward, "", false),
@@ -53,6 +54,7 @@ pub fn items() -> Vec<Item> {
         ("views", "View", "view-list", "List, icons or columns", Views, "", false),
         ("search", "Search", "search", "Search or jump to…", Search, "quick-open", false),
         ("favorites", "Favorites", "star", "Favorites", Favorites, "", true),
+        ("connections", "Connections", "server", "Favorite and other connections", Connections, "", true),
         ("connect", "Connect", "connect", "Connect to a server", Action, "connect", true),
         ("disconnect", "Disconnect", "disconnect", "Disconnect from this server", Action, "disconnect", true),
         ("terminal", "Terminal", "terminal", "Open a terminal here", Action, "terminal", true),
@@ -185,11 +187,11 @@ mod tests {
 
     #[test]
     fn move_within_zone() {
-        let mut l = ToolbarLayout::default(); // end: favorites connect terminal edit vscode sync search
+        let mut l = ToolbarLayout::default(); // end: favorites connections terminal edit vscode sync search
         apply_drop(&mut l, Payload::Placed(Zone::End, 0), Some((Zone::End, 3)));
-        assert_eq!(l.end, ["connect", "terminal", "favorites", "edit", "vscode", "sync", "search"]);
+        assert_eq!(l.end, ["connections", "terminal", "favorites", "edit", "vscode", "sync", "search"]);
         apply_drop(&mut l, Payload::Placed(Zone::End, 4), Some((Zone::End, 0)));
-        assert_eq!(l.end, ["vscode", "connect", "terminal", "favorites", "edit", "sync", "search"]);
+        assert_eq!(l.end, ["vscode", "connections", "terminal", "favorites", "edit", "sync", "search"]);
     }
 
     #[test]

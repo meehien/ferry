@@ -1,6 +1,6 @@
 //! The C interface for the toolbar: its layout (shared with the GTK version),
 //! label style and per-item labels, where it sits, whether it and the menu bar
-//! show, and Customize Toolbar's drops.
+//! show, and the drops of the toolbar's settings.
 
 use std::ffi::c_char;
 
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn shellship_toolbar_set(name: *const c_char, value: *cons
     });
 }
 
-/// Customize Toolbar: drop `payload` ("tb:<zone>:<index>" or "add:<id>") at
+/// The toolbar's settings: drop `payload` ("tb:<zone>:<index>" or "add:<id>") at
 /// `index` in `zone` ("start", "center", "end"), or remove it (zone empty).
 /// False if nothing changed.
 #[unsafe(no_mangle)]
@@ -98,6 +98,7 @@ pub extern "C" fn shellship_toolbar_items() -> *mut c_char {
             Kind::BackForward => "back-forward",
             Kind::Views => "views",
             Kind::Favorites => "favorites",
+            Kind::Connections => "connections",
             Kind::Search => "search",
             Kind::Space => "space",
             Kind::Flexible => "flexible",

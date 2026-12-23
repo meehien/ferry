@@ -37,6 +37,8 @@ pub struct Row {
     pub buttons: Vec<Btn>,
     /// So many bytes of the value are selected at first (0: all).
     pub part: usize,
+    /// The rows with the same word can be put into another order.
+    pub among: String,
 }
 
 impl Row {
@@ -71,6 +73,11 @@ impl Row {
     #[must_use]
     pub fn choices(mut self, choices: Vec<(String, String)>) -> Row {
         self.choices = choices;
+        self
+    }
+    #[must_use]
+    pub fn among(mut self, rows: impl Into<String>) -> Row {
+        self.among = rows.into();
         self
     }
     #[must_use]
@@ -211,6 +218,8 @@ pub struct View {
     pub side: Option<Vec<Side>>,
     /// In characters.
     pub side_width: f32,
+    /// Low rows, with others below them.
+    pub side_tree: bool,
     pub side_find: Find,
     pub side_buttons: Vec<Btn>,
     pub rows: Vec<Row>,
@@ -255,6 +264,8 @@ pub trait Sheet {
     fn reset(self: Rc<Self>, _id: &str) {}
     /// A button of a row.
     fn press(self: Rc<Self>, _id: &str, _button: &str, _at: At) {}
+    /// A row was dropped on another one, or behind it.
+    fn moved(self: Rc<Self>, _row: &str, _to: &str, _behind: bool) {}
     fn side(self: Rc<Self>, _n: usize) {}
     fn side_open(self: Rc<Self>, _n: usize) {}
     fn side_menu(self: Rc<Self>, _n: usize) -> Vec<Item> {
@@ -479,6 +490,7 @@ impl Open {
             has_side: v.side.is_some(),
             side: reuse(Some(&old.side), v.side.unwrap_or_default()),
             side_width,
+            side_tree: v.side_tree,
             side_search,
             side_buttons: reuse(Some(&old.side_buttons), v.side_buttons),
             side_find,
@@ -536,6 +548,7 @@ fn row(old: Option<&ui::Row>, r: Row, recording: Option<&str>) -> ui::Row {
         bad: r.bad,
         unit: r.unit.into(),
         part: r.part as i32,
+        among: r.among.into(),
         cells: reuse(old.map(|o| &o.cells), r.cells),
         buttons: reuse(old.map(|o| &o.buttons), r.buttons),
     }

@@ -11,6 +11,7 @@ rust-version.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+shellship-core = { path = "../shellship-core" }
 shellship-model = { path = "../shellship-model" }
 tokio.workspace = true
 libc = "0.2"

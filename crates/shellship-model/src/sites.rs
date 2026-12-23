@@ -19,11 +19,15 @@ type Values = BTreeMap<String, String>;
 
 /// Set for connections that the user saved.
 const SAVED: &str = "saved";
+/// Set for those in the menu of favorites.
+const FAVORITE: &str = "favorite";
 
 enum Kind {
     Text { hint: &'static str },
     /// With a button to choose one.
     File { hint: &'static str, folder: bool },
+    /// The same, with ShellShip's keys and those of ~/.ssh to choose from.
+    Key { hint: &'static str },
     Choice(fn() -> Pairs),
     /// An option from Settings that a server can have its own value for.
     Shared,
@@ -52,7 +56,7 @@ const ADDRESS: [Field; 3] = [
     field("user", "Connection", "User", "", Kind::Text { hint: "as in ~/.ssh/config" }, line, true),
 ];
 
-const FIELDS: [Field; 24] = [
+const FIELDS: [Field; 25] = [
     field("name", "Connection", "Name", "", Kind::Text { hint: "" }, line, false),
     field("group", "Connection", "Group", "", Kind::Text { hint: "" }, line, false),
     field("colour", "Connection", "Color", "", Kind::Choice(colours), choice_of_colour, false),
@@ -71,7 +75,7 @@ const FIELDS: [Field; 24] = [
           Kind::Choice(|| pairs(crate::encoding::CHARSETS)), |v| one_of(crate::encoding::CHARSETS, v), true),
     field("sftp-server", "Files", "SFTP server command", "To work as another user, for example sudo -n /usr/lib/openssh/sftp-server. sudo can't ask for a password here",
           Kind::Text { hint: "the server's own" }, line, true),
-    field("key-file", "SSH", "Key file", "", Kind::File { hint: "from ~/.ssh and the agent", folder: false }, key_file, true),
+    field("key-file", "SSH", "Key file", "", Kind::Key { hint: "from ~/.ssh and the agent" }, key_file, true),
     field("ssh-engine", "SSH", "", "", Kind::Shared, |v| shared("ssh-engine", v), true),
     field("compression", "SSH", "Compression", "", Kind::Choice(|| pairs(COMPRESSION)), |v| one_of(COMPRESSION, v), true),
     field("keepalive", "SSH", "Keep the connection alive", "", Kind::Choice(|| pairs(KEEPALIVE)), |v| one_of(KEEPALIVE, v), true),
@@ -80,6 +84,7 @@ const FIELDS: [Field; 24] = [
     field("address-family", "Network", "Internet protocol", "", Kind::Choice(|| pairs(FAMILY)), |v| one_of(FAMILY, v), true),
     // Not shown.
     field(SAVED, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),
+    field(FAVORITE, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),
 ];
 
 const COMPRESSION: &[(&str, &str)] = &[("", "As in ~/.ssh/config"), ("yes", "On"), ("no", "Off")];
@@ -130,18 +135,18 @@ fn local_folder(v: &str) -> Result<String, String> {
 
 fn key_file(v: &str) -> Result<String, String> {
     let v = line(v)?;
-    if v.is_empty() || (crate::places::expand_home(&v).is_absolute() && !v.contains("${")) { Ok(v) } else { Err("Enter the key's full path, like ~/.ssh/id_ed25519.".into()) }
+    if v.contains("${") { Err("Enter the key's path, like ~/.ssh/id_ed25519.".into()) } else { Ok(v) }
 }
 
 /// Before it is used: the key is there, and one that ssh reads.
 fn key_problem(v: &str) -> Option<String> {
-    let path = crate::places::expand_home(v);
+    let path = crate::places::expand(v);
     let mut start = [0; 24];
     let n = match std::fs::File::open(&path).and_then(|mut f| std::io::Read::read(&mut f, &mut start)) {
         Ok(n) => n,
-        Err(e) => return Some(format!("Can't read {v}: {e}")),
+        Err(e) => return Some(format!("Can't read {}: {e}", path.display())),
     };
-    start[..n].starts_with(b"PuTTY-User-Key-File").then(|| format!("{v} is a PuTTY key. Convert it first: puttygen {v} -O private-openssh -o new-key"))
+    start[..n].starts_with(b"PuTTY-User-Key-File").then(|| "This is a PuTTY key, which ssh can't read. Import it in SSH Keys, and choose the new one here.".into())
 }
 
 fn jump(v: &str) -> Result<String, String> {
@@ -187,7 +192,7 @@ pub(crate) fn ssh_options(label: &str) -> Vec<String> {
     let get = |id| Some(value(label, id)).filter(|v| !v.is_empty());
     let mut out = Vec::new();
     if let Some(k) = get("key-file") {
-        let path = crate::places::expand_home(&k).display().to_string();
+        let path = crate::places::expand(&k).display().to_string();
         out.push(format!("IdentityFile=\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")));
     }
     if let Some(p) = get("proxy").and_then(|p| Proxy::parse(&p)) {
@@ -223,6 +228,7 @@ pub struct Site {
     pub note: String,
     /// It can be deleted here. Others are in ~/.ssh/config.
     pub saved: bool,
+    pub favorite: bool,
 }
 
 impl Site {
@@ -242,7 +248,8 @@ pub fn all() -> Vec<Site> {
     let aliases = crate::sshconfig::hosts();
     let site = |label: &str, own: Option<&Values>, alias: bool| {
         let get = |id: &str| own.and_then(|m| m.get(id)).cloned().unwrap_or_default();
-        let (name, group) = (get("name"), get("group"));
+        let name = get("name");
+        let group = get("group").split('/').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/");
         Some(Site {
             server: if alias { Server::new(label) } else { Server::parse(label)? },
             label: label.into(),
@@ -251,6 +258,7 @@ pub fn all() -> Vec<Site> {
             colour: get("colour"),
             note: get("note"),
             saved: !alias,
+            favorite: !get(FAVORITE).is_empty(),
         })
     };
     let mut out: Vec<Site> = settings::peek(|s| {
@@ -263,6 +271,162 @@ pub fn all() -> Vec<Site> {
         (last, s.group.to_lowercase(), if last { String::new() } else { s.title.to_lowercase() })
     });
     out
+}
+
+/// A part of the lists of connections: a group, or a connection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Branch {
+    /// Its name, its place ("Work/Web") and what is in it.
+    Group(String, String, Vec<Branch>),
+    One(Site),
+}
+
+/// The connections in their groups. A "/" in the name of a group makes one in another. Groups come first, and
+/// ~/.ssh/config at the end.
+pub fn branches(sites: Vec<Site>) -> Vec<Branch> {
+    fn put(to: &mut Vec<Branch>, path: &str, parts: &[&str], site: Site) {
+        let Some((first, rest)) = parts.split_first() else { return to.push(Branch::One(site)) };
+        let path = if path.is_empty() { (*first).to_string() } else { format!("{path}/{first}") };
+        let at = to.iter().position(|b| matches!(b, Branch::Group(_, p, _) if *p == path)).unwrap_or_else(|| {
+            let at = to.iter().take_while(|b| matches!(b, Branch::Group(..))).count();
+            to.insert(at, Branch::Group((*first).into(), path.clone(), Vec::new()));
+            at
+        });
+        if let Branch::Group(_, _, inside) = &mut to[at] {
+            put(inside, &path, rest, site);
+        }
+    }
+    let (config, own): (Vec<Site>, Vec<Site>) = sites.into_iter().partition(|s| s.group == SSH_CONFIG);
+    let mut out = Vec::new();
+    for s in own {
+        let group = s.group.clone();
+        let parts: Vec<&str> = group.split('/').filter(|p| !p.is_empty()).collect();
+        put(&mut out, "", &parts, s);
+    }
+    if !config.is_empty() {
+        out.push(Branch::Group(SSH_CONFIG.into(), SSH_CONFIG.into(), config.into_iter().map(Branch::One).collect()));
+    }
+    out
+}
+
+/// A line of the list in the window for connections.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub depth: usize,
+    pub title: String,
+    /// None: a group.
+    pub site: Option<Site>,
+    /// A group's place, for [`fold`], and whether it is open.
+    pub group: String,
+    pub open: bool,
+}
+
+/// The lines for connections with these words in them (any without words). A search opens all groups.
+pub fn lines(search: &str) -> Vec<Line> {
+    fn add(from: Vec<Branch>, depth: usize, folded: &[String], out: &mut Vec<Line>) {
+        for b in from {
+            match b {
+                Branch::Group(title, group, inside) => {
+                    let open = !folded.contains(&group);
+                    out.push(Line { depth, title, site: None, group, open });
+                    if open {
+                        add(inside, depth + 1, folded, out);
+                    }
+                }
+                Branch::One(s) => out.push(Line { depth, title: s.title.clone(), site: Some(s), group: String::new(), open: false }),
+            }
+        }
+    }
+    let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
+    let folded = if words.is_empty() { settings::peek(|s| s.folded.clone()) } else { Vec::new() };
+    let mut out = Vec::new();
+    add(branches(all().into_iter().filter(|s| s.matches(&words)).collect()), 0, &folded, &mut out);
+    out
+}
+
+/// Close or open a group in the list.
+pub fn fold(group: &str, closed: bool) {
+    settings::update(Change::Session, |s| {
+        s.folded.retain(|g| g != group);
+        if closed {
+            s.folded.push(group.into());
+        }
+    });
+}
+
+/// What the list shows of a connection beside its title.
+pub fn tip(s: &Site) -> String {
+    let label = if s.title == s.label { "" } else { s.label.as_str() };
+    [label, s.note.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+pub fn is_favorite(server: &Server) -> bool {
+    !value(&server.label(), FAVORITE).is_empty()
+}
+
+/// Put a connection in the menu of favorites, or take it out. One that was not saved is saved with it.
+pub fn set_favorite(server: &Server, on: bool) {
+    let label = server.label();
+    let alias = crate::sshconfig::hosts().contains(&label);
+    change_values(&label, |m| {
+        if !on {
+            m.remove(FAVORITE);
+            return;
+        }
+        m.insert(FAVORITE.into(), "true".into());
+        if !alias {
+            m.insert(SAVED.into(), "true".into());
+        }
+    });
+}
+
+fn change_values(label: &str, f: impl FnOnce(&mut Values)) {
+    settings::update(Change::Favorites, |s| {
+        let mut m = s.servers.remove(label).unwrap_or_default();
+        f(&mut m);
+        if !m.is_empty() {
+            s.servers.insert(label.into(), m);
+        }
+    });
+    crate::places::forget_summaries();
+}
+
+// ---- keys and the connections that use them ------------------------------------------------------
+
+fn uses(label: &str, key: &std::path::Path) -> bool {
+    let v = value(label, "key-file");
+    !v.is_empty() && crate::places::expand(&v) == key
+}
+
+/// The connections that use a key file.
+pub fn with_key(key: &std::path::Path) -> Vec<Site> {
+    all().into_iter().filter(|s| uses(&s.label, key)).collect()
+}
+
+/// These connections use the key from now on, and no others do.
+pub fn use_key(key: &std::path::Path, labels: &[String]) {
+    for s in all() {
+        let (is, wanted) = (uses(&s.label, key), labels.contains(&s.label));
+        if is != wanted {
+            change_values(&s.label, |m| {
+                if wanted {
+                    m.insert("key-file".into(), crate::places::shorten(key));
+                } else {
+                    m.remove("key-file");
+                }
+            });
+        }
+    }
+}
+
+/// Key files have another path now: (from, to).
+pub(crate) fn keys_moved(files: &[(std::path::PathBuf, std::path::PathBuf)]) {
+    let all: Vec<String> = settings::peek(|s| s.servers.keys().cloned().collect());
+    for (from, to) in files {
+        for label in all.iter().filter(|l| uses(l, from)) {
+            change_values(label, |m| drop(m.insert("key-file".into(), crate::places::shorten(to))));
+        }
+    }
 }
 
 /// Remove a saved connection and all its values.
@@ -328,6 +492,7 @@ impl Draft {
             n.push_str(" (copy)");
         }
         d.values.remove(SAVED);
+        d.values.remove(FAVORITE);
         d.before = Values::new();
         d
     }
@@ -388,7 +553,8 @@ impl Draft {
             help: f.help.into(),
             kind: match &f.kind {
                 Kind::Text { hint } => Shape::Text { hint: hint.to_string(), empty: String::new() },
-                Kind::File { hint, folder } => Shape::File { hint: hint.to_string(), folder: *folder },
+                Kind::File { hint, folder } => Shape::File { hint: hint.to_string(), folder: *folder, keys: false },
+                Kind::Key { hint } => Shape::File { hint: hint.to_string(), folder: false, keys: true },
                 Kind::Choice(all) => Shape::Choice(all()),
                 Kind::Shared => Shape::Choice(Pairs::new()),
             },
@@ -448,6 +614,9 @@ impl Draft {
         }
         if let Some(text) = new.get("key-file").and_then(|k| key_problem(k)) {
             return Err(Problem { id: "key-file", text });
+        }
+        if let Some(k) = new.get_mut("key-file") {
+            *k = crate::places::shorten(&crate::places::expand(k));
         }
         let moved = self.old.as_deref().filter(|old| *old != label).map(String::from);
         let alias = crate::sshconfig::hosts().contains(&label);
@@ -512,6 +681,24 @@ impl Editor {
     pub fn draft(&mut self) -> &mut Draft {
         let label = self.shown.clone();
         self.drafts.entry(self.shown.clone()).or_insert_with(|| Draft::load(label.as_deref()))
+    }
+
+    /// Put a connection among the favorites or take it out, also in what is being edited.
+    pub fn favorite(&mut self, server: &Server, on: bool) {
+        set_favorite(server, on);
+        let label = server.label();
+        let stored = [FAVORITE, SAVED].map(|k| (k, value(&label, k)));
+        if let Some(d) = self.drafts.get_mut(&Some(label)) {
+            for m in [&mut d.values, &mut d.before] {
+                for (k, v) in &stored {
+                    if v.is_empty() {
+                        m.remove(*k);
+                    } else {
+                        m.insert((*k).into(), v.clone());
+                    }
+                }
+            }
+        }
     }
 
     /// Existing connections with changes that are not saved.
@@ -695,6 +882,78 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn groups_in_groups() {
+        alone("Host web\n", |_| {
+            for (host, group) in [("b", ""), ("c", "Work/Web"), ("d", "Work"), ("a", ""), ("e", "Work / Web"), ("f", "Home")] {
+                draft(&[("host", host), ("group", group)]).save(true).unwrap();
+            }
+            let look = |words: &str| lines(words).iter().map(|l| format!("{}{}{}", " ".repeat(l.depth), l.title, if l.site.is_some() { "" } else if l.open { ":" } else { "+" })).collect::<Vec<_>>();
+            assert_eq!(look(""), ["Home:", " f", "Work:", " Web:", "  c", "  e", " d", "a", "b", "~/.ssh/config:", " web"]);
+            fold("Work/Web", true);
+            fold(SSH_CONFIG, true);
+            settings::forget();
+            assert_eq!(look(""), ["Home:", " f", "Work:", " Web+", " d", "a", "b", "~/.ssh/config+"]);
+            assert_eq!(look("C"), ["Work:", " Web:", "  c", "~/.ssh/config:", " web"], "a search opens them");
+            fold("Work/Web", false);
+            assert!(look("").contains(&"  c".to_string()));
+        });
+    }
+
+    #[test]
+    fn favorites() {
+        alone("Host web\n", |_| {
+            let mut e = Editor::default();
+            e.show(None);
+            e.draft().set("host", "box");
+            e.save(true).unwrap();
+            e.draft().set("note", "typed");
+            e.favorite(&Server::new("box"), true);
+            assert!(is_favorite(&Server::new("box")) && e.unsaved() == 1);
+            e.save(true).unwrap();
+            assert!(is_favorite(&Server::new("box")) && value("box", "note") == "typed");
+            // One of ~/.ssh/config is no saved connection, so there is nothing to delete.
+            e.show(Some("web"));
+            e.favorite(&Server::new("web"), true);
+            assert!(is_favorite(&Server::new("web")) && !e.draft().saved());
+            // Only connected so far, and an alias.
+            set_favorite(&Server::new("guest"), true);
+            set_favorite(&Server::new("web"), true);
+            settings::forget();
+            let of = |f: fn(&Site) -> bool| all().into_iter().filter(f).map(|s| s.label).collect::<Vec<_>>();
+            assert_eq!(of(|s| s.favorite), ["box", "guest", "web"]);
+            assert_eq!(of(|s| s.saved), ["box", "guest"]);
+            set_favorite(&Server::new("web"), false);
+            assert!(settings::peek(|s| !s.servers.contains_key("web")));
+            assert!(Draft::load(Some("box")).duplicate().get(FAVORITE).is_empty());
+        });
+    }
+
+    #[test]
+    fn keys_of_connections() {
+        alone("Host web\n", |dir| {
+            std::fs::create_dir(dir.join("keys")).unwrap();
+            std::fs::write(dir.join("keys/k"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+            // Relative to ShellShip's folder, however it is typed.
+            for typed in ["keys/k".to_string(), "~/keys/k".into(), dir.join("keys/k").display().to_string()] {
+                draft(&[("host", &format!("box{}", typed.len())), ("key-file", &typed)]).save(true).unwrap();
+                let v = value(&format!("box{}", typed.len()), "key-file");
+                assert!(v == "keys/k" || cfg!(windows) && v == r"keys\k", "{v}");
+            }
+            settings::forget();
+            let key = dir.join("keys").join("k");
+            assert_eq!(with_key(&key).len(), 3);
+            let c = shellship_core::native::config::resolve(&crate::conn::target_for(&Server::new("box6"))).unwrap();
+            assert_eq!(c.identity_files, [key.clone()]);
+            use_key(&key, &["web".into(), "box6".into()]);
+            assert_eq!(with_key(&key).iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["box6", "web"]);
+            keys_moved(&[(key.clone(), dir.join("k2"))]);
+            assert_eq!((value("web", "key-file").as_str(), with_key(&key).len()), ("k2", 0));
+            use_key(&dir.join("k2"), &[]);
+            assert!(settings::peek(|s| !s.servers.contains_key("web")));
+        });
+    }
+
+    #[test]
     fn copy_of_a_connection() {
         alone("", |_| {
             let mut d = draft(&[("host", "box"), ("name", "One"), ("keepalive", "30")]);
@@ -763,11 +1022,11 @@ pub(crate) mod tests {
             std::fs::write(dir.join("k.ppk"), "PuTTY-User-Key-File-3: ssh-ed25519").unwrap();
             for (id, bad) in [
                 ("jump", "-oProxyCommand=x"), ("jump", "a b"), ("jump", "ok,$(x)"), ("proxy", "ftp://x"), ("proxy", "h;x"), ("remote-folder", "www"),
-                ("local-folder", "www"), ("key-file", "key"), ("key-file", "~/nothing"), ("key-file", "~/k.ppk"), ("key-file", "~/${X}"),
+                ("local-folder", "www"), ("key-file", "key-that-is-not-there"), ("key-file", "~/nothing"), ("key-file", "~/k.ppk"), ("key-file", "~/${X}"),
                 ("keepalive", "7"), ("compression", "maybe"), ("ssh-engine", "fast"), ("encoding", "x"), ("colour", "pink"), ("sftp-server", "a\nb"), ("name", "a\u{1b}b"),
             ] {
                 assert_eq!(problem(&[("host", "box"), (id, bad)]), id, "{id}={bad}");
-                assert!(bad.starts_with("~/") || !is_value(id, bad), "{id}={bad} from the file");
+                assert!(bad.starts_with("~/") || bad.starts_with("key-") || !is_value(id, bad), "{id}={bad} from the file");
             }
             assert!(!is_value("editor", "vi") && !is_value("saved", "x") && is_value("saved", "true"));
         });
@@ -793,7 +1052,7 @@ pub(crate) mod tests {
             assert_eq!(rows.iter().take(4).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["name", "host", "port", "user"]);
             assert_eq!(rows.iter().filter(|r| r.changed).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tar-folders"]);
             for (i, r) in rows.iter().enumerate() {
-                assert!(!r.title.is_empty() && !r.help.ends_with('.') && r.id != SAVED, "{r:?}");
+                assert!(!r.title.is_empty() && !r.help.ends_with('.') && r.id != SAVED && r.id != FAVORITE, "{r:?}");
                 assert!(!rows[..i].iter().any(|o| o.id == r.id));
                 // Each section in one piece.
                 assert!(i == 0 || rows[i - 1].section == r.section || !rows[..i].iter().any(|o| o.section == r.section));

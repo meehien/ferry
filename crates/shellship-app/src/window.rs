@@ -11,6 +11,7 @@ use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
 use shellship_model::afterwards::{self, Ended, Then};
+use shellship_model::sites;
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::views::Group;
 
@@ -284,7 +285,29 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&pinned);
+    let favorite = toggle_action("favorite-connection", false, {
+        let c = ctx.clone();
+        move |on| {
+            if let Some(s) = c.active_tab().and_then(|t| t.loc.borrow().server().cloned())
+                && sites::is_favorite(&s) != on
+            {
+                sites::set_favorite(&s, on);
+            }
+        }
+    });
+    window.add_action(&favorite);
+    let (weak, a) = (Rc::downgrade(ctx), favorite.clone());
+    let show_favorite = move || {
+        let Some(c) = weak.upgrade() else { return false };
+        let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
+        a.set_enabled(server.is_some());
+        a.set_state(&server.is_some_and(|s| sites::is_favorite(&s)).to_variant());
+        true
+    };
+    let show = show_favorite.clone();
+    settings::listen(move |change| change != Change::Favorites || show());
     ctx.follow(move |v, tab| {
+        show_favorite();
         pinned.set_state(&tab.pinned.to_variant());
         hidden.set_state(&v.show_hidden.to_variant());
         for (a, now) in [(&mode, v.mode.as_str()), (&group, v.group.id()), (&sort, &v.sort), (&order, if v.descending { "descending" } else { "ascending" })] {
@@ -566,16 +589,18 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             c.toast(&e);
         }
     });
-    add(window, ctx, "edit", |c| {
-        let Some(t) = c.active_tab() else { return };
-        let files: Vec<_> = t.selected_entries().into_iter().filter(|e| !e.is_dir).collect();
-        if files.is_empty() {
-            c.toast("Select a file to edit");
-            return;
-        }
-        let dir = t.loc.borrow().clone();
-        crate::edit::open(c, files.iter().map(|f| dir.join(&f.name)).collect(), crate::edit::With::Editor);
-    });
+    for (name, with) in [("edit", crate::edit::With::Editor), ("open-default", crate::edit::With::DefaultApp)] {
+        add(window, ctx, name, move |c| {
+            let Some(t) = c.active_tab() else { return };
+            let files: Vec<_> = t.selected_entries().into_iter().filter(|e| !e.is_dir).collect();
+            if files.is_empty() {
+                c.toast("Select a file to open");
+                return;
+            }
+            let dir = t.loc.borrow().clone();
+            crate::edit::open(c, files.iter().map(|f| dir.join(&f.name)).collect(), with.clone());
+        });
+    }
     add(window, ctx, "open-vscode", |c| {
         if let Some(t) = c.active_tab() {
             let loc = t.loc.borrow().clone();

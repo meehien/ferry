@@ -5,6 +5,7 @@ use crate::commands::{self, List};
 use crate::options::{FrontEnd, Row, Shape};
 use crate::settings::{self, Change};
 use crate::shortcut::Shortcut;
+use crate::sites::{self, Branch};
 
 /// An action of the window. `id` is its name in the front ends ("win.<id>" in
 /// GTK, the object name in Qt).
@@ -38,7 +39,8 @@ pub const ACTIONS: &[Action] = &[
     a(GO, "add-favorite", "Add to Favorites", "Ctrl+D"),
     a(FILES, "open-selected", "Open", ""),
     a(FILES, "open-with", "Open With…", ""),
-    a(FILES, "edit", "Edit", "F4"),
+    a(FILES, "edit", "Open in Editor", "F4"),
+    a(FILES, "open-default", "Open in Default App", ""),
     a(FILES, "preview", "Preview", ""),
     a(FILES, "copy-to-other", "Copy to Other Pane", "F5"),
     a(FILES, "move-to-other", "Move to Other Pane", "F6"),
@@ -97,6 +99,7 @@ pub const ACTIONS: &[Action] = &[
     a(SERVERS, "disconnect", "Disconnect", ""),
     a(SERVERS, "connection-settings", "Connection Settings…", ""),
     a(SERVERS, "server-information", "Server Information", ""),
+    a(SERVERS, "favorite-connection", "Current Server in Favorites", ""),
     a(SERVERS, "ssh-keys", "SSH Keys…", "Ctrl+Shift+K"),
     a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
     a(SERVERS, "open-vscode", "Open in VS Code", ""),
@@ -277,8 +280,13 @@ pub enum Entry {
     /// An action; one that a front end does not have is left out there.
     Do { id: &'static str, label: &'static str },
     Sub(&'static str, Vec<Entry>),
-    /// A menu that is filled from elsewhere: "commands", "tags", "sort-by", "group-by" or "favorites".
+    /// A menu that is filled from elsewhere: "commands", "tags", "sort-by", "group-by" or "favorites",
+    /// and "connections" and "favorite-connections" ([`connections`]).
     Own(&'static str),
+    /// A group of connections.
+    Group(String, Vec<Entry>),
+    /// A connection, to open: its label and its title.
+    Site(String, String),
     Line,
 }
 
@@ -333,13 +341,10 @@ pub fn selection_menu(f: Facts) -> Vec<Entry> {
     let mut m = Vec::new();
     m.push(act("open-selected"));
     if f.files {
-        m.extend(acts(&["open-with", "edit", "preview"]));
+        m.extend(acts(&["edit", "open-default", "open-with", "preview"]));
     }
-    if f.folders {
-        m.push(act("open-in-new-tab"));
-        if !f.files {
-            m.push(act("open-in-other"));
-        }
+    if f.folders && !f.files {
+        m.extend(acts(&["open-in-new-tab", "open-in-other"]));
     }
     m.extend(acts(&["-", "copy-to-other", "move-to-other"]));
     m.push(Entry::Sub("Copy or Move", acts(&["copy-to", "move-to", "copy-with-options"])));
@@ -389,16 +394,52 @@ pub fn tab_menu() -> Vec<Entry> {
     acts(&["duplicate-tab", "tab-to-other", "-", "pin-tab", "tab-options", "-", "close-tab", "close-other-tabs"])
 }
 
+/// The menu "connections" with all of them in their groups, or "favorite-connections".
+#[must_use]
+pub fn connections(which: &str) -> Vec<Entry> {
+    fn entries(from: Vec<Branch>) -> Vec<Entry> {
+        from.into_iter()
+            .map(|b| match b {
+                Branch::Group(title, _, inside) => Entry::Group(title, entries(inside)),
+                Branch::One(s) => Entry::Site(s.label, s.title),
+            })
+            .collect()
+    }
+    let (all, last) = if which == "favorite-connections" {
+        let mut all: Vec<_> = sites::all().into_iter().filter(|s| s.favorite).collect();
+        all.sort_by_key(|s| s.title.to_lowercase());
+        (all.into_iter().map(Branch::One).collect(), "favorite-connection")
+    } else {
+        (sites::branches(sites::all()), "connect")
+    };
+    let mut m = entries(all);
+    if !m.is_empty() {
+        m.push(Entry::Line);
+    }
+    m.push(act(last));
+    m
+}
+
+/// Of the toolbar's button for connections.
+#[must_use]
+pub fn connections_button() -> Vec<Entry> {
+    let mut m = connections("favorite-connections");
+    m.extend([Entry::Line, Entry::Own("connections")]);
+    m.extend(acts(&["connect"]));
+    m
+}
+
 /// The menu of the window when it has no menu bar.
 #[must_use]
 pub fn main_menu() -> Vec<Entry> {
-    let mut m = acts(&["new-tab", "connect", "quick-open", "-"]);
+    let mut m = acts(&["new-tab", "quick-open", "-"]);
+    m.push(Entry::Sub("Connections", vec![act("connect"), Entry::Own("connections"), Entry::Line, act("connection-settings"), act("server-information"), act("disconnect"), Entry::Line, act("ssh-keys")]));
+    m.extend([Entry::Own("favorite-connections"), Entry::Line]);
     m.push(Entry::Sub("View", view()));
     m.push(Entry::Sub("Selection", acts(&["select-all", "select-invert", "quick-select"])));
     let mut tools = acts(&["find", "sync", "saved", "open-vscode", "workspaces", "show-log"]);
     tools.push(Entry::Own("commands"));
     m.push(Entry::Sub("Tools", tools));
-    m.push(Entry::Sub("Server", acts(&["connection-settings", "server-information", "ssh-keys", "disconnect"])));
     m.extend(acts(&["-", "show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "preferences", "-", "shortcuts", "about", "quit"]));
     m
 }
@@ -407,7 +448,7 @@ pub fn main_menu() -> Vec<Entry> {
 pub fn menu_bar() -> Vec<Entry> {
     let mut file = acts(&["new-tab", "connect"]);
     file.push(Entry::Sub("New", vec![named("new-folder", "Folder…"), named("new-file", "File…"), named("new-link", "Symbolic Link…"), named("new-folder-with", "Folder With Selection…")]));
-    file.extend(acts(&["-", "open-selected", "open-with", "edit", "preview", "open-in-new-tab", "open-in-other", "-", "rename", "duplicate", "delete", "delete-permanently", "-", "get-info"]));
+    file.extend(acts(&["-", "open-selected", "edit", "open-default", "open-with", "preview", "open-in-new-tab", "open-in-other", "-", "rename", "duplicate", "delete", "delete-permanently", "-", "get-info"]));
     file.push(Entry::Sub("Tab", acts(&["duplicate-tab", "tab-options", "close-other-tabs"])));
     file.extend(acts(&["-", "close-tab", "quit"]));
     let mut edit = acts(&["clipboard-cut", "clipboard-copy", "clipboard-paste"]);
@@ -420,13 +461,15 @@ pub fn menu_bar() -> Vec<Entry> {
     go.push(Entry::Own("favorites"));
     go.push(act("add-favorite"));
     let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "terminal", "open-vscode"]);
-    tools.extend([Entry::Own("commands"), Entry::Line]);
-    tools.extend(acts(&["ssh-keys", "connection-settings", "server-information", "show-log"]));
+    tools.extend([Entry::Own("commands"), Entry::Line, act("show-log")]);
+    let mut servers = vec![act("connect"), Entry::Own("connections"), Entry::Own("favorite-connections"), Entry::Line];
+    servers.extend(acts(&["favorite-connection", "connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
     vec![
         Entry::Sub("File", file),
         Entry::Sub("Edit", edit),
         Entry::Sub("View", look),
         Entry::Sub("Go", go),
+        Entry::Sub("Connections", servers),
         Entry::Sub("Tools", tools),
         Entry::Sub("Settings", acts(&["show-menu-bar", "show-toolbar", "show-status-bar", "customize-toolbar", "-", "preferences"])),
         Entry::Sub("Help", acts(&["shortcuts", "about"])),
@@ -541,7 +584,7 @@ mod tests {
         all(&menu_bar(), &mut bar);
         all(&tab_menu(), &mut bar);
         for a in ACTIONS {
-            let elsewhere = ["change-link", "disconnect", "edit-commands"].contains(&a.id);
+            let elsewhere = ["change-link", "edit-commands"].contains(&a.id);
             assert!(bar.contains(&a.id) || elsewhere, "{}", a.id);
         }
         let facts = Facts { files: true, folders: true, link: true, archive: true, ..Facts::default() };

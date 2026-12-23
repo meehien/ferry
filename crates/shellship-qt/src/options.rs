@@ -9,7 +9,7 @@ use std::path::Path;
 use shellship_model::options::{self, FrontEnd, Row, Shape};
 use shellship_model::settings;
 use shellship_model::sites::{self, Editor};
-use shellship_model::vfs::Location;
+use shellship_model::vfs::{Location, Server};
 
 use crate::ffi::{arg, browser, out};
 
@@ -25,7 +25,7 @@ fn line(r: &Row) -> String {
         Shape::Choice(all) => ("choice", all.iter().map(|(v, l)| format!("{v}{PAIR}{l}")).collect::<Vec<_>>().join(PART)),
         Shape::Number { min, max, step, unit, zero } => ("number", [&min.to_string(), &max.to_string(), &step.to_string(), unit, zero].map(String::as_str).join(PART)),
         Shape::Text { hint, empty } => ("text", [hint.as_str(), empty].join(PART)),
-        Shape::File { hint, folder } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }].join(PART)),
+        Shape::File { hint, folder, keys } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }, if *keys { "keys" } else { "" }].join(PART)),
         Shape::Colour => ("colour", String::new()),
         Shape::Keys => ("keys", String::new()),
         Shape::Example => ("example", String::new()),
@@ -104,17 +104,65 @@ fn edit<T>(f: impl FnOnce(&mut Editor) -> T) -> T {
     EDITOR.with(|e| f(&mut e.borrow_mut()))
 }
 
-/// The list: label, title, group, id of the colour tag, note, and connected.
-/// `words`: only those that have them all.
+/// The list, for connections with these words: depth, title, label (empty: a group), the group for
+/// [`shellship_site_fold`], whether it is open, id of the colour tag, tip, connected, and favorite.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
-    let words: Vec<String> = unsafe { arg(words) }.split_whitespace().map(str::to_lowercase).collect();
     let flag = |b: bool| if b { "1" } else { "0" };
-    let line = |s: sites::Site| {
-        let connected = shellship_model::conn::peek(&s.server).is_some();
-        [&s.label, &s.title, &s.group, &s.colour, &s.note, flag(connected)].join(FIELD)
+    let line = |l: sites::Line| {
+        let depth = l.depth.to_string();
+        match &l.site {
+            None => [&depth, &l.title, "", &l.group, flag(l.open), "", "", "0", "0"].join(FIELD),
+            Some(s) => [&depth, &l.title, &s.label, "", "0", &s.colour, &sites::tip(s), flag(shellship_model::conn::peek(&s.server).is_some()), flag(s.favorite)].join(FIELD),
+        }
     };
-    out(sites::all().into_iter().filter(|s| s.matches(&words)).map(line).collect::<Vec<_>>().join(ROW))
+    out(sites::lines(&unsafe { arg(words) }).into_iter().map(line).collect::<Vec<_>>().join(ROW))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_fold(group: *const c_char, closed: bool) {
+    sites::fold(&unsafe { arg(group) }, closed);
+}
+
+fn site(label: &str) -> Option<sites::Site> {
+    sites::all().into_iter().find(|s| s.label == label)
+}
+
+/// Among the favorites, or not.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_favorite(label: *const c_char, on: bool) {
+    if let Some(s) = site(&unsafe { arg(label) }) {
+        edit(|e| e.favorite(&s.server, on));
+    }
+}
+
+/// The encoded location of the login folder.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_site_location(label: *const c_char) -> *mut c_char {
+    out(site(&unsafe { arg(label) }).map(|s| Location::Remote { server: s.server, path: String::new() }.encode()).unwrap_or_default())
+}
+
+/// Is the server of an encoded location a favorite? -1: it is on this computer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_server_favorite(encoded: *const c_char) -> i32 {
+    server(&unsafe { arg(encoded) }).map_or(-1, |s| i32::from(sites::is_favorite(&s)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_server_set_favorite(encoded: *const c_char, on: bool) {
+    if let Some(s) = server(&unsafe { arg(encoded) }) {
+        sites::set_favorite(&s, on);
+    }
+}
+
+fn server(encoded: &str) -> Option<Server> {
+    Location::decode(encoded)?.server().cloned()
+}
+
+/// Keys for a connection: the path as it is kept there, and the name.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_key_choices() -> *mut c_char {
+    out(shellship_model::keys::choices().iter().map(|(path, name)| [path.as_str(), name].join(FIELD)).collect::<Vec<_>>().join(ROW))
 }
 
 /// The window opens: nothing is typed yet. `label`: the connection to show (null: a new one).
@@ -198,14 +246,14 @@ pub unsafe extern "C" fn shellship_sites_import(path: *const c_char) -> *mut c_c
 /// The label of an encoded location's server; empty for this computer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_location_server(encoded: *const c_char) -> *mut c_char {
-    out(Location::decode(&unsafe { arg(encoded) }).and_then(|l| l.server().map(|s| s.label())).unwrap_or_default())
+    out(server(&unsafe { arg(encoded) }).map(|s| s.label()).unwrap_or_default())
 }
 
 /// What the server of an encoded location can do: EVENT_DONE "req\t<rows>" (section,
 /// title, value) or "req\t!<error>".
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_server_info(req: u64, encoded: *const c_char) {
-    let Some(server) = Location::decode(&unsafe { arg(encoded) }).and_then(|l| l.server().cloned()) else { return };
+    let Some(server) = server(&unsafe { arg(encoded) }) else { return };
     shellship_model::exec::spawn_local(async move {
         let text = match shellship_model::serverinfo::gather(&server).await {
             Ok(rows) => rows.iter().map(|r| [r.section, r.title, &r.value].join(FIELD)).collect::<Vec<_>>().join(ROW),

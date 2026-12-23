@@ -253,6 +253,14 @@ pub fn open_with(files: Vec<Location>, with: With) {
     edit::open(&ui, files, with);
 }
 
+pub fn open_in_default() {
+    let all = files(&app().tab());
+    if all.is_empty() {
+        return toast("Select a file first");
+    }
+    open_with(all, With::DefaultApp);
+}
+
 pub fn edit_selected() {
     let all = files(&app().tab());
     if all.is_empty() {
@@ -282,7 +290,14 @@ pub fn open_selected() {
         [one] if one.is_dir => t.browser.navigate(t.loc().join(&one.name)),
         _ => {
             let edit = shellship_model::settings::peek(|s| s.double_click == "edit");
-            open_with(files(&t), if edit { With::Editor } else { With::DefaultApp });
+            let dir = t.loc();
+            let files = files(&t);
+            if !files.is_empty() {
+                open_with(files, if edit { With::Editor } else { With::DefaultApp });
+            }
+            for e in all.iter().filter(|e| e.is_dir) {
+                app().pane().open(dir.join(&e.name));
+            }
         }
     }
 }

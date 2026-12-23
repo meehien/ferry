@@ -1,12 +1,16 @@
 //! The SSH Keys window (Ctrl+Shift+K): your keys, the agent, and
 //! known_hosts; New Key, Install on Server, passphrases.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use shellship_model::keystore::{self, State};
+use shellship_model::sites;
 
 use crate::layout;
 use crate::keys::{self, Key, KeyType};
@@ -15,15 +19,30 @@ use crate::vfs::Server;
 struct Ui {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
-    keys_group: adw::PreferencesGroup,
+    list: gtk::ListBox,
+    /// The keys in the list, a row for each.
+    keys: RefCell<Vec<Row>>,
+    /// Keys whose passphrase is in the keyring, by their id.
+    saved: RefCell<HashSet<String>>,
+    use_for: gtk::Button,
+    more: gtk::MenuButton,
+    /// The list is being filled: its selection is not the user's.
+    filling: Cell<bool>,
     store_group: adw::PreferencesGroup,
     agent_group: adw::PreferencesGroup,
     hosts_group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
     /// Rows added to the groups, so a refresh can remove them.
-    rows: std::cell::RefCell<Vec<(adw::PreferencesGroup, gtk::Widget)>>,
+    rows: RefCell<Vec<(adw::PreferencesGroup, gtk::Widget)>>,
     /// The server to preselect in Install on Server.
     server: Option<Server>,
+}
+
+#[derive(Clone)]
+struct Row {
+    key: Key,
+    in_agent: bool,
+    saved: gtk::Label,
 }
 
 impl Ui {
@@ -35,19 +54,44 @@ impl Ui {
         group.add(w);
         self.rows.borrow_mut().push((group.clone(), w.clone().upcast()));
     }
+
+    fn selected(&self) -> Option<Row> {
+        let i = self.list.selected_row()?.index();
+        self.keys.borrow().get(i as usize).cloned()
+    }
+
+    fn is_saved(&self, key: &Key) -> bool {
+        self.saved.borrow().contains(&key.id())
+    }
+
+    fn state(&self) {
+        let row = self.selected();
+        self.use_for.set_sensitive(row.as_ref().is_some_and(|r| r.key.is_usable()));
+        self.more.set_sensitive(row.is_some());
+    }
+
+    fn window(&self) -> Option<gtk::Window> {
+        self.dialog.root().and_downcast()
+    }
 }
 
 pub fn dialog(server: Option<Server>) -> adw::Dialog {
     let keys_page = adw::PreferencesPage::new();
     let keys_group = adw::PreferencesGroup::builder().title("Your Keys").build();
-    let new_key = gtk::Button::builder().css_classes(["flat"]).build();
-    new_key.set_child(Some(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label("New Key…").build()));
-    keys_group.set_header_suffix(Some(&new_key));
+    let list = gtk::ListBox::builder().css_classes(["boxed-list", "shellship-keys"]).build();
+    list.set_placeholder(Some(&gtk::Label::builder().label("No keys yet").css_classes(["dim-label"]).margin_top(layout::units(2)).margin_bottom(layout::units(2)).build()));
+    keys_group.add(&list);
     let agent_group = adw::PreferencesGroup::builder().title("SSH Agent").build();
     let store_group = adw::PreferencesGroup::builder().title("Key Store").build();
     keys_page.add(&keys_group);
     keys_page.add(&store_group);
     keys_page.add(&agent_group);
+
+    let button = |text: &str| gtk::Button::builder().label(text).build();
+    let (import, new_key, use_for) = (button("Import…"), button("New Key…"), button("Use For…"));
+    let more = gtk::MenuButton::builder().label("More").build();
+    let keys_view = adw::ToolbarView::builder().content(&keys_page).bottom_bar_style(adw::ToolbarStyle::RaisedBorder).build();
+    keys_view.add_bottom_bar(&layout::bottom(&[import.upcast_ref(), new_key.upcast_ref(), use_for.upcast_ref(), more.upcast_ref()], &[]));
 
     let hosts_page = adw::PreferencesPage::new();
     let hosts_group = adw::PreferencesGroup::builder().title("Known Hosts").build();
@@ -58,22 +102,70 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     hosts_page.add(&hosts_group);
 
     let stack = adw::ViewStack::new();
-    stack.add_titled_with_icon(&keys_page, Some("keys"), "Keys", "shellship-key-symbolic");
+    stack.add_titled_with_icon(&keys_view, Some("keys"), "Keys", "shellship-key-symbolic");
     stack.add_titled_with_icon(&hosts_page, Some("hosts"), "Known Hosts", "network-server-symbolic");
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build()));
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&stack));
+    toasts.add_css_class("shellship-above-buttons");
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&toasts));
     let dialog = adw::Dialog::builder().title("SSH Keys").child(&view).build();
     layout::size(&dialog, "keys");
 
-    let ui = Rc::new(Ui { dialog: dialog.clone(), toasts, keys_group, store_group, agent_group, hosts_group, search: search.clone(), rows: Default::default(), server });
+    let ui = Rc::new(Ui {
+        dialog: dialog.clone(),
+        toasts,
+        list: list.clone(),
+        keys: Default::default(),
+        saved: Default::default(),
+        use_for: use_for.clone(),
+        more: more.clone(),
+        filling: Default::default(),
+        store_group,
+        agent_group,
+        hosts_group,
+        search: search.clone(),
+        rows: Default::default(),
+        server,
+    });
+    list.insert_action_group("key", Some(&key_actions(&ui)));
+    more.insert_action_group("key", Some(&key_actions(&ui)));
     refresh(&ui);
     let u = ui.clone();
+    import.connect_clicked(move |_| choose_import(&u));
+    let u = ui.clone();
     new_key.connect_clicked(move |_| new_key_dialog(&u));
+    let u = ui.clone();
+    use_for.connect_clicked(move |_| {
+        if let Some(r) = u.selected() {
+            use_for_dialog(&u, &r.key);
+        }
+    });
+    let u = ui.clone();
+    more.set_create_popup_func(move |b| {
+        let menu = u.selected().map(|r| key_menu(&u, &r));
+        b.set_popover(menu.map(|m| gtk::PopoverMenu::from_model_full(&m, gtk::PopoverMenuFlags::NESTED)).as_ref());
+    });
+    let u = ui.clone();
+    list.connect_row_selected(move |_, _| {
+        if !u.filling.get() {
+            u.state();
+        }
+    });
+    let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let u = ui.clone();
+    click.connect_pressed(move |g, _, x, y| {
+        let Some(row) = u.list.row_at_y(y as i32) else { return };
+        g.set_state(gtk::EventSequenceState::Claimed);
+        u.list.select_row(Some(&row));
+        if let Some(r) = u.selected() {
+            crate::menus::popup_at(&u.list, &key_menu(&u, &r), x, y);
+        }
+    });
+    list.add_controller(click);
     let u = ui.clone();
     search.connect_search_changed(move |_| refresh(&u));
     dialog
@@ -84,13 +176,34 @@ fn refresh(ui: &Rc<Ui>) {
         g.remove(&w);
     }
     let agent = keys::agent_fingerprints();
-    let list = keys::all_keys();
-    if list.is_empty() {
-        ui.add(&ui.keys_group, &adw::ActionRow::builder().title("No keys yet").build());
+    let before = ui.selected().map(|r| r.key.id());
+    ui.filling.set(true);
+    crate::menus::remove_rows(&ui.list);
+    ui.keys.borrow_mut().clear();
+    for key in keys::all_keys() {
+        let in_agent = agent.as_ref().is_some_and(|a| a.contains(&key.fingerprint));
+        let (row, saved) = key_row(ui, &key, in_agent);
+        ui.list.append(&row);
+        if before.as_ref().is_none_or(|id| *id == key.id()) && ui.list.selected_row().is_none() {
+            ui.list.select_row(Some(&row));
+        }
+        ui.keys.borrow_mut().push(Row { key, in_agent, saved });
     }
-    for k in &list {
-        ui.add(&ui.keys_group, &key_row(ui, k, agent.as_ref().is_some_and(|a| a.contains(&k.fingerprint))));
+    if ui.list.selected_row().is_none() {
+        ui.list.select_row(ui.list.row_at_index(0).as_ref());
     }
+    ui.filling.set(false);
+    ui.state();
+    // Shown once the keyring answers.
+    let u = ui.clone();
+    glib::spawn_future_local(async move {
+        let locked: Vec<Row> = u.keys.borrow().iter().filter(|r| r.key.encrypted == Some(true)).cloned().collect();
+        for r in locked {
+            let has = crate::keyring::has_key(&r.key.private.display().to_string()).await;
+            r.saved.set_visible(has);
+            if has { u.saved.borrow_mut().insert(r.key.id()) } else { u.saved.borrow_mut().remove(&r.key.id()) };
+        }
+    });
     ui.add(&ui.store_group, &store_row(ui));
     let agent_row = adw::ActionRow::builder().title("ssh-agent").build();
     match &agent {
@@ -148,112 +261,246 @@ fn badge(text: &str, class: &str) -> gtk::Label {
     gtk::Label::builder().label(text).valign(gtk::Align::Center).css_classes(["shellship-badge", class]).build()
 }
 
-fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> adw::ActionRow {
-    let subtitle = format!("{}{}\n{}", keys::type_label(&k.kind), if k.comment.is_empty() { String::new() } else { format!(" · {}", k.comment) }, k.fingerprint);
-    let row = adw::ActionRow::builder().title(k.name()).subtitle(glib::markup_escape_text(&subtitle)).subtitle_lines(2).subtitle_selectable(true).build();
+/// Its row, and the badge for a saved passphrase.
+fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> (adw::ActionRow, gtk::Label) {
+    let mut text = format!("{}{}\n{}", keys::type_label(&k.kind), if k.comment.is_empty() { String::new() } else { format!(" · {}", k.comment) }, k.fingerprint);
+    let users: Vec<String> = sites::with_key(&k.private).into_iter().map(|s| s.title).collect();
+    if !users.is_empty() {
+        let more = if users.len() > 3 { format!(" and {} more", users.len() - 3) } else { String::new() };
+        text += &format!("\nUsed for {}{more}", users[..users.len().min(3)].join(", "));
+    }
+    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&k.name())).subtitle(glib::markup_escape_text(&text)).subtitle_lines(3).build();
     row.add_prefix(&gtk::Image::from_icon_name("shellship-key-symbolic"));
     if loaded {
         row.add_suffix(&badge("In agent", "accent"));
     }
-    match k.encrypted {
-        Some(true) => row.add_suffix(&badge("Passphrase", "neutral")),
-        Some(false) => row.add_suffix(&badge("No passphrase", "warning")),
-        None if k.in_store => row.add_suffix(&badge("Key store", "accent")),
-        None => row.add_suffix(&badge("Public key only", "neutral")),
-    }
-    // Shown once the keyring answers: the passphrase is saved for this key (all servers).
+    let protection = badge(k.protection(), if k.encrypted == Some(false) { "warning" } else if k.in_store { "accent" } else { "neutral" });
+    row.add_suffix(&protection);
     let saved = badge("Passphrase saved", "accent");
-    saved.set_visible(false);
+    // One of the two says enough.
+    saved.bind_property("visible", &protection, "visible").sync_create().invert_boolean().build();
+    saved.set_visible(ui.is_saved(k));
     saved.set_tooltip_text(Some("The passphrase is in the keyring"));
     row.add_suffix(&saved);
+    (row, saved)
+}
 
+/// What the menu of a key does, with the one that is selected.
+fn key_actions(ui: &Rc<Ui>) -> gio::SimpleActionGroup {
     let actions = gio::SimpleActionGroup::new();
-    let act = |name: &str, f: Box<dyn Fn()>| {
+    let act = |name: &str, f: fn(&Rc<Ui>, &Key)| {
         let a = gio::SimpleAction::new(name, None);
-        a.connect_activate(move |_, _| f());
+        let u = ui.clone();
+        a.connect_activate(move |_, _| {
+            if let Some(r) = u.selected() {
+                f(&u, &r.key);
+            }
+        });
         actions.add_action(&a);
     };
-    let (u, key) = (ui.clone(), k.clone());
-    act("copy", Box::new(move || {
-        gdk::Display::default().expect("display").clipboard().set_text(&key.public_line);
+    act("copy", |u, k| {
+        u.dialog.clipboard().set_text(&k.public_line);
         u.toast("Public key copied");
-    }));
-    let (u, key) = (ui.clone(), k.clone());
-    act("install", Box::new(move || install_dialog(&u, &key)));
-    let (u, key) = (ui.clone(), k.clone());
-    act("agent", Box::new(move || {
-        let (u, key) = (u.clone(), key.clone());
-        glib::spawn_future_local(async move {
-            let p = key.private.clone();
-            let r = if loaded { crate::rt::blocking(move || keys::agent_remove(&p)).await } else { crate::rt::blocking(move || keys::agent_add(&p)).await };
-            match r {
-                Ok(()) => u.toast(if loaded { "Removed from the agent" } else { "Added to the agent" }),
-                Err(e) => u.toast(&e),
-            }
-            refresh(&u);
-        });
-    }));
-    let (u, key) = (ui.clone(), k.clone());
-    act("passphrase", Box::new(move || passphrase_dialog(&u, &key)));
-    let (u, key) = (ui.clone(), k.clone());
-    act("delete", Box::new(move || delete_dialog(&u, &key)));
-    let (u, key) = (ui.clone(), k.clone());
-    act("forget", Box::new(move || {
-        let (u, path) = (u.clone(), key.private.display().to_string());
-        glib::spawn_future_local(async move {
-            match crate::keyring::forget_key(&path).await {
-                Ok(_) => u.toast("Saved passphrase forgotten"),
-                Err(e) => u.toast(&format!("Keyring: {e}")),
-            }
-            refresh(&u);
-        });
-    }));
-    let (u, key) = (ui.clone(), k.clone());
-    act("import", Box::new(move || import(&u, key.private.clone())));
-    let (u, key) = (ui.clone(), k.clone());
-    act("export", Box::new(move || export_dialog(&u, &key)));
-    let (u, key) = (ui.clone(), k.clone());
-    act("remove", Box::new(move || remove_dialog(&u, &key)));
-    row.insert_action_group("key", Some(&actions));
-    if let Some(a) = actions.lookup_action("forget").and_downcast::<gio::SimpleAction>() {
-        a.set_enabled(false);
-        if k.encrypted == Some(true) {
-            let (path, badge) = (k.private.display().to_string(), saved.downgrade());
-            glib::spawn_future_local(async move {
-                let has = crate::keyring::has_key(&path).await;
-                a.set_enabled(has);
-                if let Some(b) = badge.upgrade() {
-                    b.set_visible(has);
-                }
-            });
-        }
-    }
+    });
+    act("install", install_dialog);
+    act("use-for", use_for_dialog);
+    act("agent-add", |u, k| agent(u, k, true));
+    act("agent-remove", |u, k| agent(u, k, false));
+    act("passphrase", passphrase_dialog);
+    act("save-passphrase", save_passphrase_dialog);
+    act("forget", |u, k| {
+        let path = k.private.display().to_string();
+        change(u, async move { crate::keyring::forget_key(&path).await.map(|_| "Saved passphrase forgotten".into()).map_err(|e| format!("Keyring: {e}")) });
+    });
+    act("import", |u, k| import(u, k.private.clone()));
+    act("export", export_dialog);
+    act("remove", remove_dialog);
+    act("delete", delete_dialog);
+    actions
+}
 
+fn agent(ui: &Rc<Ui>, key: &Key, add: bool) {
+    let p = key.private.clone();
+    change(ui, async move {
+        crate::rt::blocking(move || if add { keys::agent_add(&p) } else { keys::agent_remove(&p) }).await?;
+        Ok(if add { "Added to the agent" } else { "Removed from the agent" }.into())
+    });
+}
+
+fn key_menu(ui: &Ui, r: &Row) -> gio::Menu {
+    let k = &r.key;
     let menu = gio::Menu::new();
-    let a = gio::Menu::new();
-    a.append(Some("Copy Public Key"), Some("key.copy"));
-    a.append(Some("Install on Server…"), Some("key.install"));
-    menu.append_section(None, &a);
-    if k.encrypted.is_some() {
-        let b = gio::Menu::new();
-        b.append(Some(if loaded { "Remove from Agent" } else { "Add to Agent" }), Some("key.agent"));
-        b.append(Some(if k.encrypted == Some(true) { "Change Passphrase…" } else { "Set Passphrase…" }), Some("key.passphrase"));
-        b.append(Some("Forget Saved Passphrase"), Some("key.forget"));
-        menu.append_section(None, &b);
+    let part = |items: Vec<(&str, &str)>| {
+        let m = gio::Menu::new();
+        items.iter().for_each(|(label, action)| m.append(Some(label), Some(&format!("key.{action}"))));
+        menu.append_section(None, &m);
+    };
+    part(vec![("Copy Public Key", "copy"), ("Install on Server…", "install")]);
+    if k.is_usable() {
+        part(vec![("Use for Connections…", "use-for")]);
     }
-    let c = gio::Menu::new();
-    if k.in_store {
-        c.append(Some("Export…"), Some("key.export"));
-        c.append(Some("Delete…"), Some("key.remove"));
-    } else {
-        if k.encrypted.is_some() && matches!(keystore::state(), State::Locked | State::Unlocked) {
-            c.append(Some("Copy to Key Store"), Some("key.import"));
+    if let Some(locked) = k.encrypted {
+        let mut items = vec![if r.in_agent { ("Remove from Agent", "agent-remove") } else { ("Add to Agent", "agent-add") }];
+        items.push((if locked { "Change Passphrase…" } else { "Set Passphrase…" }, "passphrase"));
+        if locked {
+            items.push(if ui.is_saved(k) { ("Forget Saved Passphrase", "forget") } else { ("Save Passphrase…", "save-passphrase") });
         }
-        c.append(Some("Move to Trash…"), Some("key.delete"));
+        part(items);
     }
-    menu.append_section(None, &c);
-    row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
-    row
+    part(match () {
+        () if k.in_store => vec![("Export…", "export"), ("Delete…", "remove")],
+        () if !k.own && k.is_usable() => vec![("Import…", "import"), ("Move to Trash…", "delete")],
+        () => vec![("Move to Trash…", "delete")],
+    });
+    menu
+}
+
+// ---- import, and the connections of a key ----------------------------------------------------
+
+fn choose_import(ui: &Rc<Ui>) {
+    let u = ui.clone();
+    glib::spawn_future_local(async move {
+        let d = gtk::FileDialog::builder().title("Import a Private Key").modal(true).build();
+        if keys::ssh_dir().is_dir() {
+            d.set_initial_folder(Some(&gio::File::for_path(keys::ssh_dir())));
+        }
+        if let Some(p) = d.open_future(u.window().as_ref()).await.ok().and_then(|f| f.path()) {
+            import(&u, p);
+        }
+    });
+}
+
+/// A dialog with these rows; the answer is whether the user agrees.
+async fn ask(ui: &Ui, heading: &str, action: &str, rows: &[&gtk::Widget], error: &str, needs: Option<&adw::PasswordEntryRow>) -> bool {
+    let d = adw::AlertDialog::builder().heading(heading).build();
+    let b = layout::column(1);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    rows.iter().for_each(|r| list.append(*r));
+    b.append(&list);
+    b.append(&gtk::Label::builder().label(error).visible(!error.is_empty()).wrap(true).xalign(0.0).css_classes(["error"]).build());
+    d.set_extra_child(Some(&b));
+    d.add_responses(&[("cancel", "Cancel"), ("ok", action)]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    d.set_close_response("cancel");
+    if let Some(p) = needs {
+        d.set_response_enabled("ok", !p.text().is_empty());
+        let weak = d.downgrade();
+        p.connect_changed(move |p| {
+            if let Some(d) = weak.upgrade() {
+                d.set_response_enabled("ok", !p.text().is_empty());
+            }
+        });
+        d.set_focus(Some(p));
+    }
+    d.choose_future(Some(&ui.dialog)).await == "ok"
+}
+
+fn password_row() -> adw::PasswordEntryRow {
+    adw::PasswordEntryRow::builder().title("Passphrase").activates_default(true).build()
+}
+
+fn import(ui: &Rc<Ui>, path: PathBuf) {
+    let u = ui.clone();
+    glib::spawn_future_local(async move {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let locked = match keystore::look_at(&path) {
+            Ok(locked) => locked,
+            Err(e) => return u.toast(&e),
+        };
+        let all = sites::all();
+        let titles: Vec<&str> = std::iter::once("No connection").chain(all.iter().map(|s| s.title.as_str())).collect();
+        let (mut save, mut chosen, mut error) = (false, 0, String::new());
+        loop {
+            let pass = password_row();
+            let keep = adw::SwitchRow::builder().title("Save the passphrase").active(save).build();
+            let site = adw::ComboRow::builder().title("Use for").model(&gtk::StringList::new(&titles)).selected(chosen).build();
+            let mut rows: Vec<&gtk::Widget> = Vec::new();
+            if locked {
+                rows.push(pass.upcast_ref());
+                if matches!(keystore::state(), State::Off | State::New) {
+                    rows.push(keep.upcast_ref());
+                }
+            }
+            rows.push(site.upcast_ref());
+            if !ask(&u, &format!("Import {name}"), "Import", &rows, &error, locked.then_some(&pass)).await {
+                return;
+            }
+            (save, chosen) = (keep.is_active(), site.selected());
+            let secret = pass.text().to_string();
+            // Its passphrase is saved here, where a failure doesn't look like one of the import.
+            match keystore::import(path.clone(), secret.clone(), false).await {
+                Ok(new) => {
+                    if let Some(s) = (chosen as usize).checked_sub(1).and_then(|i| all.get(i)) {
+                        let labels: Vec<String> = sites::with_key(&new).into_iter().map(|s| s.label).chain([s.label.clone()]).collect();
+                        sites::use_key(&new, &labels);
+                    }
+                    let kept = if locked && save { keep_passphrase(&new, &secret).await } else { Ok(()) };
+                    u.toast(&kept.err().unwrap_or_else(|| format!("Imported {name}")));
+                    refresh(&u);
+                    let i = u.keys.borrow().iter().position(|r| r.key.private == new);
+                    return u.list.select_row(i.and_then(|i| u.list.row_at_index(i as i32)).as_ref());
+                }
+                Err(e) => error = e,
+            }
+        }
+    });
+}
+
+async fn keep_passphrase(key: &std::path::Path, secret: &str) -> Result<(), String> {
+    let owner = shellship_model::secrets::Owner::Key(key.display().to_string());
+    crate::keyring::store(&owner, secret).await.map_err(|e| format!("The passphrase can't be saved: {e}"))
+}
+
+fn save_passphrase_dialog(ui: &Rc<Ui>, key: &Key) {
+    let (u, key) = (ui.clone(), key.clone());
+    glib::spawn_future_local(async move {
+        let mut error = "";
+        loop {
+            let pass = password_row();
+            if !ask(&u, &format!("Save the Passphrase of {}", key.name()), "Save", &[pass.upcast_ref()], error, Some(&pass)).await {
+                return;
+            }
+            let (path, secret) = (key.private.clone(), pass.text().to_string());
+            let tried = secret.clone();
+            if crate::rt::blocking(move || shellship_core::native::keys::open(&path, &tried).is_ok()).await {
+                return change(&u, async move { keep_passphrase(&key.private, &secret).await.map(|()| "Passphrase saved".into()) });
+            }
+            error = "Wrong passphrase";
+        }
+    });
+}
+
+fn use_for_dialog(ui: &Rc<Ui>, key: &Key) {
+    let (u, key) = (ui.clone(), key.clone());
+    glib::spawn_future_local(async move {
+        let all = sites::all();
+        let with: Vec<String> = sites::with_key(&key.private).into_iter().map(|s| s.label).collect();
+        let d = adw::AlertDialog::builder().heading(format!("Use {} For", key.name())).build();
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let boxes: Vec<gtk::CheckButton> = all
+            .iter()
+            .map(|s| {
+                let name = gtk::Label::builder().label(&s.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                gtk::CheckButton::builder().child(&name).tooltip_text(&s.label).active(with.contains(&s.label)).build()
+            })
+            .collect();
+        boxes.iter().for_each(|b| list.append(b));
+        if all.is_empty() {
+            list.append(&gtk::Label::builder().label("No connections yet").css_classes(["dim-label"]).build());
+        }
+        d.set_extra_child(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(16)).child(&list).build()));
+        d.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        d.set_response_enabled("save", !all.is_empty());
+        d.set_default_response(Some("save"));
+        d.set_close_response("cancel");
+        if d.choose_future(Some(&u.dialog)).await == "save" {
+            let labels: Vec<String> = all.into_iter().zip(&boxes).filter(|(_, b)| b.is_active()).map(|(s, _)| s.label).collect();
+            sites::use_key(&key.private, &labels);
+            refresh(&u);
+        }
+    });
 }
 
 // ---- the key store ---------------------------------------------------------------------------
@@ -302,18 +549,6 @@ fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
             actions.add_action(&a);
         };
         let u = ui.clone();
-        act("import", Box::new(move || {
-            let u = u.clone();
-            glib::spawn_future_local(async move {
-                let d = gtk::FileDialog::builder().title("Import a Private Key").modal(true).build();
-                d.set_initial_folder(Some(&gio::File::for_path(keys::ssh_dir())));
-                let w = u.dialog.root().and_downcast::<gtk::Window>();
-                if let Some(p) = d.open_future(w.as_ref()).await.ok().and_then(|f| f.path()) {
-                    import(&u, p);
-                }
-            });
-        }));
-        let u = ui.clone();
         act("password", Box::new(move || master_password_dialog(&u)));
         let u = ui.clone();
         act("off", Box::new(move || {
@@ -321,17 +556,11 @@ fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
         }));
         row.insert_action_group("store", Some(&actions));
         let menu = gio::Menu::new();
-        menu.append(Some("Import Key File…"), Some("store.import"));
         menu.append(Some("Change Master Password…"), Some("store.password"));
         menu.append(Some("Turn Off"), Some("store.off"));
         row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
     }
     row
-}
-
-fn import(ui: &Rc<Ui>, path: std::path::PathBuf) {
-    let text = format!("Copied into the key store. {} is still there", path.display());
-    change(ui, async move { keystore::import(path).await.map(|_| text) });
 }
 
 /// A dialog that asks for a new password twice, and maybe the current one.
@@ -423,7 +652,6 @@ fn labelled(label: &str, w: &impl IsA<gtk::Widget>) -> gtk::Box {
     b
 }
 
-
 fn new_key_dialog(ui: &Rc<Ui>) {
     let d = adw::AlertDialog::builder().heading("New SSH Key").build();
     let kinds = gtk::DropDown::from_strings(&KeyType::ALL.map(|k| k.label()));
@@ -432,8 +660,7 @@ fn new_key_dialog(ui: &Rc<Ui>) {
         (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base}_{n}") }).find(|n| !dir.join(n).exists() && !dir.join(format!("{n}.pub")).exists()).unwrap()
     };
     let file = gtk::Entry::builder().text(free_name(KeyType::Ed25519.file())).build();
-    let user = std::env::var("USER").unwrap_or_default();
-    let comment = gtk::Entry::builder().text(format!("{user}@{}", glib::host_name())).build();
+    let comment = gtk::Entry::builder().text(format!("{}@{}", std::env::var("USER").unwrap_or_default(), shellship_core::os::computer_name())).build();
     let pass = password("Passphrase (recommended)");
     let again = password("Passphrase again");
     let note = gtk::Label::builder().css_classes(["caption", "error"]).xalign(0.0).visible(false).build();
@@ -568,11 +795,10 @@ fn delete_dialog(ui: &Rc<Ui>, key: &Key) {
         if d.choose_future(Some(&ui.dialog)).await != "delete" {
             return;
         }
-        for p in [key.private.clone(), key.private.with_extension("pub")] {
-            if p.exists()
-                && let Err(e) = gio::File::for_path(&p).trash(None::<&gio::Cancellable>) {
-                    ui.toast(&format!("{}: {}", p.display(), e.message()));
-                }
+        for p in key.files() {
+            if let Err(e) = gio::File::for_path(&p).trash(None::<&gio::Cancellable>) {
+                ui.toast(&format!("{}: {}", p.display(), e.message()));
+            }
         }
         refresh(&ui);
     });

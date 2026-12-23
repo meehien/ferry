@@ -27,7 +27,7 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 ## When there is no room
 
 - A text of more than one line goes on in the next one. Only what is in a column, a list or a title is shortened.
-- The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end.
+- The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end. ☰ is the last one, before the buttons of the window.
 - The path loses its first folders. They are in a menu in front of it.
 - The last columns of a list go first, never the name.
 

@@ -3,6 +3,7 @@
 
 use shellship_desktop::app::app;
 use shellship_desktop::stage::{self, Stage};
+use shellship_model::settings::{self, Zone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{LogicalPosition, Model};
@@ -52,7 +53,8 @@ fn everything_is_pressed_where_it_is() {
     assert!(a.sidebar.get(), "a button of the toolbar");
     on(&s, "Sidebar");
     assert!(!a.sidebar.get());
-    on(&s, "Connect");
+    on(&s, "Connections");
+    on(&s, "Connect to Server…");
     assert!(a.sheets.top().is_some(), "the window of the connections");
     stage::clear();
     // On macOS the system shows the menus.
@@ -167,4 +169,115 @@ fn everything_is_pressed_where_it_is() {
     let _ = s.draw();
     drag(&s, head(0), (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
     assert_eq!((count(&l), count(&r)), (1, right + 2), "a pane keeps one");
+    stage::clear();
+
+    // An item of the toolbar is dragged from one part to another.
+    let row = |label: &str| {
+        let all = ElementHandle::find_by_element_type_name(&app().ui, "FormRow").filter(|e| e.accessible_label().is_some_and(|l| l == label)).collect::<Vec<_>>();
+        let e = all.last().unwrap_or_else(|| panic!("no row “{label}”"));
+        (e.absolute_position().x, e.absolute_position().y, e.size().height)
+    };
+    let items = |z: Zone| settings::peek(|s| s.toolbar.zone(z).clone());
+    settings::update(settings::Change::Toolbar, |s| {
+        for (z, all) in [(Zone::Start, vec!["back-forward", "favorites"]), (Zone::Center, vec!["terminal"]), (Zone::End, vec!["connect"])] {
+            *s.toolbar.zone_mut(z) = all.into_iter().map(String::from).collect();
+        }
+    });
+    shellship_desktop::sheets::settings::open("toolbar");
+    stage::settle();
+    let _ = s.draw();
+    let scroll = |to: &str| {
+        // Down to the items
+        let e = ElementHandle::find_by_element_type_name(&app().ui, "SheetView").last().expect("a window");
+        let position = LogicalPosition::new(e.absolute_position().x + e.size().width * 0.6, e.absolute_position().y + e.size().height * 0.6);
+        s.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -2000.0 });
+        let _ = s.draw();
+        row(to)
+    };
+    let from = scroll("Terminal");
+    let to = row("Favorites");
+    drag(&s, (from.0 + 40.0, from.1 + from.2 / 2.0), (to.0 + 60.0, to.1 + 6.0));
+    assert_eq!((items(Zone::Start), items(Zone::Center)), (vec!["back-forward".into(), "terminal".into(), "favorites".into()], vec![]), "before an item of another part");
+    let _ = s.draw();
+    let (from, to) = (row("Terminal"), row("Items in the Middle"));
+    drag(&s, (from.0 + 40.0, from.1 + from.2 / 2.0), (to.0 + 60.0, to.1 + to.2 / 2.0));
+    assert_eq!(items(Zone::Center), ["terminal"], "to a part that is empty");
+    let _ = s.draw();
+    let (from, to) = (row("Terminal"), row("Connect"));
+    drag(&s, (from.0 + 40.0, from.1 + from.2 / 2.0), (to.0 + 60.0, to.1 + to.2 - 7.0));
+    assert_eq!(items(Zone::End), ["connect", "terminal"], "behind the last one");
+    stage::clear();
+
+    // A group of connections is closed with a click, and opened with another one.
+    let line = |label: &str| {
+        let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::ListItem).find_all();
+        let e = all.into_iter().rfind(|e| e.accessible_label().is_some_and(|l| l == label) && e.size().width > 1.0)?;
+        Some((e.absolute_position().x + 40.0, e.absolute_position().y + e.size().height / 2.0))
+    };
+    shellship_desktop::act::run("connect");
+    stage::settle();
+    let _ = s.draw();
+    assert!(line("Staging").is_some() && line("Backup").is_some());
+    let work = line("Work").expect("a group");
+    press(&s, work.0, work.1);
+    let _ = s.draw();
+    assert!(line("Staging").is_none() && line("Backup").is_none() && line("Raspberry Pi").is_some(), "closed");
+    press(&s, work.0, work.1);
+    let _ = s.draw();
+    let staging = line("Staging").expect("open again");
+    press(&s, staging.0, staging.1);
+    let _ = s.draw();
+    assert_eq!(a.sheets.top().map(|o| o.sheet.view().heading), Some("Staging".into()));
+    // Its key is one of the menu.
+    let (x, y, high) = scroll("Key file");
+    let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+    let choose = all.into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "Choose…") && e.absolute_position().x > x && (y..y + high).contains(&e.absolute_position().y)).expect("its button");
+    press(&s, choose.absolute_position().x + 20.0, choose.absolute_position().y + 10.0);
+    let _ = s.draw();
+    assert!(a.menus.is_open());
+    assert!(button("From a File…").size().width > 1.0);
+    stage::clear();
+
+    // A key with a passphrase is imported for a connection; a wrong passphrase asks again.
+    let keys = stage::keys();
+    a.menus.open(keys.menu(1), (400.0, 300.0), 0.0, 0.0);
+    stage::pick("Import…");
+    let answer = |pass: &str| {
+        let o = a.sheets.top().expect("a question");
+        for (id, value) in [("pass", pass), ("use", "admin@backup.example.org")] {
+            o.sheet.clone().set(id, value);
+        }
+        o.sheet.clone().button("ok", (0.0, 0.0));
+        stage::settle();
+    };
+    // The passphrase takes a while.
+    let wait = |done: &dyn Fn() -> bool| {
+        for _ in 0..100 {
+            if done() {
+                return true;
+            }
+            stage::settle();
+        }
+        false
+    };
+    answer("wrong");
+    assert!(wait(&|| a.sheets.top().is_some_and(|o| o.sheet.view().title == "Import office" && !o.sheet.view().status.is_empty())), "the same question");
+    answer("secret");
+    assert!(wait(&|| keys.sheet.view().count == 3 && !keys.sheet.view().busy), "a third key");
+    let own = shellship_model::keystore::list();
+    assert_eq!(own.iter().map(|k| (k.name(), k.encrypted)).collect::<Vec<_>>(), [("office".to_string(), Some(true))]);
+    let users = || shellship_model::sites::with_key(&own[0].private).into_iter().map(|s| s.title).collect::<Vec<_>>();
+    assert_eq!(users(), ["Backup"]);
+    // And for others as well
+    keys.select([0]);
+    keys.sheet.clone().button("use", (0.0, 0.0));
+    stage::settle();
+    let o = a.sheets.top().expect("the connections");
+    let count = o.sheet.view().count;
+    let n = (0..count).find(|n| o.sheet.line(*n).cells == ["Staging"]).expect("a connection");
+    o.sheet.clone().check(&[n]);
+    o.sheet.clone().button("save", (0.0, 0.0));
+    stage::settle();
+    assert_eq!(users(), ["Backup", "Staging"]);
+    stage::clear();
 }

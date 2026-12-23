@@ -115,7 +115,7 @@ pub fn type_label(t: &str) -> &str {
 
 #[derive(Clone, Debug)]
 pub struct Key {
-    /// The private key (may be missing: only the .pub is there).
+    /// The private key's file (may be missing: only the .pub is there).
     pub private: PathBuf,
     pub public_line: String,
     pub kind: String,
@@ -123,15 +123,38 @@ pub struct Key {
     pub fingerprint: String,
     /// None when the private key is missing or unreadable.
     pub encrypted: Option<bool>,
-    /// In ShellShip's key store, with no file.
+    /// Under the master password of ShellShip's key store.
     pub in_store: bool,
+    /// One of ShellShip's own keys, in the key store's folder.
+    pub own: bool,
 }
 
 impl Key {
-    /// A key of the key store, from its public line.
-    pub(crate) fn stored(line: &str) -> Option<Key> {
+    /// One of ShellShip's own, from its public line. `in_store`: the key store is on.
+    pub(crate) fn own(private: PathBuf, line: &str, in_store: bool) -> Option<Key> {
         let (kind, blob, comment) = parse_public(line)?;
-        Some(Key { private: PathBuf::new(), public_line: line.trim().into(), fingerprint: fingerprint(&blob), kind, comment, encrypted: None, in_store: true })
+        let encrypted = if in_store { None } else { read_encrypted(&private) };
+        Some(Key { private, public_line: line.trim().into(), fingerprint: fingerprint(&blob), kind, comment, encrypted, in_store, own: true })
+    }
+
+    /// Its files that are there.
+    pub fn files(&self) -> Vec<PathBuf> {
+        [self.private.clone(), native::public_path(&self.private)].into_iter().filter(|p| p.exists()).collect()
+    }
+
+    /// The private key is there, so that a connection can use it.
+    pub fn is_usable(&self) -> bool {
+        self.in_store || self.encrypted.is_some() || self.private.exists()
+    }
+
+    /// What protects it, in the list of keys.
+    pub fn protection(&self) -> &'static str {
+        match self.encrypted {
+            Some(true) => "Passphrase",
+            Some(false) => "No passphrase",
+            None if self.in_store => "Master password",
+            None => "Public key only",
+        }
     }
 
     /// Distinct among [`all_keys`]: the path, or the fingerprint in the store.
@@ -140,9 +163,6 @@ impl Key {
     }
 
     pub fn name(&self) -> String {
-        if self.in_store {
-            return if self.comment.is_empty() { type_label(&self.kind).into() } else { self.comment.clone() };
-        }
         self.private.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 }
@@ -156,7 +176,8 @@ pub fn parse_public(line: &str) -> Option<(String, Vec<u8>, String)> {
     let mut parts = line.split_whitespace();
     let kind = parts.next()?.to_string();
     let blob = b64_decode(parts.next()?)?;
-    let comment = parts.collect::<Vec<_>>().join(" ");
+    // It is shown, and it can come from someone else.
+    let comment = parts.collect::<Vec<_>>().join(" ").replace(char::is_control, "");
     Some((kind, blob, comment))
 }
 
@@ -176,6 +197,10 @@ pub fn private_encrypted(text: &str) -> Option<bool> {
     None
 }
 
+fn read_encrypted(private: &Path) -> Option<bool> {
+    std::fs::read_to_string(private).ok().and_then(|t| private_encrypted(&t))
+}
+
 /// Key pairs in ~/.ssh (every *.pub, with its private key if present).
 pub fn list_keys() -> Vec<Key> {
     let dir = ssh_dir();
@@ -192,13 +217,18 @@ pub fn list_keys() -> Vec<Key> {
             continue;
         }
         let private = p.with_extension("");
-        let encrypted = std::fs::read_to_string(&private).ok().and_then(|t| private_encrypted(&t));
-        out.push(Key { private, public_line: line.trim().to_string(), fingerprint: fingerprint(&blob), kind, comment, encrypted, in_store: false });
+        let encrypted = read_encrypted(&private);
+        out.push(Key { private, public_line: line.trim().to_string(), fingerprint: fingerprint(&blob), kind, comment, encrypted, in_store: false, own: false });
     }
     out
 }
 
-/// The key store's keys, then those in ~/.ssh.
+/// For the key file of a connection: the path as it is kept there, and the name.
+pub fn choices() -> Vec<(String, String)> {
+    all_keys().into_iter().filter(Key::is_usable).map(|k| (crate::places::shorten(&k.private), k.name())).collect()
+}
+
+/// ShellShip's own keys, then those in ~/.ssh.
 pub fn all_keys() -> Vec<Key> {
     let mut all = crate::keystore::list();
     all.extend(list_keys());
@@ -480,6 +510,11 @@ mod tests {
         assert_eq!(with_line(old.clone(), "ssh-ed25519 CCCC c\n").unwrap(), [&old[..], b"\nssh-ed25519 CCCC c\n"].concat());
         assert_eq!(with_line(old, "ssh-ed25519 BBBB b"), None);
         assert_eq!(with_line(Vec::new(), "ssh-ed25519 CCCC c").unwrap(), b"ssh-ed25519 CCCC c\n");
+    }
+
+    #[test]
+    fn a_comment_has_no_control_characters() {
+        assert_eq!(parse_public("ssh-ed25519 AAAA me\u{1f}1\u{1e} \u{1b}[2Jat work").unwrap().2, "me1 [2Jat work");
     }
 
     #[test]

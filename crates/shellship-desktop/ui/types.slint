@@ -35,6 +35,8 @@ export struct Row {
     unit: string, colour: color, cells: [Cell], buttons: [Btn],
     // So much of a name is selected at first (0: all of it).
     part: int,
+    // It is moved among the rows with the same word.
+    among: string,
 }
 export struct Line {
     cells: [string], detail: string, icon: string, colour: color, coloured: bool,
@@ -44,10 +46,14 @@ export struct Line {
     check: int,
     tip: string, selected: bool, current: bool, header: bool,
 }
-export struct Side { title: string, detail: string, icon: string, header: bool, colour: color, coloured: bool, on: bool, sign: string, tip: string }
+export struct Side {
+    title: string, detail: string, icon: string, header: bool, colour: color, coloured: bool, on: bool, sign: string, tip: string,
+    // In a tree. fold: 0: nothing below it, 1: closed, 2: open
+    depth: int, fold: int, star: bool,
+}
 export struct Sheet {
     id: string, title: string, width: length, height: length, info: string,
-    has-side: bool, side: [Side], side-width: length, side-search: string, side-buttons: [Btn], side-find: bool, side-hint: string,
+    has-side: bool, side: [Side], side-width: length, side-tree: bool, side-search: string, side-buttons: [Btn], side-find: bool, side-hint: string,
     heading: string, rows: [Row], halves: bool,
     find: bool, find-hint: string, find-text: string,
     columns: [Column], lines: [Line], line-height: length, table: bool,

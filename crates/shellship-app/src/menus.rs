@@ -147,3 +147,10 @@ pub fn popup_at(parent: &impl IsA<gtk::Widget>, menu: &impl IsA<gio::MenuModel>,
     });
     popover.popup();
 }
+
+/// Without the rows: `remove_all` never ends while the list has a menu open.
+pub fn remove_rows(list: &gtk::ListBox) {
+    while let Some(row) = list.row_at_index(0) {
+        list.remove(&row);
+    }
+}

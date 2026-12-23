@@ -1038,15 +1038,34 @@ impl Tab {
         (0..self.selection.n_items()).filter_map(|i| self.selection.item(i)).map(|o| entry(&o).clone()).filter(FileEntry::is_item).collect()
     }
 
-    /// Open the first selected item (as a double-click would).
+    /// Open what is selected: a folder alone in this tab, several things each in its own.
     pub fn open_selected(self: &Rc<Self>) {
-        let bits = self.selection.selection();
-        if bits.size() > 0 {
-            self.activate_item(bits.nth(0));
+        let all = self.selected_entries();
+        if all.len() < 2 {
+            let bits = self.selection.selection();
+            if bits.size() > 0 {
+                self.open_item(bits.nth(0));
+            }
+            return;
+        }
+        let Some(c) = self.ctx() else { return };
+        let here = self.loc.borrow().clone();
+        let (folders, files): (Vec<_>, Vec<_>) = all.into_iter().partition(|e| e.is_dir);
+        let places = |of: Vec<FileEntry>| of.iter().map(|e| here.join(&e.name)).collect::<Vec<_>>();
+        if !files.is_empty() {
+            crate::edit::open(&c, places(files), usual_way());
+        }
+        for f in places(folders) {
+            c.active_pane().open_tab(f);
         }
     }
 
+    /// Double-click and Return.
     fn activate_item(self: &Rc<Self>, pos: u32) {
+        if self.selection.is_selected(pos) { self.open_selected() } else { self.open_item(pos) }
+    }
+
+    fn open_item(self: &Rc<Self>, pos: u32) {
         let Some(obj) = self.selection.item(pos) else { return };
         if let Some(h) = self.header_at(pos) {
             self.toggle_group(&h);
@@ -1065,11 +1084,9 @@ impl Tab {
             self.navigate(target);
             return;
         }
-        // Settings > Editor and Terminal: the editor (default) or the default application.
         // Server files open from a working copy whose saves are uploaded.
-        let with = if settings::get().double_click == "open" { crate::edit::With::DefaultApp } else { crate::edit::With::Editor };
         if let Some(c) = self.ctx() {
-            crate::edit::open(&c, vec![target.clone()], with);
+            crate::edit::open(&c, vec![target], usual_way());
         }
     }
 
@@ -2055,6 +2072,11 @@ mod tests {
         assert!(d.ends_with("saved in /tmp/kh:1"));
         assert_eq!(super::describe_error("plain"), "plain");
     }
+}
+
+/// What opens a file that is double-clicked (Settings > Editor).
+fn usual_way() -> crate::edit::With {
+    if settings::peek(|s| s.double_click == "open") { crate::edit::With::DefaultApp } else { crate::edit::With::Editor }
 }
 
 /// The file list's right-click menu for the selected entries, or for the folder

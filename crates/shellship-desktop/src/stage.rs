@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use shellship_model::exec::{Executor, LocalFuture};
 use shellship_model::settings::{self, Change};
 use shellship_model::vfs::Location;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 
@@ -160,7 +160,9 @@ fn files(home: &Path) -> std::io::Result<()> {
         home.join(".ssh/config"),
         "Host web\n  HostName web.example.org\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n\nHost database\n  HostName 192.0.2.17\n  User admin\n  Port 2222\n  ProxyJump web\n\nHost archive-of-the-department\n  HostName archive.example.org\n",
     )?;
-    let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "me@computer", "-f"]).arg(home.join(".ssh/id_ed25519")).stdin(std::process::Stdio::null()).status();
+    for (name, passphrase) in [("id_ed25519", ""), ("office", "secret")] {
+        let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", passphrase, "-C", "me@computer", "-f"]).arg(home.join(".ssh").join(name)).stdin(std::process::Stdio::null()).status();
+    }
     std::fs::write(home.join(".ssh/known_hosts"), "")?;
     Ok(())
 }
@@ -176,6 +178,16 @@ fn own_settings(home: &Path) {
     });
     let at = |p: &str| Location::Local(home.join(p));
     settings::update(Change::Favorites, |s| s.favorites = vec![at("Projects/website").encode(), at("Documents/Reports").encode()]);
+    settings::update(Change::Favorites, |s| {
+        for (label, values) in [
+            ("web", &[("group", "Work/Web"), ("favorite", "true"), ("colour", "green")][..]),
+            ("deploy@staging.example.org", &[("name", "Staging"), ("group", "Work/Web"), ("saved", "true"), ("key-file", "~/.ssh/id_ed25519")]),
+            ("admin@backup.example.org", &[("name", "Backup"), ("group", "Work"), ("saved", "true")]),
+            ("me@raspberry.local", &[("name", "Raspberry Pi"), ("saved", "true"), ("favorite", "true")]),
+        ] {
+            s.servers.insert(label.into(), fields(values));
+        }
+    });
     settings::update(Change::Session, |s| {
         s.workspaces = vec![settings::Workspace { name: "Website".into(), panes: vec![(vec![at("Projects/website").encode()], 0), (vec![at("Documents").encode()], 0)], active: 0 }];
     });
@@ -250,6 +262,29 @@ pub fn clear() {
     settle();
 }
 
+/// The window of the keys, once it has read them.
+pub fn keys() -> Rc<crate::sheet::Open> {
+    act::run("ssh-keys");
+    let o = app().sheets.top().expect("a window");
+    for _ in 0..100 {
+        settle();
+        if !o.sheet.view().busy {
+            break;
+        }
+    }
+    o
+}
+
+/// The entry of the menu that is open.
+pub fn pick(label: &str) {
+    settle();
+    let a = app();
+    let all: Vec<String> = a.menus.model().iter().next().map(|m| m.entries.iter().map(|e| e.label.to_string()).collect()).unwrap_or_default();
+    let n = all.iter().position(|l| l == label);
+    a.menus.pick(0, n.unwrap_or_else(|| panic!("no entry “{label}” in {all:?}")));
+    settle();
+}
+
 fn setting(id: &str, value: &str) {
     shellship_model::options::set(id, value).expect(id);
 }
@@ -291,6 +326,12 @@ pub fn scenes() -> Vec<Scene> {
         bar_menu(2);
         settle();
         a.menus.hover(0, 4, (0.0, 0.0));
+    }));
+    add("menu-of-connections", Box::new(|a| {
+        a.menus.open(act::entries(shellship_model::actions::connections_button()), (420.0, 60.0), 0.0, 0.0);
+        settle();
+        let n = a.menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
+        a.menus.hover(0, n.expect("all connections"), (0.0, 0.0));
     }));
     add("menu-of-a-file", Box::new(|a| {
         a.panes()[1].tab().end_filter();
@@ -361,7 +402,20 @@ pub fn scenes() -> Vec<Scene> {
     add("connections", run("connect"));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
     add("server", Box::new(|_| sheets::small::server(&shellship_model::vfs::Server::new("web"))));
-    add("keys", run("ssh-keys"));
+    add("keys", Box::new(|_| drop(keys())));
+    let of_keys = |id: &'static str| {
+        Box::new(move |_: &App| {
+            let o = keys();
+            o.select([0]);
+            o.sheet.clone().button(id, (420.0, 200.0));
+        }) as Box<dyn Fn(&App)>
+    };
+    add("keys-menu", of_keys("more"));
+    add("keys-use-for", of_keys("use"));
+    add("keys-import", Box::new(|a| {
+        a.menus.open(keys().menu(1), (420.0, 300.0), 0.0, 0.0);
+        pick("Import…");
+    }));
     add("sync", run("sync"));
     add("saved", run("saved"));
     add("workspaces", run("workspaces"));
@@ -401,6 +455,7 @@ pub fn scenes() -> Vec<Scene> {
     add("message", Box::new(|_| ask::say("Can't Connect", "ssh: connect to host web.example.org port 22: Connection timed out")));
     add("flat", Box::new(|_| setting("theme", "flat")));
     add("one-bar", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = false)));
+    add("main-menu", Box::new(|_| bars::tool_pressed("menu", 1100.0, 34.0)));
     add("without-status-bar", run("show-status-bar"));
     add("as-on-macos", Box::new(|a| {
         act::run("show-status-bar");

@@ -2,9 +2,12 @@
 //! keyring (freedesktop Secret Service: GNOME Keyring, KWallet, KeePassXC…)
 //! under the attributes [`Owner::attributes`] gives.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::rc::Rc;
 
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
@@ -47,4 +50,37 @@ impl Owner {
 pub trait SecretStore {
     fn lookup(&self, owner: Owner) -> LocalFuture<Option<String>>;
     fn store(&self, owner: Owner, secret: String) -> LocalFuture<Result<(), String>>;
+}
+
+thread_local! {
+    static STORE: RefCell<Option<Rc<dyn SecretStore>>> = const { RefCell::new(None) };
+}
+
+/// The front end's, from askpass::start.
+pub(crate) fn install(store: Rc<dyn SecretStore>) {
+    STORE.with(|s| s.replace(Some(store)));
+}
+
+fn store() -> Option<Rc<dyn SecretStore>> {
+    STORE.with(|s| s.borrow().clone())
+}
+
+/// Save a key's passphrase, so that nobody asks for it.
+pub(crate) async fn keep_for_key(key: &Path, passphrase: String) -> Result<(), String> {
+    match store() {
+        Some(s) => s.store(Owner::Key(key.display().to_string()), passphrase).await,
+        None => Err("There is no place for passwords".into()),
+    }
+}
+
+/// These files have moved: (from, to). What is saved for them goes along.
+pub(crate) fn moved(files: Vec<(PathBuf, PathBuf)>) {
+    let Some(s) = store() else { return };
+    crate::exec::spawn_local(async move {
+        for (from, to) in files {
+            if let Some(p) = s.lookup(Owner::Key(from.display().to_string())).await {
+                let _ = s.store(Owner::Key(to.display().to_string()), p).await;
+            }
+        }
+    });
 }

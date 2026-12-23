@@ -1,21 +1,24 @@
 #include "toolbar.h"
 
-#include <QComboBox>
+#include <QBoxLayout>
 #include <QCoreApplication>
-#include <QDialogButtonBox>
 #include <QDrag>
 #include <QDragEnterEvent>
-#include <QHBoxLayout>
+#include <QGridLayout>
+#include <QEvent>
 #include <QHash>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QPushButton>
 #include <QTimer>
-#include <QVBoxLayout>
+
+#include <utility>
 
 #include "bridge.h"
+#include "hub.h"
 #include "layout.h"
 #include "look.h"
 
@@ -66,7 +69,7 @@ QVector<ToolItem> toolItems() {
     static const QHash<QString, ToolItem::Kind> kinds{
         {QStringLiteral("action"), ToolItem::Action},       {QStringLiteral("back-forward"), ToolItem::BackForward}, {QStringLiteral("views"), ToolItem::Views},
         {QStringLiteral("favorites"), ToolItem::Favorites}, {QStringLiteral("search"), ToolItem::Search},            {QStringLiteral("space"), ToolItem::Space},
-        {QStringLiteral("flexible"), ToolItem::FlexSpace},  {QStringLiteral("separator"), ToolItem::Separator},
+        {QStringLiteral("flexible"), ToolItem::FlexSpace},  {QStringLiteral("separator"), ToolItem::Separator},     {QStringLiteral("connections"), ToolItem::Connections},
     };
     QVector<ToolItem> items;
     for (const QString &line : take(shellship_toolbar_items()).split(QChar(0x1e), Qt::SkipEmptyParts)) {
@@ -107,10 +110,62 @@ Qt::ToolButtonStyle toolButtonStyle(const ToolItem &item, const QString &style) 
     return Qt::ToolButtonTextBesideIcon;
 }
 
+// ---- the end of a toolbar -------------------------------------------------------------------
+
+BarEnd *BarEnd::of(QToolBar *bar) {
+    auto *end = bar->findChild<BarEnd *>(Qt::FindDirectChildrenOnly);
+    return end ? end : new BarEnd(bar);
+}
+
+BarEnd::BarEnd(QToolBar *bar) : QWidget(bar), m_bar(bar) {
+    m_row = new QBoxLayout(QBoxLayout::LeftToRight, this);
+    m_row->setContentsMargins(0, 0, 0, 0);
+    m_row->setSpacing(0);
+    bar->installEventFilter(this);
+    show();
+}
+
+void BarEnd::add(QWidget *w, bool first) {
+    m_row->insertWidget(first ? 0 : -1, w, 0, Qt::AlignCenter);
+    w->show();
+    place();
+}
+
+// The toolbar's margin keeps the room for it.
+void BarEnd::place() {
+    const bool flat = m_bar->orientation() == Qt::Horizontal;
+    m_row->setDirection(flat ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    const QSize s = m_row->sizeHint();
+    const QMargins in = m_bar->layout()->contentsMargins();
+    m_bar->setContentsMargins(0, 0, flat ? s.width() : 0, flat ? 0 : s.height());
+    m_bar->setMinimumSize(flat ? 0 : s.width() + in.left() + in.right(), flat ? s.height() + in.top() + in.bottom() : 0);
+    // An open overflow makes the toolbar higher.
+    const QSize one = m_bar->sizeHint().expandedTo(m_bar->minimumSize());
+    setGeometry(flat ? QRect(m_bar->width() - in.right() - s.width(), 0, s.width(), qMin(m_bar->height(), one.height()))
+                     : QRect(0, m_bar->height() - in.bottom() - s.height(), qMin(m_bar->width(), one.width()), s.height()));
+    raise();
+}
+
+bool BarEnd::event(QEvent *e) {
+    const bool done = QWidget::event(e);
+    if (e->type() == QEvent::LayoutRequest)
+        place();
+    return done;
+}
+
+bool BarEnd::eventFilter(QObject *, QEvent *e) {
+    if (e->type() == QEvent::Resize || e->type() == QEvent::StyleChange)
+        place();
+    return false;
+}
+
 // ---- drag and drop lists ------------------------------------------------------------------
 
 ToolDropList::ToolDropList(const QString &zone, QWidget *parent) : QListWidget(parent), m_zone(zone) {
-    setViewMode(QListView::IconMode);
+    // Rows that wrap, as text is read.
+    setViewMode(QListView::ListMode);
+    setFlow(QListView::LeftToRight);
+    setWrapping(true);
     setMovement(QListView::Static);
     setResizeMode(QListView::Adjust);
     setDragDropMode(QAbstractItemView::DragDrop);
@@ -120,18 +175,10 @@ ToolDropList::ToolDropList(const QString &zone, QWidget *parent) : QListWidget(p
     setSelectionMode(QAbstractItemView::SingleSelection);
     setIconSize(QSize(ui::icon() * 3 / 2, ui::icon()));
     setSpacing(ui::unit() / 3);
-    setWordWrap(true);
-    if (!zone.isEmpty()) {
-        setFlow(QListView::LeftToRight);
-        setWrapping(false);
-        setFixedHeight(3 * ui::icon() + 5 * ui::unit());
-        setGridSize(QSize(92, 76));
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    if (!zone.isEmpty())
         setContextMenuPolicy(Qt::CustomContextMenu);
-    } else {
-        setGridSize(QSize(104, 70));
-        setWrapping(true);
-    }
 }
 
 QStringList ToolDropList::mimeTypes() const { return {QString::fromLatin1(MIME)}; }
@@ -163,27 +210,24 @@ void ToolDropList::dragEnterEvent(QDragEnterEvent *e) {
 }
 
 void ToolDropList::dragMoveEvent(QDragMoveEvent *e) {
-    if (e->mimeData()->hasFormat(QString::fromLatin1(MIME)))
-        e->acceptProposedAction();
-    else
-        e->ignore();
-}
-
-void ToolDropList::dropEvent(QDropEvent *e) {
     if (!e->mimeData()->hasFormat(QString::fromLatin1(MIME))) {
         e->ignore();
         return;
     }
-    // Before the first item whose centre is right of (or below) the pointer.
-    const QPoint pos = e->position().toPoint();
-    int index = count();
-    for (int i = 0; i < count(); ++i) {
-        const QRect r = visualItemRect(item(i));
-        if (pos.x() < r.center().x()) {
-            index = i;
-            break;
-        }
+    e->acceptProposedAction();
+    if (!m_zone.isEmpty())
+        mark(indexAtPointer(e->position().toPoint()));
+}
+
+void ToolDropList::dragLeaveEvent(QDragLeaveEvent *) { mark(-1); }
+
+void ToolDropList::dropEvent(QDropEvent *e) {
+    mark(-1);
+    if (!e->mimeData()->hasFormat(QString::fromLatin1(MIME))) {
+        e->ignore();
+        return;
     }
+    const int index = indexAtPointer(e->position().toPoint());
     const QString payload = QString::fromUtf8(e->mimeData()->data(QString::fromLatin1(MIME)));
     e->setDropAction(Qt::CopyAction);
     e->accept();
@@ -191,73 +235,80 @@ void ToolDropList::dropEvent(QDropEvent *e) {
     QTimer::singleShot(0, this, [this, payload, index] { emit dropped(payload, index); });
 }
 
-// ---- Customize Toolbar ------------------------------------------------------------------------
+int ToolDropList::indexAtPointer(const QPoint &pos) const {
+    for (int i = 0; i < count(); ++i) {
+        const QRect r = visualItemRect(item(i));
+        if (pos.y() < r.top() || (pos.y() <= r.bottom() && pos.x() < r.center().x()))
+            return i;
+    }
+    return count();
+}
 
-ToolbarEditor::ToolbarEditor(QWidget *parent) : QDialog(parent) {
-    setWindowTitle(tr("Customize Toolbar"));
-    auto *layout = new QVBoxLayout(this);
-    auto *row = new QHBoxLayout();
+void ToolDropList::mark(int index) {
+    if (std::exchange(m_mark, index) != index)
+        viewport()->update();
+}
+
+void ToolDropList::paintEvent(QPaintEvent *e) {
+    QListWidget::paintEvent(e);
+    if (m_mark < 0)
+        return;
+    const QListWidgetItem *before = item(m_mark - 1), *after = item(m_mark);
+    const QRect near = after ? visualItemRect(after) : before ? visualItemRect(before) : QRect(QPoint(0, 0), gridSize());
+    const int x = after || !before ? near.left() : near.right();
+    QPainter(viewport()).fillRect(QRect(qBound(0, x - 1, viewport()->width() - 3), near.top(), 3, near.height()), palette().color(QPalette::Highlight));
+}
+
+void ToolDropList::resizeEvent(QResizeEvent *e) {
+    QListWidget::resizeEvent(e);
+    fit();
+}
+
+// All items show.
+void ToolDropList::fit() {
+    const int columns = qMax(1, viewport()->width() / ui::chars(24));
+    setGridSize(QSize(viewport()->width() / columns - spacing(), ui::icon() + ui::unit()));
+    setFixedHeight(qMax(1, (count() + columns - 1) / columns) * gridSize().height() + 2 * frameWidth() + ui::unit());
+}
+
+// ---- the items in the Settings ----------------------------------------------------------------
+
+ToolbarItems::ToolbarItems(QWidget *parent) : QWidget(parent) {
+    auto *grid = new QGridLayout(this);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setColumnStretch(1, 1);
     const QString titles[3] = {tr("Left"), tr("Center"), tr("Right")};
     for (int z = 0; z < 3; ++z) {
-        auto *col = new QVBoxLayout();
-        col->addWidget(ui::heading(titles[z], this));
-        m_zones[z] = new ToolDropList(QString::fromLatin1(ZONE_IDS[z]), this);
-        col->addWidget(m_zones[z]);
-        row->addLayout(col, z == 1 ? 1 : 2);
-        connect(m_zones[z], &ToolDropList::dropped, this, [this, z](const QString &p, int i) { drop(p, QString::fromLatin1(ZONE_IDS[z]), i); });
+        const QString zone = QString::fromLatin1(ZONE_IDS[z]);
+        m_zones[z] = new ToolDropList(zone, this);
+        grid->addWidget(new QLabel(titles[z], this), z, 0);
+        grid->addWidget(m_zones[z], z, 1);
+        connect(m_zones[z], &ToolDropList::dropped, this, [this, zone](const QString &p, int i) { drop(p, zone, i); });
         connect(m_zones[z], &QWidget::customContextMenuRequested, this, [this, z](const QPoint &pos) { itemMenu(m_zones[z], pos); });
     }
-    layout->addLayout(row);
     auto *available = new QHBoxLayout();
     available->addWidget(ui::heading(tr("Available Items"), this));
     available->addWidget(ui::hint(tr("Drag items to the toolbar and back. Right-click one there to show or hide its text"), this), 0, Qt::AlignBottom);
     available->addStretch(1);
-    layout->addLayout(available);
+    auto *reset = ui::button("edit-undo", tr("Restore Defaults"), this);
+    available->addWidget(reset, 0, Qt::AlignBottom);
+    grid->addLayout(available, 3, 0, 1, 2);
     m_palette = new ToolDropList(QString(), this);
-    m_palette->setMinimumHeight(4 * (ui::icon() + 4 * ui::unit()));
-    layout->addWidget(m_palette, 1);
+    grid->addWidget(m_palette, 4, 0, 1, 2);
     connect(m_palette, &ToolDropList::dropped, this, [this](const QString &p, int) { drop(p, QString(), 0); });
     connect(m_palette, &QListWidget::itemActivated, this, [this](QListWidgetItem *it) {
         drop(it->data(PayloadRole).toString(), QStringLiteral("end"), 1 << 20);
     });
-
-    auto *bottom = new QHBoxLayout();
-    bottom->addWidget(new QLabel(tr("Show:"), this));
-    m_style = new QComboBox(this);
-    for (const QString &line : take(shellship_toolbar_styles()).split(QLatin1Char('\n')))
-        m_style->addItem(line.section(QLatin1Char('\t'), 1), line.section(QLatin1Char('\t'), 0, 0));
-    bottom->addWidget(m_style);
-    bottom->addSpacing(2 * ui::unit());
-    bottom->addWidget(new QLabel(tr("Position:"), this));
-    m_position = new QComboBox(this);
-    m_position->addItem(tr("Top"), QStringLiteral("top"));
-    m_position->addItem(tr("Bottom"), QStringLiteral("bottom"));
-    m_position->addItem(tr("Left"), QStringLiteral("left"));
-    m_position->addItem(tr("Right"), QStringLiteral("right"));
-    bottom->addWidget(m_position);
-    bottom->addStretch(1);
-    auto *reset = new QPushButton(tr("Restore Defaults"), this);
-    bottom->addWidget(reset);
-    layout->addLayout(bottom);
-    layout->addWidget(ui::closing(this));
-
-    connect(m_style, &QComboBox::activated, this, [this] {
-        shellship_toolbar_set("style", m_style->currentData().toString().toUtf8().constData());
-        emit changed();
-    });
-    connect(m_position, &QComboBox::activated, this, [this] {
-        shellship_toolbar_set("position", m_position->currentData().toString().toUtf8().constData());
-        emit changed();
-    });
-    connect(reset, &QPushButton::clicked, this, [this] {
-        shellship_toolbar_reset();
-        emit changed();
-    });
+    connect(reset, &QPushButton::clicked, this, [] { shellship_toolbar_reset(); });
+    // Later: an item of a list can be the one that changed them.
+    connect(Hub::instance(), &Hub::settingsChanged, this, [this](const QString &kind) {
+        if (kind == QLatin1String("Toolbar") || kind == QLatin1String("Commands"))
+            refill();
+    }, Qt::QueuedConnection);
     refill();
-    ui::size(this, "toolbar");
 }
 
-void ToolbarEditor::refill() {
+void ToolbarItems::refill() {
     const ToolLayout l = ToolLayout::load();
     for (int z = 0; z < 3; ++z) {
         ToolDropList *list = m_zones[z];
@@ -268,12 +319,13 @@ void ToolbarEditor::refill() {
                 continue;
             QString text = it->text();
             if (it->hasLabel())
-                text += toolButtonStyle(*it, l.style) == Qt::ToolButtonIconOnly ? tr("\n(no text)") : QString();
+                text += toolButtonStyle(*it, l.style) == Qt::ToolButtonIconOnly ? tr(" (no text)") : QString();
             auto *w = new QListWidgetItem(itemIcon(*it), text, list);
             w->setToolTip(QString::fromUtf8(it->tooltip));
             w->setData(PayloadRole, QStringLiteral("tb:%1:%2").arg(QString::fromLatin1(ZONE_IDS[z])).arg(i));
             w->setData(IdRole, QString::fromLatin1(it->id));
         }
+        list->fit();
     }
     m_palette->clear();
     QStringList used;
@@ -287,16 +339,14 @@ void ToolbarEditor::refill() {
         if (!repeat && used.contains(QString::fromLatin1(it.id)))
             w->setForeground(palette().color(QPalette::Disabled, QPalette::Text));
     }
-    m_style->setCurrentIndex(std::max(0, m_style->findData(l.style)));
-    m_position->setCurrentIndex(std::max(0, m_position->findData(l.position)));
+    m_palette->fit();
 }
 
-void ToolbarEditor::drop(const QString &payload, const QString &zone, int index) {
-    if (shellship_toolbar_drop(payload.toUtf8().constData(), zone.toUtf8().constData(), quint32(index)))
-        emit changed();
+void ToolbarItems::drop(const QString &payload, const QString &zone, int index) {
+    shellship_toolbar_drop(payload.toUtf8().constData(), zone.toUtf8().constData(), quint32(index));
 }
 
-void ToolbarEditor::itemMenu(ToolDropList *list, const QPoint &pos) {
+void ToolbarItems::itemMenu(ToolDropList *list, const QPoint &pos) {
     QListWidgetItem *w = list->itemAt(pos);
     if (!w)
         return;
@@ -307,14 +357,8 @@ void ToolbarEditor::itemMenu(ToolDropList *list, const QPoint &pos) {
     QMenu menu(this);
     if (it->hasLabel()) {
         const bool shown = shellship_toolbar_shows_label(it->id, it->actionLabel);
-        menu.addAction(shown ? tr("Hide Text") : tr("Show Text"), this, [this, id, shown] {
-            shellship_toolbar_set_label(id.constData(), shown ? 0 : 1);
-            emit changed();
-        });
-        menu.addAction(tr("Text as Set for the Whole Toolbar"), this, [this, id] {
-            shellship_toolbar_set_label(id.constData(), -1);
-            emit changed();
-        });
+        menu.addAction(shown ? tr("Hide Text") : tr("Show Text"), this, [id, shown] { shellship_toolbar_set_label(id.constData(), shown ? 0 : 1); });
+        menu.addAction(tr("Text as Set for the Whole Toolbar"), this, [id] { shellship_toolbar_set_label(id.constData(), -1); });
         menu.addSeparator();
     }
     const QString payload = w->data(PayloadRole).toString();

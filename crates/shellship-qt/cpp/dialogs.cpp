@@ -517,7 +517,7 @@ bool editFavoriteDialog(const QString &encoded, QWidget *parent) {
     auto *form = ui::form();
     auto *name = new QLineEdit(f[0], &d);
     auto *kind = new QComboBox(&d);
-    kind->addItems({QObject::tr("This computer"), QObject::tr("Server")});
+    kind->addItems({QObject::tr("Local"), QObject::tr("Server")});
     kind->setCurrentIndex(f[1].isEmpty() ? 0 : 1);
     auto *server = new QLineEdit(f[1], &d);
     server->setPlaceholderText(QObject::tr("alias, host or user@host"));

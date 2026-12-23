@@ -27,6 +27,7 @@
 #include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
+#include "toolbar.h"
 
 namespace {
 
@@ -104,6 +105,8 @@ void SettingsDialog::fillPages() {
         }
         auto *content = new QWidget(m_stack);
         auto *l = new QVBoxLayout(content);
+        if (id == QLatin1String("toolbar"))
+            l->addWidget(new ToolbarItems(content));
         addRows(l, take(shellship_options(u8(id).constData())), false);
         if (id == QLatin1String("editing")) {
             l->addWidget(ui::heading(tr("Editors for File Types"), content));
@@ -117,15 +120,6 @@ void SettingsDialog::fillPages() {
             auto *b = ui::button("edit-undo", tr("Reset All Colors"), content);
             l->addWidget(b, 0, Qt::AlignLeft);
             connect(b, &QPushButton::clicked, this, [] { shellship_theme_reset(); });
-        }
-        if (id == QLatin1String("toolbar")) {
-            l->addWidget(ui::heading(tr("Items"), content));
-            auto *b = ui::button("configure-toolbars", tr("Customize Toolbar…"), content);
-            l->addWidget(b, 0, Qt::AlignLeft);
-            connect(b, &QPushButton::clicked, this, [this] {
-                accept();
-                emit customizeToolbar();
-            });
         }
         if (id == QLatin1String("general")) {
             l->addWidget(ui::heading(tr("All Settings"), content));

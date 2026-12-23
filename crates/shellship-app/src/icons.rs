@@ -74,6 +74,7 @@ const DESKTOP: &[(&str, &str)] = &[
     ("search", "system-search-symbolic"),
     ("star", "starred-symbolic"),
     ("connect", "network-server-symbolic"),
+    ("server", "network-workgroup-symbolic"),
     ("disconnect", "media-eject-symbolic"),
     ("terminal", "utilities-terminal-symbolic"),
     ("edit-file", "document-edit-symbolic"),

@@ -8,6 +8,9 @@
 //!
 //! `.master` is one more encrypted key, which is never offered to a server:
 //! it tells whether a password is the right one while the store is empty.
+//!
+//! Without `.master` the folder is only a place for keys, each with its own
+//! passphrase or none.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -77,14 +80,15 @@ impl Store {
         if to == from {
             return Ok(to);
         }
-        if !self.exists() || to.join(MASTER).exists() {
+        let mine = self.list()?;
+        if theirs || mine.is_empty() && !self.exists() {
             self.lock();
             *self.dir.lock().unwrap() = to.clone();
             return Ok(to);
         }
         // The last one makes it a store.
-        let keys = self.list()?.into_iter().flat_map(|e| [(e.path.clone(), 0o600), (public_path(&e.path), 0o644)]);
-        let files: Vec<_> = keys.filter(|(p, _)| p.exists()).chain([(self.master(), 0o600)]).collect();
+        let keys = mine.into_iter().flat_map(|e| [(e.path.clone(), 0o600), (public_path(&e.path), 0o644)]);
+        let files: Vec<_> = keys.chain([(self.master(), 0o600)]).filter(|(p, _)| p.exists()).collect();
         let mut made = Vec::new();
         let copied = (|| {
             crate::os::make_private_dirs(&to).with_context(|| format!("creating {}", to.display()))?;
@@ -157,6 +161,29 @@ impl Store {
         // Never over an existing store.
         write_new(&self.master(), &text, 0o600)?;
         *open = Some(Open { password: Zeroizing::new(password.into()), keys: HashMap::new() });
+        drop(open);
+        self.close_open_ones(password)
+    }
+
+    /// Keys that were here without a passphrase get the master password.
+    fn close_open_ones(&self, password: &str) -> Result<()> {
+        for e in self.list()? {
+            let mut key = read(&e.path)?;
+            if key.is_encrypted() {
+                continue;
+            }
+            key.set_comment(e.public.comment().clone());
+            let tmp = e.path.with_file_name(format!(".{}.new", e.path.file_name().unwrap_or_default().to_string_lossy()));
+            let _ = std::fs::remove_file(&tmp);
+            // A link stays one, and what it leads to is not ours.
+            if std::fs::symlink_metadata(&e.path)?.is_symlink() {
+                continue;
+            }
+            write_new(&tmp, &self.seal(&key, password)?, 0o600)?;
+            std::fs::rename(&tmp, &e.path).with_context(|| format!("writing {}", e.path.display())).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
+        }
         Ok(())
     }
 
@@ -211,7 +238,7 @@ impl Store {
     }
 
     /// Add a key, in a file named after `name` if that is free.
-    pub fn add(&self, mut key: PrivateKey, comment: &str, name: &str) -> Result<PathBuf> {
+    pub fn add(&self, key: PrivateKey, comment: &str, name: &str) -> Result<PathBuf> {
         if key.is_encrypted() {
             bail!("The key is still encrypted");
         }
@@ -220,11 +247,21 @@ impl Store {
             bail!("{} keys can't be kept in the key store", key.algorithm().as_str());
         }
         let password = self.password()?;
+        self.put(key, comment, name, &password)
+    }
+
+    /// Keep a key here with a passphrase of its own ("": none), also while there is no master password.
+    pub fn keep(&self, key: PrivateKey, comment: &str, name: &str, passphrase: &str) -> Result<PathBuf> {
+        crate::os::make_private_dirs(&self.dir()).with_context(|| format!("creating {}", self.dir().display()))?;
+        self.put(key, comment, name, passphrase)
+    }
+
+    fn put(&self, mut key: PrivateKey, comment: &str, name: &str, password: &str) -> Result<PathBuf> {
         if self.entry(&fingerprint(key.public_key())).is_ok() {
-            bail!("The key is already in the key store");
+            bail!("The key is already there");
         }
         key.set_comment(clean(comment));
-        let text = self.seal(&key, &password)?;
+        let text = if password.is_empty() { key.to_openssh(LineEnding::LF)? } else { self.seal(&key, password)? };
         let name = file_name(name);
         let path = (1..)
             .map(|n| self.dir().join(if n == 1 { name.clone() } else { format!("{name}_{n}") }))
@@ -317,7 +354,7 @@ fn clean(comment: &str) -> String {
 
 /// A name that is safe in a folder and in `ssh_config`.
 fn file_name(name: &str) -> String {
-    let n: String = name.trim_end_matches(".pub").chars().map(|c| if c.is_alphanumeric() || "-_.@+".contains(c) { c } else { '_' }).collect();
+    let n: String = name.trim_end_matches(".pub").trim_end_matches(".ppk").chars().map(|c| if c.is_alphanumeric() || "-_.@+".contains(c) { c } else { '_' }).collect();
     let n = n.trim_start_matches(['.', '-']);
     // `config` is the file for ssh (see shellship-model's keystore).
     if n.is_empty() || n == "config" { "key".into() } else { n.into() }
@@ -416,6 +453,26 @@ pub(crate) mod tests {
         assert!(s.open_with(&all[1], "own").unwrap().is_some());
         let left: Vec<_> = std::fs::read_dir(s.dir()).unwrap().flatten().map(|f| f.file_name()).collect();
         assert_eq!(left.len(), 6, "{left:?}");
+        gone(&s);
+    }
+
+    /// The folder is there before the master password, and its keys stay when that comes.
+    #[test]
+    fn keys_before_the_password() {
+        let s = store("before");
+        let (a, b) = (new_key(Kind::Ed25519, "").unwrap(), new_key(Kind::Ecdsa, "").unwrap());
+        let open = s.keep(a.clone(), "a", "plain.ppk", "").unwrap();
+        let shut = s.keep(b.clone(), "b", "shut", "own").unwrap();
+        assert!(open == s.dir().join("plain") && s.keep(a.clone(), "a", "x", "").is_err() && !s.exists());
+        assert!(!read(&open).unwrap().is_encrypted() && read(&shut).unwrap().decrypt("own").is_ok() && closed(&open) && closed(&s.dir()));
+        // They move without a password too.
+        let to = s.dir().parent().unwrap().join("new");
+        assert!(s.move_to(&to).unwrap() == to && s.list().unwrap().len() == 2 && !open.exists());
+        s.create("one").unwrap();
+        let e = s.list().unwrap();
+        assert_eq!(read(&e[0].path).unwrap().decrypt("one").unwrap().key_data(), a.key_data());
+        assert_eq!(e[0].public.comment().to_string(), "a");
+        assert!(read(&e[1].path).unwrap().decrypt("own").is_ok() && s.private(&e[1]).unwrap().is_none());
         gone(&s);
     }
 

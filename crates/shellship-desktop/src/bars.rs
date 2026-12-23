@@ -70,6 +70,7 @@ fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<ui::Tool> {
         match p.kind {
             Shape::Action | Shape::Toggle => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
             Shape::Favorites => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("favorites", &p.label, p.icon, &p.tip) }),
+            Shape::Connections => out.push(ui::Tool { shown: l.shows_label(&p.id, p.main), ..tool("connections", &p.label, p.icon, &p.tip) }),
             Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
@@ -115,6 +116,7 @@ pub fn tool_pressed(id: &str, x: f32, y: f32) {
     let a = app();
     match id {
         "menu" => a.menus.open(act::entries(actions::main_menu()), (x, y), 30.0, 0.0),
+        "connections" => a.menus.open(act::entries(actions::connections_button()), (x, y), 30.0, 0.0),
         "favorites" => a.menus.open(favorites(), (x, y), 30.0, 0.0),
         _ => act::run(id),
     }
@@ -147,7 +149,7 @@ pub fn new_tab_menu() -> Vec<Item> {
     all
 }
 
-fn home_of(s: &Server) -> Location {
+pub(crate) fn home_of(s: &Server) -> Location {
     Location::Remote { server: s.clone(), path: String::new() }
 }
 

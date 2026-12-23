@@ -12,13 +12,15 @@ use crate::sheet::{At, Row, Sheet, View, btn};
 /// By the ids of the rows.
 pub type Values = BTreeMap<&'static str, String>;
 
+/// What is wrong ("": nothing that is to be said), if something is.
+pub type Check = Box<dyn Fn(&Values) -> Option<String>>;
+
 pub struct Fields {
     pub title: String,
     pub text: String,
     /// The rows for these values, which they get themselves.
     pub rows: Box<dyn Fn(&Values) -> Vec<Row>>,
-    /// What is wrong ("": nothing that is to be said), if something is.
-    pub check: Box<dyn Fn(&Values) -> Option<String>>,
+    pub check: Check,
     /// Further changes after one of these.
     pub changed: Box<dyn Fn(&str, &mut Values)>,
     pub button: String,

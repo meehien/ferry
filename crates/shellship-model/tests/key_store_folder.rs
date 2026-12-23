@@ -5,10 +5,16 @@
 use std::path::Path;
 
 use shellship_model::keys::KeyType;
-use shellship_model::{keystore, options, rt};
+use shellship_model::vfs::Server;
+use shellship_model::{keystore, options, rt, sites};
 
 fn text(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
+}
+
+/// Not every future can go to another thread.
+fn here<T>(f: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f)
 }
 
 #[test]
@@ -29,10 +35,11 @@ fn ssh_finds_the_keys_after_a_move() {
     assert!(text(&ssh.join("config")).contains("Include shellship/config") && text(&shared).contains(&key(&ssh.join("shellship"))), "{}", text(&shared));
 
     let new = home.join("my keys");
-    for (folder, dir) in [("~/my keys", &new), ("", &ssh.join("shellship"))] {
+    // ShellShip's folder is the one with the settings.
+    for (folder, kept, dir) in [("~/my keys", "my keys", &new), ("", "", &ssh.join("shellship"))] {
         let before = keystore::list().len();
         options::set("key-store-folder", folder).unwrap();
-        assert_eq!(options::get("key-store-folder").as_deref(), Some(folder));
+        assert_eq!(options::get("key-store-folder").as_deref(), Some(kept));
         assert!(text(&shared).contains(&key(dir)) && dir.join("id_ed25519").exists(), "{}", text(&shared));
         assert!(keystore::state() == keystore::State::Unlocked && keystore::list().len() == before && before == 1);
         // As ssh reads it.
@@ -41,6 +48,25 @@ fn ssh_finds_the_keys_after_a_move() {
         assert!(out.contains(&format!("{}/", dir.display())) || out.contains("identityagent"), "{out}");
     }
     assert!(!new.exists());
-    assert!(options::set("key-store-folder", "keys").is_err(), "not a full path");
+    // Beside the settings, and the connections go along.
+    let key = ssh.join("shellship/id_ed25519");
+    sites::set_favorite(&Server::new("box"), true);
+    sites::use_key(&key, &["box".into()]);
+    options::set("key-store-folder", "keys").unwrap();
+    assert!(home.join("keys/id_ed25519").exists() && !key.exists());
+    assert_eq!((options::get("key-store-folder").as_deref(), sites::value("box", "key-file").as_str()), (Some("keys"), "keys/id_ed25519"));
+
+    // Without a master password: a key keeps its passphrase.
+    keystore::turn(false).unwrap();
+    options::set("key-store-folder", "other").unwrap();
+    let file = home.join("work.key");
+    shellship_model::keys::generate(KeyType::Ed25519, &file, "at work", "pass").unwrap();
+    assert_eq!(keystore::look_at(&file), Ok(true));
+    assert!(keystore::look_at(&home.join("settings.ini")).is_err());
+    assert!(here(keystore::import(file.clone(), "no".into(), false)).is_err());
+    let new = here(keystore::import(file.clone(), "pass".into(), false)).unwrap();
+    assert!(new == home.join("other/work.key") && file.exists());
+    let own = shellship_model::keys::all_keys().into_iter().find(|k| k.private == new).unwrap();
+    assert!(own.own && !own.in_store && own.encrypted == Some(true) && own.comment == "at work");
     std::fs::remove_dir_all(&home).unwrap();
 }

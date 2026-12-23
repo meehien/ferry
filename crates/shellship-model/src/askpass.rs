@@ -120,6 +120,7 @@ async fn get(s: &mut os::Stream) -> std::io::Result<String> {
 /// Listen for askpass requests and answer them, one at a time.
 pub fn start(prompts: impl Prompts + 'static, store: impl SecretStore + 'static) {
     let (prompts, store): (Rc<dyn Prompts>, Rc<dyn SecretStore>) = (Rc::new(prompts), Rc::new(store));
+    crate::secrets::install(store.clone());
     let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
     let path = socket_path();
     crate::rt::spawn(async move {

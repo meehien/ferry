@@ -253,7 +253,12 @@ char *shellship_option_takes(const char *id, const char *keys); // null, or the 
 char *shellship_settings_export(const char *file);
 char *shellship_settings_import(const char *file);
 // Connections, and the one that the connection window shows (see options.rs).
-char *shellship_sites(const char *words);
+char *shellship_sites(const char *words); // depth, title, label (empty: a group), group, open, colour, tip, connected, favorite
+void shellship_site_fold(const char *group, bool closed);
+void shellship_site_favorite(const char *label, bool on);
+char *shellship_site_location(const char *label);
+int32_t shellship_server_favorite(const char *encoded); // -1: on this computer
+void shellship_server_set_favorite(const char *encoded, bool on);
 void shellship_site_begin(const char *label);
 void shellship_site_show(const char *label);
 char *shellship_site_state(void);
@@ -291,6 +296,12 @@ void shellship_key_generate(uint32_t kind, const char *file, const char *comment
 void shellship_key_change_passphrase(const char *path, const char *old_passphrase, const char *new_passphrase);
 void shellship_key_install(const char *path, const char *server);
 char *shellship_key_trash(const char *path);
+char *shellship_key_choices(void); // path to keep, name
+char *shellship_key_sites(const char *path); // label, title, uses it
+void shellship_key_use(const char *path, const char *labels);
+char *shellship_key_look_at(const char *path); // "1" with a passphrase, "0" without, "!<error>"
+void shellship_key_import(uint64_t req, const char *path, const char *passphrase, bool save, const char *label);
+void shellship_key_save_passphrase(uint64_t req, const char *path, const char *passphrase);
 
 // ShellShip's encrypted key store.
 char *shellship_keystore_state(void);
@@ -299,7 +310,6 @@ void shellship_keystore_unlock(void);
 void shellship_keystore_lock(void);
 void shellship_keystore_change_password(const char *old_password, const char *new_password);
 void shellship_keystore_generate(uint32_t kind, const char *comment);
-void shellship_keystore_import(const char *path);
 void shellship_keystore_export(const char *id, const char *path, const char *passphrase);
 void shellship_keystore_remove(const char *id);
 char *shellship_known_hosts(void);
@@ -379,8 +389,9 @@ char *shellship_about(void);
 char *shellship_window(int32_t *width, int32_t *height, bool *maximized);
 void shellship_save_window(int32_t width, int32_t height, bool maximized, const char *geometry);
 
-// Names, keys and menus (actions.rs). An action: label, keys. A menu ("bar", "main", "selection", "folder"
-// or "tab"): rows of do (id, label), sub (label) up to its end, own (name) and line.
+// Names, keys and menus (actions.rs). An action: label, keys. A menu ("bar", "main", "selection", "folder", "tab",
+// "connections", "favorite-connections" or "connections-button"): rows of do (id, label), sub (label) and
+// group (title) up to their end, site (label, title), own (name) and line.
 enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16, SHELLSHIP_MENU_FAVORITE = 32 };
 char *shellship_tip(const char *text, const char *id); // "text (Ctrl+R)"
 char *shellship_hidden_items(uint32_t n);

@@ -125,7 +125,8 @@ pub fn shift(list: List, id: &str, step: isize) {
         if let Some(i) = v.iter().position(|f| text(f, "id") == id)
             && let Some(to) = i.checked_add_signed(step).filter(|t| *t < v.len())
         {
-            v.swap(i, to);
+            let f = v.remove(i);
+            v.insert(to, f);
         }
     });
 }

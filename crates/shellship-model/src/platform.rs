@@ -33,6 +33,11 @@ pub fn install(p: impl Platform + 'static) {
     let _ = PLATFORM.set(Box::new(p));
 }
 
+/// The programs for these files, where the front end knows them.
+pub(crate) fn programs(names: &[String]) -> Option<Vec<App>> {
+    PLATFORM.get()?.programs(names)
+}
+
 /// Called from tokio's blocking threads too, hence Send + Sync.
 pub fn get() -> &'static dyn Platform {
     PLATFORM.get().expect("shellship_model::platform::install was not called").as_ref()

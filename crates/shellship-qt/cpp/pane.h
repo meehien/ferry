@@ -44,6 +44,7 @@ public:
 signals:
     void activated(Pane *pane);
     void fileOpened(const QString &encoded);
+    void allOpened();
     // Ask the window for the Connect dialog (opens in this pane).
     void connectRequested(Pane *pane);
     // Another tab is in front.

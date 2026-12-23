@@ -162,7 +162,7 @@ impl Default for ToolbarLayout {
         ToolbarLayout {
             start: v(&["sidebar", "back-forward", "views"]),
             center: Vec::new(),
-            end: v(&["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"]),
+            end: v(&["favorites", "connections", "terminal", "edit", "vscode", "sync", "search"]),
             style: ToolbarStyle::default(),
             labels: BTreeMap::new(),
             visible: true,
@@ -402,6 +402,8 @@ pub struct Settings {
     pub parent_row: bool,
     /// Recently visited folders (encoded), newest first, for Quick Open.
     pub recent: Vec<String>,
+    /// Groups of connections that are folded in the lists.
+    pub folded: Vec<String>,
     /// Saved sets of tabs.
     pub workspaces: Vec<Workspace>,
     /// Syncs and searches with a name (saved.rs).
@@ -496,6 +498,7 @@ impl Default for Settings {
             folders: Folders::new(),
             parent_row: true,
             recent: Vec::new(),
+            folded: Vec::new(),
             workspaces: Vec::new(),
             saved: Vec::new(),
             servers: BTreeMap::new(),
@@ -537,7 +540,7 @@ impl Default for Settings {
 }
 
 /// Bumped when a default changes for existing settings files (see load).
-const SETTINGS_VERSION: i32 = 5;
+const SETTINGS_VERSION: i32 = 6;
 
 /// Groups with a number each: command:1, command:2, …
 const LISTS: [(&str, List); 2] = [("command", List::Commands), ("editor", List::Editors)];
@@ -547,6 +550,12 @@ fn path() -> PathBuf {
         return p.into();
     }
     shellship_core::private::portable_dir().map_or_else(|| crate::util::config_dir().join("shellship"), PathBuf::from).join("settings.ini")
+}
+
+/// Where relative paths of the user start, see places.rs.
+pub(crate) fn folder() -> PathBuf {
+    let own = std::env::var_os("SHELLSHIP_SETTINGS").is_none().then(shellship_core::private::portable_dir).flatten();
+    own.map_or_else(path, PathBuf::from).parent().map(PathBuf::from).unwrap_or_default()
 }
 
 fn split_list(s: &str) -> Vec<String> {
@@ -678,6 +687,9 @@ impl Settings {
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
+        if let Ok(list) = kf.string_list("places", "folded") {
+            s.folded = list.iter().map(|v| v.to_string()).collect();
+        }
         for group in kf.groups().iter() {
             let Some(name) = group.as_str().strip_prefix("workspace:") else { continue };
             let mut ws = Workspace { name: name.to_string(), panes: Vec::new(), active: kf.integer(group, "active").unwrap_or(0).clamp(0, 1) as u32 };
@@ -719,8 +731,15 @@ impl Settings {
             // 95 % of the desktop's text was what is 100 % now.
             s.list_text = ((s.list_text as f32 / 0.95 / 5.0).round() as u32 * 5).clamp(70, 160);
             let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
-            if t.start == new.start && t.center == ["search"] && t.end.as_slice() == new.end.split_last().map_or(&[][..], |(_, before)| before) {
+            if t.start == new.start && t.center == ["search"] && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync"] {
                 (t.center, t.end) = (new.center, new.end);
+            }
+        }
+        // Until version 6 there was no menu of connections.
+        if kf.integer("general", "settings-version").unwrap_or(1) < 6 {
+            let (t, new) = (&mut s.toolbar, ToolbarLayout::default());
+            if t.start == new.start && t.center == new.center && t.end == ["favorites", "connect", "terminal", "edit", "vscode", "sync", "search"] {
+                t.end = new.end;
             }
         }
         s
@@ -773,6 +792,7 @@ impl Settings {
         }
         kf.set_integer("session", "active", self.active_pane as i32);
         kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
+        kf.set_string_list("places", "folded", &self.folded.iter().map(String::as_str).collect::<Vec<_>>());
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);
             for (pane, (tabs, selected)) in ws.panes.iter().enumerate() {
@@ -977,6 +997,7 @@ mod tests {
         s.active_pane = 1;
         s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];
         s.recent = vec!["local|/a".into()];
+        s.folded = vec!["Work/A;b".into()];
         s.save();
         let t = Settings::load();
         assert_eq!(t.theme, "midnight");
@@ -1023,6 +1044,7 @@ mod tests {
         assert_eq!(t.active_pane, 1);
         assert_eq!(t.workspaces, s.workspaces);
         assert_eq!(t.recent, s.recent);
+        assert_eq!(t.folded, s.folded);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

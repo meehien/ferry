@@ -17,10 +17,6 @@ public:
     // `page`: the id of the page to begin with.
     explicit SettingsDialog(QWidget *parent = nullptr, const QString &page = QString());
 
-signals:
-    // Columns were shown, hidden or moved: tabs re-apply them.
-    void customizeToolbar();
-
 private:
     void fillPages();
     void search();

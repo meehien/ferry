@@ -183,9 +183,9 @@ impl Sheet for ViewOptions {
         self.0.borrow_mut().set(id, value);
         redraw();
     }
-    fn press(self: Rc<Self>, id: &str, button: &str, _at: At) {
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
         let (row, me, id) = (self.0.borrow().row_of(id), self.clone(), id.to_string());
-        super::press(row, button, move |v| me.set(&id, v));
+        super::press(row, button, at, move |v| me.clone().set(&id, v));
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         match id {
@@ -514,9 +514,9 @@ impl Sheet for Copying {
     fn typed(self: Rc<Self>, id: &str, value: &str) {
         self.set(id, value);
     }
-    fn press(self: Rc<Self>, id: &str, button: &str, _at: At) {
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
         let (row, me, id) = (self.form.borrow().row_of(id), self.clone(), id.to_string());
-        super::press(row, button, move |v| me.set(&id, v));
+        super::press(row, button, at, move |v| me.clone().set(&id, v));
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         close(&self);
@@ -556,7 +556,7 @@ impl Sheet for Favorite {
         let remote = self.on_server.get();
         let mut rows = vec![
             Row::new("text", "name", "Name").value(self.name.borrow().as_str()),
-            Row::new("choice", "where", "Where").choices(vec![("here".into(), "This computer".into()), ("server".into(), "Server".into())]).value(if remote { "server" } else { "here" }),
+            Row::new("choice", "where", "Where").choices(vec![("here".into(), "Local".into()), ("server".into(), "Server".into())]).value(if remote { "server" } else { "here" }),
         ];
         if remote {
             rows.push(Row::new("text", "server", "Server").hint("alias, host or user@host").value(self.server.borrow().as_str()));

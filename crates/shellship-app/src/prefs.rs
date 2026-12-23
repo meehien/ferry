@@ -167,10 +167,7 @@ fn found_page(rows: &Rows, text: &str, list: &gtk::ListBox) -> adw::PreferencesP
 
 fn customize_group() -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title("Items").build();
-    let row = adw::ActionRow::builder().title("Customize Toolbar…").activatable(true).build();
-    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    row.connect_activated(|row| crate::toolbar::customize_dialog().present(Some(row)));
-    g.add(&row);
+    g.add(&crate::toolbar::customizer(true));
     g
 }
 

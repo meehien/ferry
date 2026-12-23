@@ -106,6 +106,7 @@ export component MenuBar inherits Rectangle {
         padding-right: root.end;
         padding-left: M.unit;
         alignment: start;
+        Rectangle { width: 28px; Picture { x: M.unit; name: "shellship"; } }
         for t[i] in titles: Rectangle {
             property <bool> hover <=> ta.has-hover;
             background: i == root.open ? C.tint-strong : ta.has-hover ? C.tint : transparent;

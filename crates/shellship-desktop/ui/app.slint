@@ -116,7 +116,7 @@ export component AppWindow inherits Window {
             height: root.height;
             if root.menu-bar: MenuBar { titles: root.menu-titles; open: root.menu-open; blend: root.blend; end: root.buttons ? 3 * 46px : 0; }
             // Without a bar on top there is still something to move the window by.
-            if root.blend && !root.menu-bar && !root.tools-top: Rectangle { height: root.title-height; background: C.toolbar; Grip { on: true; } }
+            if root.blend && !root.menu-bar && !root.tools-top: Rectangle { height: root.title-height; background: C.toolbar; Grip { on: true; } if !root.mac: Picture { x: 2 * M.unit; name: "shellship"; } }
             if root.tools-top: Toolbar {
                 first: root.tools-start;
                 middle: root.tools-center;
@@ -125,6 +125,7 @@ export component AppWindow inherits Window {
                 pictures: root.tools-pictures;
                 more: root.tools-more;
                 blend: root.blend;
+                signed: root.buttons && !root.menu-bar;
                 before: root.mac ? (root.title-height > 0 ? 76px : 0) : 0;
                 after: root.buttons && !root.menu-bar ? 3 * 46px : 0;
                 least: root.mac && root.title-height > 0 ? root.title-height : 38px;

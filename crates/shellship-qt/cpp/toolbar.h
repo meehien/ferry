@@ -1,18 +1,18 @@
-// The toolbar's items (toolbar.rs of shellship-model) and Customize Toolbar: drag items into the left,
-// centre and right zones, around in them, or back out; spacers (fixed and
+// The toolbar's items (toolbar.rs of shellship-model) and their place in the Settings: drag items into
+// the left, center and right zones, around in them, or back out; spacers (fixed and
 // flexible) and separators can be added any number of times.
 #pragma once
 
-#include <QDialog>
 #include <QListWidget>
+#include <QToolBar>
 #include <QVector>
 
 #include <optional>
 
-class QComboBox;
+class QBoxLayout;
 
 struct ToolItem {
-    enum Kind { Action, BackForward, Views, Favorites, Search, Space, FlexSpace, Separator };
+    enum Kind { Action, BackForward, Views, Favorites, Connections, Search, Space, FlexSpace, Separator };
     QByteArray id;
     QByteArray label;
     // A name for look::tool().
@@ -25,7 +25,7 @@ struct ToolItem {
     bool actionLabel;
 
     QString text() const;
-    bool hasLabel() const { return kind == Action || kind == Favorites; }
+    bool hasLabel() const { return kind == Action || kind == Favorites || kind == Connections; }
 };
 
 // ShellShip's items, then the user's commands ("command:ID").
@@ -47,12 +47,32 @@ extern const char *const ZONE_IDS[3];
 // Qt::ToolButtonStyle for an item under the current settings.
 Qt::ToolButtonStyle toolButtonStyle(const ToolItem &item, const QString &style);
 
-// A zone of the toolbar, or the palette (zone empty), in Customize Toolbar.
+// What is always there at the end of a toolbar, after Qt's button for the items without room.
+class BarEnd : public QWidget {
+    Q_OBJECT
+public:
+    // The one of this toolbar.
+    static BarEnd *of(QToolBar *bar);
+    void add(QWidget *w, bool first = false);
+
+protected:
+    bool event(QEvent *e) override;
+    bool eventFilter(QObject *watched, QEvent *e) override;
+
+private:
+    explicit BarEnd(QToolBar *bar);
+    void place();
+    QToolBar *m_bar;
+    QBoxLayout *m_row;
+};
+
+// A zone of the toolbar, or the palette (zone empty), in the Settings.
 class ToolDropList : public QListWidget {
     Q_OBJECT
 public:
     ToolDropList(const QString &zone, QWidget *parent);
     QString zone() const { return m_zone; }
+    void fit();
 
 signals:
     // A payload ("tb:<zone>:<index>" or "add:<id>") dropped at `index`.
@@ -64,28 +84,30 @@ protected:
     void startDrag(Qt::DropActions supported) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dragMoveEvent(QDragMoveEvent *e) override;
+    void dragLeaveEvent(QDragLeaveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
+    // Before the first item whose center is right of the pointer.
+    int indexAtPointer(const QPoint &pos) const;
+    // Where a drop would insert; -1: nothing is dragged here.
+    void mark(int index);
     QString m_zone;
+    int m_mark = -1;
 };
 
-class ToolbarEditor : public QDialog {
+class ToolbarItems : public QWidget {
     Q_OBJECT
 public:
-    explicit ToolbarEditor(QWidget *parent = nullptr);
-    // The settings changed (here or elsewhere): show them again.
-    void refill();
-
-signals:
-    void changed();
+    explicit ToolbarItems(QWidget *parent);
 
 private:
+    void refill();
     void drop(const QString &payload, const QString &zone, int index);
     void itemMenu(ToolDropList *list, const QPoint &pos);
 
     ToolDropList *m_zones[3];
     ToolDropList *m_palette;
-    QComboBox *m_style;
-    QComboBox *m_position;
 };

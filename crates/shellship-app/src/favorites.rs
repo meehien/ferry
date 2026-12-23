@@ -192,7 +192,7 @@ pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
     page.add(&g1);
 
     let g2 = adw::PreferencesGroup::builder().title("Location").build();
-    let kind = adw::ComboRow::builder().title("Where").model(&gtk::StringList::new(&["This computer", "Server"])).build();
+    let kind = adw::ComboRow::builder().title("Where").model(&gtk::StringList::new(&["Local", "Server"])).build();
     let server = adw::EntryRow::builder().title("Server (alias, host or user@host)").build();
     let port = adw::EntryRow::builder().title("Port (optional)").input_purpose(gtk::InputPurpose::Digits).build();
     let folder = adw::EntryRow::builder().title("Folder").build();

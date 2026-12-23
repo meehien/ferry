@@ -17,9 +17,11 @@ use std::rc::Rc;
 
 use shellship_model::exec::spawn_local;
 use shellship_model::options::{Row, Shape};
+use shellship_model::places;
 
 use crate::app::app;
-use crate::sheet::{Open, Sheet, step};
+use crate::menus::Item;
+use crate::sheet::{At, Open, Sheet, step};
 
 /// Open one, with the keyboard on a row ("": nowhere).
 pub fn show(sheet: Rc<dyn Sheet>, focus: &str) -> Rc<Open> {
@@ -31,7 +33,7 @@ pub fn show(sheet: Rc<dyn Sheet>, focus: &str) -> Rc<Open> {
 }
 
 /// The buttons beside an option of the model: `set` gets the new value.
-pub fn press(row: Option<Row>, button: &str, set: impl FnOnce(&str) + 'static) {
+pub fn press(row: Option<Row>, button: &str, at: At, set: impl Fn(&str) + 'static) {
     let Some(row) = row else { return };
     match (button, &row.kind) {
         ("less" | "more", _) => {
@@ -39,13 +41,33 @@ pub fn press(row: Option<Row>, button: &str, set: impl FnOnce(&str) + 'static) {
                 set(&v);
             }
         }
-        ("choose", Shape::File { folder, .. }) => {
-            let folder = *folder;
-            spawn_local(async move {
-                if let Some(p) = crate::files::choose(&row.title, folder).await {
-                    set(&short(&p));
-                }
-            });
+        ("choose", Shape::File { folder, keys, .. }) => {
+            let (folder, title, set) = (*folder, row.title.clone(), Rc::new(set));
+            let put = set.clone();
+            let look = move || {
+                let (title, put) = (title.clone(), put.clone());
+                spawn_local(async move {
+                    if let Some(p) = crate::files::choose(&title, folder).await {
+                        put(&short(&p));
+                    }
+                });
+            };
+            if !keys {
+                return look();
+            }
+            let now = places::expand(&row.value);
+            let mut menu: Vec<Item> = shellship_model::keys::choices()
+                .into_iter()
+                .map(|(path, name)| {
+                    let (set, on) = (set.clone(), places::expand(&path) == now);
+                    Item::new(name, move || set(&path)).radio(on)
+                })
+                .collect();
+            if !menu.is_empty() {
+                menu.push(Item::line());
+            }
+            menu.push(Item::new("From a File…", look));
+            app().menus.open(menu, at, 0.0, 0.0);
         }
         _ => {}
     }
@@ -54,5 +76,5 @@ pub fn press(row: Option<Row>, button: &str, set: impl FnOnce(&str) + 'static) {
 /// A path as it is written in a field.
 #[must_use]
 pub fn short(p: &Path) -> String {
-    shellship_model::places::tilde(p)
+    places::tilde(p)
 }

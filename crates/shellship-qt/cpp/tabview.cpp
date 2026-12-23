@@ -847,9 +847,21 @@ void TabView::openIndex(const QModelIndex &index) {
         up();
         return;
     }
+    if (selectedIndices().size() > 1 && m_view->selectionModel()->isSelected(index)) {
+        emit allOpened();
+        return;
+    }
     const QString file = take(shellship_browser_open(m_id, it.index));
     if (!file.isEmpty())
         emit fileOpened(file);
+}
+
+void TabView::openSelected() {
+    const QModelIndexList rows = m_view->selectionModel()->selectedRows();
+    if (rows.size() == 1)
+        openIndex(rows.first());
+    else
+        emit allOpened();
 }
 
 // Drops: ShellShip's own items (from either pane) or files from other applications.

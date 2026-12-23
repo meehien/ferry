@@ -76,6 +76,8 @@ export global Act {
     callback row-default(string);
     callback row-choose(string, length, length, length);
     callback row-button(string, string, length, length);
+    // To the place of another row, or behind it.
+    callback row-moved(string, string, bool);
     callback side(int);
     callback side-open(int);
     callback side-find(string);

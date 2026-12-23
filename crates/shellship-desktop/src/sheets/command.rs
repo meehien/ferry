@@ -37,9 +37,9 @@ impl Sheet for Window {
     fn typed(self: Rc<Self>, id: &str, value: &str) {
         self.set(id, value);
     }
-    fn press(self: Rc<Self>, id: &str, button: &str, _at: At) {
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
         let (row, me, id) = (self.draft.borrow().row_of(id), self.clone(), id.to_string());
-        super::press(row, button, move |v| me.set(&id, v));
+        super::press(row, button, at, move |v| me.clone().set(&id, v));
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         if id == "save" {

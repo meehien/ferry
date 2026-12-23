@@ -88,7 +88,9 @@ export component Toolbar inherits Rectangle {
     in property <length> after;
     in property <length> least: 38px;
     in property <bool> line-above;
-    property <length> room: self.width - before - after - 6 * M.unit;
+    // The picture of the program, as a title bar has it.
+    in property <bool> signed;
+    property <length> room: self.width - before - after - 6 * M.unit - (signed ? 28px : 0);
     height: max(least, under && !compact ? 52px : 38px);
     background: C.toolbar;
     Grip {
@@ -128,8 +130,7 @@ export component Toolbar inherits Rectangle {
             horizontal-stretch: 1;
             preferred-width: 0;
             alignment: start;
-            // At the other end than the buttons of the window
-            if more: VerticalLayout { alignment: center; padding-right: 2px; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
+            if signed: Rectangle { width: 28px; Picture { x: 4px; name: "shellship"; } }
             for t[i] in first: Slot { t: t; shown: i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; }
         }
         HorizontalLayout {
@@ -145,6 +146,7 @@ export component Toolbar inherits Rectangle {
                 alignment: center;
                 Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
             }
+            if more: VerticalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
         }
     }
     if !root.blend: Rectangle { y: root.line-above ? 0 : parent.height - 1px; height: 1px; background: C.line; }
@@ -188,7 +190,6 @@ export component SideTools inherits Rectangle {
             vertical-stretch: 1;
             preferred-height: 0;
             alignment: start;
-            if more: HorizontalLayout { alignment: center; padding-bottom: 2px; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
             for t[i] in first: SideSlot { t: t; shown: i < root.fit; }
             for t[i] in middle: SideSlot { t: t; shown: first.length + i < root.fit; }
         }
@@ -201,6 +202,7 @@ export component SideTools inherits Rectangle {
                 alignment: center;
                 Button { icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "More Buttons"; opened(x, y) => { Act.tools-rest(root.fit, x, y); } }
             }
+            if more: HorizontalLayout { alignment: center; ToolButton { t: { id: "menu", label: "Menu", icon: "menu", tip: "Menu", enabled: true }; } }
         }
     }
     Rectangle { x: root.line-at-end ? parent.width - 1px : 0; width: 1px; background: C.line; }

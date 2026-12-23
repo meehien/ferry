@@ -54,6 +54,34 @@ pub fn from_text(text: &str, passphrase: &str) -> Result<PrivateKey> {
     Ok(decode_secret_key(text, None)?)
 }
 
+/// Whether a key file has a passphrase. Err: it is none.
+pub fn is_locked(path: &Path) -> Result<bool> {
+    // Any file can be chosen; a key is never so large.
+    if std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.len() > 1 << 20 {
+        bail!("{} is not a private key", path.display());
+    }
+    let text = Zeroizing::new(std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).with_context(|| format!("reading {}", path.display()))?);
+    if !text.contains("PRIVATE KEY-----") && !text.starts_with("PuTTY-User-Key-File-") {
+        bail!("{} is not a private key", path.display());
+    }
+    Ok(is_encrypted(&text))
+}
+
+/// A key file's private key and its comment. Err: a wrong passphrase, or no key.
+pub fn open(path: &Path, passphrase: &str) -> Result<(PrivateKey, String)> {
+    let text = Zeroizing::new(std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?);
+    let key = from_text(&text, passphrase).with_context(|| format!("{} can't be opened", path.display()))?;
+    let comment = comment_of(&key, path);
+    Ok((key, comment))
+}
+
+/// Only OpenSSH's format holds the comment; it is in the .pub file as well.
+fn comment_of(key: &PrivateKey, path: &Path) -> String {
+    let own = key.comment().to_string();
+    let public = || PublicKey::from_openssh(std::fs::read_to_string(public_path(path)).ok()?.trim()).ok();
+    if own.is_empty() { public().map(|p| p.comment().to_string()).unwrap_or_default() } else { own }
+}
+
 /// Whether [`change_passphrase`] knows the kind of key in this file. The
 /// newest kinds need ssh-keygen.
 pub fn knows(path: &Path) -> bool {
@@ -133,13 +161,7 @@ pub async fn read(path: &Path, ask: &Prompter) -> Result<(PrivateKey, String)> {
         }
         question = format!("Bad passphrase, try again for {}: ", path.display());
     };
-    // Only OpenSSH's format holds the comment; it is in the .pub file as well.
-    let mut comment = key.comment().to_string();
-    if comment.is_empty()
-        && let Some(p) = std::fs::read_to_string(public_path(path)).ok().and_then(|t| PublicKey::from_openssh(t.trim()).ok())
-    {
-        comment = p.comment().to_string();
-    }
+    let comment = comment_of(&key, path);
     Ok((key, comment))
 }
 

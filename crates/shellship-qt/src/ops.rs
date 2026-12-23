@@ -580,7 +580,7 @@ pub unsafe extern "C" fn shellship_open_files(id: u64, idx: *const u32, n: u32, 
     open(unsafe { chosen(id, idx, n) }.iter().filter(|e| !e.is_dir).map(|e| dir.join(&e.name)).collect(), editor);
 }
 
-/// Whether a double-click edits (Settings > Editor and Terminal) rather than opens.
+/// Whether files open in the text editor (Settings: "Open files in") rather than in their default application.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_double_click_edits() -> bool {
     settings::get().double_click != "open"

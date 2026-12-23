@@ -15,6 +15,9 @@ class QToolBar;
 class QToolButton;
 class QWidget;
 
+// ShellShip's icon, at the left end of the bar on top.
+QWidget *programIcon(QWidget *parent);
+
 class WindowTop : public QObject {
     Q_OBJECT
 public:
@@ -28,7 +31,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    // Null if this side has none.
+    // The left side has the icon too. Null: nothing is on this side.
     QWidget *buttons(bool left, QWidget *parent);
     void clear();
     void frame(bool on);

@@ -4,6 +4,21 @@ import { Press, Button, Switch, Check, Select, Field, Info, Spinner, Tick } from
 import { Sheet, Row, Line, Side, Column, Btn } from "types.slint";
 import { Act } from "act.slint";
 
+// The row that is moved with the pointer, which is at x and y of the window, and the one before or behind which it goes.
+global Moving {
+    in-out property <string> id;
+    in-out property <string> among;
+    in-out property <string> title;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> to;
+    in-out property <bool> behind;
+    // The list goes on by this much with each tick.
+    in-out property <int> tick;
+    in-out property <length> by;
+    public function end() { self.id = ""; self.among = ""; self.to = ""; }
+}
+
 // One option. The title is on the left, the control on the right; under it what needs the whole width.
 component FormRow inherits Rectangle {
     in property <string> sheet;
@@ -16,6 +31,14 @@ component FormRow inherits Rectangle {
     property <bool> wide: r.kind == "note" || r.kind == "area" || r.kind == "item" || r.kind == "buttons" || r.kind == "cells" || r.kind == "heading" || r.kind == "line" || r.kind == "secret" || r.kind == "tick" || r.kind == "code";
     accessible-role: groupbox;
     accessible-label: r.title;
+    property <length> pointer: Moving.y - self.absolute-position.y;
+    property <bool> aim: Moving.id != "" && r.among == Moving.among && pointer >= 0 && pointer < self.height;
+    // At the edge of a list only one side is in it.
+    property <bool> lower: r.kind == "heading" || (r.kind == "item" && pointer > self.height / 2);
+    function aimed() { if (self.aim) { Moving.to = r.id; Moving.behind = self.lower; } }
+    changed aim => { self.aimed(); }
+    changed lower => { self.aimed(); }
+    if r.among != "" && Moving.to == r.id && Moving.id != r.id: Rectangle { y: Moving.behind ? parent.height - 3px : -3px; height: 2px; border-radius: 1px; background: C.accent-text; }
     lay := VerticalLayout {
         if r.kind == "heading": VerticalLayout {
             padding-top: 2 * M.unit;
@@ -103,7 +126,7 @@ component FormRow inherits Rectangle {
                 if r.kind == "number" && r.unit != "": Label { text: r.unit; color: C.secondary; }
                 if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "minus"; enabled: r.enabled; tip: "Less"; clicked => { Act.row-button(r.id, "less", 0, 0); } } }
                 if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "add"; enabled: r.enabled; tip: "More"; clicked => { Act.row-button(r.id, "more", 0, 0); } } }
-                if r.kind == "file": VerticalLayout { alignment: center; Button { text: "Choose…"; enabled: r.enabled; clicked => { Act.row-button(r.id, "choose", 0, 0); } } }
+                if r.kind == "file": VerticalLayout { alignment: center; Button { text: "Choose…"; enabled: r.enabled; opened(x, y) => { Act.row-button(r.id, "choose", x, y); } } }
                 if r.kind == "combo": VerticalLayout { alignment: center; Button { icon: "down"; enabled: r.enabled; tip: "Choices"; opened(x, y) => { Act.row-choose(r.id, x, y, 200px); } } }
                 if r.kind == "keys": VerticalLayout {
                     alignment: center;
@@ -162,10 +185,31 @@ component FormRow inherits Rectangle {
             background: C.card;
             border-width: 1px;
             border-color: C.border;
+            opacity: Moving.id == r.id ? 0.4 : 1;
+            if r.among != "": TouchArea {
+                mouse-cursor: grab;
+                moved => {
+                    if (self.pressed && (Moving.id != "" || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                        Moving.x = self.absolute-position.x + self.mouse-x;
+                        Moving.y = self.absolute-position.y + self.mouse-y;
+                        Moving.title = r.title;
+                        Moving.among = r.among;
+                        Moving.id = r.id;
+                    }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up && Moving.id != "") {
+                        if (Moving.to != "" && Moving.to != Moving.id) { Act.row-moved(Moving.id, Moving.to, Moving.behind); }
+                        Moving.end();
+                    }
+                    if (e.kind == PointerEventKind.cancel) { Moving.end(); }
+                }
+            }
             HorizontalLayout {
                 padding: 3px;
-                padding-left: 1.5 * M.unit;
+                padding-left: r.among != "" ? 2px : 1.5 * M.unit;
                 spacing: M.unit;
+                if r.among != "": VerticalLayout { alignment: center; Picture { name: "grip"; tone: C.faint; } }
                 if r.icon != "": VerticalLayout { alignment: center; Picture { name: r.icon; } }
                 Label { text: r.title; wrap: word-wrap; horizontal-stretch: r.detail == "" ? 1 : 0; }
                 if r.detail != "": Label { text: r.detail; color: C.secondary; font-family: M.mono; font-size: M.small; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
@@ -387,13 +431,15 @@ export component SheetView inherits Rectangle {
             }
             ListView {
                 for e[i] in s.side: Rectangle {
-                    height: e.header ? 26px : e.detail != "" ? 40px : 30px;
+                    height: s.side-tree ? 24px : e.header ? 26px : e.detail != "" ? 40px : 30px;
                     border-radius: M.radius;
                     background: e.on ? C.accent : st.has-hover && !e.header ? C.tint : transparent;
                     if !e.header: Rectangle {
                         accessible-role: list-item;
                         accessible-label: e.title;
                         accessible-item-selected: e.on;
+                        accessible-expandable: e.fold > 0;
+                        accessible-expanded: e.fold == 2;
                         accessible-action-default => { Act.side(i); }
                     }
                     st := TouchArea {
@@ -403,9 +449,10 @@ export component SheetView inherits Rectangle {
                         pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) { Act.side-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
                     }
                     HorizontalLayout {
-                        padding-left: 1.5 * M.unit;
+                        padding-left: s.side-tree ? M.unit + e.depth * 14px : 1.5 * M.unit;
                         padding-right: 1.5 * M.unit;
-                        spacing: 1.5 * M.unit;
+                        spacing: s.side-tree ? M.unit : 1.5 * M.unit;
+                        if e.fold > 0: Rectangle { width: M.icon; Picture { name: e.fold == 2 ? "down" : "right"; size: 12px; } }
                         if e.icon != "" && !e.header: VerticalLayout { alignment: center; Picture { name: e.icon; tone: e.on ? C.on-accent : C.icon; } }
                         VerticalLayout {
                             alignment: center;
@@ -413,6 +460,7 @@ export component SheetView inherits Rectangle {
                             Label { text: e.title; color: e.on ? C.on-accent : e.header ? C.secondary : C.text; font-weight: e.header ? 600 : 400; font-size: e.header ? 11px : M.font; overflow: elide; may-elide: true; min-width: 0; }
                             if e.detail != "" && !e.header: Label { text: e.detail; color: e.on ? C.on-accent : C.secondary; font-size: 11px; overflow: elide; may-elide: true; min-width: 0; }
                         }
+                        if e.star: VerticalLayout { alignment: center; Picture { name: "star-full"; size: 11px; tone: e.on ? C.on-accent : #e5a50a; } }
                         if e.coloured: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: e.colour; } }
                         if e.sign != "": VerticalLayout { alignment: center; Picture { name: e.sign; size: 12px; tone: e.on ? C.on-accent : C.good; } }
                     }
@@ -471,6 +519,8 @@ export component SheetView inherits Rectangle {
                 max-height: s.table ? min(root.form-size, s.height / 2) : 100000px;
                 content-width: self.width;
                 content-height: rows.preferred-height;
+                property <int> tick: Moving.tick;
+                changed tick => { self.content-y = max(min(self.content-y + Moving.by, 0px), min(0px, self.visible-height - rows.preferred-height)); }
                 rows := VerticalLayout {
                     x: 0;
                     width: root.inner;
@@ -547,6 +597,18 @@ export component SheetView inherits Rectangle {
         }
     }
 
+    // At the edge of the list it goes on by itself.
+    Timer {
+        property <length> above: main.absolute-position.y + top-part.preferred-height + 30px - Moving.y;
+        property <length> below: Moving.y - main.absolute-position.y - main.height + 30px;
+        interval: 16ms;
+        running: Moving.id != "" && (self.above > 0 || self.below > 0);
+        triggered => {
+            Moving.by = self.above > 0 ? min(self.above / 4, 12px) : max(-self.below / 4, -12px);
+            Moving.tick += 1;
+        }
+    }
+
     foot := Rectangle {
         x: side-width;
         y: root.height - self.height;
@@ -561,5 +623,15 @@ export component SheetView inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             for b in s.right: Button { b: b; opened(x, y) => { Act.button(b.id, x, y); } }
         }
+    }
+
+    if Moving.id != "": Rectangle {
+        x: Moving.x - root.absolute-position.x + 12px;
+        y: Moving.y - root.absolute-position.y + 8px;
+        width: moved.preferred-width;
+        height: 26px;
+        border-radius: 13px;
+        background: C.accent;
+        moved := HorizontalLayout { padding-left: 2 * M.unit; padding-right: 2 * M.unit; Label { text: Moving.title; color: C.on-accent; } }
     }
 }

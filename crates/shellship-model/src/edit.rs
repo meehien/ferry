@@ -63,8 +63,8 @@ pub(crate) fn with_file(line: &str) -> String {
 }
 
 /// The editor for a file: the first of the user's list whose types match, the
-/// one from the settings, VS Code if installed, or None (the desktop's default
-/// application).
+/// one from the settings, VS Code if installed, the computer's editor for text,
+/// or None (the desktop's default application).
 fn editor_for(name: &str) -> Option<String> {
     let own = crate::commands::all(crate::commands::List::Editors).into_iter().find(|e| crate::quickopen::matches(&e.title, name)).map(|e| e.line);
     own.or_else(|| Some(settings::peek(|s| if is_own(&s.editor) { s.editor.clone() } else { ready_editor() })).filter(|l| !l.is_empty())).map(|l| with_file(&l))
@@ -93,7 +93,7 @@ fn in_vscode(what: &str) -> String {
 // The lines that ShellShip has for this computer, or "".
 
 pub(crate) fn ready_editor() -> String {
-    in_vscode("{files}")
+    Some(in_vscode("{files}")).filter(|l| !l.is_empty()).unwrap_or_else(|| crate::programs::text_editor().into())
 }
 pub(crate) fn ready_folder() -> String {
     in_vscode("{dir}")

@@ -120,6 +120,7 @@ void Pane::adopt(TabView *v, int index) {
     });
     connect(v, &TabView::activated, this, [this] { emit activated(this); });
     connect(v, &TabView::fileOpened, this, &Pane::fileOpened);
+    connect(v, &TabView::allOpened, this, &Pane::allOpened);
     updateTab(v);
     m_tabs->setCurrentIndex(i);
     m_stack->setCurrentWidget(v);

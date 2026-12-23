@@ -14,6 +14,7 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
@@ -190,8 +191,9 @@ void OptionRow::build() {
         if (kind == QLatin1String("file")) {
             const bool folder = detail.value(1) == QLatin1String("folder");
             QAction *a = e->addAction(QIcon::fromTheme(QStringLiteral("document-open-folder"), QIcon::fromTheme(QStringLiteral("folder-open"))), QLineEdit::TrailingPosition);
-            a->setToolTip(folder ? tr("Choose Folder…") : tr("Choose File…"));
-            connect(a, &QAction::triggered, this, [this, folder] { choose(folder); });
+            const bool keys = detail.value(2) == QLatin1String("keys");
+            a->setToolTip(folder ? tr("Choose Folder…") : keys ? tr("Choose…") : tr("Choose File…"));
+            connect(a, &QAction::triggered, this, [this, folder, keys] { keys ? chooseKey() : choose(folder); });
         }
         if (m_source != Settings)
             connect(e, &QLineEdit::textEdited, this, &OptionRow::set);
@@ -289,6 +291,24 @@ void OptionRow::choose(bool folder) {
         picked = QStringLiteral("~/") + picked.mid(home.size());
     e->setText(picked);
     set(picked);
+}
+
+// ShellShip's own keys and those in ~/.ssh, or any file.
+void OptionRow::chooseKey() {
+    auto *e = static_cast<QLineEdit *>(m_control);
+    QMenu menu(this);
+    for (const QString &line : take(shellship_key_choices()).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QString path = line.section(QChar(0x1f), 0, 0);
+        QAction *a = menu.addAction(line.section(QChar(0x1f), 1).replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, e, path] {
+            e->setText(path);
+            set(path);
+        });
+        a->setCheckable(true);
+        a->setChecked(path == e->text().trimmed());
+    }
+    menu.addSeparator();
+    menu.addAction(tr("From a File…"), this, [this] { choose(false); });
+    menu.exec(e->mapToGlobal(QPoint(e->width() - menu.sizeHint().width(), e->height())));
 }
 
 void OptionRow::fillColours() {

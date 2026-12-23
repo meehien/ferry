@@ -40,6 +40,7 @@ public:
     QVector<FileItem> selectedItems() const;
     // The selected item when exactly one is: its name and whether it is a folder.
     bool singleSelection(QString *name, bool *isDir) const;
+    void openSelected();
     QStringList allNames() const;
     QVector<FileItem> shownItems() const;
     // Change the selection: 0 = select only these, 1 = add, 2 = remove.
@@ -85,6 +86,8 @@ signals:
     void moved(const QString &from, const QString &to);
     // A file was opened (double-click, Return): its encoded location.
     void fileOpened(const QString &encoded);
+    // The selection, which is not one item.
+    void allOpened();
     void activated();
     // Right-click: on an item (selected first) or on empty space.
     void contextMenuRequested(const QPoint &globalPos, bool onItem);

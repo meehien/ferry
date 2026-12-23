@@ -8,9 +8,11 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -25,6 +27,9 @@ namespace {
 constexpr QChar RowEnd(0x1e);
 constexpr QChar FieldEnd(0x1f);
 constexpr int LabelRole = Qt::UserRole + 1;
+constexpr int GroupRole = Qt::UserRole + 2;
+// After the name.
+enum { Colour = 1, Connected, Favorite, Columns };
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
 
@@ -65,16 +70,18 @@ QWidget *ConnectionWindow::listSide() {
 
     m_list = new QTreeWidget(side);
     m_list->setHeaderHidden(true);
-    m_list->setColumnCount(3);
+    m_list->setColumnCount(Columns);
     m_list->header()->setStretchLastSection(false);
     m_list->header()->setMinimumSectionSize(ui::icon());
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (const int c : {1, 2}) {
+    for (int c = 1; c < Columns; ++c) {
         m_list->header()->setSectionResizeMode(c, QHeaderView::Fixed);
         m_list->setColumnWidth(c, ui::icon() + ui::unit());
     }
-    m_list->setRootIsDecorated(false);
-    m_list->setIndentation(0);
+    m_list->setIndentation(14);
+    m_list->setUniformRowHeights(true);
+    m_list->setExpandsOnDoubleClick(false);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->setAllColumnsShowFocus(true);
     m_list->setIconSize(QSize(ui::icon(), ui::icon()));
     m_list->setAccessibleName(tr("Connections"));
@@ -89,6 +96,14 @@ QWidget *ConnectionWindow::listSide() {
         if (!i->data(0, LabelRole).toString().isEmpty())
             connectNow();
     });
+    // All of a group's line folds it, not only the arrow.
+    connect(m_list, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem *i) {
+        if (!i->data(0, GroupRole).toString().isEmpty())
+            i->setExpanded(!i->isExpanded());
+    });
+    connect(m_list, &QTreeWidget::itemExpanded, this, &ConnectionWindow::fold);
+    connect(m_list, &QTreeWidget::itemCollapsed, this, &ConnectionWindow::fold);
+    connect(m_list, &QWidget::customContextMenuRequested, this, &ConnectionWindow::siteMenu);
     l->addWidget(m_list, 1);
 
     auto *row = new QHBoxLayout();
@@ -127,12 +142,7 @@ QWidget *ConnectionWindow::formSide() {
     m_save->setAutoDefault(false);
     l->addLayout(ui::bottom({m_delete, copy}, buttons));
     connect(m_delete, &QPushButton::clicked, this, &ConnectionWindow::remove);
-    connect(copy, &QPushButton::clicked, this, [this] {
-        shellship_site_duplicate();
-        fillList();
-        fillForm();
-        focusRow(QStringLiteral("host"));
-    });
+    connect(copy, &QPushButton::clicked, this, &ConnectionWindow::duplicate);
     connect(m_save, &QPushButton::clicked, this, &ConnectionWindow::save);
     connect(go, &QPushButton::clicked, this, &ConnectionWindow::connectNow);
     return side;
@@ -141,41 +151,99 @@ QWidget *ConnectionWindow::formSide() {
 // The list, with the connection of the form selected.
 void ConnectionWindow::fillList() {
     const QSignalBlocker block(m_list);
+    const QString at = m_list->currentItem() ? m_list->currentItem()->data(0, GroupRole).toString() : QString();
+    const int top = m_list->verticalScrollBar()->value();
     m_list->clear();
     const QString shown = state().value(0);
-    QString group;
-    const QStringList sites = take(shellship_sites(u8(m_search->text()).constData())).split(RowEnd, Qt::SkipEmptyParts);
-    for (const QString &line : sites) {
+    QTreeWidgetItem *current = nullptr, *selected = nullptr;
+    QList<QTreeWidgetItem *> parents;
+    bool used[Columns] = {};
+    const QStringList lines = take(shellship_sites(u8(m_search->text()).constData())).split(RowEnd, Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        // Depth, title, label, group, open, color, tip, connected, favorite.
         const QStringList s = line.split(FieldEnd);
-        const QString label = s.value(0), title = s.value(1), name = s.value(2);
-        if (name != group) {
-            auto *h = new QTreeWidgetItem(m_list, {name});
-            // A click leaves the selection where it is.
-            h->setFlags(Qt::NoItemFlags);
-            h->setForeground(0, palette().text());
-            QFont f = h->font(0);
-            f.setBold(true);
-            h->setFont(0, f);
-            group = name;
+        const int depth = s.value(0).toInt();
+        parents.resize(depth);
+        auto *i = depth ? new QTreeWidgetItem(parents.last(), {s.value(1)}) : new QTreeWidgetItem(m_list, {s.value(1)});
+        parents << i;
+        const QString label = s.value(2);
+        if (label.isEmpty()) {
+            i->setFlags(Qt::ItemIsEnabled);
+            i->setData(0, GroupRole, s.value(3));
+            i->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+            i->setExpanded(s.value(4) == QLatin1String("1"));
+            if (s.value(3) == at)
+                current = i;
+            continue;
         }
-        auto *i = new QTreeWidgetItem(m_list, {title == label ? label : title + QLatin1Char('\n') + label});
         i->setIcon(0, QIcon::fromTheme(QStringLiteral("network-server")));
         i->setData(0, LabelRole, label);
-        if (!s.value(4).isEmpty())
-            i->setToolTip(0, s.value(4));
-        if (!s.value(3).isEmpty())
-            i->setIcon(1, FileModel::tagDots({s.value(3)}));
-        if (s.value(5) == QLatin1String("1")) {
-            i->setIcon(2, QIcon::fromTheme(QStringLiteral("network-connect")));
-            i->setToolTip(2, tr("Connected"));
+        i->setToolTip(0, s.value(6));
+        if (!s.value(5).isEmpty())
+            i->setIcon(Colour, FileModel::tagDots({s.value(5)}));
+        if (s.value(7) == QLatin1String("1")) {
+            i->setIcon(Connected, QIcon::fromTheme(QStringLiteral("network-connect")));
+            i->setToolTip(Connected, tr("Connected"));
         }
+        if (s.value(8) == QLatin1String("1")) {
+            i->setIcon(Favorite, QIcon::fromTheme(QStringLiteral("starred")));
+            i->setToolTip(Favorite, tr("Favorite"));
+        }
+        for (int c = 1; c < Columns; ++c)
+            used[c] |= !i->icon(c).isNull();
         if (label == shown)
-            m_list->setCurrentItem(i);
+            selected = i;
     }
-    if (sites.isEmpty()) {
+    for (int c = 1; c < Columns; ++c)
+        m_list->setColumnHidden(c, !used[c]);
+    m_list->verticalScrollBar()->setValue(top);
+    if (selected)
+        m_list->setCurrentItem(selected);
+    // A group that was folded with the keys.
+    if (current)
+        m_list->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
+    if (lines.isEmpty()) {
         auto *i = new QTreeWidgetItem(m_list, {m_search->text().trimmed().isEmpty() ? tr("No connections yet") : tr("Nothing found")});
         i->setFlags(Qt::NoItemFlags);
     }
+    m_list->setRootIsDecorated(!lines.isEmpty());
+}
+
+void ConnectionWindow::fold(QTreeWidgetItem *group) {
+    // A search shows all groups open.
+    if (!m_search->text().trimmed().isEmpty())
+        return;
+    shellship_site_fold(u8(group->data(0, GroupRole).toString()).constData(), !group->isExpanded());
+    // Later: this runs from the item, which goes.
+    QTimer::singleShot(0, this, &ConnectionWindow::fillList);
+}
+
+void ConnectionWindow::siteMenu(const QPoint &pos) {
+    QTreeWidgetItem *i = m_list->itemAt(pos);
+    const QString label = i ? i->data(0, LabelRole).toString() : QString();
+    if (label.isEmpty())
+        return;
+    m_list->setCurrentItem(i);
+    const bool favorite = !i->icon(Favorite).isNull();
+    QMenu menu(this);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("Connect"), this, &ConnectionWindow::connectNow);
+    menu.addAction(QIcon::fromTheme(favorite ? QStringLiteral("non-starred") : QStringLiteral("starred")), favorite ? tr("Remove from Favorites") : tr("Add to Favorites"), this,
+                   [this, label, favorite] {
+                       shellship_site_favorite(u8(label).constData(), !favorite);
+                       fillList();
+                       showState();
+                   });
+    menu.addSeparator();
+    menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Duplicate"), this, &ConnectionWindow::duplicate);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete…"), this, &ConnectionWindow::remove)->setEnabled(m_delete->isEnabled());
+    menu.exec(m_list->viewport()->mapToGlobal(pos));
+}
+
+void ConnectionWindow::duplicate() {
+    shellship_site_duplicate();
+    fillList();
+    fillForm();
+    focusRow(QStringLiteral("host"));
 }
 
 void ConnectionWindow::fillForm() {

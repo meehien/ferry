@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use shellship_model::exec::spawn_local;
 use shellship_model::settings;
-use shellship_model::sites::{self, Editor, Saved, Site};
+use shellship_model::sites::{self, Editor, Line, Saved};
 use shellship_model::vfs::Location;
 use shellship_model::{conn, siteimport};
 
@@ -36,26 +36,12 @@ pub async fn may_remove(name: &str, text: &str) -> bool {
 }
 
 impl Window {
-    /// The list, a heading or a connection in each place.
-    fn list(&self) -> Vec<Result<Site, String>> {
-        let words: Vec<String> = self.search.borrow().split_whitespace().map(str::to_lowercase).collect();
-        let mut group = String::new();
-        let mut out = Vec::new();
-        for s in sites::all().into_iter().filter(|s| s.matches(&words)) {
-            if s.group != group {
-                group.clone_from(&s.group);
-                out.push(Err(s.group.clone()));
-            }
-            out.push(Ok(s));
-        }
-        if out.is_empty() {
-            out.push(Err(if words.is_empty() { "No connections yet" } else { "Nothing found" }.into()));
-        }
-        out
+    fn line_of(&self, n: usize) -> Option<Line> {
+        sites::lines(&self.search.borrow()).into_iter().nth(n)
     }
 
     fn label_of(&self, n: usize) -> Option<String> {
-        self.list().into_iter().nth(n)?.ok().map(|s| s.label)
+        self.line_of(n)?.site.map(|s| s.label)
     }
 
     fn focus(self: &Rc<Self>, id: &str) {
@@ -143,27 +129,35 @@ impl Sheet for Window {
         let mut e = self.editor.borrow_mut();
         let d = e.draft();
         let shown = d.label().map(String::from);
-        let side = self.list().into_iter().map(|s| match s {
-            Err(group) => Side { title: group.into(), header: true, ..Side::default() },
-            Ok(s) => Side {
-                title: s.title.as_str().into(),
-                detail: if s.title == s.label { "" } else { s.label.as_str() }.into(),
-                icon: "server".into(),
-                coloured: !s.colour.is_empty(),
-                colour: crate::list::tag_colour(&s.colour),
-                on: shown.as_ref() == Some(&s.label),
-                sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
-                tip: s.note.into(),
-                ..Side::default()
-            },
-        });
+        let search = self.search.borrow().clone();
+        let mut side: Vec<Side> = sites::lines(&search)
+            .into_iter()
+            .map(|l| {
+                let row = Side { title: l.title.into(), depth: l.depth as i32, ..Side::default() };
+                let Some(s) = l.site else { return Side { fold: 1 + i32::from(l.open), ..row } };
+                Side {
+                    icon: "server".into(),
+                    coloured: !s.colour.is_empty(),
+                    colour: crate::list::tag_colour(&s.colour),
+                    on: shown.as_ref() == Some(&s.label),
+                    sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
+                    star: s.favorite,
+                    tip: sites::tip(&s).into(),
+                    ..row
+                }
+            })
+            .collect();
+        if side.is_empty() {
+            side.push(Side { title: if search.trim().is_empty() { "No connections yet" } else { "Nothing found" }.into(), header: true, ..Side::default() });
+        }
         let (status, bad) = self.said.borrow().clone();
         View {
             resets: true,
             title: "Connect to Server".into(),
-            side: Some(side.collect()),
+            side: Some(side),
             side_width: 34.0,
-            side_find: Some(("Search connections".into(), self.search.borrow().clone())),
+            side_tree: true,
+            side_find: Some(("Search connections".into(), search)),
             side_buttons: vec![btn("new", "New").icon("add"), btn("import", "Import…")],
             heading: d.title(),
             rows: Row::options(&d.rows()),
@@ -186,17 +180,23 @@ impl Sheet for Window {
     fn reset(self: Rc<Self>, id: &str) {
         self.set(id, "");
     }
-    fn press(self: Rc<Self>, id: &str, button: &str, _at: At) {
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
         let (row, me, id) = (self.editor.borrow_mut().draft().row_of(id), self.clone(), id.to_string());
-        super::press(row, button, move |v| me.set(&id, v));
+        super::press(row, button, at, move |v| me.clone().set(&id, v));
     }
 
     fn side(self: Rc<Self>, n: usize) {
-        if let Some(label) = self.label_of(n) {
-            self.editor.borrow_mut().show(Some(&label));
-            self.said.take();
-            app().change(SHEETS);
+        let Some(l) = self.line_of(n) else { return };
+        match l.site {
+            Some(s) => {
+                self.editor.borrow_mut().show(Some(&s.label));
+                self.said.take();
+            }
+            // A search shows them all.
+            None if self.search.borrow().trim().is_empty() => sites::fold(&l.group, l.open),
+            None => {}
         }
+        app().change(SHEETS);
     }
     fn side_open(self: Rc<Self>, n: usize) {
         if self.label_of(n).is_some() {
@@ -204,16 +204,19 @@ impl Sheet for Window {
         }
     }
     fn side_menu(self: Rc<Self>, n: usize) -> Vec<Item> {
-        if self.label_of(n).is_none() {
-            return Vec::new();
-        }
+        let Some(site) = self.line_of(n).and_then(|l| l.site) else { return Vec::new() };
         self.clone().side(n);
         let saved = self.editor.borrow_mut().draft().saved();
         let item = |id: &'static str, label: &str| {
             let me = self.clone();
             Item::new(label, move || me.clone().button(id, (0.0, 0.0)))
         };
-        vec![item("connect", "Connect"), Item::line(), item("copy", "Duplicate"), item("remove", "Delete…").when(saved)]
+        let me = self.clone();
+        let star = Item::new(if site.favorite { "Remove from Favorites" } else { "Add to Favorites" }, move || {
+            me.editor.borrow_mut().favorite(&site.server, !site.favorite);
+            app().change(SHEETS | SIDE);
+        });
+        vec![item("connect", "Connect"), star, Item::line(), item("copy", "Duplicate"), item("remove", "Delete…").when(saved)]
     }
     fn side_find(self: Rc<Self>, text: &str) {
         self.search.replace(text.into());

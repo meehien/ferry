@@ -2078,6 +2078,7 @@ dependencies = [
 name = "shellship-qt"
 version = "0.1.0"
 dependencies = [
+ "shellship-core",
  "shellship-model",
  "libc",
  "tokio",

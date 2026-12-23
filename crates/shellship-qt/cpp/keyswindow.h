@@ -1,5 +1,5 @@
-// SSH Keys (Ctrl+Shift+K): your key pairs (create, copy, install on a server,
-// agent, passphrase, saved passphrase, trash), the encrypted key store and known hosts (search, forget).
+// SSH Keys (Ctrl+Shift+K): ShellShip's own keys and those in ~/.ssh (import, create, use for connections,
+// copy, install on a server, agent, passphrase, saved passphrase, trash), the encrypted key store and known hosts (search, forget).
 #pragma once
 
 #include <QDialog>
@@ -20,7 +20,13 @@ private:
     void refresh();
     void refreshHosts();
     void updateButtons();
-    QString selectedPath() const;
+    // Of the selected key; `which`: a Fact. is() is for those that are 1 or 0.
+    QString fact(int which) const;
+    bool is(int which) const;
+    void importKey(const QString &path);
+    // The connections that use the selected key.
+    void useFor();
+    void savePassphrase();
     void newKey();
     void changePassphrase();
     void install();
@@ -28,14 +34,13 @@ private:
     void refreshStore();
     void storeButton();
     void exportKey();
-    bool storeKey() const;
 
     QString m_server;
     QTreeWidget *m_keys;
     QLabel *m_agent;
-    QPushButton *m_copy, *m_install, *m_more;
+    QPushButton *m_useFor, *m_more;
     // In the menu More.
-    QAction *m_agentButton, *m_passphrase, *m_forget, *m_import, *m_trash;
+    QAction *m_agentButton, *m_passphrase, *m_save, *m_forget, *m_import, *m_trash;
     // The encrypted key store: "off", "off+" (it has a file), "new", "locked" or "unlocked".
     QString m_storeState;
     QLabel *m_store;

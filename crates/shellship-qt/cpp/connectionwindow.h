@@ -11,6 +11,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 class ConnectionWindow : public QDialog {
     Q_OBJECT
@@ -29,6 +30,10 @@ private:
     QWidget *listSide();
     QWidget *formSide();
     void fillList();
+    // The arrow of a group was used.
+    void fold(QTreeWidgetItem *group);
+    void siteMenu(const QPoint &pos);
+    void duplicate();
     void fillForm();
     void showState();
     void showSite(const QString &label);

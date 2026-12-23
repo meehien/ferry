@@ -7,7 +7,7 @@ use shellship_model::shortcut::Shortcut;
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::vfs::Location;
 use shellship_model::views::{self, Group};
-use shellship_model::{options, places, tags};
+use shellship_model::{options, places, sites, tags};
 
 use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
@@ -43,6 +43,7 @@ pub fn run(id: &str) {
         }
         "open-selected" => files::open_selected(),
         "open-with" => files::choose_program(),
+        "open-default" => files::open_in_default(),
         "edit" => files::edit_selected(),
         "preview" => sheets::small::preview(),
         "copy-to-other" => files::to_other(false),
@@ -135,6 +136,11 @@ pub fn run(id: &str) {
             a.change(TOOLS);
         }
         "connect" => sheets::connection::open(None),
+        "favorite-connection" => on_server(|s| {
+            let on = !sites::is_favorite(&s);
+            sites::set_favorite(&s, on);
+            app().toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, sites::title(&s), if on { "to" } else { "from" }));
+        }),
         "connection-settings" => on_server(|s| sheets::connection::open(Some(&s.label()))),
         "server-information" => on_server(|s| sheets::small::server(&s)),
         "disconnect" => on_server(|s| app().disconnect(&s)),
@@ -212,6 +218,7 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "show-status-bar" => settings::peek(|s| s.status_bar),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
+        "favorite-connection" => return t.loc().server().map_or((false, Some(false)), |s| (true, Some(sites::is_favorite(s)))),
         "go-up" => return (t.loc().parent().is_some(), None),
         _ => match id.split_once("::") {
             Some(("view-mode", m)) => t.view.borrow().mode == m,
@@ -256,6 +263,14 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                 Entry::Do { id, label } => named(id, label),
                 Entry::Line => Item::line(),
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
+                Entry::Group(title, inside) => Item::sub(title, move || entries(inside.clone())),
+                Entry::Site(label, title) => Item::new(title, move || {
+                    if let Some(s) = sites::all().into_iter().find(|s| s.label == label) {
+                        app().go(crate::bars::home_of(&s.server), false);
+                    }
+                }),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own))),
+                Entry::Own(own @ "favorite-connections") => Item::sub("Favorite Connections", move || entries(actions::connections(own))),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
                 Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),

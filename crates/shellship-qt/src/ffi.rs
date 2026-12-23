@@ -184,7 +184,7 @@ impl Prompts for QtPrompts {
 }
 
 /// The keyring through the host (Secret Service over QtDBus).
-struct HostKeyring;
+pub(crate) struct HostKeyring;
 
 thread_local! {
     static SECRET_REPLIES: RefCell<HashMap<u64, oneshot::Sender<(bool, String)>>> = RefCell::new(HashMap::new());
@@ -386,7 +386,7 @@ pub extern "C" fn shellship_browser_display(id: u64) -> *mut c_char {
     out(browser(id).map(|b| b.location().display()).unwrap_or_default())
 }
 
-/// The device the tab names: this computer's host name, or the server.
+/// The device the tab names: "Local", or the server.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_browser_device(id: u64) -> *mut c_char {
     out(browser(id).map(|b| shellship_model::browser::device_name(&b.location())).unwrap_or_default())
