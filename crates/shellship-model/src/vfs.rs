@@ -369,9 +369,14 @@ pub async fn list(loc: &Location) -> Result<Vec<FileEntry>, String> {
         Location::Remote { server, path } => {
             let conn = crate::conn::get(server).await?;
             let path = path.clone();
-            let result = crate::rt::run(async move { list_remote(&conn.session, &path).await }).await;
-            if result.is_err() {
-                crate::conn::check(server);
+            let of = |conn: std::sync::Arc<crate::conn::Conn>| {
+                let path = path.clone();
+                crate::rt::run(async move { list_remote(&conn.session, &path).await })
+            };
+            let result = of(conn).await;
+            // The connection may have been dead for a while: that is seen only now.
+            if result.is_err() && crate::conn::check(server) {
+                return of(crate::conn::get(server).await?).await;
             }
             result
         }

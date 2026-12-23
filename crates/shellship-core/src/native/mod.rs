@@ -30,6 +30,7 @@ use tokio::net::TcpStream;
 use crate::channel::Channel;
 use crate::log::{Level, log};
 use crate::serverinfo::Security;
+use crate::sftp::{SessionEnded, why_ended};
 use crate::ssh::Target;
 use auth::Secrets;
 use config::{HostConfig, Proxy, Strict};
@@ -288,8 +289,7 @@ impl Native {
         let refused = match main.handle().channel_open_session().await {
             Ok(ch) => return Ok((ch, main)),
             Err(russh::Error::ChannelOpenFailure(why)) => why,
-            Err(_) if main.is_closed() => bail!("ssh: {}", main.why_closed()),
-            Err(e) => bail!("ssh: {e}"),
+            Err(e) => return Err(lost(&main, &e)),
         };
         // The server's limit of channels per connection.
         let line = self.line(slot);
@@ -304,7 +304,7 @@ impl Native {
             }
         }
         let c = Arc::new(self.connect(true).await.map_err(|_| anyhow!("ssh: the server opens no more channels ({refused:?})"))?);
-        let ch = c.handle().channel_open_session().await.map_err(|e| anyhow!("ssh: {e}"))?;
+        let ch = c.handle().channel_open_session().await.map_err(|e| lost(&c, &e))?;
         line.more.lock().unwrap().push(c.clone());
         Ok((ch, c))
     }
@@ -415,7 +415,9 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
         let client = Client { c: Arc::new(c.clone()), ask: ask.clone(), state: state.clone() };
         let shake = client::connect_stream(settings, stream, client);
         let late = {
-            let (state, limit) = (state.clone(), c.connect_timeout);
+            // A proxy command may have questions of its own.
+            let limit = (c.timeout_given || !matches!(c.proxy, Proxy::Command(_))).then_some(c.connect_timeout);
+            let state = state.clone();
             async move {
                 match limit {
                     Some(t) => tokio::time::sleep(t).await,
@@ -428,7 +430,7 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
         };
         let handle = tokio::select! {
             h = shake => h.map_err(|e| explain(&c, e))?,
-            _ = late => bail!("ssh: connect to host {} port {}: Connection timed out during the key exchange", c.hostname, c.port),
+            _ = late => return Err(why_ended(format!("ssh: connect to host {} port {}: Connection timed out during the key exchange", c.hostname, c.port))),
         };
         let mut connection = Connection { handle: Some(handle), state: state.clone(), _jump: jump, _proxy: child };
         if state.lock().unwrap().distrusted {
@@ -438,7 +440,7 @@ fn connect(native: &Native, c: HostConfig, ask: Prompter, depth: usize) -> Conne
         let login = auth::login(connection.handle.as_mut().expect("just set"), &c, &ask, &secrets).await;
         if let Err(e) = login {
             if connection.is_closed() && e.downcast_ref::<russh::Error>().is_some() {
-                bail!("ssh: {}: {}", c.hostname, connection.why_closed());
+                return Err(why_ended(format!("ssh: {}: {}", c.hostname, connection.why_closed())));
             }
             return Err(explain(&c, e));
         }
@@ -468,16 +470,12 @@ fn jump_target(s: &str) -> Result<Target> {
 
 async fn tcp(c: &HostConfig) -> Result<TcpStream> {
     let found = tokio::net::lookup_host((c.hostname.as_str(), c.port)).await;
-    let addresses: Vec<_> = found.map_err(|e| anyhow!("ssh: Could not resolve hostname {}: {}", c.hostname, plain(&e)))?
+    let addresses: Vec<_> = found.map_err(|e| why_ended(format!("ssh: Could not resolve hostname {}: {}", c.hostname, plain(&e))))?
         .filter(|a| c.ipv6.is_none_or(|six| six == a.is_ipv6()))
         .collect();
     let mut last = "no address of the family asked for".to_string();
     for a in addresses {
-        let attempt = TcpStream::connect(a);
-        let result = match c.connect_timeout {
-            Some(t) => tokio::time::timeout(t, attempt).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())),
-            None => attempt.await,
-        };
+        let result = tokio::time::timeout(c.connect_timeout, TcpStream::connect(a)).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()));
         match result {
             Ok(s) => {
                 let _ = s.set_nodelay(true);
@@ -486,7 +484,7 @@ async fn tcp(c: &HostConfig) -> Result<TcpStream> {
             Err(e) => last = plain(&e),
         }
     }
-    bail!("ssh: connect to host {} port {}: {last}", c.hostname, c.port)
+    Err(why_ended(format!("ssh: connect to host {} port {}: {last}", c.hostname, c.port)))
 }
 
 /// An I/O error without "(os error 111)".
@@ -506,10 +504,23 @@ fn explain(c: &HostConfig, e: anyhow::Error) -> anyhow::Error {
         Some(other) => format!("{} port {}: {other}", c.hostname, c.port),
         None => {
             let s = format!("{e:#}");
-            return if s.starts_with("ssh:") { e } else { anyhow!("ssh: {s}") };
+            return if s.starts_with("ssh:") { e } else { why_ended(format!("ssh: {s}")) };
         }
     };
-    anyhow!("ssh: {text}")
+    let text = format!("ssh: {text}");
+    if e.downcast_ref::<russh::Error>().is_some_and(is_lost) { SessionEnded::new(text).into() } else { why_ended(text) }
+}
+
+/// russh's ways to say that the connection has ended.
+fn is_lost(e: &russh::Error) -> bool {
+    use russh::Error::*;
+    matches!(e, HUP | Disconnect | IO(_) | ConnectionTimeout | KeepaliveTimeout | InactivityTimeout | SendError | RecvError)
+}
+
+/// Why a request on this connection had no answer.
+fn lost(c: &Connection, e: &russh::Error) -> anyhow::Error {
+    let text = if c.is_closed() { format!("ssh: {}", c.why_closed()) } else { format!("ssh: {e}") };
+    if c.is_closed() || is_lost(e) { SessionEnded::new(text).into() } else { why_ended(text) }
 }
 
 // ---- algorithms ---------------------------------------------------------------------

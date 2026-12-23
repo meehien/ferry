@@ -16,6 +16,7 @@ use shellship_core::archive::{self, Format};
 use shellship_core::os::{self, MetadataExt};
 use shellship_core::place::LocalFile;
 use shellship_core::rules::{Replace, Rules};
+use shellship_core::sftp::says_lost;
 use shellship_core::transfer::{self, Finished, Options, Pool, Progress};
 
 use crate::afterwards;
@@ -117,8 +118,8 @@ struct Done {
     /// The items that are complete in part. One before `items` had errors, and
     /// is tried again.
     parts: BTreeMap<usize, Part>,
-    /// What the last try began with.
-    skipped: u64,
+    /// The connection was lost before.
+    broke: bool,
 }
 
 #[derive(Default)]
@@ -127,6 +128,8 @@ struct Part {
     within: Arc<Finished>,
     /// On its way from one server to another.
     relay: Option<Relay>,
+    /// It is all there. What is left of a move is the original.
+    copied: bool,
 }
 
 impl Done {
@@ -260,6 +263,10 @@ impl Job {
     /// Waiting for its turn or for the user.
     pub fn waits(&self) -> bool {
         !self.live.get() && matches!(*self.state.borrow(), State::Queued | State::Paused)
+    }
+
+    fn uses_a_server(&self) -> bool {
+        self.dest.iter().chain(self.items.iter().map(|i| &i.src)).any(|l| l.server().is_some())
     }
 
     /// Locations whose listings change when the job runs.
@@ -498,7 +505,20 @@ fn start(job: &Rc<Job>) {
     changed();
     let job = job.clone();
     crate::exec::spawn_local(async move {
-        let result = execute(&job).await;
+        let progress = job.progress.borrow().clone();
+        let stopped = async {
+            // What only this computer does ends by itself.
+            if !job.uses_a_server() {
+                std::future::pending().await
+            }
+            progress.stopped().await;
+            crate::exec::sleep(TIDY).await;
+        };
+        let result = tokio::select! {
+            r = execute(&job) => r,
+            // The server does not answer, and what is left to do goes on until the connection has ended.
+            () = stopped => Err(Failure::Stopped),
+        };
         job.live.set(false);
         if CLOSING.get() {
             return;
@@ -515,10 +535,10 @@ fn start(job: &Rc<Job>) {
             }
             Err(Failure::Error(e, retryable)) => {
                 // Only tries that came no further count.
-                let skipped = job.progress.borrow().skipped.load(Ordering::Relaxed);
-                if skipped > std::mem::replace(&mut job.done.borrow_mut().skipped, skipped) {
+                if progress.has_kept() {
                     job.attempts.set(1);
                 }
+                job.done.borrow_mut().broke |= retryable;
                 if retryable && job.attempts.get() <= retries && *job.state.borrow() != State::Stopped {
                     // Dropped connections are worth another try, after a pause.
                     log::transfer(true, format!("Lost the connection, and tries again: {}{} {}\n{e}", job.verb(), job.title(), job.route()));
@@ -934,9 +954,12 @@ impl Drop for Work {
 // ---- running a job -------------------------------------------------------------------
 
 /// Before the next try: short at first, and long enough together for a router that restarts.
-fn before_next(attempt: u32) -> Duration {
+pub(crate) fn before_next(attempt: u32) -> Duration {
     Duration::from_secs(1u64.checked_shl(attempt).unwrap_or(u64::MAX).min(60))
 }
+
+/// A stopped transfer has this time to take away its temporary files.
+const TIDY: Duration = Duration::from_secs(1);
 
 enum Failure {
     Stopped,
@@ -955,7 +978,7 @@ fn fail(e: anyhow::Error) -> Failure {
     };
     let all = transfer::has_lost(&e) || e.chain().any(full);
     match fail_all(e) {
-        Failure::Error(message, false) if !all && !is_lost(&message) => Failure::Several(vec![message]),
+        Failure::Error(message, false) if !all && !says_lost(&message) => Failure::Several(vec![message]),
         other => other,
     }
 }
@@ -970,21 +993,14 @@ fn fail_all(e: anyhow::Error) -> Failure {
         Err(e) => e,
     };
     let msg = format!("{e:#}");
-    let retryable = (transfer::has_lost(&e) || is_lost(&msg)) && transfer::broke_off(&e);
+    let retryable = (transfer::has_lost(&e) || says_lost(&msg)) && transfer::broke_off(&e);
     Failure::Error(msg, retryable)
-}
-
-/// Does this say that the connection was lost, or that the network is away?
-fn is_lost(message: &str) -> bool {
-    let m = message.to_ascii_lowercase();
-    let denied = ["permission denied", "host key", "cancelled"].iter().any(|w| m.contains(w));
-    !denied && ["connection", "broken pipe", "closed", "timed out", "reset", "unreachable", "no route", "resolve"].iter().any(|w| m.contains(w))
 }
 
 /// The server's connection; it is opened again when it was lost.
 async fn connect(server: &crate::vfs::Server) -> Result<Arc<crate::conn::Conn>, Failure> {
     crate::conn::get(server).await.map_err(|e| {
-        let lost = is_lost(&e);
+        let lost = says_lost(&e);
         Failure::Error(e, lost)
     })
 }
@@ -1032,6 +1048,7 @@ async fn execute(job: &Rc<Job>) -> Result<(), Failure> {
                     d.parts.remove(&n);
                     d.bytes += job.there() - before.0;
                     d.files += job.files() - before.1;
+                    progress.keep();
                 }
                 Err(Failure::Several(some)) => {
                     let name = item.src.name();
@@ -1084,24 +1101,38 @@ async fn extract_one(item: &Item, dest: &Location, progress: &Arc<Progress>) -> 
 
 async fn execute_item(job: &Job, n: usize, progress: &Arc<Progress>) -> Result<(), Failure> {
     let item = &job.items[n];
+    // An earlier try may have done more than it heard of.
+    let broke = job.done.borrow().broke;
     match job.op {
         Op::Properties | Op::Compress => unreachable!("see execute"),
         Op::Extract => extract_one(item, job.dest.as_ref().expect("it has a destination"), progress).await,
-        Op::Delete => delete(item, job.trash, progress).await,
+        Op::Delete => delete(item, job.trash, broke, progress).await,
         Op::Copy | Op::Move => {
             let dest = job.dest.clone().expect("copy and move have a destination");
             let target = dest.join(&item.target_name);
             let within = job.done.borrow_mut().part(n).within.clone();
             let rules = &rules_of(item, &job.rules);
-            match (&item.src, &target) {
-                (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
-                    if a == b && on_server(a, from, to, item, job.op == Op::Move, rules, &within, progress).await? {
-                        return Ok(());
+            let is_move = job.op == Op::Move;
+            if !job.done.borrow_mut().part(n).copied {
+                match (&item.src, &target) {
+                    (Location::Remote { server: a, path: from }, Location::Remote { server: b, path: to }) => {
+                        if a == b && is_move && renamed(a, from, to, item, broke, progress).await? {
+                            return Ok(());
+                        }
+                        if a != b || !on_server(a, from, to, rules, &within, progress).await? {
+                            relay(job, n, &target, rules, progress).await?;
+                        }
                     }
-                    relay(job, n, &target, rules, progress).await
+                    (Location::Local(from), Location::Local(to)) => {
+                        let (from, to, rules, progress) = (from.clone(), to.clone(), rules.clone(), progress.clone());
+                        let temporary = crate::options::on_server(None, "temporary-names");
+                        return Work::blocking(move || local_copy_or_move(&from, &to, is_move, temporary, &rules, &progress)).await.map_err(fail);
+                    }
+                    _ => transfer_item(item, &target, false, broke, rules, &within, progress).await?,
                 }
-                _ => transfer_item(item, &target, job.op == Op::Move, false, rules, &within, progress).await,
+                job.done.borrow_mut().part(n).copied = true;
             }
+            if is_move { delete(item, false, broke, progress).await } else { Ok(()) }
         }
     }
 }
@@ -1125,22 +1156,32 @@ fn item_text(job: &Job, item: &Item, bytes: u64) -> String {
     }
 }
 
-/// Copy or move within one server, where nothing goes over the network. False:
-/// this server can only do it through this computer.
-#[allow(clippy::too_many_arguments)]
-async fn on_server(server: &crate::vfs::Server, from: &str, to: &str, item: &Item, is_move: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<bool, Failure> {
-    if is_move {
-        let conn = connect(server).await?;
-        let (from, to) = (from.to_owned(), to.to_owned());
-        match Work::run(async move { conn.session.rename(&from, &to).await }).await {
-            Ok(()) => {
-                progress.bytes.fetch_add(if item.is_dir { 0 } else { item.size }, Ordering::Relaxed);
-                return Ok(true);
-            }
-            Err(e) if shellship_core::onserver::needs_copy(&e) => {}
-            Err(e) => return Err(fail(e)),
+/// Move within one server by the name alone. False: it has to be copied there.
+async fn renamed(server: &crate::vfs::Server, from: &str, to: &str, item: &Item, broke: bool, progress: &Arc<Progress>) -> Result<bool, Failure> {
+    let conn = connect(server).await?;
+    let (from, to) = (from.to_owned(), to.to_owned());
+    let done = Work::run(async move {
+        let s = &conn.session;
+        let Err(e) = s.rename(&from, &to).await else { return Ok(true) };
+        if shellship_core::onserver::needs_copy(&e) {
+            return Ok(false);
         }
+        // The connection may have ended between the move and its answer.
+        if broke && s.lstat(&from).await.is_err_and(|e| transfer::is_not_found(&e)) && s.lstat(&to).await.is_ok() {
+            return Ok(true);
+        }
+        Err(e)
+    });
+    let done = done.await.map_err(fail)?;
+    if done {
+        progress.bytes.fetch_add(if item.is_dir { 0 } else { item.size }, Ordering::Relaxed);
     }
+    Ok(done)
+}
+
+/// Copy within one server, where nothing goes over the network. False:
+/// this server can only do it through this computer.
+async fn on_server(server: &crate::vfs::Server, from: &str, to: &str, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<bool, Failure> {
     let pool = pool_for(server).await?;
     let o = options(Some(server), within, rules);
     let (from, to, progress2) = (from.to_owned(), to.to_owned(), progress.clone());
@@ -1148,13 +1189,7 @@ async fn on_server(server: &crate::vfs::Server, from: &str, to: &str, item: &Ite
         let Some(stats) = shellship_core::onserver::copy(&pool, &from, &to, &o, &progress2).await? else { return Ok(false) };
         checked(Some(&pool), Some(&pool), &o, &progress2, tree_result(Ok(stats))).await.map(|()| true)
     });
-    if !copied.await.map_err(fail)? {
-        return Ok(false);
-    }
-    if is_move {
-        delete(item, false, progress).await?;
-    }
-    Ok(true)
+    copied.await.map_err(fail)
 }
 
 /// Compare the new copies with their sources, if that is wanted. `result`: of the transfer.
@@ -1171,15 +1206,16 @@ async fn checked(from: Option<&Pool>, to: Option<&Pool>, o: &Options, progress: 
 /// Between two servers: through a temporary folder on this computer.
 async fn relay(job: &Job, n: usize, target: &Location, rules: &Arc<Rules>, progress: &Arc<Progress>) -> Result<(), Failure> {
     let item = &job.items[n];
-    let (within, folder, fetched) = {
+    let (within, folder, fetched, broke) = {
         let mut done = job.done.borrow_mut();
+        let broke = done.broke;
         let part = done.part(n);
         if part.relay.is_none() {
             let folder = shellship_core::private::new_temp_dir("shellship-relay").map_err(|e| fail_all(e.into()))?;
             part.relay = Some(Relay { folder, fetched: false });
         }
         let r = part.relay.as_ref().expect("set above");
-        (part.within.clone(), r.folder.clone(), r.fetched)
+        (part.within.clone(), r.folder.clone(), r.fetched, broke)
     };
     let here = Item { src: Location::Local(folder.join(item.src.name())), ..item.clone() };
     if fetched {
@@ -1187,16 +1223,12 @@ async fn relay(job: &Job, n: usize, target: &Location, rules: &Arc<Rules>, progr
     } else {
         // What is already at the target counts there.
         let first = Arc::new(Rules { replace: Replace::All, ..(**rules).clone() });
-        transfer_item(item, &here.src, false, true, &first, &within, progress).await?;
+        transfer_item(item, &here.src, true, broke, &first, &within, progress).await?;
         if let Some(r) = &mut job.done.borrow_mut().part(n).relay {
             r.fetched = true;
         }
     }
-    transfer_item(&here, target, false, false, rules, &within, progress).await?;
-    if job.op == Op::Move {
-        delete(item, false, progress).await?;
-    }
-    Ok(())
+    transfer_item(&here, target, false, broke, rules, &within, progress).await
 }
 
 /// None if it can't be known before: a server counts only whole folders.
@@ -1239,7 +1271,8 @@ fn size_with(folder: &Path, rel: &Path, rules: &Rules) -> u64 {
         .sum()
 }
 
-async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<(), Failure> {
+/// `broke`: an earlier try lost the connection, maybe before the answer came.
+async fn delete(item: &Item, trash: bool, broke: bool, progress: &Arc<Progress>) -> Result<(), Failure> {
     match &item.src {
         Location::Local(p) => {
             let (p, progress) = (p.clone(), progress.clone());
@@ -1260,7 +1293,22 @@ async fn delete(item: &Item, trash: bool, progress: &Arc<Progress>) -> Result<()
         Location::Remote { server, path } => {
             let conn = connect(server).await?;
             let (path, progress) = (path.clone(), progress.clone());
-            Work::run(async move { shellship_core::ops::remove_tree(&conn.session, &path, &progress).await }).await.map_err(fail)
+            let removed = Work::run(async move {
+                let mut tries = 10;
+                loop {
+                    let r = shellship_core::ops::remove_tree(&conn.session, &path, &progress).await;
+                    let Err(e) = &r else { return r };
+                    if !broke || tries == 0 || !transfer::is_not_found(e) {
+                        return r;
+                    }
+                    if conn.session.lstat(&path).await.is_err_and(|e| transfer::is_not_found(&e)) {
+                        return Ok(());
+                    }
+                    // Only a part of it is gone: the server was still busy with the requests of the lost connection.
+                    tries -= 1;
+                }
+            });
+            removed.await.map_err(fail)
         }
     }
 }
@@ -1293,21 +1341,19 @@ fn without(errors: Vec<String>) -> anyhow::Result<()> {
     if errors.is_empty() { Ok(()) } else { Err(FileErrors(errors).into()) }
 }
 
-async fn transfer_item(item: &Item, target: &Location, is_move: bool, any_link: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
+/// Between this computer and a server.
+async fn transfer_item(item: &Item, target: &Location, any_link: bool, broke: bool, rules: &Arc<Rules>, within: &Arc<Finished>, progress: &Arc<Progress>) -> Result<(), Failure> {
     let server = item.src.server().or(target.server());
     let o = Options { any_link, ..options(server, within, rules) };
     // A stream of a whole folder has no rules.
-    let (plain, tar) = (rules.plain(), crate::options::on_server(server, "tar-folders"));
+    // It also begins again from nothing, so a lost connection ends its use.
+    let (streams, tar) = (rules.plain() && !broke, crate::options::on_server(server, "tar-folders"));
     match (&item.src, target) {
-        (Location::Local(src), Location::Local(dst)) => {
-            let (src, dst, progress) = (src.clone(), dst.clone(), progress.clone());
-            Work::blocking(move || local_copy_or_move(&src, &dst, is_move, o.temporary, &o.rules, &progress)).await.map_err(fail)
-        }
         (Location::Local(src), Location::Remote { server, path }) => {
             let pool = pool_for(server).await?;
             let (src, path, progress2, dir) = (src.clone(), path.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
-                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
+                if dir && streams && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) {
                     shellship_core::tarstream::put_tree(&pool.master, &src, &path, progress2).await
                 } else {
                     let r = if dir {
@@ -1319,17 +1365,13 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, any_link: 
                 }
             })
             .await
-            .map_err(fail)?;
-            if is_move {
-                delete(item, false, progress).await?;
-            }
-            Ok(())
+            .map_err(fail)
         }
         (Location::Remote { server, path }, Location::Local(dst)) => {
             let pool = pool_for(server).await?;
             let (path, dst, progress2, dir) = (path.clone(), dst.clone(), progress.clone(), item.is_dir);
             Work::run(async move {
-                if dir && plain && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) && transfer::keeps_names(&dst) {
+                if dir && streams && (tar && !pool.master.has_own_sftp() || pool.prefers_tar()) && transfer::keeps_names(&dst) {
                     without(shellship_core::tarstream::get_tree(&pool.master, &path, &dst, o.any_link, progress2).await?)
                 } else {
                     let r = if dir {
@@ -1341,13 +1383,9 @@ async fn transfer_item(item: &Item, target: &Location, is_move: bool, any_link: 
                 }
             })
             .await
-            .map_err(fail)?;
-            if is_move {
-                delete(item, false, progress).await?;
-            }
-            Ok(())
+            .map_err(fail)
         }
-        (Location::Remote { .. }, Location::Remote { .. }) => unreachable!("see on_server and relay"),
+        _ => unreachable!("see execute_item"),
     }
 }
 
@@ -1559,8 +1597,8 @@ mod tests {
         assert!(!again(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()));
         // Names of files must not count.
         assert!(matches!(fail(FileErrors(vec!["/srv/connection: Permission denied".into()]).into()), Failure::Several(_)));
-        assert!(is_lost("ssh: Could not resolve hostname box: Temporary failure in name resolution"));
-        assert!(!is_lost("dev@box: Permission denied (publickey). Connection closed"));
+        assert!(says_lost("ssh: Could not resolve hostname box: Temporary failure in name resolution"));
+        assert!(!says_lost("dev@box: Permission denied (publickey). Connection closed"));
         assert_eq!(FileErrors(vec!["a".into(), "b".into(), "c".into()]).to_string(), "a (and 2 more errors)");
     }
 

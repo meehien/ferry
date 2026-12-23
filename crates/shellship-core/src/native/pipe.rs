@@ -5,15 +5,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as Cx, Poll};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use bytes::{Buf, Bytes};
 use russh::client::Msg;
 use russh::{ChannelMsg, ChannelWriteHalf};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Connection, Lease, Request};
+use super::{Connection, Lease, Request, lost};
 use crate::channel::Channel;
+use crate::sftp::SessionEnded;
 
 /// Packets waiting for a slow reader.
 const QUEUE: usize = 32;
@@ -116,19 +117,18 @@ pub(super) async fn start(ch: russh::Channel<Msg>, c: Arc<Connection>, request: 
 }
 
 pub(super) async fn start_sized(mut ch: russh::Channel<Msg>, c: Arc<Connection>, request: Request<'_>, lease: Option<Lease>) -> Result<(Channel, Size)> {
-    let lost = |c: &Connection, e: russh::Error| if c.is_closed() { anyhow!("ssh: {}", c.why_closed()) } else { anyhow!("ssh: {e}") };
     let what = match request {
         Request::Exec(command) => {
-            ch.exec(true, command).await.map_err(|e| lost(&c, e))?;
+            ch.exec(true, command).await.map_err(|e| lost(&c, &e))?;
             "exec"
         }
         Request::Subsystem(name) => {
-            ch.request_subsystem(true, name).await.map_err(|e| lost(&c, e))?;
+            ch.request_subsystem(true, name).await.map_err(|e| lost(&c, &e))?;
             "subsystem"
         }
         Request::Terminal(command, term, columns, rows) => {
-            ch.request_pty(false, &term, columns, rows, 0, 0, &[(russh::Pty::IUTF8, 1)]).await.map_err(|e| lost(&c, e))?;
-            ch.exec(true, command).await.map_err(|e| lost(&c, e))?;
+            ch.request_pty(false, &term, columns, rows, 0, 0, &[(russh::Pty::IUTF8, 1)]).await.map_err(|e| lost(&c, &e))?;
+            ch.exec(true, command).await.map_err(|e| lost(&c, &e))?;
             "exec"
         }
     };
@@ -140,7 +140,7 @@ pub(super) async fn start_sized(mut ch: russh::Channel<Msg>, c: Arc<Connection>,
             Some(ChannelMsg::Failure | ChannelMsg::Close) => bail!("ssh: {what} request failed on channel 0"),
             Some(m @ (ChannelMsg::Data { .. } | ChannelMsg::ExtendedData { .. })) => early.push(m),
             Some(_) => {}
-            None => bail!("ssh: {}", c.why_closed()),
+            None => return Err(SessionEnded::new(format!("ssh: {}", c.why_closed())).into()),
         }
     }
     let (mut from, half) = ch.split();

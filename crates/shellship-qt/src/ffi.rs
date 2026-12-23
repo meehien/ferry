@@ -355,7 +355,7 @@ pub extern "C" fn shellship_browser_up(id: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_browser_reload(id: u64) {
     if let Some(b) = browser(id) {
-        b.reload();
+        b.reload_now();
     }
 }
 

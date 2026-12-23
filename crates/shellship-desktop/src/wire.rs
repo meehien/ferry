@@ -100,7 +100,7 @@ fn panes(a: &ui::Act) {
             t.step(1, false);
         }
     });
-    a.on_retry(|p| app().panes()[n(p)].tab().browser.reload());
+    a.on_retry(|p| app().panes()[n(p)].tab().browser.reload_now());
 
     a.on_head(|p, id| {
         touch(p);

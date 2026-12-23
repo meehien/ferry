@@ -53,6 +53,7 @@ impl Item {
     }
 
     fn done(&self, o: &Options, progress: &Progress) {
+        progress.keep();
         progress.files.fetch_add(1, Ordering::Relaxed);
         if let Some(done) = o.finished.as_ref().filter(|_| self.attrs.is_file()) {
             done.add(Path::new(&self.from), self.size(), self.attrs.mtime, Path::new(&self.to));
@@ -123,7 +124,7 @@ async fn plan(pool: &Pool, from: &str, to: &str, o: &Options, progress: &Progres
         let (folder, here, there) = r?;
         if pool.is_closed() {
             here?;
-            bail!("connection closed");
+            return Err(crate::sftp::why_ended("connection closed".into()));
         }
         let mut old: HashMap<String, Old> = there.into_iter().flatten().map(|e| (e.name.clone(), Old::listed(&e))).collect();
         match here {
@@ -505,7 +506,7 @@ async fn by_handle(pool: &Pool, s: &Session, item: &Item, o: &Options, progress:
     let _ = s.close(&from).await;
     let closed = s.close(&to).await;
     result = result.and(closed);
-    up.finish(result, Some(times(&item.attrs))).await?;
+    up.finish(result, Some(times(&item.attrs)), progress).await?;
     item.done(o, progress);
     Ok(size)
 }

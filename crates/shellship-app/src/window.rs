@@ -415,7 +415,7 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "back", with_tab(|t| t.go_back()));
     add(window, ctx, "forward", with_tab(|t| t.go_forward()));
     add(window, ctx, "go-up", with_tab(|t| t.go_up()));
-    add(window, ctx, "reload", with_tab(|t| t.reload()));
+    add(window, ctx, "reload", with_tab(|t| t.reload_now()));
     add(window, ctx, "go-home", with_tab(|t| t.navigate(Location::home())));
     add(window, ctx, "new-tab", |c| {
         let loc = c.active_tab().map(|t| t.loc.borrow().clone()).unwrap_or_else(Location::home);

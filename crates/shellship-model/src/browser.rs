@@ -36,6 +36,7 @@ pub struct Browser {
     sizes: Rc<Sizes>,
     generation: Cell<u64>,
     loading: Cell<bool>,
+    waiting: Waiting,
     listener: RefCell<Option<Listener>>,
     /// Of the folder that is shown, if it is on this computer.
     watch: RefCell<Option<(PathBuf, shellship_core::watch::Watch)>>,
@@ -43,6 +44,33 @@ pub struct Browser {
 
 /// So long after a change the folder is read again, with all that came since.
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// A server that has not sent a listing in this time may be out of reach.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Since when a pane has been waiting for a listing.
+#[derive(Default)]
+pub struct Waiting(Cell<Option<std::time::Instant>>);
+
+impl Waiting {
+    /// A listing is asked for. `loading`: another one was, and has not come.
+    pub fn begin(&self, loading: bool) {
+        if !loading || self.0.get().is_none() {
+            self.0.set(Some(std::time::Instant::now()));
+        }
+    }
+
+    /// Before the user's own Reload. After a long wait the next listing gets a new connection.
+    pub fn renew_if_late(&self, loc: &Location, loading: bool) {
+        if loading
+            && self.0.get().is_some_and(|t| t.elapsed() >= PATIENCE)
+            && let Some(server) = loc.server()
+        {
+            self.0.set(None);
+            crate::conn::renew(server);
+        }
+    }
+}
 
 impl Browser {
     pub fn new(loc: Location) -> Rc<Browser> {
@@ -53,6 +81,7 @@ impl Browser {
             sizes: Rc::default(),
             generation: Cell::new(0),
             loading: Cell::new(false),
+            waiting: Waiting::default(),
             listener: RefCell::new(None),
             watch: RefCell::new(None),
         })
@@ -148,6 +177,14 @@ impl Browser {
         self.load(None);
     }
 
+    /// The user wants to see the folder as it is now. When the server has not
+    /// answered for a while, this takes a new connection: the old one would
+    /// notice only later that the network has changed.
+    pub fn reload_now(self: &Rc<Self>) {
+        self.waiting.renew_if_late(&self.location(), self.loading.get());
+        self.load(None);
+    }
+
     /// Open entry `i` of the listing: folders are entered. Returns the entry's
     /// location when it is a file (the front end decides what opening means).
     pub fn open(self: &Rc<Self>, i: usize) -> Option<Location> {
@@ -216,7 +253,7 @@ impl Browser {
     pub fn load(self: &Rc<Self>, select: Option<String>) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
-        self.loading.set(true);
+        self.waiting.begin(self.loading.replace(true));
         self.emit(Event::Moved);
         // A spinner only if the listing takes a moment.
         let weak = Rc::downgrade(self);

@@ -279,6 +279,18 @@ async fn refresh(s: &Session) {
     }
 }
 
+/// Get the server's version, and what it was.
+async fn fetch(conn: &std::sync::Arc<crate::conn::Conn>, remote: &str, to: &Path) -> anyhow::Result<(Option<u32>, Option<u64>)> {
+    let (c, r, l) = (conn.clone(), remote.to_string(), to.to_path_buf());
+    crate::rt::run(async move {
+        let a = c.session.stat(&r).await?;
+        let pool = Pool::open(c.master.clone(), 1).await?;
+        transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;
+        Ok((a.mtime, a.size))
+    })
+    .await
+}
+
 /// The file's working copy, which is watched from now on.
 async fn session(ui: &Rc<dyn EditUi>, server: &Server, remote: &str) -> Result<Rc<Session>, String> {
     let key = (server.clone(), remote.to_string());
@@ -356,66 +368,85 @@ fn upload(ui: &Rc<dyn EditUi>, s: &Rc<Session>) {
     });
 }
 
+/// Bring a save to the server, also over a connection that breaks.
 async fn sync(ui: &Rc<dyn EditUi>, s: &Rc<Session>) {
-    let Some(hash) = hash_file(&s.local) else { return };
-    if hash == s.synced.get() {
-        return;
-    }
     let name = Location::Remote { server: s.server.clone(), path: s.remote.clone() }.name();
-    let conn = match crate::conn::get(&s.server).await {
-        Ok(c) => c,
-        Err(e) => {
-            ui.toast(&format!("Not uploaded: {e}"));
+    let (mut attempt, mut sent) = (0, None);
+    loop {
+        let Err(e) = sync_once(ui, s, &name, &mut sent).await else { return };
+        // The connection died, or there was none.
+        let lost = crate::conn::check(&s.server) || transfer::has_lost(&e) || shellship_core::sftp::says_lost(&format!("{e:#}"));
+        if !lost || attempt >= crate::settings::get().transfer_retries {
+            ui.toast(&format!("Not uploaded: {e:#}"));
             return;
         }
-    };
+        if attempt == 0 {
+            ui.toast(&format!("“{name}” is saved here, and uploaded when {} answers", s.server.label()));
+        }
+        attempt += 1;
+        crate::exec::sleep(crate::jobs::before_next(attempt)).await;
+    }
+}
+
+/// `sent`: what the last try may have uploaded without hearing so.
+async fn sync_once(ui: &Rc<dyn EditUi>, s: &Rc<Session>, name: &str, sent: &mut Option<u64>) -> anyhow::Result<()> {
+    let Some(hash) = hash_file(&s.local) else { return Ok(()) };
+    if hash == s.synced.get() {
+        return Ok(());
+    }
+    let conn = crate::conn::get(&s.server).await.map_err(anyhow::Error::msg)?;
     // Has the server copy changed since we downloaded it?
     let (c, r) = (conn.clone(), s.remote.clone());
-    let now = crate::rt::run(async move { c.session.stat(&r).await.ok().map(|a| (a.mtime, a.size)) }).await;
-    if let Some(now) = now
-        && now != s.baseline.get() {
-            match ui.ask_changed(name.clone(), s.server.label()).await {
-                Changed::Overwrite => {}
-                Changed::UseServer => {
-                    let (c, r, l) = (conn.clone(), s.remote.clone(), s.local.clone());
-                    let got = crate::rt::run(async move {
-                        let pool = Pool::open(c.master.clone(), 1).await?;
-                        transfer::get_file(&pool, &r, &l, &Options::default(), &std::sync::Arc::new(Progress::default())).await?;
-                        let a = c.session.stat(&r).await?;
-                        anyhow::Ok((a.mtime, a.size))
-                    })
-                    .await;
-                    if let Ok(b) = got {
-                        s.baseline.set(b);
-                        s.synced.set(hash_file(&s.local).unwrap_or(0));
-                        ui.toast(&format!("Reloaded “{name}” from the server"));
-                    }
-                    return;
-                }
-                Changed::Later => return,
-            }
+    let now = crate::rt::run(async move {
+        match c.session.stat(&r).await {
+            Ok(a) => Ok(Some((a.mtime, a.size))),
+            Err(e) if transfer::has_lost(&e) => Err(e),
+            Err(_) => Ok(None),
         }
+    });
+    let now = now.await?;
+    if let Some(now) = now
+        && now != s.baseline.get()
+        && !(sent.is_some() && is_version(&conn, s, *sent).await?)
+    {
+        match ui.ask_changed(name.to_string(), s.server.label()).await {
+            Changed::Overwrite => {}
+            Changed::UseServer => {
+                s.baseline.set(fetch(&conn, &s.remote, &s.local).await?);
+                s.synced.set(hash_file(&s.local).unwrap_or(0));
+                ui.toast(&format!("Reloaded “{name}” from the server"));
+                return Ok(());
+            }
+            Changed::Later => return Ok(()),
+        }
+    }
     let (c, r, l) = (conn.clone(), s.remote.clone(), s.local.clone());
     // Keep the server file's permissions: upload without preserving local ones.
     let o = Options { preserve: false, temporary: crate::options::on_server(Some(&s.server), "temporary-names"), ..Options::default() };
-    let result = crate::rt::run(async move {
+    *sent = Some(hash);
+    let new = crate::rt::run(async move {
         let pool = Pool::open(c.master.clone(), 1).await?;
         transfer::put_file(&pool, &l, &r, &o, &std::sync::Arc::new(Progress::default())).await?;
         let a = c.session.stat(&r).await?;
         anyhow::Ok((a.mtime, a.size))
-    })
-    .await;
-    match result {
-        Ok(b) => {
-            s.baseline.set(b);
-            s.synced.set(hash);
-            ui.toast(&format!("Saved “{name}” to {}", s.server.label()));
-            if let Some(parent) = (Location::Remote { server: s.server.clone(), path: s.remote.clone() }).parent() {
-                ui.refresh(&parent);
-            }
-        }
-        Err(e) => ui.toast(&format!("Not uploaded: {e:#}")),
+    });
+    s.baseline.set(new.await?);
+    s.synced.set(hash);
+    ui.toast(&format!("Saved “{name}” to {}", s.server.label()));
+    if let Some(parent) = (Location::Remote { server: s.server.clone(), path: s.remote.clone() }).parent() {
+        ui.refresh(&parent);
     }
+    Ok(())
+}
+
+/// Is the server's version the one with this hash?
+async fn is_version(conn: &std::sync::Arc<crate::conn::Conn>, s: &Session, hash: Option<u64>) -> anyhow::Result<bool> {
+    let folder = shellship_core::private::new_temp_dir("shellship-compare")?;
+    let copy = folder.join("copy");
+    let got = fetch(conn, &s.remote, &copy).await;
+    let same = hash_file(&copy) == hash;
+    let _ = std::fs::remove_dir_all(&folder);
+    got.map(|_| same)
 }
 
 // ---- open a folder in VS Code ---------------------------------------------------------

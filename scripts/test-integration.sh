@@ -11,22 +11,27 @@
 #   busybox     Dropbear and BusyBox as on a small router: no SFTP, scp or stat
 #   sftponly    OpenSSH that allows SFTP and no commands (permissions, links, copies on the server)
 #   login       prompts, keys, certificates, agent, jump hosts
+#   badnetwork  a slow, distant or breaking network between (scripts/network/bad-network.py); 30 minutes, so only when asked for
 # ENGINES picks the SSH engines (default: openssh builtin).
+# Two runs at the same time need their own ITEST_DIR (default /itest), ITEST_USER
+# (default dev, made if missing) and ITEST_PORT (default 2223, the first of 12).
 set -euo pipefail
 SRC=${SRC:-$(cd "$(dirname "$0")/.." && pwd)}
 KINDS=${KINDS:-openssh scp nosubsystem shell busybox sftponly login}
 ENGINES=${ENGINES:-openssh builtin}
 ARGS="${*:-}"
-U=dev
-D=/itest
+U=${ITEST_USER:-dev}
+D=${ITEST_DIR:-/itest}
+P=${ITEST_PORT:-2223}
 SFTP_SERVER=/usr/lib/ssh/sftp-server
 rm -rf "${D:?}"/data/run "${D:?}"/data-*   # nothing of an earlier run that stopped
+id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
 mkdir -p $D/data/run && chown $U $D $D/data $D/data/run && chmod 755 $D
 ssh-keygen -A >/dev/null
 groupadd -f shellshiptest && usermod -aG shellshiptest $U
 usermod -p "*" $U   # useradd leaves the account locked ("!"), which sshd refuses
 cd "$SRC"
-for t in core/sftp_server core/login model/queue cli/scripts; do
+for t in core/sftp_server core/login model/queue model/bad_network cli/scripts; do
     TEST=$(cargo test --release -p "shellship-${t%/*}" --test "${t#*/}" --no-run 2>&1 | tee /dev/stderr | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
     install -m 755 "$TEST" "$D/${t#*/}"
 done
@@ -97,15 +102,15 @@ login() {
         ssh-keygen -q -t rsa -b 2048 -m PEM -N 'key pass' -f locked_pem
         ssh-keygen -q -s ca -I shellship-user -n $U signed.pub
         cat ed25519.pub rsa.pub ecdsa.pub locked.pub locked_pem.pub agent_only.pub >> ~/.ssh/authorized_keys
-        printf 'Host itest-jump\n  Port 2223\n  User $U\n' >> ~/.ssh/config"
+        printf 'Host itest-jump\n  Port $P\n  User $U\n' >> ~/.ssh/config"
     rm -f $D/host_ed25519*
     ssh-keygen -q -t ed25519 -N '' -f $D/host_ed25519
     ssh-keygen -q -s $L/ca -I shellship-host -h -n 127.0.0.1 $D/host_ed25519.pub
     usermod -p "$(openssl passwd -6 shellship-test-pw)" $U
-    openssh 2226 "$(printf 'PasswordAuthentication yes\nMaxSessions 1\nSubsystem sftp %s' $SFTP_SERVER)"
-    openssh 2227 "$(printf 'PasswordAuthentication yes\nAuthenticationMethods publickey,password\nSubsystem sftp %s' $SFTP_SERVER)"
-    openssh 2228 "$(printf 'KbdInteractiveAuthentication yes\nUsePAM yes\nSubsystem sftp %s' $SFTP_SERVER)"
-    openssh 2229 "$(printf 'HostKey %s\nHostCertificate %s\nTrustedUserCAKeys %s\nAuthorizedKeysFile none\nSubsystem sftp %s' \
+    openssh $((P + 3)) "$(printf 'PasswordAuthentication yes\nMaxSessions 1\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh $((P + 4)) "$(printf 'PasswordAuthentication yes\nAuthenticationMethods publickey,password\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh $((P + 5)) "$(printf 'KbdInteractiveAuthentication yes\nUsePAM yes\nSubsystem sftp %s' $SFTP_SERVER)"
+    openssh $((P + 6)) "$(printf 'HostKey %s\nHostCertificate %s\nTrustedUserCAKeys %s\nAuthorizedKeysFile none\nSubsystem sftp %s' \
         $D/host_ed25519 $D/host_ed25519-cert.pub $L/ca.pub $SFTP_SERVER)"
     for engine in $ENGINES; do
         echo "=== login, $engine"
@@ -116,16 +121,31 @@ login() {
     usermod -p "*" $U
 }
 
-openssh 2223 "Subsystem sftp $SFTP_SERVER"
-openssh 2224 ""
+badnetwork() {
+    install -m 755 scripts/network/bad-network.py $D/bad-network.py
+    printf 'Host itest-direct\n  Port %s\nHost itest-bad\n  Port %s\nHost itest-quick\n  Port %s\n  ServerAliveInterval 1\n  ServerAliveCountMax 3\n  ConnectTimeout 5\n' \
+        "$P" $((P + 8)) $((P + 9)) >> "$home/.ssh/config"
+    for p in 8 9 10 11; do free $((P + p)); done
+    install -d -o $U $D/data-$U
+    for engine in $ENGINES; do
+        for protocol in ${PROTOCOLS:-sftp scp}; do
+            echo "=== badnetwork, $engine, $protocol"
+            su $U -c "XDG_RUNTIME_DIR=$D/data/run SHELLSHIP_TEST_DIR=$D/data-$U SHELLSHIP_TEST_PORT=$P SHELLSHIP_TEST_ENGINE=$engine SHELLSHIP_TEST_PROTOCOL=$protocol \
+                SHELLSHIP_TEST_RELAY=$D/bad-network.py SHELLSHIP_TEST_RELAY_PORT=$((P + 8)) $D/bad_network --test-threads=1 $ARGS"
+        done
+    done
+}
+
+openssh $P "Subsystem sftp $SFTP_SERVER"
+openssh $((P + 1)) ""
 for kind in $KINDS; do
     case $kind in
-    openssh) run openssh 2223 auto SFTP $U ;;
-    scp) run scp 2223 scp SCP $U ;;
-    nosubsystem) run nosubsystem 2224 auto SFTP $U ;;
+    openssh) run openssh $P auto SFTP $U ;;
+    scp) run scp $P scp SCP $U ;;
+    nosubsystem) run nosubsystem $((P + 1)) auto SFTP $U ;;
     shell)
         mv $SFTP_SERVER $SFTP_SERVER.off
-        run shell 2224 auto SCP $U
+        run shell $((P + 1)) auto SCP $U
         mv $SFTP_SERVER.off $SFTP_SERVER
         ;;
     busybox)
@@ -142,18 +162,19 @@ for kind in $KINDS; do
         install -d -m 700 -o router ~router/.ssh
         install -m 600 -o router "$home/.ssh/id_ed25519.pub" ~router/.ssh/authorized_keys
         [ -f $D/dropbear_key ] || dropbearkey -t ed25519 -f $D/dropbear_key >/dev/null 2>&1
-        free 2225
-        dropbear -F -E -s -p 127.0.0.1:2225 -r $D/dropbear_key -P $D/dropbear.pid 2>$D/dropbear.log & pids+=($!)
-        listening 2225
+        free $((P + 2))
+        dropbear -F -E -s -p 127.0.0.1:$((P + 2)) -r $D/dropbear_key -P $D/dropbear.pid 2>$D/dropbear.log & pids+=($!)
+        listening $((P + 2))
         mv $SFTP_SERVER $SFTP_SERVER.off
-        run busybox 2225 auto SCP router
+        run busybox $((P + 2)) auto SCP router
         mv $SFTP_SERVER.off $SFTP_SERVER
         ;;
     sftponly)
-        openssh 2230 "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
-        ARGS="permissions_and_owners copies_on_the_server finds_files new_files_and_links links_in_folders archives sizes_of_folders" run sftponly 2230 sftp SFTP $U
+        openssh $((P + 7)) "$(printf 'Subsystem sftp internal-sftp\nForceCommand internal-sftp')"
+        ARGS="permissions_and_owners copies_on_the_server finds_files new_files_and_links links_in_folders archives sizes_of_folders" run sftponly $((P + 7)) sftp SFTP $U
         ;;
     login) login ;;
+    badnetwork) badnetwork ;;
     *) echo "unknown kind $kind" >&2; exit 2 ;;
     esac
 done

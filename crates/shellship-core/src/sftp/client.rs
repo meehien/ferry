@@ -5,10 +5,10 @@
 //! [`Pending`]), so callers keep many requests in flight; a writer task
 //! batches them onto the pipe and a reader task routes replies by id.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{BufMut, Bytes, BytesMut};
@@ -83,6 +83,24 @@ impl std::fmt::Display for SessionEnded {
 
 impl std::error::Error for SessionEnded {}
 
+/// Does this say that the connection was lost, or that the network is away? For
+/// what `ssh` says, which has no other sign of it.
+#[must_use]
+pub fn says_lost(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    let denied = ["permission denied", "host key", "cancelled"].iter().any(|w| m.contains(w));
+    !denied && ["connection", "broken pipe", "closed", "timed out", "timeout", "reset", "unreachable", "no route", "resolve"].iter().any(|w| m.contains(w))
+}
+
+/// The error with this text; a lost connection can be told from the others.
+pub(crate) fn why_ended(message: String) -> anyhow::Error {
+    if says_lost(&message) { SessionEnded(message).into() } else { anyhow::anyhow!(message) }
+}
+
+/// Old files that wait under these names until the new ones are in their place.
+/// Each next try for a file has the same temporary name.
+static ASIDE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
 /// A request that has been sent; await its reply with [`Pending::wait`].
 pub struct Pending(oneshot::Receiver<Reply>);
 
@@ -94,8 +112,13 @@ fn is_plain_name(name: &str) -> bool {
 }
 
 impl Pending {
-    pub async fn wait(self) -> Result<Response> {
-        match self.0.await {
+    pub async fn wait(mut self) -> Result<Response> {
+        self.answer().await
+    }
+
+    /// The same for a request that stays in a list until it has its answer.
+    pub(crate) async fn answer(&mut self) -> Result<Response> {
+        match (&mut self.0).await {
             Ok(Ok(r)) => Ok(r),
             Ok(Err(e)) => Err(SessionEnded(format!("{e:#}")).into()),
             Err(_) => Err(SessionEnded("SFTP channel closed".into()).into()),
@@ -158,6 +181,10 @@ impl Session {
                 // Go on when the login worked (the shared connection is up) but SFTP did not.
                 Err(e) if format!("{e:#}").contains("subsystem request failed") || master.logs_in().await => {
                     log(Level::Normal, &master.label(), || format!("The server's SFTP does not work: {e:#}. Trying its sftp-server program"));
+                }
+                // No login and no word of ssh why.
+                Err(e) if e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)) => {
+                    return Err(e.context("the connection was closed during the login"));
                 }
                 Err(e) => return Err(e),
             }
@@ -234,10 +261,7 @@ impl Session {
                     return Err(anyhow::Error::from(e).context("SFTP handshake failed"));
                 }
                 // ssh's own messages usually start with "ssh:" already.
-                if msg.starts_with("ssh:") {
-                    bail!("{msg}");
-                }
-                bail!("ssh: {msg}");
+                return Err(why_ended(if msg.starts_with("ssh:") { msg } else { format!("ssh: {msg}") }));
             }
         };
         if version.first() != Some(&SSH_FXP_VERSION) {
@@ -531,8 +555,10 @@ impl Session {
         let p = self.send(SSH_FXP_OPENDIR, |b| put_string(b, &self.enc(path)))?;
         let h = expect_handle(p.wait().await?).with_context(|| format!("listing {path}"))?;
         let mut out = Vec::new();
-        loop {
-            let p = self.send(SSH_FXP_READDIR, |b| put_string(b, &h.0))?;
+        // Two at a time: most listings end with the second answer.
+        let more = || self.send(SSH_FXP_READDIR, |b| put_string(b, &h.0));
+        let mut asked = std::collections::VecDeque::from([more()?, more()?]);
+        while let Some(p) = asked.pop_front() {
             match p.wait().await? {
                 Response::Name(entries) => out.extend(entries.into_iter().map(|e| self.dec(e)).filter(|e| is_plain_name(&e.name))),
                 Response::Status { code: StatusCode::Eof, .. } => break,
@@ -541,8 +567,10 @@ impl Session {
                     return Err(unexpected(r));
                 }
             }
+            asked.push_back(more()?);
         }
-        self.close(&h).await?;
+        // Its answer says nothing about the listing.
+        drop(self.send_close(&h)?);
         Ok(out)
     }
 
@@ -554,8 +582,11 @@ impl Session {
         if let Some(sh) = self.shell() {
             return sh.rmdir(path).await.with_context(|| format!("rmdir {path}"));
         }
-        let p = self.send(SSH_FXP_RMDIR, |b| put_string(b, &self.enc(path)))?;
-        expect_ok(p.wait().await?).with_context(|| format!("rmdir {path}"))
+        expect_ok(self.send_rmdir(path)?.wait().await?).with_context(|| format!("rmdir {path}"))
+    }
+
+    pub(crate) fn send_rmdir(&self, path: &str) -> Result<Pending> {
+        self.send(SSH_FXP_RMDIR, |b| put_string(b, &self.enc(path)))
     }
 
     pub async fn remove(&self, path: &str) -> Result<()> {
@@ -585,17 +616,39 @@ impl Session {
 
     /// Put a complete file in the place of `to`, which `exists` or not.
     pub(crate) async fn replace(&self, from: &str, to: &str, exists: bool) -> Result<()> {
-        if exists && self.shell().is_none() && !self.has_extension("posix-rename@openssh.com") {
+        if self.shell().is_none() && !self.has_extension("posix-rename@openssh.com") {
             // This server renames only to names that are free.
             let old = format!("{from}-old");
+            if !exists {
+                self.rename(from, to).await?;
+                // From a try that lost its connection between the two renames.
+                return self.remove_aside(from).await;
+            }
+            let _ = self.send_remove(&old)?;
+            // Also when the answer is lost.
+            ASIDE.lock().unwrap().insert(old.clone());
             self.rename(to, &old).await?;
             if let Err(e) = self.rename(from, to).await {
                 self.rename(&old, to).await.with_context(|| format!("the old file is now {old}"))?;
                 return Err(e);
             }
-            return self.remove(&old).await;
+            return self.remove_aside(from).await;
         }
         self.rename(from, to).await
+    }
+
+    /// Remove the old file that [`Session::replace`] has moved aside for `from`,
+    /// in this try or in an earlier one, if there is one.
+    pub(crate) async fn remove_aside(&self, from: &str) -> Result<()> {
+        let old = format!("{from}-old");
+        if !ASIDE.lock().unwrap().contains(&old) {
+            return Ok(());
+        }
+        match self.remove(&old).await {
+            Err(e) if !crate::transfer::is_not_found(&e) => return Err(e),
+            _ => ASIDE.lock().unwrap().remove(&old),
+        };
+        Ok(())
     }
 
     pub async fn readlink(&self, path: &str) -> Result<String> {

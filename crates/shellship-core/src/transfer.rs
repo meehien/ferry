@@ -16,13 +16,14 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::links::{self, Link};
+use crate::log::{Level, log};
 use crate::os::{FileExt, MetadataExt};
 use crate::parts::{self, Left, Ranges, Record, Source};
 use crate::place::{LocalFile, TempName};
@@ -119,6 +120,8 @@ pub struct Progress {
     /// Bytes that were there from an earlier try.
     pub skipped: AtomicU64,
     pub files: AtomicU64,
+    /// The next try has less to do than this one had.
+    kept: AtomicBool,
     /// The copies are being compared with their sources.
     pub checking: AtomicBool,
     paused: AtomicBool,
@@ -151,6 +154,21 @@ impl Progress {
     /// These need no transfer any more.
     pub fn skip(&self, n: u64) {
         self.skipped.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// Something is complete, or was put aside for the next try.
+    pub fn keep(&self) {
+        self.kept.store(true, Ordering::Relaxed);
+    }
+
+    pub fn has_kept(&self) -> bool {
+        self.kept.load(Ordering::Relaxed)
+    }
+
+    /// A file is complete.
+    pub(crate) fn finished_one(&self) {
+        self.files.fetch_add(1, Ordering::Relaxed);
+        self.keep();
     }
 
     pub fn pause(&self) {
@@ -336,7 +354,8 @@ impl Pool {
     /// The login goes on when the caller stops waiting: the next file has it.
     fn connection(&self, slot: usize) -> watch::Receiver<Helper> {
         let mut helpers = self.helpers.lock().unwrap();
-        if let Some(h) = helpers.get(&slot) {
+        // One that was lost is opened again.
+        if let Some(h) = helpers.get(&slot).filter(|h| !matches!(&*h.borrow(), Some(Some(s)) if s.is_closed())) {
             return h.clone();
         }
         let (tx, rx) = watch::channel(None);
@@ -437,6 +456,18 @@ impl Blocks {
         }
     }
 
+    /// These were taken, and the one who had them can't move them.
+    fn give_back(&self, blocks: impl Iterator<Item = (u64, u64)>) {
+        self.todo.lock().unwrap().extend(blocks.map(|(at, len)| (at, at + len)));
+        self.taken.send_replace(false);
+    }
+
+    /// Nobody has these yet.
+    fn are_left(&self) -> bool {
+        let end = self.end();
+        self.todo.lock().unwrap().iter().any(|(at, stop)| *at < (*stop).min(end))
+    }
+
     fn end_at(&self, at: u64) {
         self.end.fetch_min(at, Ordering::Relaxed);
     }
@@ -453,8 +484,13 @@ where
     F: Future<Output = Result<()>> + Send + 'static,
 {
     let mut tasks = JoinSet::new();
+    let first = own[0].clone();
+    let start = |tasks: &mut JoinSet<_>, s, helper| {
+        let work = work(s, helper);
+        tasks.spawn(async move { (helper, work.await) });
+    };
     for s in own {
-        tasks.spawn(work(s, false));
+        start(&mut tasks, s, false);
     }
     // Resolves to the session or to nothing; its work starts below.
     let mut helpers = JoinSet::new();
@@ -472,14 +508,24 @@ where
         tokio::select! {
             Some(h) = helpers.join_next() => {
                 if let Some(s) = h? {
-                    tasks.spawn(work(s, true));
+                    start(&mut tasks, s, true);
                 }
             }
-            Some(r) = tasks.join_next() => if let Err(e) = r.map_err(Into::into).flatten() {
+            Some(r) = tasks.join_next() => {
+                let (helper, r) = r?;
+                let Err(e) = r else { continue };
+                if helper && has_lost(&e) && !pool.is_closed() {
+                    log(Level::Detail, &pool.master.label(), || format!("Lost a further connection: {e:#}"));
+                    // The others may have ended already, with nothing left to take.
+                    if blocks.are_left() {
+                        start(&mut tasks, first.clone(), false);
+                    }
+                    continue;
+                }
                 // The others let go of the file before anything else happens to it.
                 tasks.shutdown().await;
                 return Err(e);
-            },
+            }
             else => return Ok(()),
         }
     }
@@ -507,7 +553,7 @@ impl Download {
         });
         let Some((record, left)) = record else { return Ok(Download { local: LocalFile::create(target, o.temporary, mode_of(attrs))?, record: None }) };
         match left {
-            Left::Part { temp, done } => match LocalFile::go_on(target, Path::new(&temp), done.end()) {
+            Left::Part { temp, done, .. } => match LocalFile::go_on(target, Path::new(&temp), done.end()) {
                 Some(local) => {
                     progress.skip(done.total());
                     record.start(&temp, done)?;
@@ -531,7 +577,7 @@ impl Download {
 
     /// `result`: of writing the file. It gets its name, or what is there of it
     /// waits for the next try, or it goes away.
-    async fn finish<T>(self, result: Result<T>) -> Result<T> {
+    async fn finish<T>(self, result: Result<T>, progress: &Arc<Progress>) -> Result<T> {
         let Download { mut local, record } = self;
         let e = match result {
             Ok(v) => {
@@ -549,9 +595,12 @@ impl Download {
         };
         if let Some(r) = record {
             if broke_off(&e) {
-                let file = local.file.clone();
+                let (file, progress) = (local.file.clone(), progress.clone());
                 let _ = tokio::task::spawn_blocking(move || {
                     save_local(&r, &r.done(), &file);
+                    if r.has_gained() {
+                        progress.keep();
+                    }
                     r.close();
                 }).await;
                 return Err(e);
@@ -625,8 +674,8 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
         return Ok(size);
     }
     let connections = connections_for(size, o);
-    // One stream can't go on in the middle of a file.
-    let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
+    // scp can't go on in the middle of a file.
+    let ranges = s0.shell().filter(|s| size >= parts::MIN_SIZE && s.has_ranges());
     let down = if s0.shell().is_some() && ranges.is_none() {
         Download { local: LocalFile::create(local, o.temporary, mode_of(&attrs))?, record: None }
     } else {
@@ -654,8 +703,8 @@ pub async fn get_file(pool: &Pool, remote: &str, local: &Path, o: &Options, prog
         Ok(got)
     };
     let r = work.await;
-    let got = down.finish(r).await?;
-    progress.files.fetch_add(1, Ordering::Relaxed);
+    let got = down.finish(r, progress).await?;
+    progress.finished_one();
     if let Some(done) = &o.finished {
         done.add(Path::new(remote), size, attrs.mtime, local);
     }
@@ -685,19 +734,66 @@ async fn read_file(pool: &Pool, own: Vec<Session>, remote: &str, attrs: &Attrs, 
     Ok(blocks.end())
 }
 
-/// Read blocks into `file` until none is left, keeping several in flight.
+/// How many requests are on their way. A slow link gets as many as it answers in
+/// a moment: what waits longer in a queue delays the listings, Stop and
+/// the record of what is done, and is lost with the connection.
+struct Pace {
+    now: usize,
+    most: usize,
+    /// The shortest time that an answer took: the way there and back.
+    way: Duration,
+}
+
+impl Pace {
+    const FIRST: usize = 2;
+
+    fn new(most: usize) -> Pace {
+        Pace { now: Pace::FIRST.min(most), most, way: Duration::MAX }
+    }
+
+    /// A request that left at this time has its answer.
+    fn answered(&mut self, sent: Instant) {
+        let took = sent.elapsed();
+        self.way = self.way.min(took);
+        let fast = took <= self.way.saturating_mul(2).saturating_add(Duration::from_millis(250));
+        self.now = if fast { (self.now + 1).min(self.most) } else { (self.now - 1).max(2.min(self.most)) };
+    }
+}
+
+/// Read blocks into `file` until none is left, keeping several in flight. Those
+/// that it could not get are for the others.
 async fn read_blocks(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
-    let window = window_for(blocks.chunk, o);
-    let mut inflight: VecDeque<(u64, u64, Pending)> = VecDeque::with_capacity(window);
+    let mut inflight = VecDeque::new();
+    let r = read_on(s, h, file, blocks, o, progress, &mut inflight).await;
+    if r.is_err() {
+        blocks.give_back(inflight.iter().map(|b| (b.0, b.1)));
+    }
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn read_on(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks, o: &Options, progress: &Progress, inflight: &mut VecDeque<(u64, u64, Instant, Pending)>) -> Result<()> {
+    let mut pace = Pace::new(window_for(blocks.chunk, o));
     loop {
         progress.gate().await?;
-        while inflight.len() < window
+        while inflight.len() < pace.now
             && let Some((at, len)) = blocks.take()
         {
-            inflight.push_back((at, len, s.send_read(h, at, len as u32)?));
+            match s.send_read(h, at, len as u32) {
+                Ok(p) => inflight.push_back((at, len, Instant::now(), p)),
+                Err(e) => {
+                    blocks.give_back([(at, len)].into_iter());
+                    return Err(e);
+                }
+            }
         }
-        let Some((off, len, p)) = inflight.pop_front() else { return Ok(()) };
-        match expect_data(p.wait().await?, len)? {
+        // It stays in the list until it has its answer.
+        let Some((off, len, sent, p)) = inflight.front_mut() else { return Ok(()) };
+        let (off, len, sent) = (*off, *len, *sent);
+        let data = expect_data(p.answer().await?, len)?;
+        inflight.pop_front();
+        pace.answered(sent);
+        match data {
             Some(data) => {
                 file.write_all_at(&data, off)?;
                 let got = data.len() as u64;
@@ -707,7 +803,7 @@ async fn read_blocks(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks,
                 if got < len {
                     // Short read: ask for the rest (rare once chunk <= server max).
                     let rest = s.send_read(h, off + got, (len - got) as u32)?;
-                    inflight.push_front((off + got, len - got, rest));
+                    inflight.push_front((off + got, len - got, Instant::now(), rest));
                 }
             }
             // The end of the file: stop asking past this point.
@@ -876,7 +972,7 @@ impl Upload {
 
     /// `result`: of writing the file. It gets its time and name, or what is
     /// there of it waits for the next try, or it goes away.
-    pub async fn finish(self, result: Result<()>, times: Option<Attrs>) -> Result<()> {
+    pub async fn finish(self, result: Result<()>, times: Option<Attrs>, progress: &Progress) -> Result<()> {
         let e = match result {
             Ok(()) => match self.commit(times).await {
                 Ok(()) => {
@@ -892,8 +988,14 @@ impl Upload {
         if let Some(r) = &self.record {
             if broke_off(&e) {
                 // The connection is still there when ShellShip is the one that ends.
-                if !self.s.is_closed() && self.sync().await.is_ok() {
+                let safe = if self.s.is_closed() { !self.s.has_extension("fsync@openssh.com") } else { self.sync().await.is_ok() };
+                if safe {
                     r.save(&r.done());
+                } else {
+                    r.save_sent();
+                }
+                if r.has_gained() {
+                    progress.keep();
                 }
                 r.close();
                 return Err(e);
@@ -953,7 +1055,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         return Ok(size);
     }
     let connections = connections_for(size, o);
-    let ranges = s0.shell().filter(|s| connections > 1 && s.has_ranges());
+    let ranges = s0.shell().filter(|s| size >= parts::MIN_SIZE && s.has_ranges());
     // An earlier transfer of the same file.
     let record = (o.temporary && size >= parts::MIN_SIZE && (s0.shell().is_none() || ranges.is_some())).then(|| {
         let key = format!("up\0{}\0{}\0{remote}", server_id(&pool.master), local.display());
@@ -968,7 +1070,7 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
             None => shell.put(&file, size, mode, mtime, remote, o.temporary, progress).await?,
         }
         set_mode(&s0, remote, o.rules.file_mode).await?;
-        progress.files.fetch_add(1, Ordering::Relaxed);
+        progress.finished_one();
         note(o, local, &meta, remote);
         return Ok(size);
     }
@@ -978,10 +1080,21 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
         let mut done = Ranges::default();
         let mut up = None;
         match left {
-            Left::Part { temp, done: d } if old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) => {
+            Left::Part { temp, done: d, sent } if old.as_ref().is_none_or(|x| x.can_go(pool.uid.get())) => {
                 up = Upload::go_on(&s0, remote, old.clone(), temp.clone(), d.end(), o).await;
-                if up.is_some() {
+                if let Some((up, _)) = &up {
                     done = d;
+                    if let Some(more) = still_there(pool, up, &file, &sent.without(&done)).await {
+                        more.iter().for_each(|(at, end)| done.add(at, end));
+                        progress.keep();
+                    }
+                } else if is_in_place(&s0, &temp, &sent, old.as_ref(), size, &meta, o).await {
+                    s0.remove_aside(&temp).await?;
+                    record.remove();
+                    progress.skip(size);
+                    progress.finished_one();
+                    note(o, local, &meta, remote);
+                    return Ok(size);
                 } else {
                     remove_remote_part(&s0, &temp).await;
                 }
@@ -1008,10 +1121,33 @@ async fn put_from(pool: &Pool, s0: Session, local: &Path, remote: &str, o: &Opti
     let n = channels_for(size, o.channels, pool.len());
     let own = if n == 1 { vec![s0] } else { (0..n).map(|i| pool.session(i).clone()).collect() };
     let r = write_file(pool, (own, h), &up.path, &file, size, up.record.clone(), o, progress).await;
-    up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
-    progress.files.fetch_add(1, Ordering::Relaxed);
+    up.finish(r, o.preserve.then(|| times_of(&meta)), progress).await?;
+    progress.finished_one();
     note(o, local, &meta, remote);
     Ok(size)
+}
+
+/// The parts that the server had only acknowledged when the connection broke,
+/// and that it has now on its disk.
+async fn still_there(pool: &Pool, up: &Upload, file: &Arc<File>, sent: &Ranges) -> Option<Ranges> {
+    let units = crate::ranges::units(sent);
+    if units.is_empty() {
+        return None;
+    }
+    // Where the server runs no commands, there are none of them.
+    let theirs = crate::shell::sums(&pool.master, &up.path, &units).await.ok()?;
+    let same = crate::ranges::same(file.clone(), units, theirs).await.ok()??;
+    up.sync().await.is_ok().then_some(same)
+}
+
+/// Did the last try end after all of the file had its name? Then only the
+/// server's answer is missing: nothing is left under the temporary name, and
+/// the target has the size and the time that it was given.
+async fn is_in_place(s: &Session, temp: &str, sent: &Ranges, old: Option<&Old>, size: u64, meta: &std::fs::Metadata, o: &Options) -> bool {
+    o.preserve
+        && sent.missing(size).is_empty()
+        && old.is_some_and(|x| x.attrs.size == Some(size) && x.attrs.mtime == times_of(meta).mtime)
+        && s.lstat(temp).await.is_err_and(|e| is_not_found(&e))
 }
 
 /// This upload is finished.
@@ -1060,28 +1196,49 @@ async fn write_file(pool: &Pool, (own, first): (Vec<Session>, Handle), remote: &
 
 /// A request on its way that belongs to an upload.
 enum Sent {
-    Block(u64, u64, Pending),
+    Block(u64, u64, Instant, Pending),
     /// These parts are on the server's disk with its answer.
     Sync(Ranges, Pending),
 }
 
 async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress) -> Result<()> {
-    let window = window_for(blocks.chunk, o);
-    let mut inflight: VecDeque<Sent> = VecDeque::with_capacity(window);
+    let mut inflight = VecDeque::new();
+    let r = write_on(s, h, file, blocks, o, progress, &mut inflight).await;
+    if r.is_err() {
+        blocks.give_back(inflight.iter().filter_map(|b| if let Sent::Block(at, len, ..) = b { Some((*at, *len)) } else { None }));
+    }
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn write_on(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress, inflight: &mut VecDeque<Sent>) -> Result<()> {
+    let mut pace = Pace::new(window_for(blocks.chunk, o));
     let mut buf = vec![0u8; blocks.chunk as usize];
     loop {
         progress.gate().await?;
-        while inflight.len() < window
+        while inflight.len() < pace.now
             && let Some((at, len)) = blocks.take()
         {
             let data = &mut buf[..len as usize];
             file.read_exact_at(data, at)?;
-            inflight.push_back(Sent::Block(at, len, s.send_write(h, at, data)?));
+            match s.send_write(h, at, data) {
+                Ok(p) => inflight.push_back(Sent::Block(at, len, Instant::now(), p)),
+                Err(e) => {
+                    blocks.give_back([(at, len)].into_iter());
+                    return Err(e);
+                }
+            }
         }
-        let Some(sent) = inflight.pop_front() else { return Ok(()) };
+        // It stays in the list until it has its answer.
+        let Some(sent) = inflight.front_mut() else { return Ok(()) };
+        let answer = match sent {
+            Sent::Block(_, _, _, p) | Sent::Sync(_, p) => p.answer().await?,
+        };
+        let sent = inflight.pop_front().expect("it was there");
         match sent {
-            Sent::Block(at, len, p) => {
-                expect_ok(p.wait().await?)?;
+            Sent::Block(at, len, left, _) => {
+                expect_ok(answer)?;
+                pace.answered(left);
                 progress.add(len);
                 blocks.wrote(at, len);
                 if let Some(r) = &blocks.record
@@ -1094,8 +1251,8 @@ async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: 
                     }
                 }
             }
-            Sent::Sync(done, p) => {
-                let synced = expect_ok(p.wait().await?).is_ok();
+            Sent::Sync(done, _) => {
+                let synced = expect_ok(answer).is_ok();
                 if let Some(r) = &blocks.record {
                     r.save(if synced { &done } else { const { &Ranges::none() } });
                 }
@@ -1224,7 +1381,7 @@ pub async fn get_tree(pool: &Pool, remote_dir: &str, local_dir: &Path, o: &Optio
         let (rel, folder, dir, depth, entries) = r?;
         let entries = match entries {
             Ok(e) => e,
-            Err(e) if pool.is_closed() => return Err(e),
+            Err(e) if pool.is_closed() || has_lost(&e) => return Err(e),
             Err(e) => {
                 stats.errors.push(format!("{folder}: {e:#}"));
                 continue;
@@ -1349,23 +1506,26 @@ pub(crate) fn tally(stats: &mut TreeStats, r: Result<u64>, pool: &Pool) -> Resul
 async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
     let size = attrs.size.unwrap_or(0);
-    let small = s.shell().is_none().then(|| chunk_for_read(s, o) as u64).filter(|chunk| size <= chunk * window_for(*chunk, o) as u64);
+    let small = s.shell().is_none().then(|| chunk_for_read(s, o) as u64).filter(|chunk| size < parts::MIN_SIZE && size <= chunk * window_for(*chunk, o) as u64);
+    // The same for a shell: scp can't go on in the middle of a file.
+    let ranges = size >= parts::MIN_SIZE && s.shell().is_some_and(|sh| sh.has_ranges());
     let opened = match small {
         Some(_) => Some(expect_handle(s.send_open(remote, SSH_FXF_READ, &Attrs::default())?.wait().await?)?),
         None => None,
     };
     let down = match s.shell() {
-        Some(_) => Download { local: LocalFile::create(local, o.temporary, mode_of(attrs))?, record: None },
-        None => Download::new(pool, remote, local, attrs, o, progress)?,
+        Some(_) if !ranges => Download { local: LocalFile::create(local, o.temporary, mode_of(attrs))?, record: None },
+        _ => Download::new(pool, remote, local, attrs, o, progress)?,
     };
     let file = down.local.file.clone();
     let work = async {
         let reached = match (s.shell(), opened) {
+            (Some(_), _) if ranges => crate::ranges::get(pool, remote, file.clone(), attrs, 1, down.record.clone(), progress).await?,
             (Some(shell), _) => shell.get(remote, &file, progress).await?,
             (None, Some(h)) => read_small(pool, s, h, remote, &file, attrs, o, progress).await?,
             (None, None) => read_file(pool, vec![s.clone()], remote, attrs, &file, down.record.clone(), o, progress).await?,
         };
-        if s.shell().is_none() {
+        if s.shell().is_none() || ranges {
             file.set_len(reached)?;
         }
         if o.preserve {
@@ -1378,8 +1538,8 @@ async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &A
         Ok(reached)
     };
     let r = work.await;
-    let reached = down.finish(r).await?;
-    progress.files.fetch_add(1, Ordering::Relaxed);
+    let reached = down.finish(r, progress).await?;
+    progress.finished_one();
     Ok(reached)
 }
 
@@ -1482,6 +1642,7 @@ pub async fn put_tree(pool: &Pool, local_dir: &Path, remote_dir: &str, o: &Optio
             // "Failure" usually means it already exists.
             match s0.stat(&path).await {
                 Ok(a) if a.is_dir() => there.push(path),
+                Err(lost) if has_lost(&lost) => return Err(lost.context(format!("mkdir {path}"))),
                 _ => bail!("mkdir {path}: {e:#}"),
             }
         } else {
@@ -1611,7 +1772,7 @@ async fn list_files(pool: &Pool, dirs: Vec<String>, o: &Options) -> Result<HashM
         let (dir, list) = r?;
         let list = match list {
             Ok(l) => l,
-            Err(e) if pool.is_closed() => return Err(e),
+            Err(e) if pool.is_closed() || has_lost(&e) => return Err(e),
             // A folder that can be written and not read.
             Err(_) => continue,
         };
@@ -1631,18 +1792,18 @@ async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Opti
     let file = File::open(local)?;
     let meta = file.metadata()?;
     let size = meta.len();
-    if let Some(shell) = s.shell() {
+    if let Some(shell) = s.shell().filter(|s| size < parts::MIN_SIZE || !s.has_ranges()) {
         shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
         set_mode(s, remote, o.rules.file_mode).await?;
-        progress.files.fetch_add(1, Ordering::Relaxed);
+        progress.finished_one();
     } else if size >= parts::MIN_SIZE {
         // On its own it can go on after a break.
         put_from(pool, s.clone(), local, remote, &Options { channels: 1, ..o.clone() }, progress).await?;
     } else {
         let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
         let r = write_small(pool, s, h, &up.path, file, size, o, progress).await;
-        up.finish(r, o.preserve.then(|| times_of(&meta))).await?;
-        progress.files.fetch_add(1, Ordering::Relaxed);
+        up.finish(r, o.preserve.then(|| times_of(&meta)), progress).await?;
+        progress.finished_one();
     }
     note(o, local, &meta, remote);
     Ok(size)
@@ -1726,6 +1887,20 @@ pub fn is_not_found(e: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pace_for_each_link() {
+        let took = |p: &mut Pace, ms: u64| p.answered(Instant::now().checked_sub(Duration::from_millis(ms)).unwrap());
+        // A long way does not slow it down.
+        let mut p = Pace::new(64);
+        (0..62).for_each(|_| took(&mut p, 600));
+        assert_eq!(p.now, 64);
+        // Answers that wait in a queue do.
+        (0..100).for_each(|_| took(&mut p, 5000));
+        assert_eq!(p.now, 2);
+        (0..100).for_each(|_| took(&mut p, 1400));
+        assert_eq!((p.now, Pace::new(1).now), (64, 1));
+    }
 
     #[test]
     fn names_that_differ_in_case_only() {

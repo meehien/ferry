@@ -53,8 +53,8 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - Windows can't have some characters in names, so `a:b` is stored as `a%3Ab` there;
   - if two names in a folder differ only in upper and lower case and the disk takes them for the same, then the second one gets a number (`readme 2.txt`).
 - **Safe transfers:** a file has a hidden temporary name (`.name.….shellship-part`) in the same folder until it is complete, and only then takes the place of the old one. So a transfer that breaks leaves the old file as it was.
-  - After a lost connection ShellShip connects again and goes on with what is already there. A server that says nothing for 80 seconds counts as lost too, unless `ServerAliveInterval` is in `~/.ssh/config` or in the options of the connection. A transfer gets 10 more tries (Settings > Transfers), and only the tries that copy nothing are counted;
-  - it does the same for files of 16 MiB or more when it was closed or killed, if the source still has the same size and time;
+  - After a lost connection ShellShip connects again and goes on with what is already there. A server that says nothing for 80 seconds counts as lost too, unless `ServerAliveInterval` is in `~/.ssh/config` or in the options of the connection, and one that does not answer a new connection for 30 seconds (`ConnectTimeout`). A transfer gets 10 more tries (Settings > Transfers), and only the tries that copy nothing are counted;
+  - it does the same for files of 4 MiB or more when it was closed or killed, if the source still has the same size and time;
   - links, files with several names (hard links), files of another owner and files in a folder where you can't create new ones are written in place, because a replacement would break them;
   - symbolic links inside a folder stay links. A downloaded link that can lead out of the folder is left out and listed as failed, and a move then keeps the source;
   - Settings > Transfers turns the temporary names off, and each connection can have its own choice.
@@ -129,7 +129,7 @@ Both take folders and `sftp://user@host:port/path` on the command line and open 
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer; containers for the Windows and macOS builds |
 | `crates/shellship-cli` | `shellship-cli`, the engine and syncs from the command line (scripts, testing, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |
-| `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox, and logins of every kind, each with both SSH engines |
+| `scripts/test-integration.sh` | Integration tests against throwaway servers: OpenSSH with and without SFTP, Dropbear with BusyBox, and logins of every kind, each with both SSH engines. `KINDS=badnetwork` puts a slow or breaking network between (30 minutes) |
 | `docs/layout.md`, `scripts/layout-check/` | How windows get their sizes, names and menus from one place, and the check that finds cut text, overlaps and edges that are not aligned |
 | `docker/Dockerfile` | Build/test image (Arch: Rust, GTK4, libadwaita, OpenSSH, Dropbear, BusyBox, rsync) |
 

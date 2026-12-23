@@ -18,7 +18,7 @@ use tokio::sync::Semaphore;
 use crate::log::{Level, log};
 use crate::os::FileExt;
 use crate::channel::{Channel, Output, Reader, Stderr, Writer};
-use crate::sftp::{Attrs, DirEntry, SessionEnded, StatusCode, status_error};
+use crate::sftp::{Attrs, DirEntry, SessionEnded, StatusCode, status_error, why_ended};
 use crate::place::TempName;
 use crate::ssh::Master;
 use crate::transfer::{Progress, beside, split_remote};
@@ -170,9 +170,9 @@ fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// What ssh or the login shell said when a command could not run.
 pub(crate) fn not_run(code: i32, stderr: &str) -> anyhow::Error {
     match (code, stderr) {
-        (_, e) if e.starts_with("ssh:") => anyhow::anyhow!("{e}"),
-        (255, "") => anyhow::anyhow!("ssh: connection closed"),
-        (255, e) => anyhow::anyhow!("ssh: {e}"),
+        (_, e) if e.starts_with("ssh:") => why_ended(e.into()),
+        (255, "") => why_ended("ssh: connection closed".into()),
+        (255, e) => why_ended(format!("ssh: {e}")),
         (_, "") => anyhow::anyhow!("the server does not run commands (exit status {code})"),
         (_, e) => anyhow::anyhow!("the server does not run commands: {e}"),
     }
@@ -732,7 +732,8 @@ impl Shell {
             t.acknowledge().await?;
             let n = t.receive(file, size, progress).await?;
             if n < size {
-                bail!("connection closed");
+                // All files that were on their way end so: none of them is at fault.
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "connection closed").into());
             }
             t.status().await?;
             t.acknowledge().await?;
@@ -797,12 +798,7 @@ impl Shell {
     /// The SHA-1 of parts of a file, given in units of 1 MiB (start and count).
     /// Shorter when the server can't tell.
     pub(crate) async fn sums(&self, path: &str, parts: &[(u64, u64)]) -> Result<Vec<String>> {
-        let mut s = self.start().add("p=").path(path).add("\n");
-        for (at, n) in parts {
-            s = s.add(&format!("dd if=\"$p\" bs=1048576 skip={at} count={n} 2>/dev/null | sha1sum\n"));
-        }
-        let out = self.run(s.add(":\n")).await?;
-        Ok(String::from_utf8_lossy(&out).lines().filter_map(|l| l.split_whitespace().next()).map(String::from).collect())
+        Ok(sums_in(&self.run(sums_of(self.start(), path, parts)).await?))
     }
 
     pub(crate) async fn transfer(&self, path: &str, body: &str) -> Result<Transfer> {
@@ -834,6 +830,24 @@ impl Shell {
         })
         .await
     }
+}
+
+/// The commands of [`Shell::sums`].
+fn sums_of<'a>(s: Script<'a>, path: &str, parts: &[(u64, u64)]) -> Script<'a> {
+    let mut s = s.add("p=").path(path).add("\n");
+    for (at, n) in parts {
+        s = s.add(&format!("dd if=\"$p\" bs=1048576 skip={at} count={n} 2>/dev/null | sha1sum\n"));
+    }
+    s.add(":\n")
+}
+
+fn sums_in(out: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(out).lines().filter_map(|l| l.split_whitespace().next()).map(String::from).collect()
+}
+
+/// The same as [`Shell::sums`] where the files are seen over SFTP.
+pub(crate) async fn sums(master: &Master, path: &str, parts: &[(u64, u64)]) -> Result<Vec<String>> {
+    Ok(sums_in(&master.exec(sums_of(Script(master, Vec::new()), path, parts).1).await?))
 }
 
 // The three steps of an upload to `$p`: LOOK, `create` and `commit`. `$q` is the

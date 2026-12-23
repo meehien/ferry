@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
@@ -16,6 +16,7 @@ use tokio::process::Command;
 
 use crate::channel::Channel;
 use crate::log::{CONNECTIONS, Level, log};
+use crate::native::config::Proxy;
 use crate::native::{Native, Request};
 use crate::shell::Caps;
 
@@ -55,6 +56,9 @@ const SHARED: bool = !cfg!(windows);
 /// answer. Then the connection is lost, and the transfer goes on over a new one.
 pub(crate) const ALIVE_INTERVAL: u64 = 20;
 pub(crate) const ALIVE_MAX: usize = 3;
+/// Seconds for a server to answer at all. Without a limit, the system asks a server that says nothing for minutes, and
+/// one that takes the connection and then says nothing is waited for without an end.
+pub(crate) const CONNECT_TIMEOUT: u64 = 30;
 
 /// Is `ssh` in the PATH?
 pub fn openssh_installed() -> bool {
@@ -129,8 +133,10 @@ pub struct Master {
     native: Option<Arc<Native>>,
     /// Further connections were tried and could not log in.
     no_helpers: Arc<AtomicBool>,
-    /// The user has set how the connection is kept alive.
-    alive_given: Arc<OnceLock<bool>>,
+    /// The highest slot that was tried.
+    last_slot: Arc<AtomicUsize>,
+    /// The user has set how the connection is kept alive, and how long a server has to answer.
+    given: Arc<OnceLock<(bool, bool)>>,
 }
 
 impl Master {
@@ -138,7 +144,7 @@ impl Master {
         let control_dir = crate::private::runtime_dir();
         crate::private::make_dir(&control_dir).with_context(|| format!("creating {}", control_dir.display()))?;
         let native = target.engine.is_built_in().then(|| Arc::new(Native::new(target.clone())));
-        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default(), alive_given: Default::default() })
+        Ok(Self { target, control_dir, slot: 0, negotiated: Default::default(), native, no_helpers: Default::default(), last_slot: Default::default(), given: Default::default() })
     }
 
     /// The same destination over a separate TCP connection (its own
@@ -155,6 +161,7 @@ impl Master {
         if self.no_helpers.load(Ordering::Relaxed) {
             return None;
         }
+        self.last_slot.fetch_max(slot, Ordering::Relaxed);
         let m = self.with_slot(slot);
         let r = async {
             let s = crate::sftp::Session::open(&m).await?;
@@ -165,11 +172,16 @@ impl Master {
             }
             anyhow::Ok(s)
         };
-        let r = r.await.map_err(|e| log(Level::Detail, &self.label(), || format!("No further connection without a question: {e:#}"))).ok();
+        let r = r.await;
+        let lost = r.as_ref().is_err_and(crate::transfer::has_lost);
+        let r = r.map_err(|e| log(Level::Detail, &self.label(), || format!("No further connection without a question: {e:#}"))).ok();
         if r.is_some() {
             log(Level::Detail, &self.label(), || format!("Connection {} for large files", slot + 1));
         } else {
-            self.no_helpers.store(true, Ordering::Relaxed);
+            // A network that is away says nothing about the login.
+            if !lost {
+                self.no_helpers.store(true, Ordering::Relaxed);
+            }
         }
         r
     }
@@ -229,7 +241,14 @@ impl Master {
         }
         // A network that goes away says nothing. Without these a download would wait for ever. An option goes before
         // the user's own config, so that is asked first.
-        if !*self.alive_given.get_or_init(|| crate::native::config::resolve(&self.target).is_ok_and(|c| c.alive_given)) {
+        let (alive, timeout) = *self.given.get_or_init(|| crate::native::config::resolve(&self.target).map_or((false, false), |c| {
+            // With a jump host or a proxy command the time runs while the user answers its questions.
+            (c.alive_given, c.timeout_given || !matches!(c.proxy, Proxy::None))
+        }));
+        if !timeout {
+            args.extend::<[String; 2]>(["-o".into(), format!("ConnectTimeout={CONNECT_TIMEOUT}")]);
+        }
+        if !alive {
             args.extend::<[String; 4]>(["-o".into(), format!("ServerAliveInterval={ALIVE_INTERVAL}"), "-o".into(), format!("ServerAliveCountMax={ALIVE_MAX}")]);
         }
         args.extend::<[String; 12]>([
@@ -308,6 +327,12 @@ impl Master {
             // OpenSSH gives each channel its own process and buffer.
             None => self.open_exec(remote_command).await,
         }
+    }
+
+    /// Does file data share the connection with everything else? The built-in
+    /// engine keeps one for it, and without sharing each command has its own.
+    pub(crate) fn shares_bulk(&self) -> bool {
+        SHARED && self.native.is_none()
     }
 
     /// The built-in engine, if it carries this connection.
@@ -402,7 +427,7 @@ impl Master {
         cmd.status().await.is_ok_and(|s| s.code() != Some(255))
     }
 
-    /// Close the shared connection.
+    /// Close the shared connection and the further ones.
     pub async fn close(&self) -> Result<()> {
         if let Some(n) = &self.native {
             n.close().await;
@@ -411,11 +436,11 @@ impl Master {
         if !SHARED {
             return Ok(());
         }
-        let mut cmd = self.command();
-        cmd.arg("-O").arg("exit").arg("--").arg(&self.target.host)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        cmd.status().await?;
+        for slot in 0..=self.last_slot.load(Ordering::Relaxed) {
+            let mut cmd = self.with_slot(slot).command();
+            cmd.arg("-O").arg("exit").arg("--").arg(&self.target.host).stdout(Stdio::null()).stderr(Stdio::null());
+            cmd.status().await?;
+        }
         Ok(())
     }
 }
@@ -431,12 +456,16 @@ mod tests {
 
     #[test]
     fn a_silent_network_is_noticed() {
-        let args = |options: &[&str]| {
+        let named = |options: &[&str], name: &str| {
             let target = Target { options: options.iter().map(|o| o.to_string()).collect(), engine: Engine::OpenSsh, ..Target::new("shellship-test.invalid") };
-            Master::new(target).unwrap().ssh_args().into_iter().filter(|a| a.starts_with("ServerAlive")).collect::<Vec<_>>()
+            Master::new(target).unwrap().ssh_args().into_iter().filter(|a| a.starts_with(name)).collect::<Vec<_>>()
         };
+        let (args, limit) = (|o: &[&str]| named(o, "ServerAlive"), |o: &[&str]| named(o, "ConnectTimeout"));
         assert_eq!(args(&[]), ["ServerAliveInterval=20", "ServerAliveCountMax=3"]);
         assert_eq!(args(&["ServerAliveInterval=300"]), ["ServerAliveInterval=300"]);
         assert_eq!(args(&["ServerAliveInterval=0"]), ["ServerAliveInterval=0"]);
+        // The first one counts.
+        assert_eq!(limit(&[]), ["ConnectTimeout=30"]);
+        assert_eq!(limit(&["ConnectTimeout=7"]), ["ConnectTimeout=7"]);
     }
 }

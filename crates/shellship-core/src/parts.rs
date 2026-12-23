@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Smaller files start again.
-pub(crate) const MIN_SIZE: u64 = 16 << 20;
+/// Smaller files start again. A slow link needs seconds for one of this size.
+pub(crate) const MIN_SIZE: u64 = 4 << 20;
 /// A record is written after this many new bytes, or this much time.
 const STEP: u64 = 64 << 20;
 const PERIOD: Duration = Duration::from_secs(10);
@@ -58,6 +58,17 @@ impl Ranges {
         out
     }
 
+    /// The parts that the other one does not have.
+    pub fn without(&self, other: &Ranges) -> Ranges {
+        let mut out = Ranges::none();
+        for (start, end) in other.missing(self.end()) {
+            for (a, b) in self.iter() {
+                out.add(a.max(start), b.min(end));
+            }
+        }
+        out
+    }
+
     pub fn total(&self) -> u64 {
         self.0.iter().map(|r| r.1 - r.0).sum()
     }
@@ -96,8 +107,9 @@ pub(crate) struct Source {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Left {
     Nothing,
-    /// A temporary file, and what is in it.
-    Part { temp: String, done: Ranges },
+    /// A temporary file, and what is in it. `sent`: also these, when the
+    /// server still has them (it may have restarted since).
+    Part { temp: String, done: Ranges, sent: Ranges },
     /// The source has changed: the temporary file is of no use.
     Stale { temp: String },
 }
@@ -105,6 +117,8 @@ pub(crate) enum Left {
 struct State {
     done: Ranges,
     saved: u64,
+    /// What was there when this transfer began.
+    first: u64,
     last: Instant,
     saving: bool,
     /// Another transfer may have the file now.
@@ -147,18 +161,20 @@ fn parse(text: &str, header: &str, key: &str) -> Left {
     let Some(rest) = text.strip_prefix(&key) else { return Left::Nothing };
     let same = text.starts_with(header);
     let mut temp = None;
-    let mut done = Ranges::default();
+    let (mut done, mut sent) = (Ranges::default(), Ranges::default());
     // A line without its end was not written completely.
     for line in rest.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n')) {
         if let Some(t) = line.strip_prefix("temp ") {
             temp = Some(unescape(t));
-            done = Ranges::default();
+            (done, sent) = Default::default();
         } else if let Some(r) = line.strip_prefix("done ").and_then(Ranges::parse) {
             done = r;
+        } else if let Some(r) = line.strip_prefix("sent ").and_then(Ranges::parse) {
+            sent = r;
         }
     }
     match temp {
-        Some(temp) if same => Left::Part { temp, done },
+        Some(temp) if same => Left::Part { temp, done, sent },
         Some(temp) => Left::Stale { temp },
         None => Left::Nothing,
     }
@@ -184,7 +200,7 @@ impl Record {
         let _ = file.read_to_string(&mut text);
         let header = format!("{}\nsource {} {}.{}\n", escape(key), source.size, source.mtime.0, source.mtime.1);
         let left = parse(&text, &header, key);
-        let state = State { done: Ranges::default(), saved: 0, last: Instant::now(), saving: false, closed: false };
+        let state = State { done: Ranges::default(), saved: 0, first: 0, last: Instant::now(), saving: false, closed: false };
         Some((Record { path, file: Mutex::new(file), header, state: Mutex::new(state) }, left))
     }
 
@@ -192,6 +208,7 @@ impl Record {
     pub fn start(&self, temp: &str, done: Ranges) -> std::io::Result<()> {
         let mut s = self.state.lock().unwrap();
         s.saved = done.total();
+        s.first = s.saved;
         s.last = Instant::now();
         let mut f = self.file.lock().unwrap();
         f.set_len(0)?;
@@ -229,6 +246,20 @@ impl Record {
         if !s.closed && done.total() > s.saved && self.file.lock().unwrap().write_all(format!("done {}\n", done.text()).as_bytes()).is_ok() {
             s.saved = done.total();
         }
+    }
+
+    /// The server has acknowledged all that is done. Whether it is on its disk is not known.
+    pub fn save_sent(&self) {
+        let s = self.state.lock().unwrap();
+        if !s.closed && s.done.total() > s.saved {
+            let _ = self.file.lock().unwrap().write_all(format!("sent {}\n", s.done.text()).as_bytes());
+        }
+    }
+
+    /// The next transfer has less to do than this one had.
+    pub fn has_gained(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.saved > s.first
     }
 
     /// Nothing is left to go on with.
@@ -296,7 +327,7 @@ mod tests {
     fn records() {
         let dir = crate::private::new_temp_dir("shellship-parts").unwrap();
         let source = Source { size: 1 << 30, mtime: (7, 5) };
-        let part = |temp: &str, ranges: &[(u64, u64)]| Left::Part { temp: temp.into(), done: Ranges(ranges.to_vec()) };
+        let part = |temp: &str, ranges: &[(u64, u64)]| Left::Part { temp: temp.into(), done: Ranges(ranges.to_vec()), sent: Ranges::none() };
         let (r, left) = Record::open_in(&dir, "up\nbox:/a", source).unwrap();
         assert_eq!(left, Left::Nothing);
         r.start("/tmp/new\nline\\n", Ranges::default()).unwrap();
@@ -328,6 +359,29 @@ mod tests {
         // Another transfer with the same number.
         assert_eq!(parse("other\nsource 1 2.3\ntemp /x\n", "k\nsource 1 2.3\n", "k"), Left::Nothing);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn acknowledged_parts() {
+        let dir = crate::private::new_temp_dir("shellship-parts").unwrap();
+        let source = Source { size: 100, mtime: (7, 5) };
+        let (r, _) = Record::open_in(&dir, "k", source).unwrap();
+        r.start("/t", Ranges::default()).unwrap();
+        r.add(0, 10);
+        r.save(&r.done());
+        assert!(r.has_gained());
+        r.add(20, 10);
+        r.save_sent();
+        drop(r);
+        let (r, left) = Record::open_in(&dir, "k", source).unwrap();
+        let Left::Part { done, sent, .. } = left else { panic!("{left:?}") };
+        assert_eq!((&done, &sent), (&Ranges(vec![(0, 10)]), &Ranges(vec![(0, 10), (20, 30)])));
+        assert_eq!(sent.without(&done), Ranges(vec![(20, 30)]));
+        // What was there before is no progress.
+        r.start("/t", sent).unwrap();
+        r.save(&r.done());
+        assert!(!r.has_gained());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

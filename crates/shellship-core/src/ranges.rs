@@ -167,13 +167,23 @@ async fn run(pool: &Pool, job: Job, same: SameFile, connections: usize) -> Resul
     let job = Arc::new(job);
     let mut tasks = JoinSet::new();
     let (j, first) = (job.clone(), pool.session(0).clone());
+    // Where file data and the user's own commands would share a connection, on
+    // a slow link each command would wait for all the data before it.
+    let own = usize::from(pool.master.shares_bulk());
+    let p = pool.clone();
     tasks.spawn(async move {
+        if own == 1
+            && let Some(helper) = p.helper(1, &j.remote, same).await
+            && let Some(s) = helper.shell()
+        {
+            return j.work(s, false).await;
+        }
         match first.shell() {
             Some(s) => j.work(s, true).await,
             None => Ok(()),
         }
     });
-    for slot in 1..connections {
+    for slot in 1 + own..connections + own {
         let (j, pool) = (job.clone(), pool.clone());
         tasks.spawn(async move {
             let mut full = j.board.full.subscribe();
@@ -224,8 +234,11 @@ pub(crate) async fn put(pool: &Pool, shell: &Shell, file: Arc<File>, attrs: &Att
     };
     let mut place = None;
     match left {
-        Left::Part { temp, done } => match arrived(shell, &file, &temp, &done).await {
-            Ok(Some(done)) => place = Some((temp, done)),
+        Left::Part { temp, done, .. } => match arrived(shell, &file, &temp, &done).await {
+            Ok(Some(done)) => {
+                progress.keep();
+                place = Some((temp, done));
+            }
             // Checked in vain because the connection broke again: next time.
             Err(e) if shell.is_closed() => return Err(e),
             _ => remove_remote_part(pool.session(0), &temp).await,
@@ -280,15 +293,28 @@ async fn arrived(shell: &Shell, file: &Arc<File>, temp: &str, sent: &Ranges) -> 
     if !temp.ends_with(crate::place::SUFFIX) {
         return Ok(None);
     }
-    let units: Vec<(u64, u64)> = sent.iter().flat_map(|(at, end)| {
-        let (first, last) = (at.div_ceil(UNIT), end / UNIT);
-        (first..last).step_by(CHECKED as usize).map(move |u| (u, CHECKED.min(last - u)))
-    }).collect();
+    let units = units(sent);
     let theirs = shell.sums(temp, &units).await?;
+    same(file.clone(), units, theirs).await
+}
+
+/// The whole units in these parts, some at a time (start and count). The last
+/// ones of each part one by one: the end of it was still on its way when the
+/// connection broke, and must not take with it what had arrived.
+pub(crate) fn units(sent: &Ranges) -> Vec<(u64, u64)> {
+    sent.iter().flat_map(|(at, end)| {
+        let (first, last) = (at.div_ceil(UNIT), end / UNIT);
+        let single = last.saturating_sub(CHECKED).max(first);
+        let single = first + (single - first) / CHECKED * CHECKED;
+        (first..single).step_by(CHECKED as usize).map(|u| (u, CHECKED)).chain((single..last).map(|u| (u, 1)))
+    }).collect()
+}
+
+/// Those of the units whose checksum at the server is that of the file here.
+pub(crate) async fn same(file: Arc<File>, units: Vec<(u64, u64)>, theirs: Vec<String>) -> Result<Option<Ranges>> {
     if theirs.len() != units.len() {
         return Ok(None);
     }
-    let file = file.clone();
     tokio::task::spawn_blocking(move || {
         let mut done = Ranges::none();
         let mut buf = vec![0; UNIT as usize];
@@ -310,6 +336,28 @@ async fn arrived(shell: &Shell, file: &Arc<File>, temp: &str, sent: &Ranges) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the units that had not arrived are sent again.
+    #[tokio::test]
+    async fn units_that_arrived() {
+        let ranges = |parts: &[(u64, u64)]| {
+            let mut r = Ranges::none();
+            parts.iter().for_each(|(at, end)| r.add(at * UNIT, end * UNIT));
+            r
+        };
+        assert_eq!(units(&ranges(&[(3, 5)])), [(3, 1), (4, 1)]);
+        let u = units(&ranges(&[(0, 40)]));
+        assert_eq!((u[0], u[1], u.len()), ((0, 16), (16, 1), 25));
+        // 10 MiB were sent, the last two did not arrive.
+        let path = std::env::temp_dir().join(format!("shellship-units-{}", std::process::id()));
+        std::fs::write(&path, vec![7; 10 * UNIT as usize]).unwrap();
+        let sent = units(&ranges(&[(0, 10)]));
+        let sum = Sha1::digest(vec![7; UNIT as usize]).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let theirs = sent.iter().map(|(at, _)| if *at < 8 { sum.clone() } else { String::from("none") }).collect();
+        let done = same(Arc::new(File::open(&path).unwrap()), sent, theirs).await.unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(done.unwrap().iter().collect::<Vec<_>>(), [(0, 8 * UNIT)]);
+    }
 
     #[test]
     fn every_byte_once() {

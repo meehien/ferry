@@ -33,7 +33,7 @@ pub fn run(id: &str) {
         "forward" => t.browser.forward(),
         "go-up" => t.browser.up(),
         "go-home" => t.browser.navigate(Location::home()),
-        "reload" => t.browser.reload(),
+        "reload" => t.browser.reload_now(),
         "quick-open" => sheets::small::quick_open(""),
         "add-favorite" => {
             let loc = t.loc();

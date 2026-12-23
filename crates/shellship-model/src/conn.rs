@@ -3,7 +3,7 @@
 //! asks while the first is still connecting waits for the same attempt (one
 //! password prompt, not two).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -31,7 +31,8 @@ type Outcome = Result<Arc<Conn>, String>;
 
 enum Slot {
     Ready(Arc<Conn>),
-    Pending(Vec<oneshot::Sender<Outcome>>),
+    /// The number of the attempt, and who else waits for it.
+    Pending(u64, Vec<oneshot::Sender<Outcome>>),
 }
 
 type Watcher = Box<dyn Fn(&Server, Status) -> bool>;
@@ -40,13 +41,14 @@ type Targets = Box<dyn Fn(&Server) -> Target>;
 thread_local! {
     static SLOTS: RefCell<HashMap<Server, Slot>> = RefCell::new(HashMap::new());
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
+    static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
     static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
 }
 
 pub fn status(server: &Server) -> Status {
     SLOTS.with(|m| match m.borrow().get(server) {
         Some(Slot::Ready(c)) if !c.session.is_closed() => Status::Online,
-        Some(Slot::Pending(_)) => Status::Connecting,
+        Some(Slot::Pending(..)) => Status::Connecting,
         _ => Status::Offline,
     })
 }
@@ -94,75 +96,124 @@ pub fn target_for(server: &Server) -> Target {
     t
 }
 
+/// A place for a new attempt.
+fn pending(waits: oneshot::Sender<Outcome>) -> (u64, Slot) {
+    let number = ATTEMPTS.get() + 1;
+    ATTEMPTS.set(number);
+    (number, Slot::Pending(number, vec![waits]))
+}
+
 /// The server's connection, connecting (and prompting) if needed.
 pub async fn get(server: &Server) -> Outcome {
-    enum Next {
-        Have(Arc<Conn>),
-        Wait(oneshot::Receiver<Outcome>),
-        Connect,
-    }
+    let (tx, rx) = oneshot::channel();
     let next = SLOTS.with(|m| {
         let mut m = m.borrow_mut();
         match m.get_mut(server) {
-            Some(Slot::Ready(c)) if !c.session.is_closed() => Next::Have(c.clone()),
-            Some(Slot::Pending(waiters)) => {
-                let (tx, rx) = oneshot::channel();
+            Some(Slot::Ready(c)) if !c.session.is_closed() => Err(c.clone()),
+            Some(Slot::Pending(_, waiters)) => {
                 waiters.push(tx);
-                Next::Wait(rx)
+                Ok(None)
             }
             _ => {
-                m.insert(server.clone(), Slot::Pending(Vec::new()));
-                Next::Connect
+                let (number, slot) = pending(tx);
+                m.insert(server.clone(), slot);
+                Ok(Some(number))
             }
         }
     });
-    match next {
-        Next::Have(c) => Ok(c),
-        Next::Wait(rx) => rx.await.unwrap_or_else(|_| Err("connection attempt was cancelled".into())),
-        Next::Connect => {
-            notify(server, Status::Connecting);
-            let mut target = target_for(server);
-            let (label, begun) = (server.label(), std::time::Instant::now());
-            crate::log::connection(false, &label, || format!("Connecting with {}", if target.engine.is_built_in() { "the built-in SSH" } else { "OpenSSH" }));
-            let key_store = crate::keystore::in_use();
-            let result = crate::rt::run(async move {
-                if key_store {
-                    crate::keystore::attach(&mut target).await?;
-                }
-                let master = Master::new(target)?;
-                let session = Session::open(&master).await?;
-                let home = session.realpath(".").await?;
-                anyhow::Ok(Arc::new(Conn { master, session, home }))
-            })
-            .await
-            .map_err(|e| format!("{e:#}"));
-            match &result {
-                Ok(c) => crate::log::connection(false, &label, || format!("Connected in {:.1} s: {}, login folder {}", begun.elapsed().as_secs_f32(), c.session.protocol(), c.home)),
-                Err(e) => crate::log::connection(true, &label, || format!("No connection: {e}")),
-            }
-            let waiters = SLOTS.with(|m| {
-                let mut m = m.borrow_mut();
-                let waiters = match m.remove(server) {
-                    Some(Slot::Pending(w)) => w,
-                    _ => Vec::new(),
-                };
+    let number = match next {
+        Ok(number) => number,
+        Err(c) => return Ok(c),
+    };
+    if let Some(number) = number {
+        // It goes on when the one who asked no longer waits.
+        crate::exec::spawn_local(connect(server.clone(), number, None));
+    }
+    rx.await.unwrap_or_else(|_| Err("connection attempt was cancelled".into()))
+}
+
+/// A new connection in the place of one that does not answer. Transfers over the
+/// old one break off, and go on over the new one by themselves.
+pub fn renew(server: &Server) {
+    SLOTS.with(|m| {
+        let mut m = m.borrow_mut();
+        // An attempt has its own time limit, and may be asking the user something.
+        let Some(Slot::Ready(c)) = m.get(server) else { return };
+        let c = c.clone();
+        let (number, slot) = pending(oneshot::channel().0);
+        m.insert(server.clone(), slot);
+        crate::log::connection(true, &server.label(), || "The server does not answer. Connects again".into());
+        crate::exec::spawn_local(connect(server.clone(), number, Some(c)));
+    });
+}
+
+/// `old`: a connection that ends first.
+async fn connect(server: Server, number: u64, old: Option<Arc<Conn>>) {
+    let server = &server;
+    notify(server, Status::Connecting);
+    let mut target = target_for(server);
+    let (label, begun) = (server.label(), std::time::Instant::now());
+    crate::log::connection(false, &label, || format!("Connecting with {}", if target.engine.is_built_in() { "the built-in SSH" } else { "OpenSSH" }));
+    let key_store = crate::keystore::in_use();
+    let result = crate::rt::run(async move {
+        if let Some(old) = old {
+            // The new one must not find its shared connection.
+            let _ = old.master.close().await;
+        }
+        if key_store {
+            crate::keystore::attach(&mut target).await?;
+        }
+        let master = Master::new(target)?;
+        let session = Session::open(&master).await?;
+        let home = session.realpath(".").await?;
+        anyhow::Ok(Arc::new(Conn { master, session, home }))
+    })
+    .await
+    .map_err(|e| format!("{e:#}"));
+    match &result {
+        Ok(c) => crate::log::connection(false, &label, || format!("Connected in {:.1} s: {}, login folder {}", begun.elapsed().as_secs_f32(), c.session.protocol(), c.home)),
+        Err(e) => crate::log::connection(true, &label, || format!("No connection: {e}")),
+    }
+    let waiters = SLOTS.with(|m| {
+        let mut m = m.borrow_mut();
+        match m.remove(server) {
+            Some(Slot::Pending(n, waiters)) if n == number => {
                 if let Ok(c) = &result {
                     m.insert(server.clone(), Slot::Ready(c.clone()));
                 }
-                waiters
-            });
-            for w in waiters {
-                let _ = w.send(result.clone());
+                Ok(waiters)
             }
-            notify(server, if result.is_ok() { Status::Online } else { Status::Offline });
-            result
+            // It was disconnected meanwhile, and what is there now belongs to a later attempt.
+            other => {
+                let gone = other.is_none();
+                m.extend(other.map(|s| (server.clone(), s)));
+                Err(gone)
+            }
         }
+    });
+    let waiters = match waiters {
+        Ok(w) => w,
+        Err(gone) => {
+            // Nobody wants this one any more. A later one may share its master.
+            if let Ok(c) = result
+                && gone
+            {
+                crate::rt::spawn(async move {
+                    let _ = c.master.close().await;
+                });
+            }
+            return;
+        }
+    };
+    for w in waiters {
+        let _ = w.send(result.clone());
     }
+    notify(server, if result.is_ok() { Status::Online } else { Status::Offline });
 }
 
 /// After a failed request: forget the connection if its channel died, so the
-/// next request reconnects.
-pub fn check(server: &Server) {
+/// next request reconnects. True if it had died.
+pub fn check(server: &Server) -> bool {
     let dead = SLOTS.with(|m| {
         let mut m = m.borrow_mut();
         let dead = matches!(m.get(server), Some(Slot::Ready(c)) if c.session.is_closed());
@@ -175,6 +226,7 @@ pub fn check(server: &Server) {
         crate::log::connection(true, &server.label(), || "The connection was lost".into());
         notify(server, Status::Offline);
     }
+    dead
 }
 
 /// Close the server's connection.
@@ -201,7 +253,7 @@ pub fn close_all() {
             .drain()
             .filter_map(|(_, s)| match s {
                 Slot::Ready(c) => Some(c),
-                Slot::Pending(_) => None,
+                Slot::Pending(..) => None,
             })
             .collect()
     });

@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use anyhow::Result;
+use tokio::task::JoinSet;
 
 use crate::sftp::proto::{SSH_FXF_CREAT, SSH_FXF_EXCL, SSH_FXF_WRITE};
-use crate::sftp::{Attrs, Session, expect_ok};
+use crate::sftp::{Attrs, Pending, Session, expect_ok};
 use crate::ssh::Master;
 use crate::transfer::Progress;
 
@@ -16,32 +17,58 @@ pub async fn remove_tree(s: &Session, path: &str, progress: &Progress) -> Result
     progress.gate().await?;
     if let Some(shell) = s.shell() {
         shell.remove_tree(path).await.map_err(|e| e.context(format!("remove {path}")))?;
-        progress.files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        progress.finished_one();
         return Ok(());
     }
     let attrs = s.lstat(path).await?;
     if !attrs.is_dir() || attrs.is_symlink() {
         s.remove(path).await?;
-        progress.files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        progress.finished_one();
         return Ok(());
     }
+    // Folders of the same depth together, so that a long way to the server is
+    // gone once for each depth and not for each folder.
     let mut pending = Vec::new();
-    for e in s.read_dir(path).await? {
-        progress.gate().await?;
-        let child = if path.ends_with('/') { format!("{path}{}", e.name) } else { format!("{path}/{}", e.name) };
-        if e.attrs.is_dir() && !e.attrs.is_symlink() {
-            Box::pin(remove_tree(s, &child, progress)).await?;
-        } else {
-            let p = s.send_remove(&child)?;
-            pending.push((child, p));
+    let mut levels = vec![vec![path.to_string()]];
+    while let Some(folders) = levels.last().filter(|f| !f.is_empty()) {
+        let (mut folders, mut below) = (folders.clone().into_iter(), Vec::new());
+        let mut lists = JoinSet::new();
+        loop {
+            while lists.len() < 32
+                && let Some(d) = folders.next()
+            {
+                let s = s.clone();
+                lists.spawn(async move { s.read_dir(&d).await.map(|entries| (d, entries)) });
+            }
+            let Some(list) = lists.join_next().await else { break };
+            let (dir, entries) = list??;
+            for e in entries {
+                progress.gate().await?;
+                let child = if dir.ends_with('/') { format!("{dir}{}", e.name) } else { format!("{dir}/{}", e.name) };
+                if e.attrs.is_dir() && !e.attrs.is_symlink() {
+                    below.push(child);
+                } else {
+                    let p = s.send_remove(&child)?;
+                    pending.push((child, p));
+                }
+            }
         }
+        levels.push(below);
     }
-    for (child, p) in pending {
-        expect_ok(p.wait().await?).map_err(|e| e.context(format!("remove {child}")))?;
-        progress.files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    remove_all(pending, progress).await?;
+    for folders in levels.into_iter().rev() {
+        progress.gate().await?;
+        let sent = folders.into_iter().map(|d| s.send_rmdir(&d).map(|p| (d, p))).collect::<Result<Vec<_>>>()?;
+        remove_all(sent, progress).await?;
     }
-    s.rmdir(path).await?;
-    progress.files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+async fn remove_all(sent: Vec<(String, Pending)>, progress: &Progress) -> Result<()> {
+    for (path, p) in sent {
+        expect_ok(p.wait().await?).map_err(|e| e.context(format!("remove {path}")))?;
+        progress.finished_one();
+    }
     Ok(())
 }
 

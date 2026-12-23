@@ -521,6 +521,7 @@ pub struct Tab {
     monitor: RefCell<Option<(std::path::PathBuf, gio::FileMonitor)>>,
     reload_pending: Cell<bool>,
     loading: Cell<bool>,
+    waiting: shellship_model::browser::Waiting,
     grid: gtk::GridView,
     /// list / icons / columns.
     views: gtk::Stack,
@@ -676,6 +677,7 @@ impl Tab {
             monitor: RefCell::default(),
             reload_pending: Cell::new(false),
             loading: Cell::new(false),
+            waiting: Default::default(),
             grid,
             views,
             columns,
@@ -994,6 +996,13 @@ impl Tab {
         self.load(Some(String::new()));
     }
 
+    /// The user's own Reload.
+    pub fn reload_now(self: &Rc<Self>) {
+        let loc = self.loc.borrow().clone();
+        self.waiting.renew_if_late(&loc, self.loading.get());
+        self.reload();
+    }
+
     /// Something in the folder has changed.
     fn follow_changes(self: &Rc<Self>) {
         self.load_with(Some(String::new()), false);
@@ -1131,7 +1140,7 @@ impl Tab {
                     t.stack.set_visible_child_name("loading");
                 }
         });
-        self.loading.set(true);
+        self.waiting.begin(self.loading.replace(true));
 
         let weak = Rc::downgrade(self);
         let mut loc = self.loc.borrow().clone();

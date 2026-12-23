@@ -42,7 +42,9 @@ pub struct HostConfig {
     pub proxy: Proxy,
     /// `AddressFamily`: Some(true) for IPv6 only, Some(false) for IPv4 only.
     pub ipv6: Option<bool>,
-    pub connect_timeout: Option<Duration>,
+    pub connect_timeout: Duration,
+    /// The user set it.
+    pub timeout_given: bool,
     pub alive_interval: Duration,
     /// The user set it.
     pub alive_given: bool,
@@ -413,7 +415,8 @@ impl Parser {
                 Some("inet") => Some(false),
                 _ => None,
             },
-            connect_timeout: seconds("connecttimeout").map(Duration::from_secs),
+            connect_timeout: Duration::from_secs(seconds("connecttimeout").unwrap_or(crate::ssh::CONNECT_TIMEOUT)),
+            timeout_given: self.get("connecttimeout").is_some(),
             // Without one, a dead connection would never be noticed.
             alive_interval: Duration::from_secs(seconds("serveraliveinterval").unwrap_or(crate::ssh::ALIVE_INTERVAL)),
             alive_given: self.get("serveraliveinterval").is_some(),
