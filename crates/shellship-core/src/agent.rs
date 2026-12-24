@@ -30,6 +30,9 @@ const MAX_MESSAGE: usize = 256 * 1024;
 
 pub const QUESTION: &str = "Master password of the key store:";
 
+/// Whether the agent keeps a key back: it neither lists it nor signs with it.
+pub type Hides = Arc<dyn Fn(&[u8]) -> bool + Send + Sync>;
+
 /// The store, and how to ask for its password.
 pub struct Keys {
     pub store: Store,
@@ -88,29 +91,31 @@ impl Keys {
         Ok(Some(out))
     }
 
-    /// The store's keys, then those of the user's agent (its answer).
-    fn identities(&self, upstream: Option<&[u8]>) -> Result<Vec<u8>> {
-        let mut list: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        for k in self.store.list().unwrap_or_default().into_iter().map(|e| e.public) {
-            list.push((k.to_bytes()?, k.comment().as_bytes().to_vec()));
-        }
-        if let Some([IDENTITIES_ANSWER, rest @ ..]) = upstream {
-            let mut r = rest;
-            for _ in 0..uint(&mut r)? {
-                let (blob, comment) = (string(&mut r)?, string(&mut r)?);
-                if !list.iter().any(|(b, _)| b == blob) {
-                    list.push((blob.to_vec(), comment.to_vec()));
-                }
+}
+
+/// The store's keys, then those of the user's agent (its answer).
+fn identities(store: Option<&Store>, upstream: Option<&[u8]>, hides: &Hides) -> Result<Vec<u8>> {
+    let mut list: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for k in store.and_then(|s| s.list().ok()).unwrap_or_default().into_iter().map(|e| e.public) {
+        list.push((k.to_bytes()?, k.comment().as_bytes().to_vec()));
+    }
+    if let Some([IDENTITIES_ANSWER, rest @ ..]) = upstream {
+        let mut r = rest;
+        for _ in 0..uint(&mut r)? {
+            let (blob, comment) = (string(&mut r)?, string(&mut r)?);
+            if !list.iter().any(|(b, _)| b == blob) {
+                list.push((blob.to_vec(), comment.to_vec()));
             }
         }
-        let mut out = vec![IDENTITIES_ANSWER];
-        out.extend((list.len() as u32).to_be_bytes());
-        for (blob, comment) in &list {
-            put(&mut out, blob);
-            put(&mut out, comment);
-        }
-        Ok(out)
     }
+    list.retain(|(b, _)| !hides(b));
+    let mut out = vec![IDENTITIES_ANSWER];
+    out.extend((list.len() as u32).to_be_bytes());
+    for (blob, comment) in &list {
+        put(&mut out, blob);
+        put(&mut out, comment);
+    }
+    Ok(out)
 }
 
 fn sign(key: &PrivateKey, data: &[u8], flags: u32) -> Result<Signature> {
@@ -180,7 +185,7 @@ async fn forward(upstream: &mut Option<Stream>, message: &[u8]) -> Option<Zeroiz
     answer
 }
 
-async fn client(mut s: Stream, keys: Arc<Keys>, upstream: Option<PathBuf>) -> Result<()> {
+async fn client(mut s: Stream, keys: Option<Arc<Keys>>, upstream: Option<PathBuf>, hides: Hides) -> Result<()> {
     if !os::same_user(&s) {
         bail!("another user");
     }
@@ -194,9 +199,10 @@ async fn client(mut s: Stream, keys: Arc<Keys>, upstream: Option<PathBuf>) -> Re
         let answer = match message[0] {
             REQUEST_IDENTITIES => {
                 let theirs = forward(&mut up, &message).await;
-                keys.identities(theirs.as_ref().map(|a| a.as_slice())).unwrap_or_else(|_| vec![FAILURE])
+                identities(keys.as_ref().map(|k| &k.store), theirs.as_ref().map(|a| a.as_slice()), &hides).unwrap_or_else(|_| vec![FAILURE])
             }
-            SIGN_REQUEST => match keys.sign(&message[1..]).await {
+            SIGN_REQUEST if string(&mut &message[1..]).map_or(true, |b| hides(b)) => vec![FAILURE],
+            SIGN_REQUEST => match own(&keys, &message[1..]).await {
                 Ok(Some(a)) => a,
                 Ok(None) => forward(&mut up, &message).await.map_or_else(|| vec![FAILURE], |a| a.to_vec()),
                 Err(_) => vec![FAILURE],
@@ -208,12 +214,19 @@ async fn client(mut s: Stream, keys: Arc<Keys>, upstream: Option<PathBuf>) -> Re
     Ok(())
 }
 
-/// Answer on `listener`; `upstream` is the user's own agent.
-pub async fn serve(mut listener: Listener, keys: Arc<Keys>, upstream: Option<PathBuf>) {
+async fn own(keys: &Option<Arc<Keys>>, body: &[u8]) -> Result<Option<Vec<u8>>> {
+    match keys {
+        Some(k) => k.sign(body).await,
+        None => Ok(None),
+    }
+}
+
+/// Answer on `listener`; `keys` are those of the store, `upstream` is the user's own agent.
+pub async fn serve(mut listener: Listener, keys: Option<Arc<Keys>>, upstream: Option<PathBuf>, hides: Hides) {
     while let Ok(s) = os::accept(&mut listener).await {
-        let (keys, upstream) = (keys.clone(), upstream.clone());
+        let (keys, upstream, hides) = (keys.clone(), upstream.clone(), hides.clone());
         tokio::spawn(async move {
-            let _ = client(s, keys, upstream).await;
+            let _ = client(s, keys, upstream, hides).await;
         });
     }
 }
@@ -260,10 +273,10 @@ mod tests {
         let dir = mine.dir().parent().unwrap().to_path_buf();
         let (up, l) = listen(&dir, "up");
         let silent = Prompter { env: vec![], silent: true };
-        tokio::spawn(serve(l, Arc::new(Keys::new(theirs, silent)), None));
+        tokio::spawn(serve(l, Some(Arc::new(Keys::new(theirs, silent))), None, Arc::new(|_| false)));
         let (sock, l) = listen(&dir, "sock");
         let mine = Arc::new(Keys::new(mine, askpass(&dir)));
-        tokio::spawn(serve(l, mine.clone(), Some(up)));
+        tokio::spawn(serve(l, Some(mine.clone()), Some(up.clone()), Arc::new(|_| false)));
 
         let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
         let ids = c.request_identities().await.unwrap();
@@ -280,10 +293,25 @@ mod tests {
         assert_eq!(c.request_identities().await.unwrap().len(), 4);
         // Without the user's agent.
         let (sock, l) = listen(&dir, "alone");
-        tokio::spawn(serve(l, mine.clone(), Some(dir.join("nobody"))));
+        tokio::spawn(serve(l, Some(mine.clone()), Some(dir.join("nobody")), Arc::new(|_| false)));
         let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
         assert_eq!(c.request_identities().await.unwrap().len(), 3);
         assert!(c.sign_request_signature(keys[3].public_key(), None, b"text").await.is_err());
+        // One of each agent is kept back.
+        let hidden = [0, 3].map(|n| keys[n].public_key().to_bytes().unwrap());
+        let (sock, l) = listen(&dir, "some");
+        tokio::spawn(serve(l, Some(mine.clone()), Some(up.clone()), Arc::new(move |b| hidden.iter().any(|h| h == b))));
+        let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
+        assert_eq!(c.request_identities().await.unwrap().len(), 2);
+        for (k, there) in keys.iter().zip([false, true, true, false]) {
+            assert_eq!(c.sign_request_signature(k.public_key(), Some(HashAlg::Sha256), b"text").await.is_ok(), there);
+        }
+        // The store is off: only the user's agent.
+        let (sock, l) = listen(&dir, "off");
+        tokio::spawn(serve(l, None, Some(up), Arc::new(|_| false)));
+        let mut c = AgentClient::connect(os::connect(&sock).await.unwrap());
+        assert_eq!(c.request_identities().await.unwrap().len(), 2);
+        assert!(c.sign_request_signature(keys[1].public_key(), Some(HashAlg::Sha256), b"text").await.is_err());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 }

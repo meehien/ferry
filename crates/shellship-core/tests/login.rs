@@ -234,6 +234,23 @@ async fn agent() {
     assert!(e.contains("Permission denied"), "{e}");
 }
 
+/// A server hangs up after a few keys. ShellShip then tries the next ones, and knows it by these words.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_many_keys() {
+    use shellship_core::native::keys::{Kind, new_key, save_pair};
+    let mut l = login!("many", KEYS, "").trusting();
+    l.target.options.retain(|o| !o.starts_with("Identity"));
+    l = l.option("IdentityAgent=none");
+    // The newest OpenSSH takes 12.
+    for n in 0..14 {
+        let path = l.tmp.join(format!("wrong{n}"));
+        save_pair(&new_key(Kind::Ed25519, "").unwrap(), &path, "").unwrap();
+        l = l.option(format!("IdentityFile={}", path.display()));
+    }
+    let e = l.connect().await.err().expect("no such key");
+    assert!(e.contains("Too many authentication failures"), "{e}");
+}
+
 /// ShellShip's key store, behind its own agent and before the user's.
 #[tokio::test(flavor = "multi_thread")]
 async fn key_store() {
@@ -255,7 +272,7 @@ async fn key_store() {
     let store = std::sync::Arc::new(Keys::new(store, ask));
     let sock = l.tmp.join("our agent");
     let theirs = read(&l.dir.join("agent"));
-    tokio::spawn(serve(tokio::net::UnixListener::bind(&sock).unwrap(), store.clone(), Some(theirs.into())));
+    tokio::spawn(serve(tokio::net::UnixListener::bind(&sock).unwrap(), Some(store.clone()), Some(theirs.into()), std::sync::Arc::new(|_| false)));
     let ours = format!("IdentityAgent=\"{}\"", sock.display());
     l.target.options.retain(|o| !o.starts_with("IdentityAgent"));
     l.target.options.push(ours.clone());

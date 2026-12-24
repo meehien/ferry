@@ -29,6 +29,7 @@ ShellShip does not protect against a program that runs as the same user, or as r
 | S9 | Code that can break a promise is read before it is accepted | `scripts/security/reviewed.txt`, see below |
 | S10 | The log has no passwords, passphrases, keys or texts of your own commands in it, also at its highest level | The integration test `log_without_secrets` logs in with each of them, and looks for them in the log and in the error texts |
 | S11 | An archive writes only inside the new folder that it is extracted to, on this computer and on a server. It never makes a program with the set-user-ID bit | The unit test `what_gets_out`, and the integration test `archives` with archives that have such names, links and modes, on each kind of server |
+| S12 | A key that is not for all connections is only offered to servers whose connection chooses it | The unit tests `keys_of_a_connection` and `both_agents_keys`, and the test `ssh_finds_the_keys_after_a_move` |
 
 ## Windows and macOS
 

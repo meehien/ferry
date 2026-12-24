@@ -89,6 +89,12 @@ pub fn knows(path: &Path) -> bool {
     !text.contains("BEGIN OPENSSH PRIVATE KEY") || PrivateKey::from_openssh(text.as_str()).is_ok()
 }
 
+/// The public key in what an agent lists, which can be a certificate of it.
+pub fn without_certificate(blob: &[u8]) -> Vec<u8> {
+    let key = russh::keys::Certificate::from_bytes(blob).ok().map(|c| PublicKey::from(c.public_key().clone()));
+    key.and_then(|k| k.to_bytes().ok()).unwrap_or_else(|| blob.to_vec())
+}
+
 /// `path.pub`.
 pub fn public_path(path: &Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();

@@ -387,7 +387,7 @@ fn everything_is_pressed_where_it_is() {
     let _ = s.draw();
     assert_eq!(a.sheets.top().map(|o| o.sheet.view().heading), Some("Staging".into()));
     // Its key is one of the menu.
-    let (x, y, high) = scroll("Key file");
+    let (x, y, high) = scroll("SSH key");
     let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
     let choose = all.into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "Choose…") && e.absolute_position().x > x && (y..y + high).contains(&e.absolute_position().y)).expect("its button");
     press(&s, choose.absolute_position().x + 20.0, choose.absolute_position().y + 10.0);
@@ -402,9 +402,7 @@ fn everything_is_pressed_where_it_is() {
     stage::pick("Import…");
     let answer = |pass: &str| {
         let o = a.sheets.top().expect("a question");
-        for (id, value) in [("pass", pass), ("use", "admin@backup.example.org")] {
-            o.sheet.clone().set(id, value);
-        }
+        o.sheet.clone().set("pass", pass);
         o.sheet.clone().button("ok", (0.0, 0.0));
         stage::settle();
     };
@@ -424,18 +422,21 @@ fn everything_is_pressed_where_it_is() {
     assert!(wait(&|| keys.sheet.view().count == 3 && !keys.sheet.view().busy), "a third key");
     let own = shellship_model::keystore::list();
     assert_eq!(own.iter().map(|k| (k.name(), k.encrypted)).collect::<Vec<_>>(), [("office".to_string(), Some(true))]);
-    let users = || shellship_model::sites::with_key(&own[0].private).into_iter().map(|s| s.title).collect::<Vec<_>>();
-    assert_eq!(users(), ["Backup"]);
-    // And for others as well
+    // For all connections, until the user keeps it for those that choose it.
     keys.select([0]);
-    keys.sheet.clone().button("use", (0.0, 0.0));
-    stage::settle();
-    let o = a.sheets.top().expect("the connections");
-    let count = o.sheet.view().count;
-    let n = (0..count).find(|n| o.sheet.line(*n).cells == ["Staging"]).expect("a connection");
-    o.sheet.clone().check(&[n]);
-    o.sheet.clone().button("save", (0.0, 0.0));
-    stage::settle();
-    assert_eq!(users(), ["Backup", "Staging"]);
+    assert_eq!(keys.sheet.line(0).cells[2], "All connections");
+    let backup = |set: &str| {
+        let mut d = shellship_model::sites::Draft::load(Some("admin@backup.example.org"));
+        d.set("key-file", set);
+        d.save(true).unwrap();
+    };
+    backup(&own[0].private.display().to_string());
+    let menu = keys.sheet.clone().menu(&[0]);
+    assert!(menu[0].on == Some(true), "Offer to All Connections");
+    keys.sheet.clone().button("all", (0.0, 0.0));
+    assert!(wait(&|| !keys.sheet.view().busy && keys.sheet.line(0).cells[2] == "Only Backup"), "{}", keys.sheet.line(0).cells[2]);
+    backup("");
+    keys.sheet.clone().button("all", (0.0, 0.0));
+    assert!(wait(&|| !keys.sheet.view().busy && keys.sheet.line(0).cells[2] == "All connections"));
     stage::clear();
 }

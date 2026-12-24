@@ -51,6 +51,7 @@ pub mod programs;
 pub mod properties;
 pub mod protocol;
 pub mod proxy;
+pub mod offer;
 mod queuefile;
 pub mod quickopen;
 pub mod renames;

@@ -153,20 +153,32 @@ pub fn renew(server: &Server) {
 async fn connect(server: Server, number: u64, old: Option<Arc<Conn>>) {
     let server = &server;
     notify(server, Status::Connecting);
-    let mut target = target_for(server);
+    let target = target_for(server);
     let (label, begun) = (server.label(), std::time::Instant::now());
     crate::log::connection(false, &label, || format!("Connecting with {}", if target.engine.is_built_in() { "the built-in SSH" } else { "OpenSSH" }));
-    let key_store = crate::keystore::in_use();
+    let offer = crate::offer::Offer::of(&label);
     let result = crate::rt::run(async move {
         if let Some(old) = old {
             // The new one must not find its shared connection.
             let _ = old.master.close().await;
         }
-        if key_store {
-            crate::keystore::attach(&mut target).await?;
-        }
-        let master = Master::new(target)?;
-        let session = Session::open(&master).await?;
+        let mut many = false;
+        let mut tries = offer.ready(target).await?.into_iter().enumerate().peekable();
+        let (master, session) = loop {
+            let Some((n, target)) = tries.next() else { anyhow::bail!("no way to log in") };
+            let master = Master::new(target)?;
+            match Session::open(&master).await {
+                Ok(s) => break (master, s),
+                Err(e) => {
+                    let next = crate::offer::has_next(&format!("{e:#}"), n == 0);
+                    many |= next;
+                    if !next || tries.peek().is_none() {
+                        return Err(crate::offer::advice(many, e));
+                    }
+                    let _ = master.close().await;
+                }
+            }
+        };
         let home = session.realpath(".").await?;
         anyhow::Ok(Arc::new(Conn { master, session, home }))
     })

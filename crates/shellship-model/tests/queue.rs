@@ -523,7 +523,10 @@ fn folder_kept_in_sync() {
         assert_eq!((read("one"), read("sub/two"), read("deleted")), (Some("1".into()), Some("2".into()), None));
         assert_eq!((read("sub/left.log"), read("sub/stays.log")), (None, Some("left out as well".into())));
 
-        write(base.join("new"), "new");
+        // In one step: a file that is seen half written is copied twice, and the second copy is another file.
+        let ready = base.with_extension("ready");
+        write(ready.clone(), "new");
+        std::fs::rename(&ready, base.join("new")).unwrap();
         until("a new file", || read("new").as_deref() == Some("new")).await;
         until("the new file is done", in_sync).await;
         let was = inode("new");

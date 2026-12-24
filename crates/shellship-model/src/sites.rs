@@ -75,7 +75,7 @@ const FIELDS: [Field; 25] = [
           Kind::Choice(|| pairs(crate::encoding::CHARSETS)), |v| one_of(crate::encoding::CHARSETS, v), true),
     field("sftp-server", "Files", "SFTP server command", "To work as another user, for example sudo -n /usr/lib/openssh/sftp-server. sudo can't ask for a password here",
           Kind::Text { hint: "the server's own" }, line, true),
-    field("key-file", "SSH", "Key file", "", Kind::Key { hint: "from ~/.ssh and the agent" }, key_file, true),
+    field("key-file", "SSH", "SSH key", "", Kind::Key { hint: "any of your keys" }, key_file, true),
     field("ssh-engine", "SSH", "", "", Kind::Shared, |v| shared("ssh-engine", v), true),
     field("compression", "SSH", "Compression", "", Kind::Choice(|| pairs(COMPRESSION)), |v| one_of(COMPRESSION, v), true),
     field("keepalive", "SSH", "Keep the connection alive", "", Kind::Choice(|| pairs(KEEPALIVE)), |v| one_of(KEEPALIVE, v), true),
@@ -192,8 +192,8 @@ pub(crate) fn ssh_options(label: &str) -> Vec<String> {
     let get = |id| Some(value(label, id)).filter(|v| !v.is_empty());
     let mut out = Vec::new();
     if let Some(k) = get("key-file") {
-        let path = crate::places::expand(&k).display().to_string();
-        out.push(format!("IdentityFile=\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")));
+        // Only this one: neither those of the agent, nor the usual names in ~/.ssh.
+        out.extend(["IdentitiesOnly=yes".into(), crate::offer::identity(&crate::places::expand(&k))]);
     }
     if let Some(p) = get("proxy").and_then(|p| Proxy::parse(&p)) {
         out.push(format!("ProxyCommand={}", p.command()));
@@ -447,24 +447,16 @@ pub fn with_key(key: &std::path::Path) -> Vec<Site> {
     all().into_iter().filter(|s| uses(&s.label, key)).collect()
 }
 
-/// These connections use the key from now on, and no others do.
-pub fn use_key(key: &std::path::Path, labels: &[String]) {
-    for s in all() {
-        let (is, wanted) = (uses(&s.label, key), labels.contains(&s.label));
-        if is != wanted {
-            change_values(&s.label, |m| {
-                if wanted {
-                    m.insert("key-file".into(), crate::places::shorten(key));
-                } else {
-                    m.remove("key-file");
-                }
-            });
-        }
+/// No connection has the key chosen any more.
+pub(crate) fn no_key(key: &std::path::Path) {
+    for s in with_key(key) {
+        change_values(&s.label, |m| drop(m.remove("key-file")));
     }
 }
 
 /// Key files have another path now: (from, to).
 pub(crate) fn keys_moved(files: &[(std::path::PathBuf, std::path::PathBuf)]) {
+    crate::offer::moved(files);
     let all: Vec<String> = settings::peek(|s| s.servers.keys().cloned().collect());
     for (from, to) in files {
         for label in all.iter().filter(|l| uses(l, from)) {
@@ -1035,11 +1027,16 @@ pub(crate) mod tests {
             assert_eq!(with_key(&key).len(), 3);
             let c = shellship_core::native::config::resolve(&crate::conn::target_for(&Server::new("box6"))).unwrap();
             assert_eq!(c.identity_files, [key.clone()]);
-            use_key(&key, &["web".into(), "box6".into()]);
-            assert_eq!(with_key(&key).iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["box6", "web"]);
+            let mut web = Draft::load(Some("web"));
+            web.set("key-file", "keys/k");
+            web.save(true).unwrap();
+            assert_eq!(with_key(&key).len(), 4);
+            assert_eq!(ssh_options("web")[0], "IdentitiesOnly=yes");
+            crate::offer::set_for_all(&key, false).unwrap();
             keys_moved(&[(key.clone(), dir.join("k2"))]);
             assert_eq!((value("web", "key-file").as_str(), with_key(&key).len()), ("k2", 0));
-            use_key(&dir.join("k2"), &[]);
+            assert!(crate::offer::for_all(&key) && !crate::offer::for_all(&dir.join("k2")));
+            crate::offer::forget(&dir.join("k2"));
             assert!(settings::peek(|s| !s.servers.contains_key("web")));
         });
     }
@@ -1090,7 +1087,8 @@ pub(crate) mod tests {
             let mut d = draft(&[("host", "box"), ("key-file", &format!("~/{key}")), ("jump", "a@gate:22, second"), ("compression", "yes"), ("address-family", "inet")]);
             d.save(true).unwrap();
             let t = crate::conn::target_for(&Server::new("box"));
-            assert_eq!(t.options[1..], ["ProxyJump=a@gate:22,second", "AddressFamily=inet", "Compression=yes"]);
+            assert_eq!(t.options[0], "IdentitiesOnly=yes");
+            assert_eq!(t.options[2..], ["ProxyJump=a@gate:22,second", "AddressFamily=inet", "Compression=yes"]);
             let c = shellship_core::native::config::resolve(&t).unwrap();
             assert_eq!(c.identity_files, [dir.join(key)]);
             assert!(c.compression && c.ipv6 == Some(false));

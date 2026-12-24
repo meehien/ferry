@@ -237,7 +237,7 @@ pub async fn export(id: String, path: PathBuf, passphrase: String) -> Result<(),
 /// Delete one of ShellShip's keys; connections that used it have none then.
 pub async fn remove(id: String) -> Result<(), String> {
     if let Some(k) = list().into_iter().find(|k| k.id() == id) {
-        crate::sites::use_key(&k.private, &[]);
+        crate::offer::forget(&k.private);
     }
     text(crate::rt::blocking(move || store().remove(&id)).await)?;
     share()
@@ -324,6 +324,11 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// Other keys are for every connection now.
+pub(crate) fn share_again() -> Result<(), String> {
+    if in_use() { share() } else { Ok(()) }
+}
+
 /// Make the store's keys work in every other ssh, or no longer.
 fn share() -> Result<(), String> {
     // The computer's own ssh is left alone: the store goes away with the disk.
@@ -335,9 +340,9 @@ fn share() -> Result<(), String> {
     let on = in_use();
     let write = || -> std::io::Result<()> {
         if on {
-            let mut files: Vec<PathBuf> = store().list().unwrap_or_default().into_iter().map(|e| e.path).collect();
+            let mut files: Vec<PathBuf> = store().list().unwrap_or_default().into_iter().map(|e| e.path).filter(|p| crate::offer::for_all(p)).collect();
             if !files.is_empty() {
-                files.extend(native::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).filter(|p| p.exists()));
+                files.extend(native::DEFAULT_NAMES.iter().map(|n| ssh.join(n)).filter(|p| p.exists() && crate::offer::for_all(p)));
             }
             let text = ssh_config(&shared_socket(), &files);
             os::make_private_dirs(&own_folder())?;
@@ -368,6 +373,7 @@ fn share() -> Result<(), String> {
 
 /// At the start of the app.
 pub(crate) fn start() {
+    crate::offer::refresh();
     if in_use()
         && let Err(e) = share()
     {
@@ -377,16 +383,25 @@ pub(crate) fn start() {
 
 // ---- connections --------------------------------------------------------------------------------
 
-/// ShellShip's agent sockets, by the user's agent behind them.
-static SOCKETS: Mutex<Option<HashMap<Option<PathBuf>, PathBuf>>> = Mutex::new(None);
+/// What an agent of ShellShip's has: the user's agent behind it, whether the store is on, and which of the keys that are
+/// kept for some connections it shows.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Has {
+    upstream: Option<PathBuf>,
+    store: bool,
+    shown: Vec<PathBuf>,
+}
+
+/// ShellShip's agent sockets.
+static SOCKETS: Mutex<Option<HashMap<Has, PathBuf>>> = Mutex::new(None);
 
 fn usual_agent() -> Option<PathBuf> {
     os::usual_agent().filter(|p| *p != shared_socket())
 }
 
-fn serve(path: &Path, upstream: Option<PathBuf>) -> std::io::Result<()> {
+fn serve(path: &Path, has: Has) -> std::io::Result<()> {
     shellship_core::private::make_dir(&crate::askpass::socket_dir())?;
-    tokio::spawn(agent::serve(os::listen(path)?, keys().clone(), upstream));
+    tokio::spawn(agent::serve(os::listen(path)?, has.store.then(|| keys().clone()), has.upstream, Arc::new(move |b| crate::offer::is_hidden(b, &has.shown))));
     Ok(())
 }
 
@@ -398,7 +413,7 @@ fn listen() {
     if *ours || os::is_open(&path) {
         return;
     }
-    match serve(&path, usual_agent()) {
+    match serve(&path, Has { upstream: usual_agent(), store: true, shown: Vec::new() }) {
         Ok(()) => {
             *ours = true;
             SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -410,15 +425,15 @@ fn listen() {
 /// This process made the shared socket.
 static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn socket(upstream: Option<PathBuf>) -> std::io::Result<PathBuf> {
+fn socket(has: Has) -> std::io::Result<PathBuf> {
     let mut sockets = SOCKETS.lock().unwrap();
     let sockets = sockets.get_or_insert_default();
-    if let Some(p) = sockets.get(&upstream) {
+    if let Some(p) = sockets.get(&has) {
         return Ok(p.clone());
     }
     let path = os::socket(&crate::askpass::socket_dir(), &format!("agent-{}-{}.sock", std::process::id(), sockets.len()));
-    serve(&path, upstream.clone())?;
-    sockets.insert(upstream, path.clone());
+    serve(&path, has.clone())?;
+    sockets.insert(has, path.clone());
     Ok(path)
 }
 
@@ -436,18 +451,22 @@ pub(crate) fn in_use() -> bool {
     matches!(state(), State::Locked | State::Unlocked)
 }
 
-/// Put ShellShip's agent before the user's for this connection. On the runtime.
-pub(crate) async fn attach(target: &mut Target) -> std::io::Result<()> {
+/// Put ShellShip's agent before the user's for this connection, where it has something to add or to keep back. On the
+/// runtime. `theirs`: the agent in the configuration for this server, if that could be read.
+pub(crate) async fn attach(target: &mut Target, theirs: Option<Option<PathBuf>>, store: bool, shown: Vec<PathBuf>) -> std::io::Result<()> {
+    if !store && !crate::offer::any_kept() {
+        return Ok(());
+    }
     let usual = usual_agent();
-    // The configuration may name another agent for this server.
-    let t = target.clone();
-    let theirs = tokio::task::spawn_blocking(move || shellship_core::native::config::resolve(&t).map(|c| c.agent)).await?;
     // The option is for this server, the variable for its jump hosts.
     // The file `ssh-config` names ShellShip's own.
-    let theirs = theirs.ok().filter(|a| *a != Some(shared_socket())).unwrap_or_else(|| usual.clone());
-    let own = socket(theirs)?;
-    target.options.push(identity_agent(&own));
-    target.env.push(("SSH_AUTH_SOCK".into(), socket(usual)?.display().to_string()));
+    let upstream = theirs.filter(|a| *a != Some(shared_socket())).unwrap_or_else(|| usual.clone());
+    if store || upstream.is_some() {
+        target.options.push(identity_agent(&socket(Has { upstream, store, shown })?));
+    }
+    if store || usual.is_some() {
+        target.env.push(("SSH_AUTH_SOCK".into(), socket(Has { upstream: usual, store, shown: Vec::new() })?.display().to_string()));
+    }
     Ok(())
 }
 

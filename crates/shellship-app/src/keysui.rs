@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use shellship_model::keystore::{self, State};
-use shellship_model::sites;
+use shellship_model::offer;
 
 use crate::layout;
 use crate::keys::{self, Key, KeyType};
@@ -24,7 +24,6 @@ struct Ui {
     keys: RefCell<Vec<Row>>,
     /// Keys whose passphrase is in the keyring, by their id.
     saved: RefCell<HashSet<String>>,
-    use_for: gtk::Button,
     more: gtk::MenuButton,
     /// The list is being filled: its selection is not the user's.
     filling: Cell<bool>,
@@ -66,7 +65,6 @@ impl Ui {
 
     fn state(&self) {
         let row = self.selected();
-        self.use_for.set_sensitive(row.as_ref().is_some_and(|r| r.key.is_usable()));
         self.more.set_sensitive(row.is_some());
     }
 
@@ -88,10 +86,10 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     keys_page.add(&agent_group);
 
     let button = |text: &str| gtk::Button::builder().label(text).build();
-    let (import, new_key, use_for) = (button("Import…"), button("New Key…"), button("Use For…"));
+    let (import, new_key) = (button("Import…"), button("New Key…"));
     let more = gtk::MenuButton::builder().label("More").build();
     let keys_view = adw::ToolbarView::builder().content(&keys_page).bottom_bar_style(adw::ToolbarStyle::RaisedBorder).build();
-    keys_view.add_bottom_bar(&layout::bottom(&[import.upcast_ref(), new_key.upcast_ref(), use_for.upcast_ref(), more.upcast_ref()], &[]));
+    keys_view.add_bottom_bar(&layout::bottom(&[import.upcast_ref(), new_key.upcast_ref(), more.upcast_ref()], &[]));
 
     let hosts_page = adw::PreferencesPage::new();
     let hosts_group = adw::PreferencesGroup::builder().title("Known Hosts").build();
@@ -122,7 +120,6 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
         list: list.clone(),
         keys: Default::default(),
         saved: Default::default(),
-        use_for: use_for.clone(),
         more: more.clone(),
         filling: Default::default(),
         store_group,
@@ -139,12 +136,6 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     import.connect_clicked(move |_| choose_import(&u));
     let u = ui.clone();
     new_key.connect_clicked(move |_| new_key_dialog(&u));
-    let u = ui.clone();
-    use_for.connect_clicked(move |_| {
-        if let Some(r) = u.selected() {
-            use_for_dialog(&u, &r.key);
-        }
-    });
     let u = ui.clone();
     more.set_create_popup_func(move |b| {
         let menu = u.selected().map(|r| key_menu(&u, &r));
@@ -265,10 +256,9 @@ fn badge(text: &str, class: &str) -> gtk::Label {
 /// Its row, and the badge for a saved passphrase.
 fn key_row(ui: &Rc<Ui>, k: &Key, loaded: bool) -> (adw::ActionRow, gtk::Label) {
     let mut text = format!("{}{}\n{}", keys::type_label(&k.kind), if k.comment.is_empty() { String::new() } else { format!(" · {}", k.comment) }, k.fingerprint);
-    let users: Vec<String> = sites::with_key(&k.private).into_iter().map(|s| s.title).collect();
-    if !users.is_empty() {
-        let more = if users.len() > 3 { format!(" and {} more", users.len() - 3) } else { String::new() };
-        text += &format!("\nUsed for {}{more}", users[..users.len().min(3)].join(", "));
+    let to = offer::offered_to(k);
+    if !to.is_empty() {
+        text += &format!("\nOffered to: {to}");
     }
     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&k.name())).subtitle(glib::markup_escape_text(&text)).subtitle_lines(3).build();
     row.add_prefix(&gtk::Image::from_icon_name("shellship-key-symbolic"));
@@ -304,7 +294,12 @@ fn key_actions(ui: &Rc<Ui>) -> gio::SimpleActionGroup {
         u.toast("Public key copied");
     });
     act("install", install_dialog);
-    act("use-for", use_for_dialog);
+    act("for-all", |u, k| {
+        if let Err(e) = offer::set_for_all(&k.private, !offer::for_all(&k.private)) {
+            u.toast(&e);
+        }
+        refresh(u);
+    });
     act("agent-add", |u, k| agent(u, k, true));
     act("agent-remove", |u, k| agent(u, k, false));
     act("passphrase", passphrase_dialog);
@@ -338,7 +333,7 @@ fn key_menu(ui: &Ui, r: &Row) -> gio::Menu {
     };
     part(vec![("Copy Public Key", "copy"), ("Install on Server…", "install")]);
     if k.is_usable() {
-        part(vec![("Use for Connections…", "use-for")]);
+        part(vec![(if offer::for_all(&k.private) { "Offer Only Where Chosen" } else { "Offer to All Connections" }, "for-all")]);
     }
     if let Some(locked) = k.encrypted {
         let mut items = vec![if r.in_agent { ("Remove from Agent", "agent-remove") } else { ("Add to Agent", "agent-add") }];
@@ -356,7 +351,7 @@ fn key_menu(ui: &Ui, r: &Row) -> gio::Menu {
     menu
 }
 
-// ---- import, and the connections of a key ----------------------------------------------------
+// ---- import ----------------------------------------------------------------------------------
 
 fn choose_import(ui: &Rc<Ui>) {
     let u = ui.clone();
@@ -409,40 +404,30 @@ fn import(ui: &Rc<Ui>, path: PathBuf) {
             Ok(locked) => locked,
             Err(e) => return u.toast(&e),
         };
-        let all = sites::all();
-        let titles: Vec<&str> = std::iter::once("No connection").chain(all.iter().map(|s| s.title.as_str())).collect();
-        let (mut save, mut chosen, mut error) = (false, 0, String::new());
+        let (mut save, mut error) = (false, String::new());
         loop {
             let pass = password_row();
             let keep = adw::SwitchRow::builder().title("Save the passphrase").active(save).build();
-            let site = adw::ComboRow::builder().title("Use for").model(&gtk::StringList::new(&titles)).selected(chosen).build();
-            let mut rows: Vec<&gtk::Widget> = Vec::new();
-            if locked {
-                rows.push(pass.upcast_ref());
-                if matches!(keystore::state(), State::Off | State::New) {
-                    rows.push(keep.upcast_ref());
-                }
+            let mut rows: Vec<&gtk::Widget> = vec![pass.upcast_ref()];
+            if matches!(keystore::state(), State::Off | State::New) {
+                rows.push(keep.upcast_ref());
             }
-            rows.push(site.upcast_ref());
-            if !ask(&u, &format!("Import {name}"), "Import", &rows, &error, locked.then_some(&pass)).await {
+            if locked && !ask(&u, &format!("Import {name}"), "Import", &rows, &error, Some(&pass)).await {
                 return;
             }
-            (save, chosen) = (keep.is_active(), site.selected());
+            save = keep.is_active();
             let secret = pass.text().to_string();
             // Its passphrase is saved here, where a failure doesn't look like one of the import.
             match keystore::import(path.clone(), secret.clone(), false).await {
                 Ok(new) => {
-                    if let Some(s) = (chosen as usize).checked_sub(1).and_then(|i| all.get(i)) {
-                        let labels: Vec<String> = sites::with_key(&new).into_iter().map(|s| s.label).chain([s.label.clone()]).collect();
-                        sites::use_key(&new, &labels);
-                    }
                     let kept = if locked && save { keep_passphrase(&new, &secret).await } else { Ok(()) };
                     u.toast(&kept.err().unwrap_or_else(|| format!("Imported {name}")));
                     refresh(&u);
                     let i = u.keys.borrow().iter().position(|r| r.key.private == new);
                     return u.list.select_row(i.and_then(|i| u.list.row_at_index(i as i32)).as_ref());
                 }
-                Err(e) => error = e,
+                Err(e) if locked => error = e,
+                Err(e) => return u.toast(&e),
             }
         }
     });
@@ -468,38 +453,6 @@ fn save_passphrase_dialog(ui: &Rc<Ui>, key: &Key) {
                 return change(&u, async move { keep_passphrase(&key.private, &secret).await.map(|()| "Passphrase saved".into()) });
             }
             error = "Wrong passphrase";
-        }
-    });
-}
-
-fn use_for_dialog(ui: &Rc<Ui>, key: &Key) {
-    let (u, key) = (ui.clone(), key.clone());
-    glib::spawn_future_local(async move {
-        let all = sites::all();
-        let with: Vec<String> = sites::with_key(&key.private).into_iter().map(|s| s.label).collect();
-        let d = adw::AlertDialog::builder().heading(format!("Use {} For", key.name())).build();
-        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        let boxes: Vec<gtk::CheckButton> = all
-            .iter()
-            .map(|s| {
-                let name = gtk::Label::builder().label(&s.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-                gtk::CheckButton::builder().child(&name).tooltip_text(&s.label).active(with.contains(&s.label)).build()
-            })
-            .collect();
-        boxes.iter().for_each(|b| list.append(b));
-        if all.is_empty() {
-            list.append(&gtk::Label::builder().label("No connections yet").css_classes(["dim-label"]).build());
-        }
-        d.set_extra_child(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(16)).child(&list).build()));
-        d.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
-        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        d.set_response_enabled("save", !all.is_empty());
-        d.set_default_response(Some("save"));
-        d.set_close_response("cancel");
-        if d.choose_future(Some(&u.dialog)).await == "save" {
-            let labels: Vec<String> = all.into_iter().zip(&boxes).filter(|(_, b)| b.is_active()).map(|(s, _)| s.label).collect();
-            sites::use_key(&key.private, &labels);
-            refresh(&u);
         }
     });
 }

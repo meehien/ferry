@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use shellship_model::keys::{self, KeyType};
 use shellship_model::keystore;
+use shellship_model::offer;
 use shellship_model::secrets::{Owner, SecretStore};
-use shellship_model::sites;
 use shellship_model::vfs::Server;
 
 use crate::ffi::{EVENT_KEYS, HostKeyring, arg, host, out};
@@ -32,7 +32,7 @@ fn clean(s: &str) -> String {
 
 /// ShellShip's own keys and those in ~/.ssh, as rows and fields: name, id (the path, or the fingerprint
 /// in the key store), type, comment, fingerprint, encrypted (1, 0, or - when unknown), in the agent,
-/// path, one of ShellShip's own, in the key store, usable, protection, and the connections that use it.
+/// path, one of ShellShip's own, in the key store, usable, protection, the connections that offer it, and whether that is all of them.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keys() -> *mut c_char {
     let agent = keys::agent_fingerprints().unwrap_or_default();
@@ -52,17 +52,12 @@ pub extern "C" fn shellship_keys() -> *mut c_char {
             flag(k.in_store),
             flag(k.is_usable()),
             k.protection(),
-            &used_by(&k),
+            &offer::offered_to(&k),
+            flag(offer::for_all(&k.private)),
         ]
         .join(FIELD)
     });
     out(rows.collect::<Vec<_>>().join(ROW))
-}
-
-fn used_by(k: &keys::Key) -> String {
-    let all: Vec<String> = sites::with_key(&k.private).into_iter().map(|s| s.title).collect();
-    let more = if all.len() > 3 { format!(" and {} more", all.len() - 3) } else { String::new() };
-    all[..all.len().min(3)].join(", ") + &more
 }
 
 /// Keys the agent holds; -1 when no agent runs.
@@ -179,27 +174,17 @@ pub unsafe extern "C" fn shellship_key_trash(path: *const c_char) -> *mut c_char
         return out(errors.join("\n"));
     }
     if k.own {
-        sites::use_key(&k.private, &[]);
+        offer::forget(&k.private);
     }
     std::ptr::null_mut()
 }
 
-/// Every connection: label, title, and whether it uses this key.
+/// Every connection offers the key, or only those that choose it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_key_sites(path: *const c_char) -> *mut c_char {
-    let with = labels_with(Path::new(&unsafe { arg(path) }));
-    out(sites::all().iter().map(|s| [s.label.as_str(), s.title.as_str(), if with.contains(&s.label) { "1" } else { "0" }].join(FIELD)).collect::<Vec<_>>().join(ROW))
-}
-
-fn labels_with(key: &Path) -> Vec<String> {
-    sites::with_key(key).into_iter().map(|s| s.label).collect()
-}
-
-/// The connections with these labels (in rows) use the key, and no others.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_key_use(path: *const c_char, labels: *const c_char) {
-    let labels: Vec<String> = unsafe { arg(labels) }.split(ROW).filter(|l| !l.is_empty()).map(String::from).collect();
-    sites::use_key(Path::new(&unsafe { arg(path) }), &labels);
+pub unsafe extern "C" fn shellship_key_for_all(path: *const c_char, all: bool) {
+    if let Err(e) = offer::set_for_all(Path::new(&unsafe { arg(path) }), all) {
+        toast(&e);
+    }
     keys_changed(None);
 }
 
@@ -212,18 +197,15 @@ pub unsafe extern "C" fn shellship_key_look_at(path: *const c_char) -> *mut c_ch
     })
 }
 
-/// Copy a key into ShellShip's folder, for the connection `label` (or none). EVENT_DONE "req\t<error>".
+/// Copy a key into ShellShip's folder. EVENT_DONE "req\t<error>".
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_key_import(req: u64, path: *const c_char, passphrase: *const c_char, save: bool, label: *const c_char) {
-    let (path, pass, label) = unsafe { (PathBuf::from(arg(path)), arg(passphrase), arg(label)) };
+pub unsafe extern "C" fn shellship_key_import(req: u64, path: *const c_char, passphrase: *const c_char, save: bool) {
+    let (path, pass) = unsafe { (PathBuf::from(arg(path)), arg(passphrase)) };
     shellship_model::exec::spawn_local(async move {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // The passphrase is saved here, where a failure does not look like one of the import.
         let error = match keystore::import(path, pass.clone(), false).await {
             Ok(new) => {
-                if !label.is_empty() {
-                    sites::use_key(&new, &[labels_with(&new), vec![label]].concat());
-                }
                 let kept = if save { keep_passphrase(new.display().to_string(), pass).await } else { Ok(()) };
                 toast(&kept.err().unwrap_or_else(|| format!("Imported {name}")));
                 String::new()

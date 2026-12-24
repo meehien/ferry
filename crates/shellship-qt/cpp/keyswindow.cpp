@@ -34,7 +34,7 @@ namespace {
 constexpr int LineRole = Qt::UserRole + 1;
 // What the C interface tells of a key, see shellship_keys.
 constexpr int FactsRole = Qt::UserRole + 2;
-enum Fact { Name, Id, Type, Comment, Fingerprint, Encrypted, Agent, File, Own, Stored, Usable, Protection, UsedBy };
+enum Fact { Name, Id, Type, Comment, Fingerprint, Encrypted, Agent, File, Own, Stored, Usable, Protection, OfferedTo, ForAll };
 constexpr QChar RowEnd(0x1e);
 constexpr QChar FieldEnd(0x1f);
 
@@ -122,10 +122,12 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     kl->addWidget(m_keys, 1);
     auto *import = ui::button("document-import", tr("Import…"), keysPage);
     auto *newKey = ui::button("list-add", tr("New Key…"), keysPage);
-    m_useFor = ui::button("network-connect", tr("Use For…"), keysPage);
     m_more = ui::button("overflow-menu", tr("More"), keysPage);
     auto *more = new QMenu(m_more);
     const auto action = [more](const char *icon, const QString &text) { return more->addAction(QIcon::fromTheme(QString::fromLatin1(icon)), text); };
+    m_forAll = more->addAction(tr("Offer to All Connections"));
+    m_forAll->setCheckable(true);
+    more->addSeparator();
     QAction *copy = action("edit-copy", tr("Copy Public Key"));
     QAction *install = action("network-server", tr("Install on Server…"));
     more->addSeparator();
@@ -137,7 +139,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     more->addSeparator();
     m_trash = action("user-trash", tr("Move to Trash…"));
     m_more->setMenu(more);
-    kl->addLayout(ui::bottom({import, newKey, m_useFor, m_more}, nullptr));
+    kl->addLayout(ui::bottom({import, newKey, m_more}, nullptr));
     auto *storeBox = new QGroupBox(tr("Encrypted Key Store"), keysPage);
     auto *sl = new QHBoxLayout(storeBox);
     m_store = ui::intro(QString(), storeBox);
@@ -196,7 +198,7 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
             importKey(d.selectedFiles().value(0));
     });
     connect(newKey, &QPushButton::clicked, this, &KeysWindow::newKey);
-    connect(m_useFor, &QPushButton::clicked, this, &KeysWindow::useFor);
+    connect(m_forAll, &QAction::triggered, this, [this](bool on) { shellship_key_for_all(u8(fact(File)).constData(), on); });
     connect(copy, &QAction::triggered, this, [this] { QApplication::clipboard()->setText(take(shellship_key_public(u8(fact(Id)).constData()))); });
     connect(install, &QAction::triggered, this, &KeysWindow::install);
     connect(m_agentButton, &QAction::triggered, this, [this] { shellship_key_agent(u8(fact(File)).constData(), !is(Agent)); });
@@ -211,7 +213,6 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
         if (!m_keys->itemAt(pos) || fact(Id).isEmpty())
             return;
         QMenu menu(this);
-        menu.addAction(m_useFor->icon(), tr("Use for Connections…"), this, &KeysWindow::useFor)->setEnabled(m_useFor->isEnabled());
         menu.addActions(m_more->menu()->actions());
         menu.exec(m_keys->viewport()->mapToGlobal(pos));
     });
@@ -299,8 +300,8 @@ void KeysWindow::refresh() {
         auto *i = new QTreeWidgetItem(m_keys);
         i->setIcon(0, QIcon::fromTheme(QStringLiteral("dialog-password")));
         QStringList text{f[Name], f[Type] + (f[Comment].isEmpty() ? QString() : QStringLiteral(" · ") + f[Comment]), f[Fingerprint]};
-        if (!f[UsedBy].isEmpty())
-            text << tr("Used for %1").arg(f[UsedBy]);
+        if (!f[OfferedTo].isEmpty())
+            text << tr("Offered to: %1").arg(f[OfferedTo]);
         i->setText(0, text.join(QLatin1Char('\n')));
         i->setToolTip(0, f[File]);
         i->setData(0, FactsRole, f);
@@ -337,7 +338,8 @@ void KeysWindow::updateButtons() {
     const bool stored = is(Stored), encrypted = is(Encrypted);
     const bool privateKey = encrypted || fact(Encrypted) == QLatin1String("0");
     const bool saved = any && m_keys->currentItem()->data(1, Qt::UserRole).toBool();
-    m_useFor->setEnabled(is(Usable));
+    m_forAll->setEnabled(is(Usable));
+    m_forAll->setChecked(is(ForAll));
     m_more->setEnabled(any);
     m_agentButton->setEnabled(privateKey && shellship_agent_count() >= 0);
     m_agentButton->setText(is(Agent) ? tr("Remove from Agent") : tr("Add to Agent"));
@@ -474,73 +476,37 @@ void KeysWindow::importKey(const QString &path) {
         MessageBox::warning(this, tr("Import a Private Key"), found.mid(1));
         return;
     }
-    const bool locked = found == QLatin1String("1");
+    if (found != QLatin1String("1")) {
+        shellship_key_import(Hub::instance()->request(this, [this](const QString &error) {
+            if (!error.isEmpty())
+                MessageBox::warning(this, tr("Import a Private Key"), error);
+        }), u8(path).constData(), "", false);
+        return;
+    }
     QDialog d(this);
     d.setWindowTitle(tr("Import %1").arg(QFileInfo(path).fileName()));
     auto *layout = new QVBoxLayout(&d);
     auto *form = ui::form();
     auto *pass = passwordField(QString(), &d);
     auto *save = new QCheckBox(tr("Save the passphrase"), &d);
-    auto *site = new QComboBox(&d);
-    site->addItem(tr("No connection"), QString());
-    for (const QString &line : take(shellship_key_sites("")).split(RowEnd, Qt::SkipEmptyParts))
-        site->addItem(line.section(FieldEnd, 1, 1), line.section(FieldEnd, 0, 0));
-    pass->setVisible(locked);
-    if (locked)
-        form->addRow(tr("Passphrase:"), pass);
+    form->addRow(tr("Passphrase:"), pass);
     // In the key store the master password protects it.
-    save->setVisible(locked && !m_storeMenu->isVisibleTo(this));
+    save->setVisible(!m_storeMenu->isVisibleTo(this));
     if (save->isVisibleTo(&d))
         form->addRow(QString(), save);
-    form->addRow(tr("Use for:"), site);
     layout->addLayout(form);
     QLabel *problem = ui::problem(&d);
     layout->addWidget(problem);
     QPushButton *ok;
     auto *box = ui::answer(&d, tr("Import"), &ok, "document-import");
     layout->addWidget(box);
-    ok->setEnabled(!locked);
-    if (locked)
-        connect(pass, &QLineEdit::textChanged, ok, [ok](const QString &text) { ok->setEnabled(!text.isEmpty()); });
+    ok->setEnabled(false);
+    connect(pass, &QLineEdit::textChanged, ok, [ok](const QString &text) { ok->setEnabled(!text.isEmpty()); });
     closeWhenDone(&d, box, ok, problem, pass, [=](quint64 req) {
-        shellship_key_import(req, u8(path).constData(), u8(pass->text()).constData(), save->isChecked(), u8(site->currentData().toString()).constData());
+        shellship_key_import(req, u8(path).constData(), u8(pass->text()).constData(), save->isChecked());
     });
     ui::size(&d, "answer");
     d.exec();
-}
-
-void KeysWindow::useFor() {
-    const QString path = fact(File);
-    QDialog d(this);
-    d.setWindowTitle(tr("Use %1 For").arg(fact(Name)));
-    auto *layout = new QVBoxLayout(&d);
-    auto *content = new QWidget(&d);
-    auto *list = new QVBoxLayout(content);
-    QList<QCheckBox *> boxes;
-    for (const QString &line : take(shellship_key_sites(u8(path).constData())).split(RowEnd, Qt::SkipEmptyParts)) {
-        const QStringList f = line.split(FieldEnd);
-        auto *b = new QCheckBox(QString(f.value(1)).replace(QLatin1Char('&'), QStringLiteral("&&")), content);
-        b->setToolTip(f.value(0));
-        b->setObjectName(f.value(0));
-        b->setChecked(f.value(2) == QLatin1String("1"));
-        list->addWidget(b);
-        boxes << b;
-    }
-    if (boxes.isEmpty())
-        list->addWidget(ui::empty(tr("No connections yet"), content));
-    list->addStretch(1);
-    layout->addWidget(ui::scrolled(content, &d), 1);
-    QPushButton *ok;
-    layout->addWidget(ui::answer(&d, tr("Save"), &ok, "document-save"));
-    ok->setEnabled(!boxes.isEmpty());
-    ui::size(&d, "answer");
-    if (d.exec() != QDialog::Accepted)
-        return;
-    QStringList labels;
-    for (const QCheckBox *b : std::as_const(boxes))
-        if (b->isChecked())
-            labels << b->objectName();
-    shellship_key_use(u8(path).constData(), u8(labels.join(RowEnd)).constData());
 }
 
 void KeysWindow::savePassphrase() {

@@ -223,9 +223,10 @@ pub fn list_keys() -> Vec<Key> {
     out
 }
 
-/// For the key file of a connection: the path as it is kept there, and the name.
+/// For the key of a connection: the path as it is kept there ("": any of them), and the name.
 pub fn choices() -> Vec<(String, String)> {
-    all_keys().into_iter().filter(Key::is_usable).map(|k| (crate::places::shorten(&k.private), k.name())).collect()
+    let any = (String::new(), "Any of Your Keys".to_string());
+    std::iter::once(any).chain(all_keys().into_iter().filter(Key::is_usable).map(|k| (crate::places::shorten(&k.private), k.name()))).collect()
 }
 
 /// ShellShip's own keys, then those in ~/.ssh.

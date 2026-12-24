@@ -176,7 +176,12 @@ pub fn open(loc: &Location) -> Result<(), String> {
             } else {
                 let master = match open {
                     Some(c) => c.master.clone(),
-                    None => shellship_core::ssh::Master::new(crate::conn::target_for(server)).map_err(|e| e.to_string())?,
+                    None => {
+                        let offer = crate::offer::Offer::of(&server.label());
+                        let target = crate::conn::target_for(server);
+                        let first = crate::rt::block_on(async { offer.ready(target).await.map(|t| t.into_iter().next()) }).map_err(|e| e.to_string())?;
+                        shellship_core::ssh::Master::new(first.ok_or("no way to log in")?).map_err(|e| e.to_string())?
+                    }
                 };
                 let mut cmd = vec!["ssh".to_string()];
                 cmd.extend(master.ssh_args());

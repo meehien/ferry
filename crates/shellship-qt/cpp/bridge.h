@@ -299,10 +299,9 @@ void shellship_key_change_passphrase(const char *path, const char *old_passphras
 void shellship_key_install(const char *path, const char *server);
 char *shellship_key_trash(const char *path);
 char *shellship_key_choices(void); // path to keep, name
-char *shellship_key_sites(const char *path); // label, title, uses it
-void shellship_key_use(const char *path, const char *labels);
+void shellship_key_for_all(const char *path, bool all);
 char *shellship_key_look_at(const char *path); // "1" with a passphrase, "0" without, "!<error>"
-void shellship_key_import(uint64_t req, const char *path, const char *passphrase, bool save, const char *label);
+void shellship_key_import(uint64_t req, const char *path, const char *passphrase, bool save);
 void shellship_key_save_passphrase(uint64_t req, const char *path, const char *passphrase);
 
 // ShellShip's encrypted key store.
