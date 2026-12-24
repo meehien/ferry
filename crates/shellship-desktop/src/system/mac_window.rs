@@ -150,7 +150,7 @@ fn folder(label: &str, fill: Rc<dyn Fn() -> Vec<Item>>, mtm: MainThreadMarker) -
 
 fn entry(i: &Item, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     let e = match &i.what {
-        What::Line => return NSMenuItem::separatorItem(mtm),
+        What::Line | What::Gap => return NSMenuItem::separatorItem(mtm),
         What::Heading => return heading(&i.label, mtm),
         What::Sub(f) => folder(&i.label, f.clone(), mtm),
         What::Do(f) if i.enabled => own(&i.label, &i.keys, f.clone(), true, mtm),
@@ -158,6 +158,9 @@ fn entry(i: &Item, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
         What::Do(_) => plain(&i.label, None, &i.keys, mtm),
     };
     e.setState(if i.on == Some(true) { NSControlStateValueOn } else { NSControlStateValueOff });
+    if i.group.is_some_and(|g| g.style == "tree") {
+        e.setIndentationLevel(1);
+    }
     if let Some(c) = i.dot {
         e.setImage(Some(&dot(c, mtm)));
     }

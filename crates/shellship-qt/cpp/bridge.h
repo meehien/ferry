@@ -105,6 +105,7 @@ void shellship_set_setting_bool(const char *name, bool value);
 void shellship_apply_settings(void);
 char *shellship_servers(void);
 char *shellship_places(void);
+char *shellship_group_style(void); // of the groups in All Connections: shaded, tree or blocks
 char *shellship_keystore_set_up_text(void);
 char *shellship_location_from_uri(const char *uri);
 void shellship_secret_reply(uint64_t req, bool ok, const char *text);

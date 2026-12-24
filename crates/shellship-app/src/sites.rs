@@ -79,6 +79,12 @@ fn list(which: &'static str) -> gtk::Widget {
 
 fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
     let new = actions::connections(which);
+    for (id, _) in shellship_model::sites::GROUP_STYLES {
+        b.remove_css_class(id);
+    }
+    if which == "connections" {
+        b.add_css_class(shellship_model::sites::group_style());
+    }
     let names = |all: &[Entry]| all.iter().map(|e| if let Entry::Site(s) = e { Entry::Site(Box::new(Site { pinned: false, ..(**s).clone() })) } else { e.clone() }).collect::<Vec<_>>();
     let pins = new.iter().filter_map(|e| if let Entry::Site(s) = e { Some(s.pinned) } else { None });
     // Only the pins are different: the lines stay, and so does the place that the user has scrolled to.
@@ -93,13 +99,19 @@ fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
         b.remove(&c);
     }
     shown.lines.clear();
+    let mut group = b.clone();
     for e in &new {
         match e {
-            Entry::Heading(t) => b.append(&gtk::Label::builder().label(t).xalign(0.0).css_classes(["heading"]).build()),
+            Entry::Heading(t) => {
+                group = self::group(b, Some(t));
+            }
             Entry::Site(s) => {
                 let (line, pin) = site(s, which == "pinned-connections");
                 set_pin(&line, &pin, s.pinned);
-                b.append(&line);
+                if which == "connections" && b.first_child().is_none() {
+                    group = self::group(b, None);
+                }
+                group.append(&line);
                 shown.lines.push((line, pin));
             }
             _ => {}
@@ -112,6 +124,19 @@ fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
         b.append(&gtk::Label::builder().label("No connections yet").css_classes(["heading"]).build());
     }
     shown.entries = new;
+}
+
+/// A group of connections, with its name above them.
+fn group(b: &gtk::Box, name: Option<&str>) -> gtk::Box {
+    let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["group"]).build();
+    let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    if let Some(n) = name {
+        all.append(&gtk::Label::builder().label(n).xalign(0.0).css_classes(["heading"]).build());
+        lines.add_css_class("lines");
+    }
+    all.append(&lines);
+    b.append(&all);
+    lines
 }
 
 fn set_pin(line: &gtk::Box, pin: &gtk::Button, on: bool) {

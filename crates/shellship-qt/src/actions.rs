@@ -56,6 +56,12 @@ pub unsafe extern "C" fn shellship_menu(name: *const c_char, facts: i32) -> *mut
     out(rows.join(ROW))
 }
 
+/// How All Connections shows its groups, see `sites::GROUP_STYLES`.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_group_style() -> *mut c_char {
+    out(shellship_model::sites::group_style().to_string())
+}
+
 fn add(menu: &[Entry], rows: &mut Vec<String>) {
     for e in menu {
         match e {

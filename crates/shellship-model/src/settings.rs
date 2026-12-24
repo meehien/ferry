@@ -382,6 +382,8 @@ pub struct Settings {
     pub wide_tabs: Option<bool>,
     /// How a tab shows its colour: an id of `tablook::STYLES`.
     pub tab_colours: String,
+    /// How the menu All Connections shows its groups: an id of `sites::GROUP_STYLES`.
+    pub connection_groups: String,
     /// The line under each pane; without it one only shows while something runs.
     pub status_bar: bool,
     /// File-list text size, percent of the UI font.
@@ -498,6 +500,7 @@ impl Default for Settings {
             zebra: false,
             wide_tabs: None,
             tab_colours: "bar".into(),
+            connection_groups: "shaded".into(),
             status_bar: true,
             list_text: 100,
             qt_theme: "desktop".into(),

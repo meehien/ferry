@@ -256,7 +256,7 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
                 Entry::Heading(title) => Item::heading(title),
                 Entry::Site(s) => site(*s),
-                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own))),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || crate::menus::in_groups(entries(actions::connections(own)), sites::group_style())),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
                 Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),

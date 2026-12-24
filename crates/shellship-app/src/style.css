@@ -390,7 +390,11 @@ popover.menu separator { margin: 4px 0; }
 .shellship-sites .line > button.pin { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
 .shellship-sites .line:hover > button.pin, .shellship-sites .line:focus-within > button.pin, .shellship-sites .line.pinned > button.pin { opacity: 1; }
 .shellship-sites .line:not(.pinned) > button.pin { color: var(--shellship-faint); }
-.shellship-sites .heading { font-weight: 600; color: var(--shellship-faint); padding: 6px 12px 2px 12px; }
+.shellship-sites .heading { font-weight: 600; padding: 4px 12px; }
+.shellship-sites .group + .group { margin-top: 6px; }
+.shellship-sites.shaded .heading { background-color: alpha(currentColor, 0.1); border-radius: 6px; }
+.shellship-sites.tree .lines { margin-left: 18px; padding-left: 4px; border-left: 1px solid alpha(currentColor, 0.35); }
+.shellship-sites.blocks .group { background-color: alpha(currentColor, 0.07); border-radius: 6px; }
 
 /* Icons to choose from */
 .shellship-signs button.toggle { min-width: 36px; min-height: 36px; padding: 0; }

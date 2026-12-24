@@ -138,6 +138,7 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
             s.wide_tabs = (on != theme::has_wide_tabs(s)).then_some(on);
         }),
         text!("tab-colors", ("appearance", "tab-colors"), "appearance" / "Window", "Tab colors", "", Kind::Choice(|| pairs(crate::tablook::STYLES)), Theme, tab_colours),
+        text!("connection-groups", ("appearance", "connection-groups"), "appearance" / "Window", "Groups in All Connections", "", Kind::Choice(|| pairs(crate::sites::GROUP_STYLES)), Session, connection_groups),
         switch!("status-bar", "window", "appearance" / "Window", "Status bar", "", Layout, status_bar),
         text!("view-mode", ("places", "view"), "files" / "File Lists", "View", "", Kind::Choice(|| pairs(&[("list", "List"), ("icons", "Icons"), ("columns", "Columns")])), Views, view.mode),
         text!("sort", ("files", "sort"), "files" / "File Lists", "Sort by", "", Kind::Choice(|| pairs(settings::ColumnLayout::ALL)), Views, view.sort),

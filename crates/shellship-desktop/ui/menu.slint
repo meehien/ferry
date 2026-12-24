@@ -11,11 +11,21 @@ component EntryRow inherits Rectangle {
     callback hover(length, length);
     callback pick;
     callback press(string);
-    height: e.line ? 9px : 24px;
-    background: current && !e.line && !e.heading ? C.accent : transparent;
-    border-radius: 4px;
+    height: e.gap ? M.unit : e.line ? 9px : 24px;
+    // The connections of a group are at the right of the line that joins them.
+    property <length> inset: e.group == "tree" && !e.heading ? 2 * M.unit : 0;
+    if e.group == "shaded" && e.heading: Rectangle { background: C.text.transparentize(0.9); border-radius: 4px; }
+    if e.group == "blocks": Rectangle {
+        background: C.text.transparentize(0.93);
+        border-top-left-radius: e.first ? 4px : 0;
+        border-top-right-radius: e.first ? 4px : 0;
+        border-bottom-left-radius: e.last ? 4px : 0;
+        border-bottom-right-radius: e.last ? 4px : 0;
+    }
+    if e.group == "tree" && !e.heading: Rectangle { x: M.unit; width: 1px; background: C.secondary.transparentize(0.4); }
+    if current && !e.line && !e.heading: Rectangle { x: root.inset; width: root.width - self.x; background: C.accent; border-radius: 4px; }
     // In a colour of its own: opacity would need a picture of its own for each such line.
-    property <color> fg: e.heading ? C.secondary : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
+    property <color> fg: e.heading ? (e.group != "" ? C.text : C.secondary) : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
     // Beside the buttons
     property <length> own: self.width - (e.edits && current ? 48px : e.pins && (current || e.pinned) ? 24px : 0);
     if !e.line: Rectangle {
@@ -26,11 +36,11 @@ component EntryRow inherits Rectangle {
         accessible-enabled: e.enabled;
         accessible-action-default => { root.pick(); }
     }
-    if e.line: Rectangle { height: 1px; background: C.border; }
+    if e.line && !e.gap: Rectangle { height: 1px; background: C.border; }
     // Not conditional: it says how wide the menu has to be.
     row := HorizontalLayout {
         visible: !e.line;
-        padding-left: M.unit;
+        padding-left: M.unit + root.inset;
         padding-right: M.unit;
         spacing: M.unit;
         if signs: Rectangle {

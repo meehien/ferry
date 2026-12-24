@@ -1,6 +1,8 @@
 #include "style.h"
 
 #include <QPainter>
+#include <QAction>
+#include <QMenu>
 #include <QStyleOptionMenuItem>
 #include <QStyleOptionTab>
 #include <QTabBar>
@@ -124,6 +126,37 @@ int ShellShipStyle::styleHint(StyleHint hint, const QStyleOption *option, const 
     return hint == SH_Menu_Scrollable ? 1 : QProxyStyle::styleHint(hint, option, widget, data);
 }
 
+namespace {
+// Below an entry of All Connections: what shows its group. A heading has the room above its group, and draws its text itself.
+void drawGroup(QPainter *painter, const QStyleOptionMenuItem &item, const QString &group, bool heading, bool first, bool last) {
+    const QColor text = item.palette.color(QPalette::Active, QPalette::WindowText);
+    const auto faint = [&text](float alpha) { QColor c = text; c.setAlphaF(alpha); return c; };
+    const QRect line = item.rect.adjusted(4, heading ? ui::unit() : 0, -4, 0);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    if (group == QLatin1String("blocks")) {
+        // Each entry has its part of the block. The corners of the others are outside of it.
+        painter->setClipRect(line);
+        painter->setBrush(faint(0.07f));
+        painter->drawRoundedRect(line.adjusted(0, first ? 0 : -8, 0, last ? 0 : 8), 4, 4);
+    } else if (group == QLatin1String("shaded") && heading) {
+        painter->setBrush(faint(0.1f));
+        painter->drawRoundedRect(line, 4, 4);
+    } else if (group == QLatin1String("tree") && !heading) {
+        painter->fillRect(QStyle::visualRect(item.direction, item.rect, QRect(item.rect.left() + 4 + 2 * ui::unit(), item.rect.top(), 1, item.rect.height())), faint(0.35f));
+    }
+    if (heading) {
+        QFont bold = item.font;
+        bold.setWeight(QFont::DemiBold);
+        painter->setFont(bold);
+        painter->setPen(text);
+        painter->drawText(line.adjusted(2 * ui::unit(), 0, -2 * ui::unit(), 0), Qt::AlignVCenter | Qt::TextHideMnemonic | Qt::TextSingleLine | (item.direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft), item.text);
+    }
+    painter->restore();
+}
+}
+
 void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
     // The tab of a pane: a bar above it in the pane that is used, and none in the other one (Breeze has one in both).
     const auto *tab = element == CE_TabBarTabShape ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;
@@ -159,6 +192,22 @@ void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *opt
     }
     const bool menu = element == CE_MenuItem || element == CE_MenuBarItem;
     const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
+    QStyleOptionMenuItem inside;
+    if (const auto *in = element == CE_MenuItem && item ? qobject_cast<const QMenu *>(widget) : nullptr) {
+        const QAction *a = in->actionAt(item->rect.center());
+        const QString group = a ? a->property("group").toString() : QString();
+        if (!group.isEmpty()) {
+            const bool heading = a->property("heading").toBool();
+            drawGroup(painter, *item, group, heading, a->property("first").toBool(), a->property("last").toBool());
+            if (heading)
+                return;
+            if (group == QLatin1String("tree")) {
+                inside = *item;
+                inside.rect = visualRect(item->direction, item->rect, item->rect.adjusted(3 * ui::unit(), 0, 0, 0));
+                option = item = &inside;
+            }
+        }
+    }
     const bool hot = item && (option->state & State_Enabled) && (option->state & (State_Selected | State_Sunken)) &&
                      !(element == CE_MenuItem && item->menuItemType == QStyleOptionMenuItem::Separator);
     if (!menu || !chosen.isValid() || !hot) {

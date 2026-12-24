@@ -342,6 +342,12 @@ pub fn scenes() -> Vec<Scene> {
         let n = a.menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
         a.menus.hover(0, n.expect("all connections"), (0.0, 0.0));
     }));
+    for (id, _) in &shellship_model::sites::GROUP_STYLES[1..] {
+        add(&format!("menu-of-connections-{id}"), Box::new(move |a| {
+            setting("connection-groups", id);
+            a.menus.open(crate::menus::in_groups(act::entries(shellship_model::actions::connections("connections")), id), (420.0, 60.0), 0.0, 0.0);
+        }));
+    }
     add("menu-of-the-plus-button", Box::new(|a| a.menus.open(bars::new_tab_menu(), (300.0, 100.0), 0.0, 0.0)));
     add("menu-of-a-file", Box::new(|a| {
         a.panes()[1].tab().end_filter();

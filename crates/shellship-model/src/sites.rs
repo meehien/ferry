@@ -419,6 +419,15 @@ pub fn top() -> Vec<Site> {
     pinned
 }
 
+/// Ways to show the groups in the menu All Connections. The first is the usual one.
+pub const GROUP_STYLES: &[(&str, &str)] = &[("shaded", "Shaded names"), ("tree", "Tree"), ("blocks", "Blocks")];
+
+/// The chosen one.
+#[must_use]
+pub fn group_style() -> &'static str {
+    settings::peek(|s| GROUP_STYLES.iter().find(|(id, _)| *id == s.connection_groups).unwrap_or(&GROUP_STYLES[0]).0)
+}
+
 /// A group's name as a heading: "Work / Web".
 #[must_use]
 pub fn heading(group: &str) -> String {

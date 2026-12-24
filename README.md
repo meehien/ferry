@@ -33,7 +33,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - name, address, user, SSH key, icon, color, note, and the folders that open on the server and in the other pane;
   - protocol, SSH engine, file-name encoding, compression, keepalive, jump host, proxy (SOCKS 5 or HTTP), IPv4 or IPv6, and the command that answers SFTP (for example with `sudo -n`). An option that is not set follows Settings or `~/.ssh/config`;
   - a connection offers any of your keys to its server, or only the one that is chosen here. The keys that are named in `~/.ssh/config` for a host are used for it as they are there. A relative path starts at ShellShip's folder, i.e. beside the program in portable mode;
-  - the Connections menu, also in ☰ and on the toolbar, has the pinned ones, and the most used ones until there are five. All Connections lists all of them below the names of their groups, and the pin at the end of each line puts a connection in the menu itself (in the menu bar of macOS with the Option key);
+  - the Connections menu, also in ☰ and on the toolbar, has the pinned ones, and the most used ones until there are five. All Connections lists all of them in their groups (shaded names, a tree or blocks, in Settings > Appearance), and the pin at the end of each line puts a connection in the menu itself (in the menu bar of macOS with the Option key);
   - the "+" beside the tabs has Duplicate Connection, Connect to Server and the pinned connections;
   - ShellShip keeps these values in its own settings and leaves the hosts in `~/.ssh/config` as they are;
   - Import reads connections from WinSCP, PuTTY and FileZilla. Passwords are left out;

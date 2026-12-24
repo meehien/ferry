@@ -15,7 +15,36 @@ pub enum What {
     Do(Rc<dyn Fn()>),
     Sub(Rc<dyn Fn() -> Vec<Item>>),
     Line,
+    /// Room between two groups.
+    Gap,
     Heading,
+}
+
+/// The place of an entry in its group, and how the group is shown (`sites::GROUP_STYLES`).
+#[derive(Clone, Copy)]
+pub struct Group {
+    pub style: &'static str,
+    pub first: bool,
+    pub last: bool,
+}
+
+/// The entries with each heading and what follows it as a group.
+#[must_use]
+pub fn in_groups(items: Vec<Item>, style: &'static str) -> Vec<Item> {
+    let mut all: Vec<Item> = Vec::new();
+    let mut named = false;
+    let ends: Vec<bool> = (0..items.len()).map(|n| items.get(n + 1).is_none_or(Item::is_heading)).collect();
+    for (n, (mut i, last)) in items.into_iter().zip(ends).enumerate() {
+        let first = n == 0 || i.is_heading();
+        named |= i.is_heading();
+        if first && n > 0 {
+            all.push(Item::with("", What::Gap));
+        }
+        // Those without a group are only a block of their own.
+        i.group = (named || style == "blocks").then_some(Group { style, first, last });
+        all.push(i);
+    }
+    all
 }
 
 #[derive(Clone)]
@@ -32,6 +61,7 @@ pub struct Item {
     pub what: What,
     pub edits: Option<Edits>,
     pub pin: Option<Pin>,
+    pub group: Option<Group>,
 }
 
 /// An entry that can be pinned: whether it is, and the way to change that.
@@ -50,7 +80,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None }
+        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
     }
     pub fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -103,7 +133,14 @@ impl Item {
         self
     }
     fn height(&self) -> f32 {
-        if matches!(self.what, What::Line) { LINE } else { ROW }
+        match self.what {
+            What::Line => LINE,
+            What::Gap => GAP,
+            _ => ROW,
+        }
+    }
+    fn is_heading(&self) -> bool {
+        matches!(self.what, What::Heading)
     }
     fn usable(&self) -> bool {
         self.enabled && matches!(self.what, What::Do(_) | What::Sub(_))
@@ -154,6 +191,7 @@ const ON_THE_WAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 const ROW: f32 = 24.0;
 const LINE: f32 = 9.0;
+const GAP: f32 = 6.0;
 const EDGE: f32 = 6.0;
 
 impl Level {
@@ -428,7 +466,11 @@ impl Menus {
         let entry = |i: &Item, checkable: bool| ui::MenuEntry {
             label: i.label.as_str().into(),
             keys: i.keys.as_str().into(),
-            line: matches!(i.what, What::Line),
+            line: matches!(i.what, What::Line | What::Gap),
+            gap: matches!(i.what, What::Gap),
+            group: i.group.map_or("", |g| g.style).into(),
+            first: i.group.is_some_and(|g| g.first),
+            last: i.group.is_some_and(|g| g.last),
             sub: matches!(i.what, What::Sub(_)),
             enabled: i.enabled,
             checkable,
@@ -493,6 +535,21 @@ impl Menus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups() {
+        let items = || vec![Item::new("a", || {}), Item::heading("Work"), Item::new("b", || {}), Item::new("c", || {}), Item::heading("Home"), Item::new("d", || {})];
+        let text = |style| {
+            let one = |i: Item| match i.what {
+                What::Gap => "-".to_string(),
+                _ => format!("{}{}", i.label, i.group.map_or("", |g| match (g.first, g.last) { (true, true) => "()", (true, _) => "(", (_, true) => ")", _ => "|" })),
+            };
+            in_groups(items(), style).into_iter().map(one).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(text("tree"), "a - Work( b| c) - Home( d)");
+        assert_eq!(text("blocks"), "a() - Work( b| c) - Home( d)");
+        assert!(in_groups(Vec::new(), "tree").is_empty());
+    }
 
     #[test]
     fn the_way_to_the_menu_beside() {

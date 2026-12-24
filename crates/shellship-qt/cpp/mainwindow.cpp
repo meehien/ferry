@@ -520,6 +520,18 @@ void MainWindow::buildToolbar() {
     connect(m_allConnections, &QMenu::aboutToShow, this, [this] {
         m_allConnections->clear();
         fillMenu(m_allConnections, "connections");
+        const QString style = take(shellship_group_style());
+        const QList<QAction *> all = m_allConnections->actions();
+        bool named = false;
+        for (int i = 0; i < all.size(); ++i) {
+            const auto begins = [&all](int n) { return n == 0 || n == all.size() || all[n]->property("heading").toBool(); };
+            named = named || all[i]->property("heading").toBool();
+            // Those without a group are only a block of their own.
+            if (named || style == QLatin1String("blocks"))
+                all[i]->setProperty("group", style);
+            all[i]->setProperty("first", begins(i));
+            all[i]->setProperty("last", begins(i + 1));
+        }
     });
     connect(m_allConnections, &ButtonMenu::changed, this, &MainWindow::showTopConnections);
     m_connections = new ButtonMenu(this);
@@ -1464,7 +1476,10 @@ void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
             menu ? menu->addMenu(sub) : bar->addMenu(sub);
             open << sub;
         } else if (f[0] == QLatin1String("heading")) {
-            menu->addSection(plain(f[1]));
+            // Drawn by the style.
+            QAction *a = menu->addAction(plain(f[1]));
+            a->setEnabled(false);
+            a->setProperty("heading", true);
         } else if (f[0] == QLatin1String("site")) {
             if (auto *m = qobject_cast<ButtonMenu *>(menu))
                 addSite(m, nullptr, f);
