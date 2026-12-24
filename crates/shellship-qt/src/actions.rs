@@ -45,9 +45,10 @@ pub unsafe extern "C" fn shellship_menu(name: *const c_char, facts: i32) -> *mut
         "selection" => actions::selection_menu(facts),
         "folder" => actions::folder_menu(),
         "tab" => actions::tab_menu(),
+        "new-tab" => actions::new_tab_menu(facts.remote),
         "main" => actions::main_menu(),
         "connections-button" => actions::connections_button(),
-        which @ ("connections" | "top-connections") => actions::connections(which),
+        which @ ("connections" | "top-connections" | "pinned-connections") => actions::connections(which),
         _ => actions::menu_bar(),
     };
     let mut rows = Vec::new();

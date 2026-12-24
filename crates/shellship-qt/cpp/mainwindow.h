@@ -101,6 +101,7 @@ private:
     void fillFavoritesMenu();
     // A menu that is filled whenever it opens; `name`: in actions.rs.
     QAction *addSite(ButtonMenu *menu, QAction *before, const QStringList &f);
+    void fillNewTabMenu(QMenu *menu);
     void showTopConnections();
     void tabMenu(const QPoint &pos);
     // The selected folders, or that of the tab.

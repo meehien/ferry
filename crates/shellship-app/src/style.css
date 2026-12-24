@@ -249,8 +249,6 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 /* Their buttons are as far from the end as from the top and the bottom. */
 .shellship-favorites row button { min-width: 24px; min-height: 24px; padding: 0; border-radius: 5px; }
 .shellship-favorites row .at-end { margin-right: -1px; }
-.shellship-favorites row.section { min-height: 20px; margin-top: 6px; }
-.shellship-favorites row.section:hover { background: none; }
 .shellship-favorites image.item-icon { color: var(--shellship-icon); }
 .shellship-favorites .detail { color: var(--shellship-faint); font-size: 0.82em; }
 .shellship-favorites .shellship-favadd image { color: var(--shellship-star); }
@@ -389,9 +387,9 @@ popover.menu separator { margin: 4px 0; }
 .shellship-sites .line { border-radius: 6px; }
 .shellship-sites .line:hover, .shellship-sites .line:focus-within { background-color: var(--shellship-hover); }
 .shellship-sites .line > button:first-child { background: none; }
-.shellship-sites .line > button:last-child { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
-.shellship-sites .line:hover > button:last-child, .shellship-sites .line:focus-within > button:last-child, .shellship-sites .line.pinned > button:last-child { opacity: 1; }
-.shellship-sites .line:not(.pinned) > button:last-child { color: var(--shellship-faint); }
+.shellship-sites .line > button.pin { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
+.shellship-sites .line:hover > button.pin, .shellship-sites .line:focus-within > button.pin, .shellship-sites .line.pinned > button.pin { opacity: 1; }
+.shellship-sites .line:not(.pinned) > button.pin { color: var(--shellship-faint); }
 .shellship-sites .heading { font-weight: 600; color: var(--shellship-faint); padding: 6px 12px 2px 12px; }
 
 /* Icons to choose from */

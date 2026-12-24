@@ -92,6 +92,7 @@ pub fn menu(entries: Vec<Entry>) -> gio::Menu {
                 Entry::Sub(label, inside) => section.append_submenu(Some(label), &self::menu(inside.clone())),
                 // They have buttons, see sites.rs.
                 Entry::Own("top-connections") => section.append_item(&custom(crate::sites::TOP)),
+                Entry::Own("pinned-connections") => section.append_item(&custom(crate::sites::PINNED)),
                 Entry::Own("connections") => {
                     let all = gio::Menu::new();
                     all.append_item(&custom(crate::sites::ALL));

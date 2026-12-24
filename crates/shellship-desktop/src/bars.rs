@@ -169,22 +169,8 @@ pub fn edit_favorite(id: &str) {
 /// Below the "+" of a pane's tabs.
 #[must_use]
 pub fn new_tab_menu() -> Vec<Item> {
-    let mut all = vec![act::item("new-tab"), Item::line(), Item::heading("Places")];
-    all.extend(places::places().into_iter().map(|p| {
-        let (id, (icon, colour)) = (p.id(), picture(&p));
-        Item::new(p.name, move || app().go_to(&id, true)).picture(&icon, colour)
-    }));
-    let servers = places::servers();
-    if !servers.is_empty() {
-        all.push(Item::line());
-        all.push(Item::heading("Servers"));
-        all.extend(servers.into_iter().map(|s| {
-            let sign = signs::of_server(&s);
-            Item::new(shellship_model::sites::title(&s), move || app().go(home_of(&s), true)).picture(&sign.icon, tint(&sign))
-        }));
-    }
-    all.push(Item::line());
-    all.push(act::item("connect"));
+    let mut all = act::entries(actions::new_tab_menu(app().tab().loc().server().is_some()));
+    all.extend(shellship_model::sites::pinned().into_iter().map(|s| Item::new(s.title, move || app().go(home_of(&s.server), true)).picture(&s.sign.icon, tint(&s.sign))));
     all
 }
 

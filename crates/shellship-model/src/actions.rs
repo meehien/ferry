@@ -392,12 +392,26 @@ pub fn tab_menu() -> Vec<Entry> {
     acts(&["duplicate-tab", "tab-to-other", "-", "pin-tab", "tab-options", "-", "close-tab", "close-other-tabs"])
 }
 
-/// The connections of a menu: "top-connections", or "connections" for all of them below the names of their groups.
+/// Of the "+" beside the tabs. `remote`: the tab in front is on a server.
+#[must_use]
+pub fn new_tab_menu(remote: bool) -> Vec<Entry> {
+    let mut m = vec![named("new-tab", if remote { "Duplicate Connection" } else { "Duplicate Tab" }), act("connect")];
+    if !sites::pinned().is_empty() {
+        m.extend([Entry::Line, Entry::Own("pinned-connections")]);
+    }
+    m
+}
+
+/// The connections of a menu: "top-connections", "pinned-connections", or "connections" for all of them below the names
+/// of their groups.
 #[must_use]
 pub fn connections(which: &str) -> Vec<Entry> {
     let one = |s: sites::Site| Entry::Site(Box::new(s));
     if which == "top-connections" {
         return sites::top().into_iter().map(one).collect();
+    }
+    if which == "pinned-connections" {
+        return sites::pinned().into_iter().map(one).collect();
     }
     let (mut m, mut group) = (Vec::new(), String::new());
     // Those without a group come first.
@@ -633,9 +647,13 @@ mod tests {
             crate::sites::visited("a");
             crate::sites::pin(&crate::vfs::Server::new("b"), true);
             assert_eq!(button(), "manage-connections connect - b* a - connections");
+            assert_eq!(text(new_tab_menu(true)), "new-tab connect - pinned-connections");
+            assert_eq!(text(connections("pinned-connections")), "b*");
             assert_eq!(text(connections("connections")), "c [Work] a [Work / Web] b* [~/.ssh/config] alias");
         });
         crate::sites::tests::alone("", |_| {
+            assert_eq!(new_tab_menu(true), [named("new-tab", "Duplicate Connection"), act("connect")]);
+            assert_eq!(new_tab_menu(false)[0], named("new-tab", "Duplicate Tab"));
             assert_eq!(only(live(connections_button()), &|_| true), acts(&["manage-connections", "connect"]));
         });
     }

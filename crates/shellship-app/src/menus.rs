@@ -136,6 +136,7 @@ pub fn on_status_bar(bar: &impl IsA<gtk::Widget>) {
 
 pub fn popup_at(parent: &impl IsA<gtk::Widget>, menu: &impl IsA<gio::MenuModel>, x: f64, y: f64) {
     let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
+    crate::sites::fill(&popover);
     popover.set_parent(parent);
     popover.set_has_arrow(false);
     popover.set_position(gtk::PositionType::Right);

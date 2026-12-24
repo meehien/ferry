@@ -57,13 +57,13 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     rowLayout->addWidget(m_tabs, 1);
     m_add = new QToolButton(row);
     m_add->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
-    m_add->setToolTip(tr("Open in New Tab"));
+    m_add->setToolTip(tr("New Tab"));
     m_add->setAutoRaise(true);
     m_add->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(m_add);
     connect(menu, &QMenu::aboutToShow, this, [this, menu] {
         emit activated(this);
-        fillPlacesMenu(menu);
+        emit newTabMenuOpens(menu);
     });
     m_add->setMenu(menu);
     rowLayout->addWidget(m_add);
@@ -100,8 +100,13 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     connect(m_tabs, &QTabBar::tabCloseRequested, this, &Pane::closeTab);
     connect(m_tabs, &QTabBar::tabMoved, this, [] {});
     connect(m_tabs, &QTabBar::tabBarDoubleClicked, this, [this](int i) {
-        if (i < 0)
-            popupPlaces(QCursor::pos());
+        if (i >= 0)
+            return;
+        emit activated(this);
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        emit newTabMenuOpens(menu);
+        menu->popup(QCursor::pos());
     });
 }
 
@@ -317,38 +322,6 @@ QStringList Pane::storedTabs() const {
         if (auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>()))
             out << take(shellship_tab_stored(v->id()));
     return out;
-}
-
-// Favorites and servers; each opens in a new tab of this pane.
-void Pane::fillPlacesMenu(QMenu *menu) {
-    menu->clear();
-    const QStringList lines = take(shellship_places()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    bool servers = false;
-    menu->addSection(tr("Places"));
-    for (const QString &line : lines) {
-        const QStringList f = line.split(QLatin1Char('\t'));
-        if (f.size() < 5)
-            continue;
-        if (f[4] == QLatin1String("server") && !servers) {
-            servers = true;
-            menu->addSection(tr("Servers"));
-        }
-        QAction *a = menu->addAction(look::named(f[2]), f[0]);
-        a->setToolTip(f[1]);
-        const QString enc = f[3];
-        connect(a, &QAction::triggered, this, [this, enc] { emit placeRequested(enc); });
-    }
-    menu->addSeparator();
-    QAction *c = menu->addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("New Connection…"));
-    connect(c, &QAction::triggered, this, [this] { emit connectRequested(this); });
-}
-
-void Pane::popupPlaces(const QPoint &globalPos) {
-    emit activated(this);
-    auto *menu = new QMenu(this);
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    fillPlacesMenu(menu);
-    menu->popup(globalPos);
 }
 
 bool Pane::eventFilter(QObject *watched, QEvent *event) {

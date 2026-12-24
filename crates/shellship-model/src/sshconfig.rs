@@ -66,20 +66,6 @@ pub struct Resolved {
     pub known_hosts: Vec<std::path::PathBuf>,
 }
 
-impl Resolved {
-    /// "user@hostname[:port] via jump" for subtitles.
-    pub fn summary(&self) -> String {
-        let mut s = format!("{}@{}", self.user, self.hostname);
-        if self.port != 22 {
-            s.push_str(&format!(":{}", self.port));
-        }
-        if let Some(j) = &self.proxy_jump {
-            s.push_str(&format!(" via {j}"));
-        }
-        s
-    }
-}
-
 /// Where a target (see `conn::target_for`) leads, without connecting.
 pub async fn resolve(target: shellship_core::ssh::Target) -> Option<Resolved> {
     if target.engine.is_built_in() {
@@ -154,7 +140,7 @@ mod tests {
     #[test]
     fn g_output() {
         let r = parse_g("user deploy\nhostname 10.0.0.5\nport 2222\nproxyjump bastion\n");
-        assert_eq!(r.summary(), "deploy@10.0.0.5:2222 via bastion");
-        assert_eq!(parse_g("user a\nhostname h\nport 22\nproxyjump none\n").summary(), "a@h");
+        assert_eq!((&*r.user, &*r.hostname, r.port, r.proxy_jump.as_deref()), ("deploy", "10.0.0.5", 2222, Some("bastion")));
+        assert_eq!(parse_g("user a\nhostname h\nport 22\nproxyjump none\n").proxy_jump, None);
     }
 }

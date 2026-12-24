@@ -385,11 +385,22 @@ pub(crate) fn visited(label: &str) {
     });
 }
 
+/// The pinned ones by name, and the others.
+fn split() -> (Vec<Site>, Vec<Site>) {
+    let (mut pinned, others): (Vec<Site>, Vec<Site>) = all().into_iter().partition(|s| s.pinned);
+    pinned.sort_by_key(|s| s.title.to_lowercase());
+    (pinned, others)
+}
+
+#[must_use]
+pub fn pinned() -> Vec<Site> {
+    split().0
+}
+
 /// Those of the menu itself: the pinned ones by name, then the most used ones while there is room.
 #[must_use]
 pub fn top() -> Vec<Site> {
-    let (mut pinned, others): (Vec<Site>, Vec<Site>) = all().into_iter().partition(|s| s.pinned);
-    pinned.sort_by_key(|s| s.title.to_lowercase());
+    let (mut pinned, others) = split();
     let now = crate::fmt::now_secs();
     let (visits, recent) = settings::peek(|s| (s.visits.clone(), s.recent.clone()));
     // Without a count, the folders that were open last say something.
@@ -438,7 +449,6 @@ fn change_values(label: &str, f: impl FnOnce(&mut Values)) {
             s.servers.insert(label.into(), m);
         }
     });
-    crate::places::forget_summaries();
 }
 
 // ---- keys and the connections that use them ------------------------------------------------------
@@ -489,7 +499,6 @@ pub fn remove(label: &str) {
         s.servers.remove(label);
         s.visits.remove(label);
     });
-    crate::places::forget_summaries();
 }
 
 // ---- the form ---------------------------------------------------------------------------------------
@@ -712,7 +721,6 @@ impl Draft {
                 s.servers.insert(label.clone(), new.clone());
             }
         });
-        crate::places::forget_summaries();
         let closed = connects(&before) != connects(&new) && crate::conn::peek(&server).is_some();
         if closed {
             crate::conn::disconnect(&server);

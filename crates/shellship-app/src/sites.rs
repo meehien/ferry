@@ -15,12 +15,14 @@ use crate::vfs::Location;
 /// The places: the pinned and the most used ones, and all of them.
 pub const TOP: &str = "connections-top";
 pub const ALL: &str = "connections-all";
+/// The pinned ones, each opens a new tab.
+pub const PINNED: &str = "connections-pinned";
 
 /// Fill the places of a menu, and of the menus in it.
 pub fn fill(menu: &impl IsA<gtk::Widget>) {
     let w = menu.as_ref();
     if let Some(m) = w.downcast_ref::<gtk::PopoverMenu>() {
-        for (place, which) in [(TOP, "top-connections"), (ALL, "connections")] {
+        for (place, which) in [(TOP, "top-connections"), (ALL, "connections"), (PINNED, "pinned-connections")] {
             // Each menu only knows its own places.
             if m.menu_model().is_some_and(|m| has(&m, place)) {
                 m.add_child(&list(which), place);
@@ -67,7 +69,7 @@ fn list(which: &'static str) -> gtk::Widget {
         }
         true
     });
-    if which == "top-connections" {
+    if which != "connections" {
         return all.upcast();
     }
     // Room for the scroll bar beside the pins.
@@ -95,7 +97,7 @@ fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
         match e {
             Entry::Heading(t) => b.append(&gtk::Label::builder().label(t).xalign(0.0).css_classes(["heading"]).build()),
             Entry::Site(s) => {
-                let (line, pin) = site(s);
+                let (line, pin) = site(s, which == "pinned-connections");
                 set_pin(&line, &pin, s.pinned);
                 b.append(&line);
                 shown.lines.push((line, pin));
@@ -121,7 +123,7 @@ fn set_pin(line: &gtk::Box, pin: &gtk::Button, on: bool) {
     }
 }
 
-fn site(s: &Site) -> (gtk::Box, gtk::Button) {
+fn site(s: &Site, new_tab: bool) -> (gtk::Box, gtk::Button) {
     let line = gtk::Box::builder().css_classes(["line"]).build();
     let open = gtk::Button::builder().css_classes(["flat"]).hexpand(true).build();
     let content = crate::layout::line(1);
@@ -142,10 +144,10 @@ fn site(s: &Site) -> (gtk::Box, gtk::Button) {
             at = w.parent();
         }
         if let Some(w) = window {
-            crate::favorites::open_action(&w, &id);
+            let _ = w.activate_action(if new_tab { "win.open-location-tab" } else { "win.open-location" }, Some(&id.to_variant()));
         }
     });
-    let pin = gtk::Button::builder().child(&crate::icons::small("pin", 14)).valign(gtk::Align::Center).css_classes(["flat"]).build();
+    let pin = gtk::Button::builder().child(&crate::icons::small("pin", 14)).valign(gtk::Align::Center).css_classes(["flat", "pin"]).build();
     let l = s.label.clone();
     pin.connect_clicked(move |_| {
         if let Some(s) = shellship_model::sites::all().into_iter().find(|s| s.label == l) {
@@ -153,6 +155,8 @@ fn site(s: &Site) -> (gtk::Box, gtk::Button) {
         }
     });
     line.append(&open);
-    line.append(&pin);
+    if !new_tab {
+        line.append(&pin);
+    }
     (line, pin)
 }

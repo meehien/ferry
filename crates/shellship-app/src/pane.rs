@@ -309,19 +309,25 @@ impl Pane {
         crate::menus::on_status_bar(&status);
         let pane = Rc::new(Pane { root, view, status, tabs: RefCell::new(Vec::new()), ctx: Rc::downgrade(ctx) });
 
-        // "+" after the tabs: favorites and New Connection…, each opening a new
-        // tab in this pane (clicking makes it the active pane first).
+        // "+" after the tabs. A click makes this the active pane first.
+        let weak = Rc::downgrade(&pane);
+        let menu = move || {
+            let remote = weak.upgrade().and_then(|p| p.current()).is_some_and(|t| t.loc.borrow().server().is_some());
+            crate::actions::menu(shellship_model::actions::new_tab_menu(remote))
+        };
         let add = gtk::MenuButton::builder()
             .icon_name("list-add-symbolic")
-            .tooltip_text("Open in New Tab")
-            .popover(&crate::favorites::popover(true))
+            .tooltip_text("New Tab")
             .css_classes(["flat", "shellship-tab-add"])
             .build();
+        let m = menu.clone();
+        add.set_create_popup_func(move |b| {
+            let popover = gtk::PopoverMenu::from_model_full(&m(), gtk::PopoverMenuFlags::NESTED);
+            crate::sites::fill(&popover);
+            b.set_popover(Some(&popover));
+        });
         bar.set_end_action_widget(Some(&add));
-        // Double-click on the bar's empty space: the same popover, at the pointer.
-        let at_pointer = crate::favorites::popover(true);
-        at_pointer.set_parent(&bar);
-        at_pointer.set_position(gtk::PositionType::Bottom);
+        // Double-click on the bar's empty space: the same menu, at the pointer.
         let dbl = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
         dbl.connect_pressed(move |g, n, x, y| {
             let Some(bar) = g.widget() else { return };
@@ -331,8 +337,7 @@ impl Pane {
                     .any(|w| w.type_().name() == "AdwTab" || w.is::<gtk::Button>() || w.is::<gtk::MenuButton>())
             });
             if n == 2 && !on_tab_or_button {
-                at_pointer.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-                at_pointer.popup();
+                crate::menus::popup_at(&bar, &menu(), x, y);
             }
         });
         bar.add_controller(dbl);

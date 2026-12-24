@@ -113,11 +113,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         m_panes[i] = new Pane(m_split);
         m_split->addWidget(m_panes[i]);
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
-        connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { quickConnect(p); });
-        connect(m_panes[i], &Pane::placeRequested, this, [this, p = m_panes[i]](const QString &id) {
-            if (!openPair(id, true))
-                p->openTab(id);
-        });
+        connect(m_panes[i], &Pane::newTabMenuOpens, this, &MainWindow::fillNewTabMenu);
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
         connect(m_panes[i], &Pane::allOpened, this, &MainWindow::openAll);
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
@@ -283,7 +279,7 @@ void MainWindow::buildActions() {
     act("edit-select-all", "select-all", [this] { if (auto *t = activeTab()) t->selectAll(); }, {QKeySequence::SelectAll});
     act("edit-select-invert", "select-invert", [this] { if (auto *t = activeTab()) t->invertSelection(); });
     act("view-filter", "filter", [this] { if (auto *t = activeTab()) t->toggleFilter(); });
-    act("tab-new", "new-tab", [this] { if (auto *t = activeTab()) m_active->openTab(t->encoded()); });
+    act("tab-new", "new-tab", [this] { if (auto *t = activeTab()) m_active->openTab(take(shellship_tab_copy(t->id()))); });
     act("tab-close", "close-tab", [this] { if (m_active) m_active->closeCurrent(); });
     act("tab-close-other", "close-other-tabs", [this] { if (m_active) m_active->closeOthers(); });
     act("tab-duplicate", "duplicate-tab", [this] { if (auto *t = activeTab()) m_active->openTab(take(shellship_tab_copy(t->id()))); });
@@ -1502,6 +1498,18 @@ QAction *MainWindow::addSite(ButtonMenu *menu, QAction *before, const QStringLis
     QAction *a = menu->addSite(before, look::named(f.value(4)), plain(f.value(2)), f.value(1), f.value(3) == QLatin1String("1"));
     connect(a, &QAction::triggered, this, [this, label = f.value(1)] { openHere(take(shellship_site_location(utf8(label).constData()))); });
     return a;
+}
+
+// Of the "+" beside the tabs of the active pane.
+void MainWindow::fillNewTabMenu(QMenu *menu) {
+    menu->clear();
+    TabView *view = activeTab();
+    fillMenu(menu, "new-tab", view && view->remote() ? SHELLSHIP_MENU_REMOTE : 0);
+    for (const QString &row : take(shellship_menu("pinned-connections", 0)).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+        const QStringList f = row.split(QChar(0x1f));
+        QAction *a = menu->addAction(look::named(f.value(4)), plain(f.value(2)));
+        connect(a, &QAction::triggered, this, [this, label = f.value(1)] { m_active->openTab(take(shellship_site_location(utf8(label).constData()))); });
+    }
 }
 
 // The pinned and the most used connections, in the menus that have them.

@@ -3,8 +3,6 @@
 //! sidebar and the favorites popover list them. Mounted devices come from the
 //! front end (GIO or Solid).
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::settings::{self, Change};
@@ -182,27 +180,6 @@ pub fn default_name(loc: &Location, right: Option<&Location>) -> String {
 /// Saved connections and the hosts of ~/.ssh/config.
 pub fn servers() -> Vec<Server> {
     crate::sites::all().into_iter().map(|s| s.server).collect()
-}
-
-thread_local! {
-    static SUMMARIES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
-}
-
-/// "user@address via jump" for a server, from `ssh -G` (cached).
-pub async fn summary(server: &Server) -> Option<String> {
-    let label = server.label();
-    if let Some(s) = SUMMARIES.with(|m| m.borrow().get(&label).cloned()) {
-        return Some(s);
-    }
-    let r = crate::rt::run(crate::sshconfig::resolve(crate::conn::target_for(server))).await?;
-    let s = r.summary();
-    SUMMARIES.with(|m| m.borrow_mut().insert(label, s.clone()));
-    Some(s)
-}
-
-/// After the options of a connection changed.
-pub(crate) fn forget_summaries() {
-    SUMMARIES.with(|m| m.borrow_mut().clear());
 }
 
 /// Take a favorite out of the list.

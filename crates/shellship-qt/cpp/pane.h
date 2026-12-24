@@ -51,10 +51,8 @@ signals:
     void activated(Pane *pane);
     void fileOpened(const QString &encoded);
     void allOpened();
-    // Ask the window for the Connect dialog (opens in this pane).
-    void connectRequested(Pane *pane);
-    // A favorite, in a new tab.
-    void placeRequested(const QString &id);
+    // The menu of the "+", which the window fills.
+    void newTabMenuOpens(QMenu *menu);
     // Another tab is in front.
     void tabShown();
     // A new tab: the window connects to its signals.
@@ -78,8 +76,6 @@ private:
     void dragTab(int index);
     void showDrop(bool on);
     void updateStatus();
-    void fillPlacesMenu(QMenu *menu);
-    void popupPlaces(const QPoint &globalPos);
 
     QTabBar *m_tabs;
     QToolButton *m_add;

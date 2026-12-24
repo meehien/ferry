@@ -34,17 +34,6 @@ pub fn devices() -> Vec<Place> {
     out
 }
 
-/// "user@address via jump" for a server, from `ssh -G` (cached), set on `label` when known.
-pub fn fill_summary(server: &Server, label: &gtk::Label) {
-    let (server, weak) = (server.clone(), label.downgrade());
-    glib::spawn_future_local(async move {
-        let Some(s) = summary(&server).await else { return };
-        if let Some(l) = weak.upgrade() {
-            l.set_label(&s);
-        }
-    });
-}
-
 pub fn status_class(s: Status) -> &'static str {
     match s {
         Status::Online => "online",
@@ -77,14 +66,10 @@ pub fn open_action(widget: &impl IsA<gtk::Widget>, id: &str) {
 
 // ---- star button ---------------------------------------------------------------------
 
-fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
+fn fill_popover(list: &gtk::ListBox) {
     while let Some(c) = list.first_child() {
         list.remove(&c);
     }
-    let heading = |title: &str| {
-        let l = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
-        list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
-    };
     let row = |icon: gtk::Widget, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: String| {
         let b = layout::line(2);
         icon.add_css_class("item-icon");
@@ -104,9 +89,6 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         unsafe { r.set_data("shellship-location", target) };
         list.append(&r);
     };
-    if with_servers {
-        heading("FOLDERS");
-    }
     for p in places() {
         let suffix = p.shellship.then(|| {
             let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).css_classes(["at-end"]).build();
@@ -133,59 +115,41 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         });
         row(icons::sign(&p.sign, p.icon, 16), &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.id());
     }
-    let servers = if with_servers { servers() } else { Vec::new() };
-    if !servers.is_empty() {
-        heading("SERVERS");
-        for s in servers {
-            let detail = gtk::Label::new(Some(""));
-            fill_summary(&s, &detail);
-            row(icons::sign(&shellship_model::signs::of_server(&s), "", 16), &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() }.encode());
-        }
-    }
 }
 
-/// The favorites, then Add to Favorites… (the star button). With `new_tab`, a
-/// pick opens a new tab of the active pane, and there are the servers and
-/// Connect to Server… too (the tab bar's "+").
-pub fn popover(new_tab: bool) -> gtk::Popover {
+/// The favorites, then Add to Favorites… (the star button).
+fn popover() -> gtk::Popover {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     let footer = |icon: &str, label: &str, action: &str| {
         let b = gtk::Button::builder().action_name(action).css_classes(["flat", "shellship-favfoot"]).build();
         b.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
         b
     };
-    let connect = footer("network-server-symbolic", "Connect to Server…", "win.connect");
     let add = footer("starred-symbolic", shellship_model::actions::label("add-favorite"), "win.add-favorite");
     add.add_css_class("shellship-favadd");
 
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).width_request(layout::chars(36)).css_classes(["shellship-favorites"]).build();
     content.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(26)).build());
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    if new_tab {
-        content.append(&connect);
-    }
     content.append(&add);
     let popover = gtk::Popover::builder().child(&content).build();
     // Fresh contents every time it opens.
     let l = list.clone();
-    popover.connect_show(move |_| fill_popover(&l, new_tab));
+    popover.connect_show(move |_| fill_popover(&l));
     let p = popover.clone();
     list.connect_row_activated(move |_, row| {
         // SAFETY: set in fill_popover with this type.
         if let Some(id) = unsafe { row.data::<String>("shellship-location") } {
             let id = unsafe { id.as_ref() }.clone();
             p.popdown();
-            let action = if new_tab { "win.open-location-tab" } else { "win.open-location" };
-            let _ = p.activate_action(action, Some(&id.to_variant()));
+            let _ = p.activate_action("win.open-location", Some(&id.to_variant()));
         }
     });
-    // The Connect dialog belongs to the window: close the popover first.
-    for b in [&connect, &add] {
-        b.connect_clicked(glib::clone!(#[weak] popover, move |_| popover.popdown()));
-    }
+    // The dialog belongs to the window: close the popover first.
+    add.connect_clicked(glib::clone!(#[weak] popover, move |_| popover.popdown()));
     popover
 }
 
 pub fn button() -> gtk::MenuButton {
-    gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover(false)).css_classes(["flat"]).build()
+    gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover()).css_classes(["flat"]).build()
 }

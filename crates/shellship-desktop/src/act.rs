@@ -101,12 +101,9 @@ pub fn run(id: &str) {
             a.bottom.toggle(1);
             a.change(JOBS);
         }
-        "new-tab" => {
-            a.pane().open(t.loc());
-        }
         "close-tab" => a.pane().close(a.pane().at.get()),
         "close-other-tabs" => a.pane().close_others(),
-        "duplicate-tab" => a.open_as(Look { pinned: false, ..t.look() }, t.loc()),
+        "new-tab" | "duplicate-tab" => a.open_as(Look { pinned: false, ..t.look() }, t.loc()),
         "pin-tab" => t.set_look(Look { pinned: !t.look().pinned, ..t.look() }),
         "tab-options" => tool::open(TabOptions::open(&t.loc(), t.look(), move |look| t.set_look(look))),
         "tab-to-other" => {

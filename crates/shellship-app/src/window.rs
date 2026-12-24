@@ -396,18 +396,16 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     add(window, ctx, "go-up", with_tab(|t| t.go_up()));
     add(window, ctx, "reload", with_tab(|t| t.reload_now()));
     add(window, ctx, "go-home", with_tab(|t| t.navigate(Location::home())));
-    add(window, ctx, "new-tab", |c| {
-        let loc = c.active_tab().map(|t| t.loc.borrow().clone()).unwrap_or_else(Location::home);
-        c.active_pane().open_tab(loc);
-    });
     add(window, ctx, "close-tab", |c| c.active_pane().close_current());
     add(window, ctx, "close-other-tabs", |c| c.active_pane().close_others());
-    add(window, ctx, "duplicate-tab", |c| {
-        if let Some(t) = c.active_tab() {
-            let loc = t.loc.borrow().clone();
-            c.active_pane().open_tab_as(Look { pinned: false, ..t.tab_look() }, loc);
-        }
-    });
+    for name in ["new-tab", "duplicate-tab"] {
+        add(window, ctx, name, |c| {
+            if let Some(t) = c.active_tab() {
+                let loc = t.loc.borrow().clone();
+                c.active_pane().open_tab_as(Look { pinned: false, ..t.tab_look() }, loc);
+            }
+        });
+    }
     add(window, ctx, "tab-options", |c| {
         if let Some(t) = c.active_tab() {
             let loc = t.loc.borrow().clone();
