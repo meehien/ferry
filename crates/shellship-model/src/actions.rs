@@ -102,6 +102,10 @@ pub const ACTIONS: &[Action] = &[
     a(SERVERS, "connection-settings", "Connection Settings…", ""),
     a(SERVERS, "server-information", "Server Information", ""),
     a(SERVERS, "ssh-keys", "SSH Keys…", "Ctrl+Shift+K"),
+    a(SERVERS, "new-key", "New SSH Key…", ""),
+    a(SERVERS, "import-key", "Import SSH Key…", ""),
+    a(SERVERS, "known-hosts", "Known Hosts…", ""),
+    a(SERVERS, "key-settings", "Keys and Encryption…", ""),
     a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
     a(SERVERS, "open-vscode", "Open in VS Code", ""),
     a(SERVERS, "sync", "Compare and Sync…", "Ctrl+Shift+Y"),
@@ -473,13 +477,16 @@ pub fn menu_bar() -> Vec<Entry> {
     let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "-", "terminal", "open-vscode"]);
     tools.extend([Entry::Own("commands"), Entry::Line, act("preferences")]);
     let mut servers = connections_button();
-    servers.extend(acts(&["-", "connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
+    servers.extend(acts(&["-", "connection-settings", "server-information", "disconnect"]));
+    let mut keys = vec![named("ssh-keys", "Manage SSH Keys…"), named("new-key", "New Key…"), named("import-key", "Import Key…")];
+    keys.extend(acts(&["-", "known-hosts", "-", "key-settings"]));
     vec![
         Entry::Sub("File", file),
         Entry::Sub("Edit", edit),
         Entry::Sub("View", look),
         Entry::Sub("Go", go),
         Entry::Sub("Connections", servers),
+        Entry::Sub("SSH Keys", keys),
         Entry::Sub("Tools", tools),
         Entry::Sub("Help", acts(&["shortcuts", "about"])),
     ]
@@ -620,7 +627,7 @@ mod tests {
         bar.dedup();
         assert_eq!(bar.len(), main.len(), "twice in the menus");
         let titles = |m: Vec<Entry>| m.into_iter().filter_map(|e| if let Entry::Sub(t, _) = e { Some(t) } else { None }).collect::<Vec<_>>();
-        assert_eq!(titles(main_menu()), titles(menu_bar())[..6]);
+        assert_eq!(titles(main_menu()), titles(menu_bar())[..7]);
     }
 
     #[test]

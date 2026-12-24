@@ -310,6 +310,8 @@ void shellship_key_save_passphrase(uint64_t req, const char *path, const char *p
 
 // ShellShip's encrypted key store.
 char *shellship_keystore_state(void);
+char *shellship_keystore_controls(void);
+char *shellship_keystore_hint(void);
 void shellship_keystore_create(const char *password);
 void shellship_keystore_unlock(void);
 void shellship_keystore_lock(void);

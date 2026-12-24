@@ -7,6 +7,7 @@ crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {err}; u
 crates/shellship-app/src/menus.rs	let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/menus.rs	unsafe: 9
 crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&all).build()
+crates/shellship-app/src/pane.rs	let popover = gtk::PopoverMenu::from_model_full(&m(), gtk::PopoverMenuFlags::NESTED);
 crates/shellship-app/src/pane.rs	unsafe: 2
 crates/shellship-app/src/sidebar.rs	unsafe: 9
 crates/shellship-app/src/toolbar.rs	let popover = gtk::PopoverMenu::from_model_full(&crate::actions::menu(entries), gtk::PopoverMenuFlags::NESTED);
@@ -153,11 +154,11 @@ crates/shellship-qt/cpp/mainwindow.cpp	m_menuButton->setIcon(look::tool("menu"))
 crates/shellship-qt/cpp/messagebox.cpp	setTextFormat(Qt::RichText);
 crates/shellship-qt/cpp/toolbar.cpp	return look::tool(it.icon);
 crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/src/actions.rs	unsafe: 11
+crates/shellship-qt/src/actions.rs	unsafe: 12
 crates/shellship-qt/src/commands.rs	unsafe: 28
 crates/shellship-qt/src/exec.rs	unsafe: 2
-crates/shellship-qt/src/ffi.rs	unsafe: 71
-crates/shellship-qt/src/keys.rs	unsafe: 55
+crates/shellship-qt/src/ffi.rs	unsafe: 72
+crates/shellship-qt/src/keys.rs	unsafe: 56
 crates/shellship-qt/src/layout.rs	unsafe: 6
 crates/shellship-qt/src/log.rs	unsafe: 18
 crates/shellship-qt/src/more.rs	unsafe: 80

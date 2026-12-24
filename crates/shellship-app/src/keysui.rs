@@ -27,7 +27,6 @@ struct Ui {
     more: gtk::MenuButton,
     /// The list is being filled: its selection is not the user's.
     filling: Cell<bool>,
-    store_group: adw::PreferencesGroup,
     agent_group: adw::PreferencesGroup,
     hosts_group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
@@ -73,16 +72,15 @@ impl Ui {
     }
 }
 
-pub fn dialog(server: Option<Server>) -> adw::Dialog {
+/// `what`: the action of the menu that opened it.
+pub fn dialog(server: Option<Server>, what: &'static str) -> adw::Dialog {
     let keys_page = adw::PreferencesPage::new();
     let keys_group = adw::PreferencesGroup::builder().title("Your Keys").build();
     let list = gtk::ListBox::builder().css_classes(["boxed-list", "shellship-keys"]).build();
     list.set_placeholder(Some(&gtk::Label::builder().label("No keys yet").css_classes(["dim-label"]).margin_top(layout::units(2)).margin_bottom(layout::units(2)).build()));
     keys_group.add(&list);
     let agent_group = adw::PreferencesGroup::builder().title("SSH Agent").build();
-    let store_group = adw::PreferencesGroup::builder().title("Key Store").build();
     keys_page.add(&keys_group);
-    keys_page.add(&store_group);
     keys_page.add(&agent_group);
 
     let button = |text: &str| gtk::Button::builder().label(text).build();
@@ -122,7 +120,6 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
         saved: Default::default(),
         more: more.clone(),
         filling: Default::default(),
-        store_group,
         agent_group,
         hosts_group,
         search: search.clone(),
@@ -160,6 +157,19 @@ pub fn dialog(server: Option<Server>) -> adw::Dialog {
     list.add_controller(click);
     let u = ui.clone();
     search.connect_search_changed(move |_| refresh(&u));
+    if what == "known-hosts" {
+        stack.set_visible_child_name("hosts");
+    }
+    let first = Cell::new(what);
+    dialog.connect_map(move |_| {
+        let (u, what) = (ui.clone(), first.take());
+        // Above this one, when it is there.
+        glib::idle_add_local_once(move || match what {
+            "new-key" => new_key_dialog(&u),
+            "import-key" => choose_import(&u),
+            _ => {}
+        });
+    });
     dialog
 }
 
@@ -196,7 +206,6 @@ fn refresh(ui: &Rc<Ui>) {
             if has { u.saved.borrow_mut().insert(r.key.id()) } else { u.saved.borrow_mut().remove(&r.key.id()) };
         }
     });
-    ui.add(&ui.store_group, &store_row(ui));
     let agent_row = adw::ActionRow::builder().title("ssh-agent").build();
     match &agent {
         Some(a) => agent_row.set_subtitle(&format!("Running · {} key{} loaded", a.len(), if a.len() == 1 { "" } else { "s" })),
@@ -471,55 +480,73 @@ fn change<F: std::future::Future<Output = Result<String, String>> + 'static>(ui:
     });
 }
 
-fn store_row(ui: &Rc<Ui>) -> adw::ActionRow {
-    let state = keystore::state();
-    let row = adw::ActionRow::builder().title("Encrypted key store").subtitle(glib::markup_escape_text(&keystore::describe())).build();
-    let set_up = state == State::New || (state == State::Off && !keystore::exists());
-    let label = match state {
-        _ if set_up => "Set Up…",
-        State::Off => "Turn On",
-        State::Locked => "Unlock…",
-        _ => "Lock",
+/// The key store in Settings: what it is and does, with the buttons to change it.
+pub fn store_row(dialog: &adw::Dialog, toast: impl Fn(&str) + 'static) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title("Encrypted key store").build();
+    row.add_suffix(&layout::hint(keystore::HINT));
+    let buttons = layout::line(1);
+    row.add_suffix(&buttons);
+    let (weak, dialog) = (row.downgrade(), dialog.downgrade());
+    let toast: Rc<dyn Fn(&str)> = Rc::new(toast);
+    // Kept by the row.
+    let show: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let again = Rc::downgrade(&show);
+    let fill = move || {
+        let (Some(row), Some(again)) = (weak.upgrade(), again.upgrade()) else { return };
+        row.set_subtitle(&glib::markup_escape_text(&keystore::describe()));
+        while let Some(b) = buttons.first_child() {
+            buttons.remove(&b);
+        }
+        for (id, label) in keystore::controls() {
+            let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
+            let (dialog, toast, again) = (dialog.clone(), toast.clone(), again.borrow().clone());
+            b.connect_clicked(move |_| {
+                let (dialog, toast, again) = (dialog.clone(), toast.clone(), again.clone());
+                glib::spawn_future_local(async move {
+                    let Some(d) = dialog.upgrade() else { return };
+                    match change_store(&d, id).await {
+                        Ok("") => {}
+                        Ok(t) => toast(t),
+                        Err(t) => toast(&t),
+                    }
+                    if let Some(again) = again {
+                        again();
+                    }
+                });
+            });
+            buttons.append(&b);
+        }
     };
-    let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
-    let u = ui.clone();
-    b.connect_clicked(move |_| match state {
-        _ if set_up => set_up_dialog(&u),
-        State::Off => {
-            change(&u, async { keystore::turn(true).map(|()| String::new()) });
-        }
-        State::Locked => change(&u, async { keystore::unlock().await.map(|_| String::new()) }),
-        _ => {
-            keystore::lock();
-            refresh(&u);
-        }
-    });
-    row.add_suffix(&b);
-    if matches!(state, State::Locked | State::Unlocked) {
-        let actions = gio::SimpleActionGroup::new();
-        let act = |name: &str, f: Box<dyn Fn()>| {
-            let a = gio::SimpleAction::new(name, None);
-            a.connect_activate(move |_, _| f());
-            actions.add_action(&a);
-        };
-        let u = ui.clone();
-        act("password", Box::new(move || master_password_dialog(&u)));
-        let u = ui.clone();
-        act("off", Box::new(move || {
-            change(&u, async { keystore::turn(false).map(|()| String::new()) });
-        }));
-        row.insert_action_group("store", Some(&actions));
-        let menu = gio::Menu::new();
-        menu.append(Some("Change Master Password…"), Some("store.password"));
-        menu.append(Some("Turn Off"), Some("store.off"));
-        row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
-    }
+    let fill: Rc<dyn Fn()> = Rc::new(fill);
+    show.replace(Some(fill.clone()));
+    fill();
+    row.connect_destroy(move |_| drop(show.take()));
     row
+}
+
+/// A button of the key store was pressed. Ok: what to say.
+async fn change_store(dialog: &adw::Dialog, id: &str) -> Result<&'static str, String> {
+    match id {
+        "set-up" => match ask_new(dialog, "Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await {
+            Some((_, new)) => keystore::create(new).await.map(|()| "The key store is ready"),
+            None => Ok(""),
+        },
+        "password" => match ask_new(dialog, "Change Master Password", "", "Change", Some("Current master password"), false).await {
+            Some((old, new)) => keystore::change_password(old, new).await.map(|()| "Master password changed"),
+            None => Ok(""),
+        },
+        "unlock" => keystore::unlock().await.map(|_| ""),
+        "lock" => {
+            keystore::lock();
+            Ok("")
+        }
+        on => keystore::turn(on == "on").map(|()| ""),
+    }
 }
 
 /// A dialog that asks for a new password twice, and maybe the current one.
 /// Returns (current, new).
-async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: Option<&str>, may_be_empty: bool) -> Option<(String, String)> {
+async fn ask_new(parent: &adw::Dialog, heading: &str, body: &str, action: &str, current: Option<&str>, may_be_empty: bool) -> Option<(String, String)> {
     let d = adw::AlertDialog::builder().heading(heading).body(body).build();
     let (old, new, again) = (password(current.unwrap_or_default()), password(if may_be_empty { "Passphrase (recommended)" } else { "Master password" }), password("Again"));
     let b = layout::column(1);
@@ -546,29 +573,13 @@ async fn ask_new(ui: &Rc<Ui>, heading: &str, body: &str, action: &str, current: 
         let c = check.clone();
         e.connect_changed(move |_| c());
     }
-    (d.choose_future(Some(&ui.dialog)).await == "ok").then(|| (old.text().to_string(), new.text().to_string()))
-}
-
-fn set_up_dialog(ui: &Rc<Ui>) {
-    let u = ui.clone();
-    glib::spawn_future_local(async move {
-        let Some((_, new)) = ask_new(&u, "Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await else { return };
-        change(&u, async move { keystore::create(new).await.map(|_| "The key store is ready".into()) });
-    });
-}
-
-fn master_password_dialog(ui: &Rc<Ui>) {
-    let u = ui.clone();
-    glib::spawn_future_local(async move {
-        let Some((old, new)) = ask_new(&u, "Change Master Password", "", "Change", Some("Current master password"), false).await else { return };
-        change(&u, async move { keystore::change_password(old, new).await.map(|_| "Master password changed".into()) });
-    });
+    (d.choose_future(Some(parent)).await == "ok").then(|| (old.text().to_string(), new.text().to_string()))
 }
 
 fn export_dialog(ui: &Rc<Ui>, key: &Key) {
     let (u, key) = (ui.clone(), key.clone());
     glib::spawn_future_local(async move {
-        let Some((_, pass)) = ask_new(&u, &format!("Export {}", key.name()), "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
+        let Some((_, pass)) = ask_new(&u.dialog, &format!("Export {}", key.name()), "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
         let d = gtk::FileDialog::builder().title("Export Private Key").modal(true).initial_name("exported_key").build();
         let w = u.dialog.root().and_downcast::<gtk::Window>();
         let Some(path) = d.save_future(w.as_ref()).await.ok().and_then(|f| f.path()) else { return };

@@ -266,6 +266,12 @@ pub unsafe extern "C" fn shellship_keystore_create(password: *const c_char) {
     change(keystore::create(unsafe { arg(password) }), |()| "The key store is ready".into());
 }
 
+/// Its buttons: id, tab, label, one a line.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_keystore_controls() -> *mut c_char {
+    out(keystore::controls().into_iter().map(|(id, label)| format!("{id}\t{label}")).collect::<Vec<_>>().join("\n"))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_keystore_unlock() {
     change(keystore::unlock(), |_| String::new());

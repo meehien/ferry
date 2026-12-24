@@ -132,7 +132,7 @@ private:
     void duplicateSelection();
     void preview();
     void compareAndSync();
-    void sshKeys();
+    void sshKeys(const QString &what);
     void workspaces();
     void openWorkspace(const QString &name);
     void mirror(TabView *view, const QString &from, const QString &to);

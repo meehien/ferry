@@ -76,6 +76,7 @@ pub const PAGES: &[Page] = &[
     page("toolbar", "Toolbar", "shellship-toolbar-symbolic", "configure-toolbars", "customize toolbar buttons items"),
     page("shortcuts", "Shortcuts", "input-keyboard-symbolic", "preferences-desktop-keyboard", "keyboard shortcuts keys"),
     page("connections", "Connections", "network-wired-symbolic", "network-connect", ""),
+    page("keys", "Keys and Encryption", "dialog-password-symbolic", "dialog-password", "encrypted key store master password lock unlock ssh"),
     page("transfers", "Transfers", "shellship-activities-symbolic", "folder-sync", ""),
     page("editing", "Editor and Terminal", "document-edit-symbolic", "document-edit", "editors for file types"),
     page("commands", "Commands", "system-run-symbolic", "system-run", "custom commands scripts shortcut button output"),
@@ -167,8 +168,8 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
         text!("ssh-engine", ("general", "ssh-engine"), "connections" / "SSH", "SSH", crate::engine::HINT, Kind::Choice(|| pairs(crate::engine::CHOICES)), Session, ssh_engine),
         text!("log-level", ("general", "log-level"), "connections" / "Log", "Log level", "",
               Kind::Choice(|| pairs(crate::log::LEVELS)), Session, log_level),
-        switch!("key-store", "general", "connections" / "Keys", "Encrypted key store", crate::keystore::HINT, Session, key_store),
-        text!("key-store-folder", ("general", "key-store-folder"), "connections" / "Keys", "Key store folder", "The keys move along", Kind::Folder(crate::keystore::folder_hint), Session, key_store_folder,
+        switch!("key-store", "general", "keys" / "Encryption", "Encrypted key store", crate::keystore::HINT, Session, key_store),
+        text!("key-store-folder", ("general", "key-store-folder"), "keys" / "Encryption", "Key store folder", "The keys move along", Kind::Folder(crate::keystore::folder_hint), Session, key_store_folder,
               needs = ("key-store", "true")),
         number!("at-once", "transfers" / "Queue", "Transfers at once", "", 1..=16 step 1, "", "", transfers_at_once),
         number!("retries", "transfers" / "Queue", "Retries after a dropped connection", "", 0..=100 step 1, "", "None", transfer_retries),
@@ -462,6 +463,10 @@ fn row(o: &Opt) -> Row {
 }
 
 fn is_in(o: &Opt, front: FrontEnd) -> bool {
+    // It has a row of its own, with keystore::controls().
+    if o.id == "key-store" {
+        return false;
+    }
     // On Windows itself all names are such.
     let there = match front {
         FrontEnd::Desktop => o.only.is_none_or(|f| f == front) && !["front-end", "toolbar-icons"].contains(&o.id) && !(cfg!(target_os = "macos") && o.id == "menu-bar"),

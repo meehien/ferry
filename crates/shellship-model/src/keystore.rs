@@ -23,7 +23,7 @@ use crate::places;
 use crate::settings::{self, Change};
 
 /// Shown with the setting.
-pub const HINT: &str = "Private keys encrypted under one master password. Set it up in SSH Keys";
+pub const HINT: &str = "Private keys encrypted under one master password";
 
 /// Shown before the master password is chosen.
 pub fn set_up() -> String {
@@ -128,12 +128,21 @@ pub fn describe() -> String {
                     1 => "1 key".to_string(),
                     n => format!("{n} keys"),
                 };
-                match s {
-                    State::Locked => format!("Locked · {n}. ShellShip asks for the master password when a server takes one of them."),
-                    _ => format!("Unlocked · {n}"),
-                }
+                format!("{} · {n}", if s == State::Locked { "Locked" } else { "Unlocked" })
             }
         },
+    }
+}
+
+/// The buttons beside it: id and label.
+#[must_use]
+pub fn controls() -> Vec<(&'static str, &'static str)> {
+    let on = |first| vec![first, ("password", "Change Password…"), ("off", "Turn Off")];
+    match state() {
+        State::Off if exists() => vec![("on", "Turn On")],
+        State::Off | State::New => vec![("set-up", "Set Up…")],
+        State::Locked => on(("unlock", "Unlock…")),
+        State::Unlocked => on(("lock", "Lock")),
     }
 }
 

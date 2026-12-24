@@ -223,6 +223,8 @@ fn page_rows(id: &str) -> Vec<Row> {
             rows.push(Row::new("buttons", "all", "").buttons(vec![btn("export", "Export…"), btn("import", "Import…")]).help("With favorites and connections, without passwords and keys"));
         }
         "appearance" => rows.extend(colours()),
+        // Below the heading.
+        "keys" => drop(rows.splice(1..1, super::keys::store_rows())),
         "columns" => rows.extend(columns()),
         "toolbar" => rows.extend(tools()),
         "editing" => rows.extend(command_list(List::Editors)),
@@ -336,6 +338,7 @@ impl Sheet for Window {
                 self.page.set(options::PAGES.iter().position(|p| p.id == page).unwrap_or(0));
             }
             ("colours", _) => theme::reset_colors(),
+            ("store", what) => super::keys::change_store(what),
             ("columns", "reset") => change_columns(|c| *c = ColumnLayout::default()),
             ("columns", _) => {
                 let remote = parts[1] == "server";

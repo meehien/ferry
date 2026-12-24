@@ -309,7 +309,11 @@ void MainWindow::buildActions() {
         showTool();
     });
     connect(m_kept, &QToolButton::clicked, saved, &QAction::trigger);
-    act("dialog-password", "ssh-keys", [this] { sshKeys(); });
+    act("dialog-password", "ssh-keys", [this] { sshKeys(QString()); });
+    act("list-add", "new-key", [this] { sshKeys(QStringLiteral("new-key")); });
+    act("document-import", "import-key", [this] { sshKeys(QStringLiteral("import-key")); });
+    act("network-server", "known-hosts", [this] { sshKeys(QStringLiteral("known-hosts")); });
+    act("document-encrypt", "key-settings", [this] { showSettings(QStringLiteral("keys")); });
     act("project-development", "workspaces", [this] { workspaces(); });
     act("edit-select", "quick-select", [this] { if (auto *t = activeTab()) quickSelect(t, this); });
     act("network-disconnect", "disconnect", [this] {
@@ -1726,9 +1730,9 @@ void MainWindow::compareAndSync() {
     showTool();
 }
 
-void MainWindow::sshKeys() {
+void MainWindow::sshKeys(const QString &what) {
     TabView *t = activeTab();
-    auto *d = new KeysWindow(t ? take(shellship_location_server(utf8(t->encoded()).constData())) : QString(), this);
+    auto *d = new KeysWindow(t ? take(shellship_location_server(utf8(t->encoded()).constData())) : QString(), what, this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->open();
 }

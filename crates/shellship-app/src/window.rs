@@ -584,11 +584,15 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     });
 
     // SSH keys.
+    for what in ["ssh-keys", "new-key", "import-key", "known-hosts"] {
+        let w = window.clone();
+        add(window, ctx, what, move |c| {
+            let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
+            crate::keysui::dialog(server, what).present(Some(&w));
+        });
+    }
     let w = window.clone();
-    add(window, ctx, "ssh-keys", move |c| {
-        let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
-        crate::keysui::dialog(server).present(Some(&w));
-    });
+    add(window, ctx, "key-settings", move |ctx| crate::prefs::dialog(ctx, Some("keys")).present(Some(&w)));
 
     // M5: compare and sync, info, and helpers for the context menu.
     add(window, ctx, "sync", |c| {

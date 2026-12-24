@@ -24,6 +24,7 @@
 #include "bridge.h"
 #include "commands.h"
 #include "hub.h"
+#include "keyswindow.h"
 #include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
@@ -108,6 +109,9 @@ void SettingsDialog::fillPages() {
         if (id == QLatin1String("toolbar"))
             l->addWidget(new ToolbarItems(content));
         addRows(l, take(shellship_options(u8(id).constData())), false);
+        // Below the heading.
+        if (id == QLatin1String("keys"))
+            l->insertWidget(1, new KeyStoreRow(content));
         if (id == QLatin1String("editing")) {
             l->addWidget(ui::heading(tr("Editors for File Types"), content));
             l->addWidget(new CommandList("editors", content), 8);

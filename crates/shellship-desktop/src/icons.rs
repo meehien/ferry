@@ -88,6 +88,7 @@ pub fn of(desktop: &str) -> &'static str {
         "shellship-activities-symbolic" => "transfers",
         "document-edit-symbolic" => "edit",
         "system-run-symbolic" => "play",
+        "dialog-password-symbolic" => "lock",
         "folder-symbolic" => "folder-line",
         "user-trash-symbolic" => "trash",
         "document-properties-symbolic" => "properties",
@@ -106,7 +107,7 @@ mod tests {
 
     #[test]
     fn every_place_has_a_picture() {
-        for desktop in ["user-home", "folder", "folder-remote", "view-dual", "network-server", "computer", "user-trash", "drive-harddisk"] {
+        for desktop in ["user-home", "folder", "folder-remote", "view-dual", "network-server", "dialog-password", "computer", "user-trash", "drive-harddisk"] {
             let name = of(&format!("{desktop}-symbolic"));
             assert!(shellship_model::icons::path(name).is_some(), "{desktop}: {name}");
         }

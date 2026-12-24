@@ -136,7 +136,11 @@ pub fn run(id: &str) {
         "connection-settings" => on_server(|s| sheets::connection::open(Some(&s.label()))),
         "server-information" => on_server(|s| sheets::small::server(&s)),
         "disconnect" => on_server(|s| app().disconnect(&s)),
-        "ssh-keys" => sheets::keys::open(),
+        "ssh-keys" => sheets::keys::open(""),
+        "new-key" => sheets::keys::open("new-key"),
+        "import-key" => sheets::keys::open("import-key"),
+        "known-hosts" => sheets::keys::open("known-hosts"),
+        "key-settings" => sheets::settings::open("keys"),
         "terminal" => {
             if let Err(e) = shellship_model::terminal::open(&t.loc()) {
                 a.toast(&e);

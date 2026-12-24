@@ -30,17 +30,26 @@ struct Window {
     saved: RefCell<HashSet<PathBuf>>,
     /// Of each key, the connections that offer it.
     used: RefCell<Vec<String>>,
-    store: RefCell<String>,
     hosts: RefCell<Vec<KnownHost>>,
     filter: RefCell<String>,
     chosen: Cell<Option<usize>>,
     busy: Cell<bool>,
 }
 
-pub fn open() {
+/// `what`: the action of the menu that opened it.
+pub fn open(what: &'static str) {
     let w = Rc::new(Window::default());
     let o = super::show(w.clone(), "");
-    w.read(move || o.select([0]));
+    let me = w.clone();
+    w.read(move || {
+        o.select([0]);
+        match what {
+            "new-key" => me.new_key(),
+            "import-key" => me.choose_import(),
+            "known-hosts" => me.side(1),
+            _ => {}
+        }
+    });
 }
 
 fn account(key: &Path) -> String {
@@ -70,7 +79,6 @@ impl Window {
             me.agent.replace(agent);
             me.saved.replace(saved);
             me.hosts.replace(hosts);
-            me.store.replace(keystore::describe());
             me.busy.set(false);
             then();
             app().change(SHEETS);
@@ -359,51 +367,6 @@ impl Window {
         });
     }
 
-    // ---- the key store ---------------------------------------------------------------------------
-
-    fn store_button() -> &'static str {
-        match keystore::state() {
-            State::Off if keystore::exists() => "Turn On",
-            State::Off | State::New => "Set Up…",
-            State::Locked => "Unlock…",
-            State::Unlocked => "Lock",
-        }
-    }
-
-    fn change_store(self: &Rc<Self>) {
-        match keystore::state() {
-            State::Off if keystore::exists() => self.work(async { keystore::turn(true).map(|()| String::new()) }),
-            State::Off | State::New => {
-                let me = self.clone();
-                spawn_local(async move {
-                    if let Some((_, new)) = new_password("Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await {
-                        me.work(async move { keystore::create(new).await.map(|()| "The key store is ready".into()) });
-                    }
-                });
-            }
-            State::Locked => self.work(async { keystore::unlock().await.map(|_| String::new()) }),
-            State::Unlocked => {
-                keystore::lock();
-                self.read(|| {});
-            }
-        }
-    }
-
-    fn store_menu(self: &Rc<Self>) -> Vec<Item> {
-        let (b, c) = (self.clone(), self.clone());
-        vec![
-            Item::new("Change Master Password…", move || {
-                let me = b.clone();
-                spawn_local(async move {
-                    if let Some((old, new)) = new_password("Change Master Password", "", "Change", Some("Current password"), false).await {
-                        me.work(async move { keystore::change_password(old, new).await.map(|()| "Master password changed".into()) });
-                    }
-                });
-            }),
-            Item::new("Turn Off", move || c.work(async { keystore::turn(false).map(|()| String::new()) })),
-        ]
-    }
-
     fn forget_host(self: &Rc<Self>) {
         let Some(h) = self.chosen.get().and_then(|n| self.found().into_iter().nth(n)) else { return };
         let me = self.clone();
@@ -456,6 +419,44 @@ async fn new_password(title: &str, text: &str, button: &str, old: Option<&'stati
     Some((get(&v, "old").into(), get(&v, "new").into()))
 }
 
+// ---- the key store, in Settings ------------------------------------------------------------------
+
+/// Its state, and the buttons to change it.
+#[must_use]
+pub fn store_rows() -> [Row; 2] {
+    let buttons = keystore::controls().into_iter().map(|(id, label)| btn(id, label)).collect();
+    [Row::new("value", "", "Encrypted key store").value(keystore::describe()).help(keystore::HINT), Row::new("buttons", "store", "").buttons(buttons)]
+}
+
+/// One of them was pressed.
+pub fn change_store(button: &str) {
+    let button = button.to_string();
+    spawn_local(async move {
+        let done = match &*button {
+            "set-up" => match new_password("Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await {
+                Some((_, new)) => keystore::create(new).await.map(|()| "The key store is ready"),
+                None => return,
+            },
+            "password" => match new_password("Change Master Password", "", "Change", Some("Current password"), false).await {
+                Some((old, new)) => keystore::change_password(old, new).await.map(|()| "Master password changed"),
+                None => return,
+            },
+            "unlock" => keystore::unlock().await.map(|_| ""),
+            "lock" => {
+                keystore::lock();
+                Ok("")
+            }
+            on => keystore::turn(on == "on").map(|()| ""),
+        };
+        match done {
+            Ok("") => {}
+            Ok(t) => toast(t),
+            Err(t) => toast(&t),
+        }
+        app().change(SHEETS);
+    });
+}
+
 impl Sheet for Window {
     fn size(&self) -> &'static str {
         "keys"
@@ -484,12 +485,6 @@ impl Sheet for Window {
                 ..v
             };
         }
-        let mut store = Row::new("item", "store", "Encrypted key store").value(self.store.borrow().as_str());
-        store.icon = "lock".into();
-        store.buttons = vec![btn("change", Window::store_button())];
-        if matches!(keystore::state(), State::Locked | State::Unlocked) {
-            store.buttons.push(sign("more", "more", "More"));
-        }
         let count = self.keys.borrow().len();
         let agent = match self.agent.borrow().as_ref().map(Vec::len) {
             None => "ssh-agent is not running".to_string(),
@@ -497,7 +492,6 @@ impl Sheet for Window {
             Some(n) => format!("ssh-agent has {n} keys"),
         };
         View {
-            rows: vec![store],
             columns: vec![col("Key", 1.6), col("Status", 0.9), col("Offered To", 0.9)],
             count,
             tall: true,
@@ -561,13 +555,6 @@ impl Sheet for Window {
         let mut m = vec![item("all", "Offer to All Connections").when(usable).on(self.key_now().is_some_and(|k| offer::for_all(&k.private))), Item::line(), item("copy", "Copy Public Key"), item("install", "Install on Server…"), Item::line()];
         m.extend(self.key_menu());
         m
-    }
-
-    fn press(self: Rc<Self>, _id: &str, button: &str, at: At) {
-        match button {
-            "change" => self.change_store(),
-            _ => app().menus.open(self.store_menu(), at, 0.0, 0.0),
-        }
     }
 
     fn button(self: Rc<Self>, id: &str, at: At) {

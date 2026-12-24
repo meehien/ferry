@@ -48,6 +48,7 @@ pub fn dialog(ctx: &Rc<Ctx>, page: Option<&str>) -> adw::Dialog {
         let page = match p.id {
             "appearance" => appearance_page(&groups),
             "columns" => columns_page(),
+            "keys" => keys_page(&dialog, &toasts, &rows),
             _ => {
                 let page = adw::PreferencesPage::new();
                 for g in &groups {
@@ -163,6 +164,23 @@ fn found_page(rows: &Rows, text: &str, list: &gtk::ListBox) -> adw::PreferencesP
     if found.is_empty() && pages.is_empty() {
         page.add(&adw::PreferencesGroup::builder().title("Nothing Found").description(glib::markup_escape_text(&format!("No setting has “{}”", text.trim()))).build());
     }
+    page
+}
+
+/// The key store with its buttons, and its options.
+fn keys_page(dialog: &adw::Dialog, toasts: &adw::ToastOverlay, rows: &Rows) -> adw::PreferencesPage {
+    let g = adw::PreferencesGroup::builder().title("Encryption").build();
+    let weak = toasts.downgrade();
+    g.add(&crate::keysui::store_row(dialog, move |text| {
+        if let Some(t) = weak.upgrade() {
+            t.add_toast(adw::Toast::new(&glib::markup_escape_text(text)));
+        }
+    }));
+    for r in page_rows("keys") {
+        g.add(&rows.row(&r));
+    }
+    let page = adw::PreferencesPage::new();
+    page.add(&g);
     page
 }
 

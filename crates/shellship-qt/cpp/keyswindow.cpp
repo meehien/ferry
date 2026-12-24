@@ -99,7 +99,7 @@ void closeWhenDone(QDialog *d, QDialogButtonBox *box, QPushButton *ok, QLabel *p
 }
 } // namespace
 
-KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent), m_server(server) {
+KeysWindow::KeysWindow(const QString &server, const QString &what, QWidget *parent) : QDialog(parent), m_server(server) {
     setWindowTitle(tr("SSH Keys"));
     auto *layout = new QVBoxLayout(this);
     auto *tabs = new QTabWidget(this);
@@ -140,27 +140,6 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     m_trash = action("user-trash", tr("Move to Trash…"));
     m_more->setMenu(more);
     kl->addLayout(ui::bottom({import, newKey, m_more}, nullptr));
-    auto *storeBox = new QGroupBox(tr("Encrypted Key Store"), keysPage);
-    auto *sl = new QHBoxLayout(storeBox);
-    m_store = ui::intro(QString(), storeBox);
-    sl->addWidget(m_store, 1);
-    m_storeButton = new QPushButton(storeBox);
-    sl->addWidget(m_storeButton);
-    m_storeMenu = new QPushButton(tr("More"), storeBox);
-    auto *storeMenu = new QMenu(m_storeMenu);
-    connect(storeMenu->addAction(tr("Change Master Password…")), &QAction::triggered, this, [this] {
-        QString old, now;
-        if (askNew(this, tr("Change Master Password"), QString(), tr("Change"), &old, &now, false))
-            shellship_keystore_change_password(u8(old).constData(), u8(now).constData());
-    });
-    connect(storeMenu->addAction(tr("Turn Off")), &QAction::triggered, this, [this] {
-        shellship_set_setting("key-store", "false");
-        refresh();
-    });
-    m_storeMenu->setMenu(storeMenu);
-    sl->addWidget(m_storeMenu);
-    connect(m_storeButton, &QPushButton::clicked, this, &KeysWindow::storeButton);
-    kl->addWidget(storeBox);
     m_agent = ui::note(QString(), keysPage);
     kl->addWidget(m_agent);
     tabs->addTab(keysPage, QIcon::fromTheme(QStringLiteral("dialog-password")), tr("Keys"));
@@ -242,6 +221,13 @@ KeysWindow::KeysWindow(const QString &server, QWidget *parent) : QDialog(parent)
     ui::size(this, "keys");
     refresh();
     refreshHosts();
+    if (what == QLatin1String("known-hosts"))
+        tabs->setCurrentWidget(hostsPage);
+    // Above this window, when it is there.
+    else if (what == QLatin1String("new-key"))
+        QMetaObject::invokeMethod(this, &KeysWindow::newKey, Qt::QueuedConnection);
+    else if (what == QLatin1String("import-key"))
+        QMetaObject::invokeMethod(import, &QPushButton::click, Qt::QueuedConnection);
 }
 
 QString KeysWindow::fact(int which) const {
@@ -251,34 +237,68 @@ QString KeysWindow::fact(int which) const {
 
 bool KeysWindow::is(int which) const { return fact(which) == QLatin1String("1"); }
 
-void KeysWindow::refreshStore() {
-    const QString s = take(shellship_keystore_state());
-    m_storeState = s.section(QLatin1Char('\t'), 0, 0);
-    m_store->setText(s.section(QLatin1Char('\t'), 1));
-    const bool on = m_storeState == QLatin1String("locked") || m_storeState == QLatin1String("unlocked");
-    m_storeButton->setText(m_storeState == QLatin1String("locked") ? tr("Unlock…")
-                           : on                                    ? tr("Lock")
-                           : m_storeState == QLatin1String("off+") ? tr("Turn On")
-                                                                   : tr("Set Up…"));
-    m_storeMenu->setVisible(on);
+KeyStoreRow::KeyStoreRow(QWidget *parent) : QWidget(parent) {
+    auto *line = new QHBoxLayout(this);
+    // As the rows of the options.
+    line->setContentsMargins(0, ui::unit() / 2, 0, ui::unit() / 2);
+    line->setSpacing(2 * ui::unit());
+    auto *texts = new QVBoxLayout();
+    texts->setSpacing(0);
+    auto *title = new QHBoxLayout();
+    title->setSpacing(2 * ui::unit());
+    title->addWidget(new QLabel(tr("Encrypted key store"), this));
+    title->addWidget(ui::hint(take(shellship_keystore_hint()), this));
+    title->addStretch(1);
+    texts->addLayout(title);
+    m_state = ui::note(QString(), this);
+    texts->addWidget(m_state);
+    line->addLayout(texts, 1);
+    m_buttons = new QHBoxLayout();
+    line->addLayout(m_buttons);
+    connect(Hub::instance(), &Hub::keysChanged, this, &KeyStoreRow::refresh);
+    connect(Hub::instance(), &Hub::settingsChanged, this, &KeyStoreRow::refresh);
+    refresh();
 }
 
-void KeysWindow::storeButton() {
-    if (m_storeState == QLatin1String("locked")) {
-        shellship_keystore_unlock();
-    } else if (m_storeState == QLatin1String("unlocked")) {
-        shellship_keystore_lock();
-    } else if (m_storeState == QLatin1String("off+")) {
-        shellship_set_setting("key-store", "true");
-        refresh();
-    } else {
-        QString password;
-        if (askNew(this, tr("Set Up the Key Store"),
-                   take(shellship_keystore_set_up_text()),
-                   tr("Set Up"), nullptr, &password, false))
-            shellship_keystore_create(u8(password).constData());
+void KeyStoreRow::refresh() {
+    m_state->setText(take(shellship_keystore_state()).section(QLatin1Char('\t'), 1));
+    const QString now = take(shellship_keystore_controls());
+    if (now == m_controls)
+        return;
+    m_controls = now;
+    while (QLayoutItem *i = m_buttons->takeAt(0)) {
+        // Later: one of them can be the one that was pressed.
+        i->widget()->hide();
+        i->widget()->deleteLater();
+        delete i;
+    }
+    for (const QString &c : now.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        auto *b = new QPushButton(c.section(QLatin1Char('\t'), 1), this);
+        b->setAutoDefault(false);
+        m_buttons->addWidget(b);
+        connect(b, &QPushButton::clicked, this, [this, id = c.section(QLatin1Char('\t'), 0, 0)] { press(id); });
     }
 }
+
+void KeyStoreRow::press(const QString &id) {
+    QString old, now;
+    if (id == QLatin1String("set-up")) {
+        if (askNew(this, tr("Set Up the Key Store"), take(shellship_keystore_set_up_text()), tr("Set Up"), nullptr, &now, false))
+            shellship_keystore_create(u8(now).constData());
+    } else if (id == QLatin1String("password")) {
+        if (askNew(this, tr("Change Master Password"), QString(), tr("Change"), &old, &now, false))
+            shellship_keystore_change_password(u8(old).constData(), u8(now).constData());
+    } else if (id == QLatin1String("unlock")) {
+        shellship_keystore_unlock();
+    } else if (id == QLatin1String("lock")) {
+        shellship_keystore_lock();
+    } else {
+        shellship_set_setting("key-store", id == QLatin1String("on") ? "true" : "false");
+        refresh();
+    }
+}
+
+bool KeysWindow::storeIsOn() const { return m_storeState == QLatin1String("locked") || m_storeState == QLatin1String("unlocked"); }
 
 void KeysWindow::exportKey() {
     const QString id = fact(Id);
@@ -291,7 +311,7 @@ void KeysWindow::exportKey() {
 }
 
 void KeysWindow::refresh() {
-    refreshStore();
+    m_storeState = take(shellship_keystore_state()).section(QLatin1Char('\t'), 0, 0);
     const QString current = fact(Id);
     m_keys->clear();
     const QStringList lines = take(shellship_keys()).split(RowEnd, Qt::SkipEmptyParts);
@@ -399,7 +419,7 @@ void KeysWindow::newKey() {
     auto *place = new QComboBox(&d);
     place->addItems({tr("File in ~/.ssh"), tr("Encrypted key store")});
     form->addRow(tr("Type:"), kind);
-    if (m_storeMenu->isVisibleTo(this))
+    if (storeIsOn())
         form->addRow(tr("Keep it in:"), place);
     else
         place->hide();
@@ -491,7 +511,7 @@ void KeysWindow::importKey(const QString &path) {
     auto *save = new QCheckBox(tr("Save the passphrase"), &d);
     form->addRow(tr("Passphrase:"), pass);
     // In the key store the master password protects it.
-    save->setVisible(!m_storeMenu->isVisibleTo(this));
+    save->setVisible(!storeIsOn());
     if (save->isVisibleTo(&d))
         form->addRow(QString(), save);
     layout->addLayout(form);
