@@ -126,6 +126,7 @@ Both take folders and `sftp://user@host:port/path` on the command line and open 
 | `crates/shellship-app` | `shellship`, the GTK 4 / libadwaita front end on `shellship-model` |
 | `crates/shellship-qt` | `shellship-qt`, the Qt 6 Widgets front end for Plasma and LXQt. `src/`: the Rust half, shellship-model behind a C interface (`cpp/bridge.h`), with model tasks and timers on Qt's event loop; `cpp/`: the Qt application (CMake) |
 | `crates/shellship-desktop` | The front end for Windows and macOS, in Slint. `ui/`: the windows, `src/sheets/`: what is in the dialogs, `src/system/`: what differs between the two systems. `shellship-shots` (feature `shots`) makes pictures of all of it without a display, and `tests/layout.rs` checks them at four sizes. Both also run on Linux |
+| `vendor/softbuffer` | [softbuffer](https://github.com/rust-windowing/softbuffer) 0.4.8, which brings the picture into the window on Windows, with one change: it keeps its memory when the window gets another size |
 | `packaging/`, `arch/PKGBUILD`, `scripts/install.sh` | Desktop entry, icons, metainfo, D-Bus service, Dolphin and Nautilus integration; Arch package; installer; containers for the Windows and macOS builds |
 | `crates/shellship-cli` | `shellship-cli`, the engine and syncs from the command line (scripts, testing, benchmarks) |
 | `scripts/bench.sh` | Benchmark against `sftp`, `scp`, `scp -O` and `rsync`, with latency shaping |

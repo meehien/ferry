@@ -375,14 +375,10 @@ impl App {
         }
     }
 
-    /// Before a picture is drawn: the parts of the window tell their sizes, and what depends on them changes. All of
-    /// that belongs in this picture, because the next one comes a refresh of the screen later.
+    /// Before a picture is drawn: what has changed belongs in it, because the next one comes a refresh of the screen
+    /// later. No timers run here, as they do things that can wait until it is drawn.
     pub fn ready(&self) {
-        for _ in 0..4 {
-            slint::platform::update_timers_and_animations();
-            if !self.due.get() {
-                break;
-            }
+        if self.due.get() {
             self.render();
         }
     }

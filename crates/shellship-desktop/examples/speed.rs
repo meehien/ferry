@@ -32,6 +32,8 @@ struct Run {
     times: RefCell<Vec<(f64, f64, usize)>>,
     text: RefCell<String>,
     size: Cell<(u32, u32)>,
+    dragged: Cell<Option<Instant>>,
+    wanted: Cell<(u32, u32)>,
     right: Cell<bool>,
     file: String,
 }
@@ -40,7 +42,7 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-const PHASES: [&str; 6] = ["over a menu", "scrolling", "a menu opens", "another size", "at the edge", "menu, moving"];
+const PHASES: [&str; 7] = ["over a menu", "scrolling", "a menu opens", "another size", "at the edge", "menu, moving", "dragging"];
 
 /// As the user does it with the edge of the window.
 #[cfg(windows)]
@@ -134,6 +136,7 @@ impl Run {
             2 => {}
             4 => {}
             5 => {}
+            6 => return self.drag(),
             3 => {
                 app().menus.close();
                 let s = app().ui.window().size();
@@ -155,6 +158,28 @@ impl Run {
         });
     }
 
+    /// One size after the other, each as soon as the last one is drawn, as with a mouse that sends many movements.
+    fn drag(self: &Rc<Self>) {
+        app().menus.close();
+        self.step.set(0);
+        let me = self.clone();
+        slint::Timer::single_shot(Duration::from_millis(500), move || {
+            me.times.take();
+            me.asked.set(None);
+            me.dragged.set(Some(Instant::now()));
+            me.further();
+        });
+    }
+
+    fn further(self: &Rc<Self>) {
+        let n = self.step.get();
+        self.step.set(n + 1);
+        let (w, h) = self.size.get();
+        let by = there_and_back(n, 40) as u32 * 8 + 8;
+        self.wanted.set((w - by, h - by));
+        app().ui.window().with_winit_window(|win| edge(win, w - by, h - by));
+    }
+
     fn next(self: &Rc<Self>) {
         let me = self.clone();
         if self.asked.take().is_some() && self.last.get().2 > 0 {
@@ -174,7 +199,24 @@ impl Run {
         slint::Timer::single_shot(EVERY, move || me.next());
     }
 
-    fn drawn(&self, began: Instant) {
+    fn drawn(self: &Rc<Self>, began: Instant) {
+        if let Some(since) = self.dragged.get() {
+            let s = app().ui.window().size();
+            if (s.width, s.height) != self.wanted.get() {
+                return;
+            }
+            self.times.borrow_mut().push((ms(since.elapsed()), ms(began.elapsed()), 1));
+            self.dragged.set(Some(Instant::now()));
+            if self.step.get() < 120 {
+                return self.further();
+            }
+            self.dragged.set(None);
+            self.report();
+            self.phase.set(self.phase.get() + 1);
+            let me = self.clone();
+            slint::Timer::single_shot(Duration::from_millis(300), move || me.begin());
+            return;
+        }
         if let Some(asked) = self.asked.get() {
             let (_, all, n) = self.last.get();
             self.last.set((ms(asked.elapsed()), all + ms(began.elapsed()), n + 1));

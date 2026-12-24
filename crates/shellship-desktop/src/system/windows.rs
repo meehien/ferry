@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, Sys
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetClientRect, GetCursorPos, HICON, HTMAXBUTTON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_DPICHANGED, WM_SETICON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    DestroyIcon, GetClientRect, GetCursorPos, HICON, HTMAXBUTTON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_DPICHANGED, WM_SETICON, IsZoomed, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SPI_GETSCREENREADER, SystemParametersInfoW, WM_GETOBJECT,
 };
 
 use crate::top::Bar;
@@ -185,11 +185,25 @@ fn own_icons(window: HWND) {
     }
 }
 
+/// The number in a question about the accessible objects of a window.
+const UIA_ROOT: i32 = -25;
+
+/// A program that reads the screen to the user is running.
+fn read_aloud() -> bool {
+    let mut on: i32 = 0;
+    // SAFETY: it writes one number.
+    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut on).cast(), 0) != 0 && on != 0 }
+}
+
 /// Windows 11 shows its layouts beside a button only if it knows that this one makes the window large.
 /// It then has the pointer for itself, so that the button hears from here what happens to it.
 unsafe extern "system" fn title(window: HWND, message: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     let on_button = w as u32 == HTMAXBUTTON;
     match message {
+        // Many programs ask every window what is in it. From the first answer on, Windows is told of each change, and a new
+        // size changes the place of everything: 7 ms each time, half of what drawing the window takes. Only those for
+        // people who can't see the screen get an answer, and they tell Windows that they are there.
+        WM_GETOBJECT if l as i32 == UIA_ROOT && !read_aloud() => return 0,
         WM_NCHITTEST if is_zoom(window, l) => return HTMAXBUTTON as LRESULT,
         WM_NCMOUSEMOVE => {
             hover(on_button);
