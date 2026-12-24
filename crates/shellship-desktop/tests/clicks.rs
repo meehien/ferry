@@ -171,32 +171,36 @@ fn everything_is_pressed_where_it_is() {
             assert_eq!((a.active(), a.panes()[active].at.get()), (active, shown), "at {x}, {y}");
         }
     }
-    // A tab goes to the other pane, where it is let go.
-    let [l, r] = a.panes();
-    let extra = l.open(a.tab().loc());
-    stage::settle();
-    let _ = s.draw();
-    let count = |p: &shellship_desktop::pane::Pane| p.tabs.borrow().len();
-    let (left, right) = (count(&l), count(&r));
-    let head = |n: usize| {
-        let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Tab).find_all();
-        let e = all.into_iter().filter(|e| e.size().width > 1.0).nth(n).expect("a tab");
-        (e.absolute_position().x + 20.0, e.absolute_position().y + 15.0)
-    };
-    let from = head(l.at.get());
-    drag(&s, from, (from.0 + 5.0, from.1 + 200.0));
-    assert_eq!((count(&l), count(&r)), (left, right), "let go over its own pane");
-    drag(&s, from, (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
-    assert_eq!((count(&l), count(&r)), (left - 1, right + 1), "to the other pane");
-    assert!(std::rc::Rc::ptr_eq(&a.tab(), &extra) && a.active() == 1, "it is in front there");
-    // The only one stays as well.
-    while count(&l) > 1 {
-        l.close(0);
+    // A tab goes to the other pane, where it is let go. It is held in the middle: macOS has the close button at the left.
+    let own = a.mac();
+    for mac in [!own, own] {
+        a.set_mac(mac);
+        let [l, r] = a.panes();
+        let extra = l.open(a.tab().loc());
+        stage::settle();
+        let _ = s.draw();
+        let count = |p: &shellship_desktop::pane::Pane| p.tabs.borrow().len();
+        let (left, right) = (count(&l), count(&r));
+        let head = |n: usize| {
+            let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Tab).find_all();
+            let e = all.into_iter().filter(|e| e.size().width > 1.0).nth(n).expect("a tab");
+            (e.absolute_position().x + e.size().width / 2.0, e.absolute_position().y + 15.0)
+        };
+        let from = head(l.at.get());
+        drag(&s, from, (from.0 + 5.0, from.1 + 200.0));
+        assert_eq!((count(&l), count(&r)), (left, right), "let go over its own pane");
+        drag(&s, from, (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
+        assert_eq!((count(&l), count(&r)), (left - 1, right + 1), "to the other pane");
+        assert!(std::rc::Rc::ptr_eq(&a.tab(), &extra) && a.active() == 1, "it is in front there");
+        // The only one stays as well.
+        while count(&l) > 1 {
+            l.close(0);
+        }
+        stage::settle();
+        let _ = s.draw();
+        drag(&s, head(0), (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
+        assert_eq!((count(&l), count(&r)), (1, right + 2), "a pane keeps one");
     }
-    stage::settle();
-    let _ = s.draw();
-    drag(&s, head(0), (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
-    assert_eq!((count(&l), count(&r)), (1, right + 2), "a pane keeps one");
     stage::clear();
 
     // The menu of the toolbar changes what its buttons show, for one of them and for all.
