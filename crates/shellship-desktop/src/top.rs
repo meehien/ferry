@@ -39,11 +39,12 @@ pub fn dress() {
     let a = app();
     let w = a.ui.window();
     let (large, whole) = (w.is_maximized(), w.is_fullscreen());
-    WAS.set(Some((large, whole)));
     a.ui.set_filled(large || whole);
     a.ui.set_whole_screen(whole);
     let bar = if settings::peek(|s| s.toolbar.blend) { Bar::Ours(a.ui.get_title_height()) } else { Bar::System };
-    w.with_winit_window(|w| system::dress(w, bar));
+    // The first time comes before the system has a window, and changes nothing then.
+    let there = w.with_winit_window(|w| system::dress(w, bar)).is_some();
+    WAS.set(there.then_some((large, whole)));
 }
 
 /// The pointer has the window now, until its button is let go.

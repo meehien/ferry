@@ -49,9 +49,12 @@ impl Buffer {
 
     fn resize(&mut self, width: NonZeroI32, height: NonZeroI32) {
         let len = width.get() as usize * height.get() as usize;
-        if len > self.pixels.capacity() {
-            // With room for a window that goes on growing. What was in it is drawn anew.
-            self.pixels = Vec::with_capacity(len + len / 4);
+        let room = self.pixels.capacity();
+        // Too small, or much too large, as after a window that filled the screen. What was in it is drawn anew.
+        if len > room || len / 5 < room / 8 {
+            // The old one goes first, so that there are never two. The little more is for a window that goes on growing.
+            self.pixels = Vec::new();
+            self.pixels.reserve_exact(len + len / 8);
         }
         self.pixels.resize(len, 0);
         self.width = width;
