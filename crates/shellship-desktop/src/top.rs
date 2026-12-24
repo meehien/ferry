@@ -1,6 +1,7 @@
 //! The top of the window. The bars are the title bar there, unless the user wants that of the system
 //! (`ToolbarLayout::blend`): an empty place moves the window, and on Windows its buttons are ours.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use shellship_model::settings;
@@ -20,11 +21,25 @@ pub enum Bar {
     Ours(f32),
 }
 
+thread_local! {
+    static WAS: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
+}
+
+/// Another size alone changes nothing of that, and there are many while the user drags the edge of the window.
+pub fn resized() {
+    let a = app();
+    let w = a.ui.window();
+    if WAS.get() != Some((w.is_maximized(), w.is_fullscreen())) {
+        dress();
+    }
+}
+
 /// The system draws what the settings say, and the interface knows what became of the window.
 pub fn dress() {
     let a = app();
     let w = a.ui.window();
     let (large, whole) = (w.is_maximized(), w.is_fullscreen());
+    WAS.set(Some((large, whole)));
     a.ui.set_filled(large || whole);
     a.ui.set_whole_screen(whole);
     let bar = if settings::peek(|s| s.toolbar.blend) { Bar::Ours(a.ui.get_title_height()) } else { Bar::System };

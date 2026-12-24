@@ -103,14 +103,16 @@ thread_local! {
 }
 
 /// What Slint does not pass on: files from other programs, and light or dark.
-fn heard(e: &WindowEvent) {
+/// What the program does with the news about its window.
+pub fn heard(e: &WindowEvent) {
     match e {
         WindowEvent::ThemeChanged(t) => {
             theme::set_system_dark(*t == Theme::Dark);
             app().change(THEME);
             app().settings_changed(Change::Theme);
         }
-        WindowEvent::Resized(_) => shellship_model::exec::after(Duration::ZERO, top::dress),
+        WindowEvent::RedrawRequested => app().ready(),
+        WindowEvent::Resized(_) => shellship_model::exec::after(Duration::ZERO, top::resized),
         WindowEvent::CursorMoved { position, .. } => POINTER.set((position.x, position.y)),
         WindowEvent::DroppedFile(path) => {
             let first = DROPPED.with_borrow_mut(|d| {

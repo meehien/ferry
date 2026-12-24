@@ -422,11 +422,10 @@ pub fn connections_button() -> Vec<Entry> {
 /// A menu when it opens: with the connections that are in it now.
 #[must_use]
 pub fn live(menu: Vec<Entry>) -> Vec<Entry> {
-    let any = !sites::all().is_empty();
     menu.into_iter()
         .flat_map(|e| match e {
             Entry::Own(which @ "top-connections") => connections(which),
-            Entry::Own("connections") if !any => Vec::new(),
+            Entry::Own("connections") if sites::all().is_empty() => Vec::new(),
             e => vec![e],
         })
         .collect()

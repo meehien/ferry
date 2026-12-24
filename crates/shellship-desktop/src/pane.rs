@@ -149,6 +149,11 @@ impl Pane {
         }
     }
 
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        self.size.get().0
+    }
+
     /// Rows that fit, for the keys that go by pages.
     #[must_use]
     pub fn page(&self) -> isize {

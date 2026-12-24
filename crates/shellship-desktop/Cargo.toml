@@ -19,6 +19,10 @@ name = "shellship-shots"
 path = "src/shots.rs"
 required-features = ["shots"]
 
+[[example]]
+name = "drawing"
+required-features = ["shots"]
+
 [features]
 # Pictures of every window without a display (src/shots.rs).
 shots = ["dep:png"]

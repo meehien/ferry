@@ -13,6 +13,7 @@ use shellship_model::settings::{self, Change};
 use shellship_model::tablook::Look;
 use shellship_model::theme;
 use shellship_model::vfs::{Location, Server};
+use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, ModelRc};
 
 use crate::bars::{Bars, Bottom};
@@ -364,9 +365,33 @@ impl App {
             slint::Timer::single_shot(Duration::ZERO, || {
                 if let Some(a) = APP.with(|a| a.borrow().clone()) {
                     a.render();
+                    // Slint waits with a picture until a refresh of the screen after the last one. This one is asked for
+                    // directly, because the window draws only what has changed and is done long before.
+                    if cfg!(windows) {
+                        a.ui.window().with_winit_window(winit::window::Window::request_redraw);
+                    }
                 }
             });
         }
+    }
+
+    /// Before a picture is drawn: the parts of the window tell their sizes, and what depends on them changes. All of
+    /// that belongs in this picture, because the next one comes a refresh of the screen later.
+    pub fn ready(&self) {
+        for _ in 0..4 {
+            slint::platform::update_timers_and_animations();
+            if !self.due.get() {
+                break;
+            }
+            self.render();
+        }
+    }
+
+    /// The lists are drawn for the size that the window has now. To measure how long that takes.
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        let lists: f32 = self.panes().iter().map(|p| p.width()).sum();
+        !self.due.get() && (lists - self.room().0).abs() < 12.0
     }
 
     /// Tell the interface all that has changed.

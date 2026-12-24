@@ -199,6 +199,11 @@ fn own_settings(home: &Path) {
 
 /// The window with that home folder. Once in a program, before anything else runs.
 pub fn open(width: f32, height: f32, scale: f32) -> Stage {
+    open_with(width, height, scale, RepaintBufferType::NewBuffer)
+}
+
+/// The same with a buffer that keeps the last picture, as on Windows, where only what has changed is drawn.
+pub fn open_with(width: f32, height: f32, scale: f32, buffer: RepaintBufferType) -> Stage {
     let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     files(&home).expect("the files of the stage");
@@ -206,7 +211,7 @@ pub fn open(width: f32, height: f32, scale: f32) -> Stage {
         // SAFETY: no other thread runs yet.
         unsafe { std::env::set_var(name, home.join(folder)) };
     }
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let window = MinimalSoftwareWindow::new(buffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).expect("the first platform");
     own_settings(&home);
     let a = crate::start::window(ByHand, vec![Location::Local(home.join("Documents"))]).expect("the window");
