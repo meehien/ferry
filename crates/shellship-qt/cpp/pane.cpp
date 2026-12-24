@@ -22,6 +22,7 @@
 
 #include "bridge.h"
 #include "layout.h"
+#include "look.h"
 #include "tabview.h"
 
 namespace {
@@ -47,7 +48,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
-    m_tabs->setExpanding(shellship_wide_tabs());
+    applyLook();
     m_tabs->setElideMode(Qt::ElideMiddle);
     m_tabs->setUsesScrollButtons(true);
     m_tabs->setProperty("used", false);
@@ -103,7 +104,12 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     });
 }
 
-void Pane::applyLook() { m_tabs->setExpanding(shellship_wide_tabs()); }
+void Pane::applyLook() {
+    m_tabs->setExpanding(shellship_wide_tabs());
+    // The line below the tabs belongs to those of the desktop.
+    m_tabs->setDrawBase(!look::colour("window", QColor()).isValid());
+    m_tabs->update();
+}
 
 TabView *Pane::current() const { return qobject_cast<TabView *>(m_stack->currentWidget()); }
 

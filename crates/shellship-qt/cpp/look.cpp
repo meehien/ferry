@@ -187,6 +187,7 @@ void apply() {
     qApp->setProperty("KDE_COLOR_SCHEME_PATH", own ? QVariant(schemeFile()) : QVariant());
     const QColor chosen = own ? of("accent") : QColor(take(shellship_setting("highlight")));
     ShellShipStyle::setHighlight(chosen);
+    ShellShipStyle::setTabs(own ? of("--shellship-tab-selected") : QColor(), own ? mixed(of("--window-bg-color"), of("--window-fg-color"), 0.04) : QColor());
     const QPalette p = own ? themed() : highlighted(chosen);
     QApplication::setPalette(p);
     for (const char *c : classes) {

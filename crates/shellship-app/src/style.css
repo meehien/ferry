@@ -146,26 +146,22 @@ paned.shellship-main > separator { min-width: 1px; background-color: var(--shell
 .shellship-pane tabbar .box {
     background-color: var(--shellship-pane-header);
     min-height: 0;
-    padding: 2px 4px;
+    padding: 3px;
     box-shadow: none;
-    border-bottom: 1px solid var(--shellship-line);
 }
-.shellship-pane tabbar tabbox { min-height: 0; padding: 0; }
-.shellship-pane tabbar tab { min-height: 24px; padding: 0 6px; border-radius: 5px; margin: 0 1px; font-size: 0.92em; }
+.shellship-pane tabbar tabbox { min-height: 0; padding: 0; border-spacing: 0; }
+.shellship-pane tabbar tabbox > separator { margin: 0; min-width: 0; background: none; }
+.shellship-pane tabbar tabbox > tabboxchild { margin: 0; }
+/* A button like the others: as high as the one for a new tab, and as round. */
+.shellship-pane tabbar tab { min-height: 26px; padding: 0 6px; border-radius: 5px; margin: 0 3px 0 0; font-size: 0.92em; background-color: var(--shellship-hover); }
 .shellship-pane tabbar tab .tab-close-button, .shellship-pane tabbar tab .tab-indicator { min-width: 20px; min-height: 20px; padding: 0; margin: 0; }
 .shellship-pane tabbar tab image { -gtk-icon-size: 14px; }
 .shellship-pane tabbar .start-action, .shellship-pane tabbar .end-action { padding: 0; }
 .shellship-pane tabbar tab:selected { background-color: var(--shellship-tab-selected); }
-.shellship-pane tabbar .shellship-tab-add > button { min-width: 24px; min-height: 24px; padding: 0; margin: 0 2px; border-radius: 5px; }
+.shellship-pane tabbar .shellship-tab-add > button { min-width: 26px; min-height: 26px; padding: 0; margin: 0; border-radius: 5px; background-color: var(--shellship-hover); }
 .shellship-pane tabbar .shellship-tab-add image { -gtk-icon-size: 14px; }
-/* In the flat theme the tabs share the whole width, with lines between them. */
-.shellship-pane tabbar.wide .box { padding: 0; }
-.shellship-pane tabbar.wide tabbox { padding: 0; border-spacing: 0; }
-.shellship-pane tabbar.wide tabbox > tabboxchild { margin: 0; border-radius: 0; }
-.shellship-pane tabbar.wide tabbox > separator { margin: 0; min-width: 0; background: none; }
-.shellship-pane tabbar.wide tab { min-height: 28px; border-radius: 0; margin: 0; border-right: 1px solid var(--shellship-line); }
-/* The bar above the tab says which pane is used. */
-.shellship-pane.active tabbar tab:selected { background-image: linear-gradient(var(--accent-bg-color), var(--accent-bg-color)); background-size: 100% 2px; background-repeat: no-repeat; border-top-left-radius: 0; border-top-right-radius: 0; }
+/* The line in the tab says which pane is used. */
+.shellship-pane.active tabbar tab:selected { background-image: linear-gradient(var(--accent-bg-color), var(--accent-bg-color)); background-size: calc(100% - 12px) 2px; background-position: center 2px; background-repeat: no-repeat; }
 .shellship-pane:not(.active) columnview > listview > row:selected { background-color: var(--shellship-inactive-selection); color: var(--shellship-inactive-selection-fg); }
 .shellship-pane:not(.active) columnview > listview > row:selected .meta { color: var(--shellship-secondary); }
 

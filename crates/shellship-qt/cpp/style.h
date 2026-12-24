@@ -16,6 +16,8 @@ public:
     using QProxyStyle::QProxyStyle;
     // The chosen highlight colour; invalid: the desktop's (Breeze draws it).
     static void setHighlight(const QColor &colour);
+    // The tabs of the panes in a theme of ShellShip: the one in front, and the others. Invalid: as the desktop draws them.
+    static void setTabs(const QColor &front, const QColor &others);
 
     QSize sizeFromContents(ContentsType type, const QStyleOption *option, const QSize &size, const QWidget *widget) const override;
     int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const override;

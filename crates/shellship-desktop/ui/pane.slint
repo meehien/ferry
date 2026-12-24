@@ -27,17 +27,16 @@ component TabHead inherits Rectangle {
     clip: true;
     in property <length> least: 60px;
     preferred-width: min(260px, lay.preferred-width);
-    height: M.wide-tabs ? 31px : 27px;
-    background: t.on ? C.tab : ta.has-hover ? C.tint : transparent;
-    border-top-left-radius: M.wide-tabs || (t.on && root.active) ? 0 : M.radius;
-    border-top-right-radius: self.border-top-left-radius;
+    // A button like the others: as high as they are, and as round.
+    height: M.control;
+    border-radius: M.radius;
+    background: t.on ? C.tab : ta.has-hover ? C.tint : C.hover;
     accessible-role: tab;
     accessible-label: t.title;
     accessible-item-selected: t.on;
     accessible-action-default => { Act.tab(pane, n); }
-    if M.wide-tabs: Rectangle { x: parent.width - 1px; width: 1px; background: C.border; }
-    if t.on && root.active: Rectangle { y: 0; height: 2px; background: C.accent; }
-    if t.coloured: Rectangle { y: parent.height - 2px; height: 2px; background: t.colour; }
+    if t.on && root.active: Rectangle { x: M.unit; y: 2px; width: parent.width - 2 * M.unit; height: 2px; border-radius: 1px; background: C.accent; }
+    if t.coloured: Rectangle { x: M.unit; y: parent.height - 4px; width: parent.width - 2 * M.unit; height: 2px; border-radius: 1px; background: t.colour; }
     ta := TouchArea {
         property <bool> drags;
         pointer-event(e) => {
@@ -295,27 +294,30 @@ export component PaneView inherits Rectangle {
     VerticalLayout {
         // Tabs
         Rectangle {
-            height: 31px;
+            height: M.control + M.unit;
             background: C.window;
-            if M.wide-tabs: Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
             TouchArea {
                 // Beside the tabs: the pane becomes the active one with the tab it shows.
                 pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.touch(root.n); } }
                 double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             HorizontalLayout {
-                padding-left: M.wide-tabs ? 0 : M.unit;
-                padding-top: M.wide-tabs ? 0 : 4px;
-                spacing: M.wide-tabs ? 0 : 2px;
+                padding: M.unit / 2;
+                spacing: M.unit / 2;
                 alignment: M.wide-tabs ? stretch : start;
-                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; least: clamp((root.width - 28px - 2 * M.unit) / p.tabs.length - 2px, 24px, 60px); }
-                add := Button {
-                    icon: "add";
-                    kind: "flat";
-                    enabled: true;
-                    keys: false;
-                    tip: "New Tab";
-                    opened(x, y) => { Act.tab-add(root.n, x, y); }
+                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; least: clamp((root.width - M.control - M.unit) / p.tabs.length - M.unit / 2, 24px, 60px); }
+                Rectangle {
+                    horizontal-stretch: 0;
+                    border-radius: M.radius;
+                    background: C.hover;
+                    Button {
+                        icon: "add";
+                        kind: "flat";
+                        enabled: true;
+                        keys: false;
+                        tip: "New Tab";
+                        opened(x, y) => { Act.tab-add(root.n, x, y); }
+                    }
                 }
             }
         }

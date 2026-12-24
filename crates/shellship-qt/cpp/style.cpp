@@ -6,10 +6,15 @@
 #include <QWidget>
 
 namespace {
-QColor chosen;
+QColor chosen, frontTab, otherTab;
 }
 
 void ShellShipStyle::setHighlight(const QColor &colour) { chosen = colour; }
+
+void ShellShipStyle::setTabs(const QColor &front, const QColor &others) {
+    frontTab = front;
+    otherTab = others;
+}
 
 // Wider menu items, so a long label never runs into its submenu arrow or
 // shortcut, and slightly taller rows.
@@ -33,6 +38,22 @@ int ShellShipStyle::styleHint(StyleHint hint, const QStyleOption *option, const 
 void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
     // The tab of a pane: a bar above it in the pane that is used, and none in the other one (Breeze has one in both).
     const auto *tab = element == CE_TabBarTabShape ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;
+    if (tab && widget && widget->property("used").isValid() && frontTab.isValid()) {
+        // Buttons like the others, as round as they are. The line in the one in front says which pane is used.
+        const bool front = tab->state & State_Selected;
+        QRectF r = QRectF(tab->rect).adjusted(1, 1, -1, -2);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(front ? frontTab : (tab->state & State_MouseOver) ? frontTab.darker(108) : otherTab);
+        painter->drawRoundedRect(r, 5, 5);
+        if (front && widget->property("used").toBool()) {
+            painter->setBrush(tab->palette.color(QPalette::Active, QPalette::Highlight));
+            painter->drawRoundedRect(QRectF(r.left() + 6, r.top() + 2, r.width() - 12, 2), 1, 1);
+        }
+        painter->restore();
+        return;
+    }
     if (tab && widget && widget->property("used").isValid()) {
         QStyleOptionTab plain(*tab);
         plain.palette.setColor(QPalette::Highlight, tab->palette.color(QPalette::Window));
