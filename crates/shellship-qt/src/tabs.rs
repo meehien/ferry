@@ -10,6 +10,7 @@ use shellship_model::favorite::Favorite;
 use shellship_model::history::Narrow;
 use shellship_model::marks::{self, Mark};
 use shellship_model::programs::OpenWith;
+use shellship_model::settings::{self, Change};
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::vfs::Location;
 
@@ -24,6 +25,17 @@ thread_local! {
 }
 
 pub(crate) fn start(id: u64, look: Look) {
+    static HEARS: std::sync::Once = std::sync::Once::new();
+    // The tabs have the colours of the connections.
+    HEARS.call_once(|| {
+        settings::listen(|change| {
+            if change == Change::Favorites {
+                let all: Vec<u64> = LOOKS.with(|l| l.borrow().keys().copied().collect());
+                all.into_iter().for_each(|id| (host().event)(id, EVENT_LOOK, std::ptr::null()));
+            }
+            true
+        });
+    });
     LOOKS.with(|l| l.borrow_mut().insert(id, look));
 }
 
@@ -33,6 +45,11 @@ pub(crate) fn forget(id: u64) {
 
 fn look(id: u64) -> Look {
     LOOKS.with(|l| l.borrow().get(&id).cloned()).unwrap_or_default()
+}
+
+/// As it is shown.
+fn seen(id: u64) -> Look {
+    browser(id).map(|b| look(id).at(&b.location())).unwrap_or_default()
 }
 
 fn change(id: u64, new: Look) {
@@ -72,7 +89,7 @@ pub extern "C" fn shellship_tab_pin(id: u64, on: bool) {
 /// The colour of a tab ("" for none).
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_tab_colour(id: u64) -> *mut c_char {
-    out(look(id).rgb().unwrap_or_default())
+    out(seen(id).rgb().unwrap_or_default())
 }
 
 /// How the colours are shown: 1 for a bar (0: a frame), and 2 for a tint.
@@ -86,7 +103,7 @@ pub extern "C" fn shellship_tab_colour_style() -> u32 {
 /// (RGBA, premultiplied); false if the tab has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_tab_badge(id: u64, size: u32, pixels: *mut u8) -> bool {
-    let Some(all) = look(id).badge(size as usize) else { return false };
+    let Some(all) = seen(id).badge(size as usize) else { return false };
     // SAFETY: the caller has this much room, see above.
     unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), pixels, all.len()) };
     true

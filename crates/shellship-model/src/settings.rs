@@ -778,6 +778,7 @@ impl Settings {
             let at = start.iter().position(|i| i == "back-forward").map_or(start.len(), |n| n + 1);
             start.insert(at, "reload".into());
         }
+        crate::tablook::colours_to_connections(&mut s);
         s
     }
 

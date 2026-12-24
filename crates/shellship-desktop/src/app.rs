@@ -339,7 +339,8 @@ impl App {
         match c {
             Change::Theme => self.change(THEME | PANES),
             Change::Toolbar | Change::Commands | Change::Keys => self.change(TOOLS | PANES),
-            Change::Favorites => self.change(SIDE | TOOLS),
+            // The tabs have the colours of the connections.
+            Change::Favorites => self.change(SIDE | TOOLS | PANES),
             Change::Layout => self.change(LAYOUT | PANES | TOOLS),
             Change::Views => self.tabs().iter().for_each(|t| t.reload_view()),
             Change::Browsing => {

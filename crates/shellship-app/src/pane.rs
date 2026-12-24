@@ -1524,6 +1524,10 @@ impl Tab {
             if change == Change::Views {
                 t.apply_view(true);
             }
+            // The tab has the colour of its connection.
+            if change == Change::Favorites && t.loc.borrow().server().is_some() {
+                t.show_tab();
+            }
             true
         });
     }
@@ -1901,7 +1905,8 @@ impl Tab {
     }
 
     fn show_tab(&self) {
-        let (loc, look) = (self.loc.borrow(), self.tab_look.borrow());
+        let loc = self.loc.borrow();
+        let look = self.tab_look.borrow().at(&loc);
         if let Some(page) = self.page.borrow().as_ref() {
             page.set_title(&look.title(&loc));
             page.set_tooltip(&glib::markup_escape_text(&loc.display()));

@@ -10,9 +10,11 @@ use crate::settings;
 use crate::tool::{self, News, Tell, Tool};
 use crate::vfs::Location;
 
-/// Id, label and colour.
-pub const COLOURS: [(&str, &str, &str); 6] =
-    [("red", "Red", "#e5534b"), ("orange", "Orange", "#e0823d"), ("yellow", "Yellow", "#d4a72c"), ("green", "Green", "#57ab5a"), ("blue", "Blue", "#539bf5"), ("purple", "Purple", "#b083f0")];
+/// Id, label and colour: those of the tags, which the connections have as well.
+pub const COLOURS: [(&str, &str, &str); 7] = [
+    ("red", "Red", "#f0565b"), ("orange", "Orange", "#f28c28"), ("yellow", "Yellow", "#e8c33a"), ("green", "Green", "#3cc76b"),
+    ("blue", "Blue", "#4d8ff7"), ("purple", "Purple", "#a66ee0"), ("grey", "Gray", "#8e8e93"),
+];
 
 /// Ways to show the colour, for Settings.
 pub const STYLES: &[(&str, &str)] = &[("bar", "Bar at the edge"), ("bar-tint", "Bar and tint"), ("frame", "Frame"), ("frame-tint", "Frame and tint")];
@@ -33,7 +35,7 @@ pub fn style() -> Style {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub pinned: bool,
-    /// An id from [`COLOURS`], or empty.
+    /// An id from [`COLOURS`], or empty. The tabs of a server have the colour of its connection, see [`Look::at`].
     pub colour: String,
     /// Empty: the name of the computer or server.
     pub name: String,
@@ -42,6 +44,22 @@ pub struct Look {
 impl Look {
     pub fn rgb(&self) -> Option<&'static str> {
         COLOURS.iter().find(|c| c.0 == self.colour).map(|c| c.2)
+    }
+
+    /// As it is shown for a tab at `loc`.
+    pub fn at(&self, loc: &Location) -> Look {
+        match loc.server() {
+            Some(server) => Look { colour: crate::sites::value(&server.label(), "colour"), ..self.clone() },
+            None => self.clone(),
+        }
+    }
+
+    /// What the user chose for a tab at `loc`. A server keeps its colour with the connection, so that it is there the next
+    /// time and in its other tabs. The result is what the tab keeps.
+    fn keep(self, loc: &Location) -> Look {
+        let Some(server) = loc.server() else { return self };
+        crate::sites::set_colour(&server.label(), &self.colour);
+        Look { colour: String::new(), ..self }
     }
 
     /// The text for a tab at `loc`.
@@ -102,6 +120,20 @@ pub fn location(text: &str) -> Option<Location> {
     Location::decode(split(text).1)
 }
 
+/// Earlier versions kept the colour of a server in its tabs. It goes to the connection, unless that has one.
+pub(crate) fn colours_to_connections(s: &mut settings::Settings) {
+    let tabs = s.session.iter_mut().map(|p| &mut p.0).chain(s.workspaces.iter_mut().flat_map(|w| w.panes.iter_mut().map(|p| &mut p.0)));
+    for tab in tabs.flatten() {
+        let (look, at) = split(tab);
+        if look.colour.is_empty() {
+            continue;
+        }
+        let Some(label) = Location::decode(at).and_then(|l| Some(l.server()?.label())) else { continue };
+        s.servers.entry(label).or_default().entry("colour".into()).or_insert_with(|| look.colour.clone());
+        *tab = Look { colour: String::new(), ..look.clone() }.join(at);
+    }
+}
+
 /// Tab Options: a form for the look of one tab.
 pub struct TabOptions {
     look: RefCell<Look>,
@@ -112,7 +144,8 @@ pub struct TabOptions {
 
 impl TabOptions {
     pub fn open(loc: &Location, look: Look, apply: impl Fn(Look) + 'static) -> Rc<dyn Tool> {
-        Rc::new(TabOptions { look: RefCell::new(look), usual: crate::browser::device_name(loc), apply: Box::new(apply) })
+        let at = loc.clone();
+        Rc::new(TabOptions { look: RefCell::new(look.at(loc)), usual: crate::browser::device_name(loc), apply: Box::new(move |look| apply(look.keep(&at))) })
     }
 }
 
@@ -155,6 +188,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn colour_of_a_server() {
+        crate::sites::tests::alone("", |_| {
+            let (web, here) = (Location::decode("sftp|web||/srv").unwrap(), Location::Local("/srv".into()));
+            let red = Look { colour: "red".into(), name: "Web".into(), ..Look::default() };
+            assert_eq!(red.clone().keep(&here), red, "a folder of this computer has nothing else");
+            let kept = red.clone().keep(&web);
+            assert!(kept.colour.is_empty() && kept.name == "Web");
+            // Also in another tab, and after a new start.
+            settings::forget();
+            assert_eq!((kept.at(&web), Look::default().at(&web).colour.as_str(), Look::default().at(&here).colour.as_str()), (red, "red", ""));
+            Look::default().keep(&web);
+            settings::forget();
+            assert_eq!(crate::sites::value("web", "colour"), "");
+        });
+    }
+
+    #[test]
+    fn colours_of_an_earlier_version() {
+        let mut s = settings::Settings::default();
+        s.session.push((vec!["tab|0|green|Work\tsftp|web||/srv".into(), "tab|0|red|\tsftp|web||/etc".into(), "tab|0|blue|\tlocal|/srv".into()], 0));
+        colours_to_connections(&mut s);
+        assert_eq!(s.servers["web"]["colour"], "green");
+        assert_eq!(s.session[0].0, ["tab|0||Work\tsftp|web||/srv", "sftp|web||/etc", "tab|0|blue|\tlocal|/srv"]);
+    }
+
+    #[test]
     fn there_and_back() {
         let l = "sftp|web||/srv/a|b";
         assert_eq!(split(l), (Look::default(), l));
@@ -165,7 +224,7 @@ mod tests {
         assert_eq!(location(&loc), Location::decode(l));
         let plain = Look { colour: "red".into(), ..Look::default() };
         let pin = look.badge(16).unwrap();
-        assert_eq!((pin.len(), &pin[..4], &pin[(5 * 16 + 8) * 4..][..4]), (1024, &[0u8; 4][..], &[0xe5, 0x53, 0x4b, 255][..]));
+        assert_eq!((pin.len(), &pin[..4], &pin[(5 * 16 + 8) * 4..][..4]), (1024, &[0u8; 4][..], &[0xf0, 0x56, 0x5b, 255][..]));
         assert!(plain.badge(16).is_none(), "the colour is in the tab itself");
         assert_eq!(split("tab|1|pink|\tlocal|/x"), (Look { pinned: true, ..Look::default() }, "local|/x"));
     }

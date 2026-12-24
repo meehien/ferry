@@ -454,6 +454,15 @@ pub(crate) fn no_key(key: &std::path::Path) {
     }
 }
 
+/// The colour of a connection, from one of its tabs.
+pub(crate) fn set_colour(label: &str, colour: &str) {
+    if value(label, "colour") != colour {
+        change_values(label, |m| {
+            if colour.is_empty() { m.remove("colour") } else { m.insert("colour".into(), colour.into()) };
+        });
+    }
+}
+
 /// Key files have another path now: (from, to).
 pub(crate) fn keys_moved(files: &[(std::path::PathBuf, std::path::PathBuf)]) {
     crate::offer::moved(files);

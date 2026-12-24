@@ -15,7 +15,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **Top of the window:** the toolbar or the menu bar is also the title bar. Settings > Toolbar brings the desktop's title bar back, and hides the toolbar or the menu bar (Ctrl+M; ☰ at the right end of the toolbar has the menus while it is hidden). The status bar can be hidden too.
 - **Toolbar:** a right click on it adds, moves and removes items, separators, spaces and flexible spaces (as many as you like), and chooses text beside or under the icons, icons only or text only, for all or for one button. Customize Toolbar does the same by drag and drop. The toolbar can be at any edge of the window.
 - **Search field in the toolbar:** typing narrows the list of the active pane down, Return looks in all folders below it, and Escape shows everything again.
-- **Tabs** can be dragged to another place or into the other pane. A tab can have a color of its own, and Settings > Appearance shows it as a bar at the edge or a frame, each also with a tint.
+- **Tabs** can be dragged to another place or into the other pane. A tab can have a color, which a server keeps with its connection for all of its tabs. Settings > Appearance shows it as a bar at the edge or a frame, each also with a tint.
 - **Panes and tabs:**
   - a double click on the divider makes both panes equal;
   - the panes are side by side, one above the other, or only one is shown (View > Panes, or Settings > Appearance). Swap Panes (Ctrl+U) exchanges them;

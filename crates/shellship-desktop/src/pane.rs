@@ -250,7 +250,8 @@ impl Pane {
         let view = t.view.borrow();
         let all = self.tabs.borrow();
         let tabs = all.iter().enumerate().map(|(i, t)| {
-            let (look, loc) = (t.look(), t.loc());
+            let loc = t.loc();
+            let look = t.look().at(&loc);
             ui::Tab {
                 title: look.title(&loc).into(),
                 icon: if loc.server().is_some() { "server" } else { "computer" }.into(),
