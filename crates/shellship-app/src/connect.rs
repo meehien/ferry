@@ -266,7 +266,7 @@ fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
         a.connect_activate(move |_, _| f());
         a
     };
-    let menu = [act("connect", Window::connect), act("favorite", Window::favorite), act("duplicate", Window::duplicate), act("delete", Window::ask_delete)];
+    let menu = [act("connect", Window::connect), act("pin", Window::pin), act("duplicate", Window::duplicate), act("delete", Window::ask_delete)];
     let group = gio::SimpleActionGroup::new();
     menu.iter().for_each(|a| group.add_action(a));
     w.list.insert_action_group("connection", Some(&group));
@@ -281,7 +281,7 @@ fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
         let (all, last) = (gio::Menu::new(), gio::Menu::new());
         let first = gio::Menu::new();
         first.append(Some("Connect"), Some("connection.connect"));
-        first.append(Some(if site.favorite { "Remove from Favorites" } else { "Add to Favorites" }), Some("connection.favorite"));
+        first.append(Some(if site.pinned { "Unpin From Menu" } else { "Pin to Menu" }), Some("connection.pin"));
         last.append(Some("Duplicate"), Some("connection.duplicate"));
         last.append(Some("Delete…"), Some("connection.delete"));
         all.append_section(None, &first);
@@ -371,10 +371,10 @@ impl Window {
         self.focus("host");
     }
 
-    /// The selected connection becomes a favorite, or is one no longer.
-    fn favorite(self: &Rc<Self>) {
+    /// The selected connection is always in the menu, or no longer.
+    fn pin(self: &Rc<Self>) {
         let Some(site) = self.list.selected_row().and_then(|r| self.site(&r)) else { return };
-        self.editor.borrow_mut().favorite(&site.server, !site.favorite);
+        self.editor.borrow_mut().pin(&site.server, !site.pinned);
         self.fill();
         self.state();
     }
@@ -403,7 +403,10 @@ impl Window {
                 }
                 line.append(&favorites::status_dot(&s.server));
                 // Always there, so that the signs before it stay in line.
-                line.append(&gtk::Image::builder().icon_name("starred-symbolic").pixel_size(12).css_classes(["star"]).opacity(if s.favorite { 1.0 } else { 0.0 }).build());
+                let pin = crate::icons::small("pin", 13);
+                pin.add_css_class("pin");
+                pin.set_opacity(if s.pinned { 1.0 } else { 0.0 });
+                line.append(&pin);
                 row.set_tooltip_text(Some(sites::tip(s)).filter(|t| !t.is_empty()).as_deref());
             } else {
                 row.set_selectable(false);

@@ -6,7 +6,6 @@
 
 #include "bridge.h"
 #include "layout.h"
-#include "dialogs.h"
 #include "filemodel.h"
 
 namespace {
@@ -67,11 +66,9 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
         QAction *remove = menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")), tr("Remove from Favorites"));
         QAction *chosen = menu.exec(viewport()->mapToGlobal(pos));
         if (chosen == remove)
-            shellship_set_favorite(enc.toUtf8().constData(), false);
-        if (chosen == remove || (chosen && chosen == edit && editFavoriteDialog(enc, window()))) {
-            reload();
-            emit favoritesChanged();
-        }
+            shellship_remove_favorite(enc.toUtf8().constData());
+        else if (chosen && chosen == edit)
+            emit editFavoriteRequested(enc);
     });
 }
 

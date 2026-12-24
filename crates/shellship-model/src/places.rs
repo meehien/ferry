@@ -15,13 +15,52 @@ pub struct Place {
     pub name: String,
     pub detail: String,
     pub icon: &'static str,
+    /// Its folder. Of a pair, the one in the left pane.
     pub loc: Location,
+    /// Of a pair: the folder in the right pane.
+    pub right: Option<Location>,
     /// A favorite, which can be edited and removed. Devices are none.
     pub shellship: bool,
 }
 
 pub fn home() -> PathBuf {
     shellship_core::os::home()
+}
+
+impl Place {
+    /// As [`encode`] writes it.
+    #[must_use]
+    pub fn id(&self) -> String {
+        encode(&self.loc, self.right.as_ref())
+    }
+}
+
+/// A favorite as it is stored: a folder, or a pair for both panes, which has the length of the first one in front.
+#[must_use]
+pub fn encode(loc: &Location, right: Option<&Location>) -> String {
+    let left = loc.encode();
+    match right {
+        Some(r) => format!("{PAIR}{}|{left}{}", left.len(), r.encode()),
+        None => left,
+    }
+}
+
+const PAIR: &str = "panes|";
+
+/// What [`encode`] has written.
+#[must_use]
+pub fn decode(id: &str) -> Option<(Location, Option<Location>)> {
+    let Some(rest) = id.strip_prefix(PAIR) else { return Some((Location::decode(id)?, None)) };
+    let (len, both) = rest.split_once('|')?;
+    let (left, right) = both.split_at_checked(len.parse().ok()?)?;
+    Some((Location::decode(left)?, Some(Location::decode(right)?)))
+}
+
+/// A pair needs both panes.
+pub fn show_both_panes() {
+    if settings::peek(|s| s.panes == "one") {
+        settings::update(Change::Layout, |s| s.panes = "side".into());
+    }
 }
 
 /// A local path with the home folder as "~".
@@ -59,15 +98,18 @@ pub fn user_dir(name: &str) -> Option<PathBuf> {
     found.or_else(|| (name == "DESKTOP").then(|| home().join("Desktop")))
 }
 
-fn add(name: String, icon: &'static str, loc: Location, out: &mut Vec<Place>) {
-    if out.iter().any(|p: &Place| p.loc == loc) {
-        return;
-    }
-    let detail = match &loc {
+fn detail(loc: &Location) -> String {
+    match loc {
         Location::Local(p) => tilde(p),
         l => l.display(),
-    };
-    out.push(Place { name, detail, icon, loc, shellship: true });
+    }
+}
+
+fn add(name: String, icon: &'static str, loc: Location, out: &mut Vec<Place>) {
+    if out.iter().any(|p: &Place| p.right.is_none() && p.loc == loc) {
+        return;
+    }
+    out.push(Place { name, detail: detail(&loc), icon, loc, right: None, shellship: true });
 }
 
 /// The folders that every user has, and the bookmarks of the desktop.
@@ -98,14 +140,18 @@ fn of_the_system() -> Vec<Place> {
     out
 }
 
-/// Favorite folders, in sidebar order.
+/// The favorites, in the order of the sidebar.
 pub fn places() -> Vec<Place> {
     let s = settings::get();
     let mut out = of_the_system();
     out.retain(|p| !s.hidden_places.contains(&p.loc.encode()));
     for enc in &s.favorites {
-        if let Some(loc) = Location::decode(enc) {
-            let name = s.favorite_names.get(enc).cloned().unwrap_or_else(|| default_name(&loc));
+        let Some((loc, right)) = decode(enc) else { continue };
+        let name = s.favorite_names.get(enc).cloned().unwrap_or_else(|| default_name(&loc, right.as_ref()));
+        if let Some(right) = right {
+            let detail = format!("{} ↔ {}", detail(&loc), detail(&right));
+            out.push(Place { name, detail, icon: "view-dual-symbolic", loc, right: Some(right), shellship: true });
+        } else {
             let icon = if loc.server().is_some() { "folder-remote-symbolic" } else { "folder-symbolic" };
             add(name, icon, loc, &mut out);
         }
@@ -114,10 +160,14 @@ pub fn places() -> Vec<Place> {
 }
 
 /// A favorite's name when it has not been given one.
-pub fn default_name(loc: &Location) -> String {
-    match loc {
-        Location::Remote { server, .. } => format!("{} · {}", crate::sites::title(server), loc.name()),
+pub fn default_name(loc: &Location, right: Option<&Location>) -> String {
+    let one = |l: &Location| match l {
+        Location::Remote { server, path } if !path.is_empty() => format!("{} · {}", crate::sites::title(server), l.name()),
         l => l.name(),
+    };
+    match right {
+        Some(r) => format!("{} ↔ {}", one(loc), one(r)),
+        None => one(loc),
     }
 }
 
@@ -147,53 +197,80 @@ pub(crate) fn forget_summaries() {
     SUMMARIES.with(|m| m.borrow_mut().clear());
 }
 
-/// Add or remove a ShellShip favorite.
-pub fn set_favorite(loc: &Location, on: bool) {
-    let enc = loc.encode();
-    let of_the_system = of_the_system().iter().any(|p| p.loc == *loc);
+/// Take a favorite out of the list.
+pub fn remove(id: &str) {
+    let of_the_system = is_of_the_system(id);
     settings::update(Change::Favorites, |s| {
-        s.favorites.retain(|f| *f != enc);
-        s.hidden_places.retain(|f| *f != enc);
-        if !on {
-            s.favorite_names.remove(&enc);
-        }
-        match (of_the_system, on) {
-            (true, false) => s.hidden_places.push(enc),
-            (false, true) => s.favorites.push(enc),
-            _ => {}
+        s.favorites.retain(|f| f != id);
+        s.favorite_names.remove(id);
+        s.hidden_places.retain(|f| f != id);
+        if of_the_system {
+            s.hidden_places.push(id.into());
         }
     });
 }
 
-#[must_use]
-pub fn is_favorite(loc: &Location) -> bool {
-    places().iter().any(|p| p.loc == *loc)
+fn is_of_the_system(id: &str) -> bool {
+    of_the_system().iter().any(|p| p.id() == id)
 }
 
-/// Change a favorite's location and name in place (same position in the list).
-/// An empty name, or the default one, means "use the folder's name".
-pub fn replace_favorite(old: &Location, new: &Location, name: &str) {
-    let (old_enc, new_enc) = (old.encode(), new.encode());
+#[must_use]
+pub fn is_favorite(id: &str) -> bool {
+    places().iter().any(|p| p.id() == id)
+}
+
+/// Store a favorite: a new one, or in the place of `old`. An empty name, or the default one, means that it follows the folders.
+pub fn save(old: Option<&str>, new: &str, name: &str) {
+    let Some((loc, right)) = decode(new) else { return };
     let name = name.trim();
-    let custom = !(name.is_empty() || name == default_name(new) || name == default_name(old));
-    let of_the_system = of_the_system().iter().any(|p| p.loc == *old);
+    let usual = |id: &str| decode(id).is_some_and(|(l, r)| name == default_name(&l, r.as_ref()));
+    let custom = !(name.is_empty() || name == default_name(&loc, right.as_ref()) || old.is_some_and(usual));
+    let (was, is) = (old.is_some_and(is_of_the_system), is_of_the_system(new));
     settings::update(Change::Favorites, |s| {
-        // From now on it is one of ShellShip's own.
-        if of_the_system && !s.hidden_places.contains(&old_enc) {
-            s.hidden_places.push(old_enc.clone());
+        if let Some(old) = old {
+            s.favorite_names.remove(old);
+            // From now on it is one of ShellShip's own.
+            if was && !s.hidden_places.iter().any(|p| p == old) {
+                s.hidden_places.push(old.into());
+            }
+        } else if is && !custom {
+            // The folder comes back as it was.
+            return s.hidden_places.retain(|p| p != new);
         }
-        s.favorite_names.remove(&old_enc);
-        match s.favorites.iter().position(|f| *f == old_enc) {
-            Some(i) => s.favorites[i] = new_enc.clone(),
-            None => s.favorites.push(new_enc.clone()),
+        // With a name of its own it takes the place of the one that the system has.
+        if is && !s.hidden_places.iter().any(|p| p == new) {
+            s.hidden_places.push(new.into());
         }
-        // Editing onto a location that was already a favorite: keep one entry.
+        match s.favorites.iter().position(|f| Some(f.as_str()) == old) {
+            Some(i) => s.favorites[i] = new.into(),
+            None => s.favorites.push(new.into()),
+        }
+        // One that was there already stays the only one.
         let mut seen = false;
-        s.favorites.retain(|f| f != &new_enc || !std::mem::replace(&mut seen, true));
+        s.favorites.retain(|f| f != new || !std::mem::replace(&mut seen, true));
         if custom {
-            s.favorite_names.insert(new_enc, name.to_string());
+            s.favorite_names.insert(new.into(), name.to_string());
         } else {
-            s.favorite_names.remove(&new_enc);
+            s.favorite_names.remove(new);
+        }
+    });
+}
+
+/// Where a favorite would be after a step up (-1) or down (1). Those of the system stay in front.
+fn after(s: &settings::Settings, id: &str, step: isize) -> Option<(usize, usize)> {
+    let from = s.favorites.iter().position(|f| f == id)?;
+    Some((from, from.checked_add_signed(step).filter(|to| *to < s.favorites.len())?))
+}
+
+#[must_use]
+pub fn can_move(id: &str, step: isize) -> bool {
+    settings::peek(|s| after(s, id, step).is_some())
+}
+
+pub fn shift(id: &str, step: isize) {
+    settings::update(Change::Favorites, |s| {
+        if let Some((from, to)) = after(s, id, step) {
+            s.favorites.swap(from, to);
         }
     });
 }
@@ -229,24 +306,28 @@ pub fn shorten(path: &std::path::Path) -> String {
 /// Why a text is no folder on this computer.
 pub const FULL_PATH: &str = if cfg!(windows) { r"Enter a full folder path, like C:\Projects or ~\projects." } else { "Enter a full folder path, like /home/you/projects or ~/projects." };
 
-/// Read the edit form into a location, or say what is wrong.
-pub fn location_from_form(on_server: bool, server: &str, port: &str, folder: &str) -> Result<Location, &'static str> {
-    let folder = folder.trim();
-    if !on_server {
-        let p = expand_home(folder);
-        if !p.is_absolute() {
-            return Err(FULL_PATH);
-        }
-        return Ok(Location::Local(p));
+/// A folder as it is written in a form: "~/projects", or "sftp://server/folder".
+#[must_use]
+pub fn written(loc: &Location) -> String {
+    match loc {
+        Location::Local(p) => tilde(p),
+        l => l.uri(),
     }
-    let mut s = Server::parse(server).ok_or("Enter a server: an alias from ~/.ssh/config, a host name, or user@host.")?;
-    if !port.trim().is_empty() {
-        s.port = Some(port.trim().parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port must be a number from 1 to 65535.")?);
+}
+
+/// What [`written`] means, or what is wrong with it.
+pub fn read(text: &str) -> Result<Location, &'static str> {
+    let text = text.trim();
+    if text.contains("://") {
+        let loc = Location::from_uri(text).ok_or("Enter a server folder like sftp://user@host/folder.")?;
+        // The folder "/" stays.
+        return Ok(match loc {
+            Location::Remote { server, path } if path.len() > 1 => Location::Remote { server, path: path.trim_end_matches('/').into() },
+            l => l,
+        });
     }
-    // Empty: the login folder.
-    let path = folder.trim_end_matches('/');
-    let path = if path.is_empty() && folder.starts_with('/') { "/" } else { path };
-    Ok(Location::Remote { server: s, path: path.to_string() })
+    let p = expand_home(text);
+    if p.is_absolute() { Ok(Location::Local(p)) } else { Err(FULL_PATH) }
 }
 
 /// Remember a visited folder for Quick Open (most recent first, 40 kept).
@@ -266,19 +347,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn form() {
+    fn forms() {
         let home = home();
-        assert_eq!(location_from_form(false, "", "", "~/p"), Ok(Location::Local(home.join("p"))));
+        assert_eq!(read(" ~/p "), Ok(Location::Local(home.join("p"))));
         let full = if cfg!(windows) { "D:/srv/x" } else { "/srv/x" };
-        assert_eq!(location_from_form(false, "", "", full), Ok(Location::Local(full.into())));
-        assert!(location_from_form(false, "", "", "rel/x").is_err());
-        let r = location_from_form(true, "deploy@web", "2222", "/var/www/").unwrap();
-        assert_eq!(r, Location::Remote { server: Server { host: "deploy@web".into(), port: Some(2222) }, path: "/var/www".into() });
-        assert_eq!(location_from_form(true, "web", "", "/"), Ok(Location::Remote { server: Server::new("web"), path: "/".into() }));
-        assert_eq!(location_from_form(true, "web", "", ""), Ok(Location::Remote { server: Server::new("web"), path: String::new() }));
-        assert!(location_from_form(true, "", "", "/x").is_err());
-        assert!(location_from_form(true, "h", "70000", "/x").is_err());
-        assert!(location_from_form(true, "h", "0", "/x").is_err());
+        assert_eq!(read(full), Ok(Location::Local(full.into())));
+        for l in ["sftp|deploy@web|2222|/var/www x", "sftp|web||/", "sftp|web||"] {
+            let l = Location::decode(l).unwrap();
+            assert_eq!(read(&written(&l)), Ok(l));
+        }
+        assert_eq!(read("sftp://web/srv/").unwrap().encode(), "sftp|web||/srv");
+        for wrong in ["", "rel/x", "http://web/x", "sftp://", "sftp://h:70000/x"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn pairs() {
+        let at = |s: &str| Location::decode(s).unwrap();
+        for (l, r) in [("local|/a|b", "sftp|me@web|22|/x|y"), ("sftp|web||", "local|/ä")] {
+            let id = encode(&at(l), Some(&at(r)));
+            assert_eq!(decode(&id), Some((at(l), Some(at(r)))));
+            assert!(Location::decode(&id).is_none(), "no folder");
+        }
+        assert_eq!(decode("local|/a"), Some((at("local|/a"), None)));
+        for wrong in ["", "panes|", "panes|x|local|/a", "panes|99|local|/a", "panes|8|local|/a", "panes|9|local|/ä"] {
+            assert!(decode(wrong).is_none(), "{wrong}");
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -303,46 +398,55 @@ mod tests {
     }
 
     #[test]
-    fn replace_keeps_position_and_name() {
-        let dir = std::env::temp_dir().join(format!("shellship-fav-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _env = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: tests that set this variable hold TEST_ENV.
-        unsafe { std::env::set_var("SHELLSHIP_SETTINGS", dir.join("s.ini")) };
-        let (a, b, c) = (Location::Local("/a".into()), Location::Local("/b".into()), Location::Local("/c".into()));
-        for l in [&a, &b, &c] {
-            set_favorite(l, true);
-        }
-        let b2 = Location::Remote { server: Server::new("web"), path: "/srv".into() };
-        replace_favorite(&b, &b2, "Server files");
-        let s = settings::get();
-        assert_eq!(s.favorites, [a.encode(), b2.encode(), c.encode()]);
-        assert_eq!(s.favorite_names.get(&b2.encode()).map(String::as_str), Some("Server files"));
-        // Back to the default name: nothing stored.
-        replace_favorite(&b2, &b2, &default_name(&b2));
-        assert!(settings::get().favorite_names.is_empty());
-        // Editing onto an existing favorite keeps a single entry.
-        replace_favorite(&b2, &a, "");
-        assert_eq!(settings::get().favorites, [a.encode(), c.encode()]);
-        set_favorite(&c, false);
-        assert_eq!(settings::get().favorites, [a.encode()]);
-        let _ = std::fs::remove_dir_all(dir);
+    fn a_favorite_keeps_its_place_and_name() {
+        crate::sites::tests::alone("", |_| {
+            let id = |p: &str| Location::Local(p.into()).encode();
+            let (a, b, c) = (id("/a"), id("/b"), id("/c"));
+            for f in [&a, &b, &c] {
+                save(None, f, "");
+            }
+            let web = Location::Remote { server: Server::new("web"), path: "/srv".into() };
+            let both = encode(&Location::Local("/b".into()), Some(&web));
+            save(Some(&b), &both, "Website");
+            settings::forget();
+            assert_eq!(settings::get().favorites, [a.clone(), both.clone(), c.clone()]);
+            let p = places().into_iter().find(|p| p.right.is_some()).unwrap();
+            assert_eq!((p.name.as_str(), p.detail.as_str(), p.id() == both), ("Website", "/b ↔ web:/srv", true));
+            // The default name is not stored.
+            save(Some(&both), &both, "b ↔ web · srv");
+            assert!(settings::peek(|s| s.favorite_names.is_empty()));
+            assert!(!can_move(&a, -1) && can_move(&a, 1) && !can_move(&c, 1));
+            shift(&c, -1);
+            shift(&c, -1);
+            shift(&c, -1);
+            assert_eq!(settings::get().favorites, [c.clone(), a.clone(), both.clone()]);
+            // Onto one that is there.
+            save(Some(&both), &a, "");
+            assert_eq!(settings::get().favorites, [c.clone(), a.clone()]);
+            save(None, &a, "Named");
+            assert_eq!(settings::peek(|s| s.favorite_names[&a].clone()), "Named");
+            remove(&a);
+            assert_eq!(settings::get().favorites, [c]);
+            assert!(settings::peek(|s| s.favorite_names.is_empty()));
+        });
     }
 
     #[test]
     fn folders_of_the_system_can_go() {
         crate::sites::tests::alone("", |dir| {
-            let home = Location::Local(dir.into());
-            assert!(is_favorite(&home) && places()[0].loc == home);
-            set_favorite(&home, false);
+            let home = Location::Local(dir.into()).encode();
+            assert!(is_favorite(&home) && places()[0].id() == home);
+            remove(&home);
             settings::forget();
             assert!(!is_favorite(&home) && settings::get().favorites.is_empty());
-            set_favorite(&home, true);
-            assert!(places()[0].loc == home && settings::peek(|s| s.favorites.is_empty() && s.hidden_places.is_empty()));
-            replace_favorite(&home, &home, "Mine");
-            assert_eq!(places().iter().filter(|p| p.loc == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Mine"]);
-            set_favorite(&home, false);
+            save(None, &home, "");
+            assert!(places()[0].id() == home && settings::peek(|s| s.favorites.is_empty() && s.hidden_places.is_empty()));
+            save(Some(&home), &home, "Mine");
+            assert_eq!(places().iter().filter(|p| p.id() == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Mine"]);
+            remove(&home);
             assert!(!is_favorite(&home));
+            save(None, &home, "Again");
+            assert_eq!(places().iter().filter(|p| p.id() == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Again"]);
         });
     }
 }

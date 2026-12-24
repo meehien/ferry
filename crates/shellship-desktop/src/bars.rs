@@ -8,6 +8,7 @@ use std::rc::Rc;
 use shellship_model::actions::{self, Entry};
 use shellship_model::afterwards::{self, Then};
 use shellship_model::conn::{self, Status};
+use shellship_model::favorite::Favorite;
 use shellship_model::jobs::{self, Job, State};
 use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, ToolbarStyle, Zone};
@@ -42,7 +43,7 @@ pub fn title(n: i32, x: f32, y: f32, click: bool) {
     }
     if let Some(Entry::Sub(_, inside)) = actions::menu_bar().into_iter().filter(|e| matches!(e, Entry::Sub(..))).nth(n as usize) {
         a.bar_menu.set(n);
-        a.menus.open(act::entries(inside), (x, y), 0.0, 0.0);
+        a.menus.open_live(move || act::entries(inside.clone()), (x, y), 0.0);
     }
 }
 
@@ -135,41 +136,42 @@ pub fn rest_menu(from: usize, x: f32, y: f32) {
 pub fn tool_pressed(id: &str, x: f32, y: f32) {
     let a = app();
     match id {
-        "menu" => a.menus.open(act::entries(actions::main_menu()), (x, y), 30.0, 0.0),
-        "connections" => a.menus.open(act::entries(actions::connections_button(act::on_favorite())), (x, y), 30.0, 0.0),
-        "favorites" => a.menus.open(favorites(), (x, y), 30.0, 0.0),
+        "menu" => a.menus.open_live(|| act::entries(actions::main_menu()), (x, y), 30.0),
+        "connections" => a.menus.open_live(|| act::entries(actions::connections_button()), (x, y), 30.0),
+        "favorites" => a.menus.open_live(favorites, (x, y), 30.0),
         _ => act::run(id),
     }
 }
 
-/// The favorites, which can be edited and removed there, and the folder that is shown.
+/// The favorites, which can be edited and removed there.
 #[must_use]
 pub fn favorites() -> Vec<Item> {
     let mut all: Vec<Item> = places::places()
         .into_iter()
         .map(|p| {
-            let (a, b, c) = (p.loc.clone(), p.loc.clone(), p.loc);
-            let i = Item::new(p.name, move || app().go(a.clone(), false));
-            if !p.shellship {
-                return i;
-            }
-            i.edits(move || crate::sheets::small::favorite(&b), move || {
-                places::set_favorite(&c, false);
-                favorites()
-            })
+            let (a, b, c) = (p.id(), p.id(), p.id());
+            Item::new(p.name, move || app().go_to(&a, false)).edits(move || edit_favorite(&b), move || places::remove(&c))
         })
         .collect();
-    let is = places::is_favorite(&app().tab().loc());
     all.push(Item::line());
-    all.push(Item::new(if is { "Remove Current Folder from Favorites" } else { "Add Current Folder to Favorites" }, || act::run("add-favorite")));
+    all.push(act::item("add-favorite"));
     all
+}
+
+pub fn edit_favorite(id: &str) {
+    if let Some(f) = Favorite::edit(id) {
+        crate::sheets::tool::open(f);
+    }
 }
 
 /// Below the "+" of a pane's tabs.
 #[must_use]
 pub fn new_tab_menu() -> Vec<Item> {
     let mut all = vec![act::item("new-tab"), Item::line(), Item::heading("Places")];
-    all.extend(places::places().into_iter().map(|p| Item::new(p.name, move || app().go(p.loc.clone(), true))));
+    all.extend(places::places().into_iter().map(|p| {
+        let id = p.id();
+        Item::new(p.name, move || app().go_to(&id, true))
+    }));
     let servers = places::servers();
     if !servers.is_empty() {
         all.push(Item::line());
@@ -190,7 +192,8 @@ pub(crate) fn home_of(s: &Server) -> Location {
 #[derive(Clone)]
 enum Spot {
     Title,
-    Place(Location, bool),
+    /// Its id, and whether it is a favorite.
+    Place(String, bool),
     Server(Server),
     Tag(&'static str),
 }
@@ -228,8 +231,9 @@ impl Bars {
         let here = app().tab();
         title(&mut spots, &mut rows, "Places");
         for p in places::places() {
+            let id = p.id();
             rows.push(ui::Place { title: p.name.into(), detail: p.detail.into(), icon: crate::icons::of(p.icon).into(), ..Default::default() });
-            spots.push(Spot::Place(p.loc, p.shellship));
+            spots.push(Spot::Place(id, p.shellship));
         }
         let servers = places::servers();
         if !servers.is_empty() {
@@ -242,7 +246,7 @@ impl Bars {
         title(&mut spots, &mut rows, "Devices");
         for (path, name) in crate::system::devices() {
             rows.push(ui::Place { title: name.into(), detail: path.display().to_string().into(), icon: "drive".into(), ..Default::default() });
-            spots.push(Spot::Place(Location::Local(path), false));
+            spots.push(Spot::Place(Location::Local(path).encode(), false));
         }
         title(&mut spots, &mut rows, "Tags");
         let now = here.narrow.borrow().tag.clone();
@@ -257,7 +261,7 @@ impl Bars {
     pub fn place(&self, n: usize, new_tab: bool) {
         let spot = self.spots.borrow().get(n).cloned();
         match spot {
-            Some(Spot::Place(loc, _)) => app().go(loc, new_tab),
+            Some(Spot::Place(id, _)) => app().go_to(&id, new_tab),
             Some(Spot::Server(s)) => app().go(home_of(&s), new_tab),
             Some(Spot::Tag(id)) => {
                 let t = app().tab();
@@ -274,13 +278,13 @@ impl Bars {
         let spot = self.spots.borrow().get(n).cloned();
         let open = move || Item::new("Open in New Tab", move || app().bars.place(n, true));
         let menu = match spot {
-            Some(Spot::Place(loc, true)) => {
-                let (a, b) = (loc.clone(), loc);
+            Some(Spot::Place(id, true)) => {
+                let (a, b) = (id.clone(), id);
                 vec![
                     open(),
                     Item::line(),
-                    Item::new("Edit Favorite…", move || crate::sheets::small::favorite(&a)),
-                    Item::new("Remove from Favorites", move || places::set_favorite(&b, false)),
+                    Item::new("Edit Favorite…", move || edit_favorite(&a)),
+                    Item::new("Remove from Favorites", move || places::remove(&b)),
                 ]
             }
             Some(Spot::Place(..)) => vec![open()],

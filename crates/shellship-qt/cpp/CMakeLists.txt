@@ -32,7 +32,7 @@ add_custom_target(shellship_rust
     BYPRODUCTS "${SHELLSHIP_RUST_LIB}"
     USES_TERMINAL)
 
-add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp mainwindow.cpp windowtop.cpp messagebox.cpp commands.cpp logwindow.cpp checksums.cpp toolwindow.cpp afterwards.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp favoritesmenu.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp look.cpp layout.cpp)
+add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp mainwindow.cpp windowtop.cpp messagebox.cpp commands.cpp logwindow.cpp checksums.cpp toolwindow.cpp afterwards.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp buttonmenu.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp look.cpp layout.cpp)
 # Its own icon, for a program that is not installed.
 qt_add_resources(shellship-qt icon PREFIX "/" BASE "${SHELLSHIP_WORKSPACE}/packaging/icons" FILES "${SHELLSHIP_WORKSPACE}/packaging/icons/io.github.meehien.ShellShip.svg")
 add_dependencies(shellship-qt shellship_rust)

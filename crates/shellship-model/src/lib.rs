@@ -24,6 +24,7 @@ pub mod edit;
 pub mod encoding;
 pub mod engine;
 pub mod exec;
+pub mod favorite;
 pub mod filekind;
 pub mod fileops;
 pub mod finder;

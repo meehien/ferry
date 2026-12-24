@@ -656,51 +656,23 @@ pub unsafe extern "C" fn shellship_save_session(left: *const c_char, left_select
     });
 }
 
+/// `id`: as [`shellship_places`](crate::ffi::shellship_places) has it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_is_favorite(encoded: *const c_char) -> bool {
-    let enc = unsafe { arg(encoded) };
-    Location::decode(&enc).is_some_and(|l| shellship_model::places::is_favorite(&l))
+pub unsafe extern "C" fn shellship_is_favorite(id: *const c_char) -> bool {
+    shellship_model::places::is_favorite(&unsafe { arg(id) })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_set_favorite(encoded: *const c_char, on: bool) {
-    if let Some(loc) = Location::decode(&unsafe { arg(encoded) }) {
-        shellship_model::places::set_favorite(&loc, on);
-    }
+pub unsafe extern "C" fn shellship_remove_favorite(id: *const c_char) {
+    shellship_model::places::remove(&unsafe { arg(id) });
 }
 
-/// A favorite for its edit form: "name\tserver\tport\tfolder" (server empty: this computer).
+/// The folders of a favorite for both panes, which are shown then: left and right. Null: it is one location.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_favorite(encoded: *const c_char) -> *mut c_char {
-    let enc = unsafe { arg(encoded) };
-    let Some(loc) = Location::decode(&enc) else { return std::ptr::null_mut() };
-    let name = settings::get().favorite_names.get(&enc).cloned().unwrap_or_else(|| shellship_model::places::default_name(&loc));
-    let (host, port) = match loc.server() {
-        Some(s) => (s.host.clone(), s.port.map(|p| p.to_string()).unwrap_or_default()),
-        None => Default::default(),
-    };
-    out([name, host, port, loc.path_string()].map(|f| f.replace(['\t', '\n'], " ")).join("\t"))
-}
-
-/// Change a favorite in place. Returns null, or what is wrong with the form.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_edit_favorite(
-    encoded: *const c_char,
-    name: *const c_char,
-    on_server: bool,
-    server: *const c_char,
-    port: *const c_char,
-    folder: *const c_char,
-) -> *mut c_char {
-    let (enc, name, server, port, folder) = unsafe { (arg(encoded), arg(name), arg(server), arg(port), arg(folder)) };
-    let Some(old) = Location::decode(&enc) else { return std::ptr::null_mut() };
-    match shellship_model::places::location_from_form(on_server, &server, &port, &folder) {
-        Ok(new) => {
-            shellship_model::places::replace_favorite(&old, &new, &name);
-            std::ptr::null_mut()
-        }
-        Err(e) => out(e),
-    }
+pub unsafe extern "C" fn shellship_pair(id: *const c_char) -> *mut c_char {
+    let Some((left, Some(right))) = shellship_model::places::decode(&unsafe { arg(id) }) else { return std::ptr::null_mut() };
+    shellship_model::places::show_both_panes();
+    out([left.encode(), right.encode()].join(crate::options::FIELD))
 }
 
 // ---- Quick Open ----------------------------------------------------------------------------------
@@ -732,6 +704,7 @@ pub unsafe extern "C" fn shellship_quickopen_rank(query: *const c_char, limit: u
             .into_iter()
             .map(|c| {
                 let (kind, enc, name) = match &c.target {
+                    shellship_model::quickopen::Target::Pair(id) => ("D", id.clone(), String::new()),
                     shellship_model::quickopen::Target::Folder(l) => ("D", l.encode(), String::new()),
                     shellship_model::quickopen::Target::File(l, n) => ("F", l.encode(), n.clone()),
                 };

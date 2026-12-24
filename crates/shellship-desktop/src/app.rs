@@ -177,6 +177,19 @@ impl App {
         }
     }
 
+    /// A favorite, by its id. A pair has a folder for each pane.
+    pub fn go_to(&self, id: &str, new_tab: bool) {
+        let Some((loc, right)) = shellship_model::places::decode(id) else { return };
+        let Some(right) = right else { return self.go(loc, new_tab) };
+        shellship_model::places::show_both_panes();
+        let active = self.active();
+        for (n, loc) in [loc, right].into_iter().enumerate() {
+            self.activate(n);
+            self.go(loc, new_tab);
+        }
+        self.activate(active);
+    }
+
     pub fn open_as(&self, look: Look, loc: Location) {
         self.pane().open_as(look, loc);
     }

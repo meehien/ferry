@@ -462,7 +462,7 @@ export component SheetView inherits Rectangle {
                             Label { text: e.title; color: e.on ? C.on-accent : e.header ? C.secondary : C.text; font-weight: e.header ? 600 : 400; font-size: e.header ? 11px : M.font; overflow: elide; may-elide: true; min-width: 0; }
                             if e.detail != "" && !e.header: Label { text: e.detail; color: e.on ? C.on-accent : C.secondary; font-size: 11px; overflow: elide; may-elide: true; min-width: 0; }
                         }
-                        if e.star: VerticalLayout { alignment: center; Picture { name: "star-full"; size: 11px; tone: e.on ? C.on-accent : #e5a50a; } }
+                        if e.pinned: VerticalLayout { alignment: center; Picture { name: "pin-full"; size: 11px; tone: e.on ? C.on-accent : C.secondary; } }
                         if e.coloured: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: e.colour; } }
                         if e.sign != "": VerticalLayout { alignment: center; Picture { name: e.sign; size: 12px; tone: e.on ? C.on-accent : C.good; } }
                     }

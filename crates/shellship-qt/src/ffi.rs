@@ -566,13 +566,18 @@ pub unsafe extern "C" fn shellship_location_from_uri(uri: *const c_char) -> *mut
 }
 
 /// Favorite places, then connections: one per line,
-/// "name\tdetail\ticon name\tencoded location\tkind" (kind: place or server).
+/// "name\tdetail\ticon name\tencoded location\tkind" (kind: place or server). A favorite can have a
+/// location for each pane, see [`shellship_pair`].
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_places() -> *mut c_char {
     let clean = |s: &str| s.replace(['\t', '\n'], " ");
     let mut lines: Vec<String> = shellship_model::places::places()
         .into_iter()
-        .map(|p| format!("{}\t{}\t{}\t{}\tplace", clean(&p.name), clean(&p.detail), p.icon, clean(&p.loc.encode())))
+        .map(|p| {
+            // Breeze has another name for it.
+            let icon = if p.right.is_some() { "view-split-left-right" } else { p.icon };
+            format!("{}\t{}\t{icon}\t{}\tplace", clean(&p.name), clean(&p.detail), clean(&p.id()))
+        })
         .collect();
     for s in shellship_model::places::servers() {
         let loc = Location::Remote { server: s.clone(), path: String::new() };

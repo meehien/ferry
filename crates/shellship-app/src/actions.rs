@@ -4,8 +4,6 @@ use shellship_model::actions::{self, Entry};
 use shellship_model::shortcut::Shortcut;
 use gtk::{gio, prelude::*};
 
-use crate::vfs::{Location, Server};
-
 fn is_here(id: &str) -> bool {
     actions::is_in(shellship_model::options::FrontEnd::Gtk, id)
 }
@@ -57,20 +55,32 @@ pub fn plain(name: &str) -> String {
     name.replace('_', "__")
 }
 
+fn fill_favorites(menu: &gio::Menu) {
+    menu.remove_all();
+    for p in shellship_model::places::places() {
+        let item = gio::MenuItem::new(Some(&plain(&p.name)), None);
+        item.set_action_and_target_value(Some("win.open-location"), Some(&p.id().to_variant()));
+        menu.append_item(&item);
+    }
+}
+
+fn custom(id: &str) -> gio::MenuItem {
+    let item = gio::MenuItem::new(None, None);
+    item.set_attribute_value("custom", Some(&id.to_variant()));
+    item
+}
+
 pub fn menu(entries: Vec<Entry>) -> gio::Menu {
     let menu = gio::Menu::new();
-    for part in actions::only(entries, &is_here).split(|e| *e == Entry::Line) {
+    let mut entries = actions::only(entries, &is_here);
+    // The first of the two brings a line with it, when there are any.
+    if let Some(n) = entries.iter().position(|e| *e == Entry::Own("top-connections")) {
+        entries.remove(n + 1);
+    }
+    for part in entries.split(|e| *e == Entry::Line) {
         let section = gio::Menu::new();
         for e in part {
             match e {
-                // Which of the two there is changes with the tab.
-                Entry::Do { id: "favorite-connection", .. } => {
-                    for (label, action) in [("Add to Favorites", "win.favorite-connection"), ("Remove from Favorites", "win.unfavorite-connection")] {
-                        let item = gio::MenuItem::new(Some(label), Some(action));
-                        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
-                        section.append_item(&item);
-                    }
-                }
                 Entry::Do { id, label } => {
                     let item = gio::MenuItem::new(Some(label), Some(&format!("win.{id}")));
                     // Keys of the list alone, which the application does not know.
@@ -80,16 +90,26 @@ pub fn menu(entries: Vec<Entry>) -> gio::Menu {
                     section.append_item(&item);
                 }
                 Entry::Sub(label, inside) => section.append_submenu(Some(label), &self::menu(inside.clone())),
-                Entry::Group(title, inside) => section.append_submenu(Some(&plain(title)), &self::menu(inside.clone())),
-                Entry::Site(label, title) => {
-                    if let Some(server) = Server::parse(label) {
-                        let item = gio::MenuItem::new(Some(&plain(title)), None);
-                        item.set_action_and_target_value(Some("win.open-location"), Some(&Location::Remote { server, path: String::new() }.encode().to_variant()));
-                        section.append_item(&item);
-                    }
+                // They have buttons, see sites.rs.
+                Entry::Own("top-connections") => section.append_item(&custom(crate::sites::TOP)),
+                Entry::Own("connections") => {
+                    let all = gio::Menu::new();
+                    all.append_item(&custom(crate::sites::ALL));
+                    section.append_submenu(Some("All Connections"), &all);
                 }
-                Entry::Own(which @ "connections") => section.append_submenu(Some("All Connections"), &self::menu(actions::connections(which, false))),
-                Entry::Own(which @ "favorite-connections") => section.append_submenu(Some("Favorite Connections"), &self::menu(actions::connections(which, false))),
+                Entry::Own("favorites") => {
+                    let all = gio::Menu::new();
+                    fill_favorites(&all);
+                    let weak = all.downgrade();
+                    shellship_model::settings::listen(move |change| {
+                        let Some(m) = weak.upgrade() else { return false };
+                        if change == shellship_model::settings::Change::Favorites {
+                            fill_favorites(&m);
+                        }
+                        true
+                    });
+                    section.append_submenu(Some("Favorites"), &all);
+                }
                 Entry::Own("commands") => section.append_submenu(Some("Commands"), &crate::commands::menu()),
                 Entry::Own("tags") => {
                     let tags = gio::Menu::new();

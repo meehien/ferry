@@ -47,6 +47,8 @@ signals:
     void allOpened();
     // Ask the window for the Connect dialog (opens in this pane).
     void connectRequested(Pane *pane);
+    // A favorite, in a new tab.
+    void placeRequested(const QString &id);
     // Another tab is in front.
     void tabShown();
     // A new tab: the window connects to its signals.

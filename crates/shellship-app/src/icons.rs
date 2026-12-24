@@ -51,16 +51,21 @@ glib::wrapper! {
     pub struct LineIcon(ObjectSubclass<imp::LineIcon>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// ShellShip's own icon of another size.
+pub fn small(name: &str, size: i32) -> gtk::Widget {
+    let w: LineIcon = glib::Object::builder().property("halign", gtk::Align::Center).property("valign", gtk::Align::Center).build();
+    w.imp().size.set(size);
+    w.imp().path.replace(shellship_model::icons::path(name).and_then(|d| gsk::Path::parse(d).ok()));
+    w.upcast()
+}
+
 /// An icon by its name in icons.rs: ShellShip's, or the desktop's one for it when the user prefers these.
 pub fn icon(name: &str) -> gtk::Widget {
     let of_desktop = shellship_model::settings::peek(|s| s.toolbar.desktop_icons).then(|| DESKTOP.iter().find(|d| d.0 == name)).flatten();
     if let Some((_, desktop)) = of_desktop {
         return gtk::Image::from_icon_name(desktop).upcast();
     }
-    let w: LineIcon = glib::Object::builder().property("halign", gtk::Align::Center).property("valign", gtk::Align::Center).build();
-    w.imp().size.set(SIZE);
-    w.imp().path.replace(shellship_model::icons::path(name).and_then(|d| gsk::Path::parse(d).ok()));
-    w.upcast()
+    small(name, SIZE)
 }
 
 const DESKTOP: &[(&str, &str)] = &[

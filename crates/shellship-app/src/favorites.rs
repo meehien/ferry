@@ -9,14 +9,13 @@ use gtk::{gio, glib};
 
 use crate::layout;
 use crate::conn::{self, Status};
-use crate::settings;
 use crate::vfs::{Location, Server};
 
 pub use shellship_model::places::*;
 
 /// Mounted file systems: the root and every mount with a local path.
 pub fn devices() -> Vec<Place> {
-    let mut out = vec![Place { name: "File System".into(), detail: "/".into(), icon: "drive-harddisk-symbolic", loc: Location::Local("/".into()), shellship: false }];
+    let mut out = vec![Place { name: "File System".into(), detail: "/".into(), icon: "drive-harddisk-symbolic", loc: Location::Local("/".into()), right: None, shellship: false }];
     for mount in gio::VolumeMonitor::get().mounts() {
         if let Some(path) = mount.root().path() {
             let removable = mount.can_eject() || mount.can_unmount();
@@ -25,6 +24,7 @@ pub fn devices() -> Vec<Place> {
                 detail: tilde(&path),
                 icon: if removable { "drive-removable-media-symbolic" } else { "drive-harddisk-symbolic" },
                 loc: Location::Local(path),
+                right: None,
                 shellship: false,
             });
         }
@@ -68,8 +68,9 @@ pub fn status_dot(server: &Server) -> gtk::Box {
     dot
 }
 
-pub fn open_action(widget: &impl IsA<gtk::Widget>, loc: &Location) {
-    let _ = widget.as_ref().activate_action("win.open-location", Some(&loc.encode().to_variant()));
+/// `id`: of a favorite, or an encoded location.
+pub fn open_action(widget: &impl IsA<gtk::Widget>, id: &str) {
+    let _ = widget.as_ref().activate_action("win.open-location", Some(&id.to_variant()));
 }
 
 // ---- star button ---------------------------------------------------------------------
@@ -82,7 +83,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         let l = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
         list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
-    let row = |icon: &str, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: Location| {
+    let row = |icon: &str, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: String| {
         let b = layout::line(2);
         b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
         let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
@@ -96,7 +97,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
             b.append(&s);
         }
         let r = gtk::ListBoxRow::builder().child(&b).build();
-        // SAFETY: the location is only read back as the same type in row-activated.
+        // SAFETY: the id is only read back as the same type in row-activated.
         unsafe { r.set_data("shellship-location", target) };
         list.append(&r);
     };
@@ -106,7 +107,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
     for p in places() {
         let suffix = p.shellship.then(|| {
             let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).build();
-            let enc = p.loc.encode();
+            let enc = p.id();
             let edit = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Edit Favorite").css_classes(["flat", "circular"]).build();
             let e = enc.clone();
             edit.connect_clicked(move |b| {
@@ -127,7 +128,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
             buttons.append(&remove);
             buttons.upcast()
         });
-        row(p.icon, &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.loc);
+        row(p.icon, &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.id());
     }
     let servers = if with_servers { servers() } else { Vec::new() };
     if !servers.is_empty() {
@@ -135,12 +136,12 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         for s in servers {
             let detail = gtk::Label::new(Some(""));
             fill_summary(&s, &detail);
-            row("network-server-symbolic", &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() });
+            row("network-server-symbolic", &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() }.encode());
         }
     }
 }
 
-/// The favorites, then Add Current Folder (the star button). With `new_tab`, a
+/// The favorites, then Add to Favorites… (the star button). With `new_tab`, a
 /// pick opens a new tab of the active pane, and there are the servers and
 /// Connect to Server… too (the tab bar's "+").
 pub fn popover(new_tab: bool) -> gtk::Popover {
@@ -151,7 +152,7 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
         b
     };
     let connect = footer("network-server-symbolic", "Connect to Server…", "win.connect");
-    let add = footer("starred-symbolic", "Add Current Folder to Favorites", "win.add-favorite");
+    let add = footer("starred-symbolic", shellship_model::actions::label("add-favorite"), "win.add-favorite");
     add.add_css_class("shellship-favadd");
 
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(layout::half()).width_request(layout::chars(36)).css_classes(["shellship-favorites"]).build();
@@ -168,11 +169,11 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
     let p = popover.clone();
     list.connect_row_activated(move |_, row| {
         // SAFETY: set in fill_popover with this type.
-        if let Some(loc) = unsafe { row.data::<Location>("shellship-location") } {
-            let loc = unsafe { loc.as_ref() }.clone();
+        if let Some(id) = unsafe { row.data::<String>("shellship-location") } {
+            let id = unsafe { id.as_ref() }.clone();
             p.popdown();
             let action = if new_tab { "win.open-location-tab" } else { "win.open-location" };
-            let _ = p.activate_action(action, Some(&loc.encode().to_variant()));
+            let _ = p.activate_action(action, Some(&id.to_variant()));
         }
     });
     // The Connect dialog belongs to the window: close the popover first.
@@ -185,112 +186,3 @@ pub fn popover(new_tab: bool) -> gtk::Popover {
 pub fn button() -> gtk::MenuButton {
     gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover(false)).css_classes(["flat"]).build()
 }
-
-/// The Edit Favorite dialog: name, computer or server, folder.
-pub fn edit_dialog(parent: &impl IsA<gtk::Widget>, loc: Location) {
-    let dialog = adw::Dialog::builder().title("Edit Favorite").build();
-    layout::size(&dialog, "form");
-    let page = adw::PreferencesPage::new();
-
-    let names = settings::get().favorite_names;
-    let name = adw::EntryRow::builder().title("Name").text(names.get(&loc.encode()).cloned().unwrap_or_else(|| default_name(&loc))).build();
-    let g1 = adw::PreferencesGroup::new();
-    g1.add(&name);
-    page.add(&g1);
-
-    let g2 = adw::PreferencesGroup::builder().title("Location").build();
-    let kind = adw::ComboRow::builder().title("Where").model(&gtk::StringList::new(&["Local", "Server"])).build();
-    let server = adw::EntryRow::builder().title("Server (alias, host or user@host)").build();
-    let port = adw::EntryRow::builder().title("Port (optional)").input_purpose(gtk::InputPurpose::Digits).build();
-    let folder = adw::EntryRow::builder().title("Folder").build();
-    match &loc {
-        Location::Local(p) => folder.set_text(&tilde(p)),
-        Location::Remote { server: s, path } => {
-            kind.set_selected(1);
-            server.set_text(&s.host);
-            if let Some(p) = s.port {
-                port.set_text(&p.to_string());
-            }
-            folder.set_text(path);
-        }
-    }
-    let choose = gtk::Button::builder().icon_name("folder-open-symbolic").tooltip_text("Choose Folder…").valign(gtk::Align::Center).css_classes(["flat"]).build();
-    folder.add_suffix(&choose);
-    for r in [kind.upcast_ref::<gtk::Widget>(), server.upcast_ref(), port.upcast_ref(), folder.upcast_ref()] {
-        g2.add(r);
-    }
-    let error = gtk::Label::builder().css_classes(["error", "caption"]).xalign(0.0).wrap(true).visible(false).margin_top(layout::units(1)).build();
-    g2.add(&error);
-    page.add(&g2);
-
-    let sync_kind = {
-        let (kind, server, port, folder, choose) = (kind.clone(), server.clone(), port.clone(), folder.clone(), choose.clone());
-        move || {
-            let remote = kind.selected() == 1;
-            server.set_visible(remote);
-            port.set_visible(remote);
-            choose.set_visible(!remote);
-            folder.set_title(if remote { "Folder (empty: login folder)" } else { "Folder" });
-        }
-    };
-    sync_kind();
-    kind.connect_selected_notify(move |_| sync_kind());
-
-    let (d, f) = (dialog.clone(), folder.clone());
-    choose.connect_clicked(move |_| {
-        let fd = gtk::FileDialog::builder().title("Choose Folder").modal(true).build();
-        let start = expand_home(&f.text());
-        if start.is_dir() {
-            fd.set_initial_folder(Some(&gio::File::for_path(start)));
-        }
-        let f = f.clone();
-        let root = d.root().and_downcast::<gtk::Window>();
-        fd.select_folder(root.as_ref(), gio::Cancellable::NONE, move |r| {
-            if let Some(p) = r.ok().and_then(|file| file.path()) {
-                f.set_text(&tilde(&p));
-            }
-        });
-    });
-
-    let remove = gtk::Button::builder().label("Remove from Favorites").css_classes(["destructive-action"]).halign(gtk::Align::Center).margin_top(layout::units(2)).build();
-    let g3 = adw::PreferencesGroup::new();
-    g3.add(&remove);
-    page.add(&g3);
-    let (d, l) = (dialog.clone(), loc.clone());
-    remove.connect_clicked(move |_| {
-        set_favorite(&l, false);
-        d.close();
-    });
-
-    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).build();
-    let submit = {
-        let (dialog, name, kind, server, port, folder, error, loc) = (dialog.clone(), name.clone(), kind.clone(), server.clone(), port.clone(), folder.clone(), error.clone(), loc.clone());
-        move || match location_from_form(kind.selected() == 1, &server.text(), &port.text(), &folder.text()) {
-            Ok(new) => {
-                replace_favorite(&loc, &new, &name.text());
-                dialog.close();
-            }
-            Err(e) => {
-                error.set_label(e);
-                error.set_visible(true);
-            }
-        }
-    };
-    let submit = std::rc::Rc::new(submit);
-    let s = submit.clone();
-    save.connect_clicked(move |_| s());
-    for row in [&name, &server, &port, &folder] {
-        let s = submit.clone();
-        row.connect_entry_activated(move |_| s());
-    }
-
-    let header = adw::HeaderBar::new();
-    header.pack_end(&save);
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&page));
-    dialog.set_child(Some(&view));
-    dialog.set_focus(Some(&name));
-    dialog.present(Some(parent));
-}
-

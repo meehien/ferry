@@ -49,7 +49,7 @@ export struct Line {
 export struct Side {
     title: string, detail: string, icon: string, header: bool, colour: color, coloured: bool, on: bool, sign: string, tip: string,
     // In a tree. fold: 0: nothing below it, 1: closed, 2: open
-    depth: int, fold: int, star: bool,
+    depth: int, fold: int, pinned: bool,
 }
 export struct Sheet {
     id: string, title: string, width: length, height: length, info: string,
@@ -68,8 +68,8 @@ export struct Sheet {
 }
 
 // ---- the rest of the window ---------------------------------------------------------------------------
-export struct MenuEntry { label: string, keys: string, line: bool, sub: bool, enabled: bool, checkable: bool, on: bool, radio: bool, dot: bool, colour: color, heading: bool, edits: bool }
-export struct Menu { id: int, x: length, other-x: length, y: length, other-y: length, width: length, entries: [MenuEntry], current: int }
+export struct MenuEntry { label: string, keys: string, line: bool, sub: bool, enabled: bool, checkable: bool, on: bool, radio: bool, dot: bool, colour: color, heading: bool, edits: bool, pins: bool, pinned: bool }
+export struct Menu { id: int, x: length, other-x: length, y: length, other-y: length, width: length, entries: [MenuEntry], current: int, current-y: length }
 export struct Tool { id: string, label: string, icon: string, tip: string, shown: bool, on: bool, enabled: bool, kind: string, place: string }
 export struct Place { title: string, detail: string, icon: string, header: bool, colour: color, coloured: bool, on: bool, connected: bool }
 export struct Job { title: string, icon: string, status: string, fraction: float, busy: bool, bar: bool, bad: bool, buttons: [Btn] }

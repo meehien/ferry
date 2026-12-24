@@ -306,7 +306,7 @@ void Pane::fillPlacesMenu(QMenu *menu) {
         QAction *a = menu->addAction(QIcon::fromTheme(icon), f[0]);
         a->setToolTip(f[1]);
         const QString enc = f[3];
-        connect(a, &QAction::triggered, this, [this, enc] { openTab(enc); });
+        connect(a, &QAction::triggered, this, [this, enc] { emit placeRequested(enc); });
     }
     menu->addSeparator();
     QAction *c = menu->addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("New Connection…"));

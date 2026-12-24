@@ -383,9 +383,9 @@ pub struct Settings {
     /// File-list text size, percent of the UI font.
     pub list_text: u32,
     pub toolbar: ToolbarLayout,
-    /// Favorite folders (local or on servers), as `Location::encode` strings.
+    /// Favorites: folders (local or on servers) and pairs for both panes, as places.rs writes them.
     pub favorites: Vec<String>,
-    /// Names given to favorites in Edit Favorite (encoded location → name).
+    /// Names given to favorites (the favorite → its name).
     pub favorite_names: BTreeMap<String, String>,
     /// Folders of the system (Documents, Downloads…) that the user took from the favorites, encoded.
     pub hidden_places: Vec<String>,
@@ -404,6 +404,8 @@ pub struct Settings {
     pub parent_row: bool,
     /// Recently visited folders (encoded), newest first, for Quick Open.
     pub recent: Vec<String>,
+    /// How often connections are used: label → score and when that was, in seconds (sites.rs).
+    pub visits: BTreeMap<String, (f64, i64)>,
     /// Groups of connections that are folded in the lists.
     pub folded: Vec<String>,
     /// Saved sets of tabs.
@@ -501,6 +503,7 @@ impl Default for Settings {
             folders: Folders::new(),
             parent_row: true,
             recent: Vec::new(),
+            visits: BTreeMap::new(),
             folded: Vec::new(),
             workspaces: Vec::new(),
             saved: Vec::new(),
@@ -693,6 +696,14 @@ impl Settings {
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
+        if let Ok(list) = kf.string_list("places", "visits") {
+            // "score|when|label"
+            s.visits = list.iter().filter_map(|v| {
+                let mut f = v.splitn(3, '|');
+                let (score, at) = (f.next()?.parse::<f64>().ok().filter(|n| n.is_finite())?, f.next()?.parse().ok()?);
+                Some((f.next()?.to_string(), (score, at)))
+            }).collect();
+        }
         if let Ok(list) = kf.string_list("places", "folded") {
             s.folded = list.iter().map(|v| v.to_string()).collect();
         }
@@ -805,6 +816,8 @@ impl Settings {
         }
         kf.set_integer("session", "active", self.active_pane as i32);
         kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
+        let visits: Vec<String> = self.visits.iter().map(|(label, (score, at))| format!("{score:.3}|{at}|{label}")).collect();
+        kf.set_string_list("places", "visits", &visits.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("places", "folded", &self.folded.iter().map(String::as_str).collect::<Vec<_>>());
         for ws in &self.workspaces {
             let group = format!("workspace:{}", ws.name);
@@ -905,6 +918,7 @@ const OWN: [&str; 2] = ["window", "session"];
 pub fn export(file: &std::path::Path) -> Result<(), String> {
     let mut s = get();
     s.recent.clear();
+    s.visits.clear();
     let kf = s.write();
     let out = KeyFile::new();
     for g in kf.groups().iter().filter(|g| !OWN.contains(&g.as_str())) {
@@ -935,6 +949,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         session: old.session,
         active_pane: old.active_pane,
         recent: old.recent,
+        visits: old.visits,
         key_store: old.key_store,
         key_store_folder: old.key_store_folder.clone(),
         ..Settings::read(&kf)

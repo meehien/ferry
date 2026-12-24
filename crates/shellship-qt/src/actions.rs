@@ -35,19 +35,19 @@ pub extern "C" fn shellship_shortcuts() -> *mut c_char {
     out(rows.join(ROW))
 }
 
-/// The entries of a menu, one a row: do (id, label), sub (label) and group (title) up to their end,
-/// site (label, title), own (name) and line.
+/// The entries of a menu, one a row: do (id, label), sub (label) up to its end, heading (title),
+/// site (label, title, whether it is pinned), own (name) and line.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_menu(name: *const c_char, facts: i32) -> *mut c_char {
     let has = |bit: i32| facts & bit != 0;
-    let facts = Facts { files: has(1), folders: has(2), link: has(4), archive: has(8), remote: has(16), favorite: has(32) };
+    let facts = Facts { files: has(1), folders: has(2), link: has(4), archive: has(8), remote: has(16) };
     let menu = match unsafe { arg(name) }.as_str() {
         "selection" => actions::selection_menu(facts),
-        "folder" => actions::folder_menu(facts),
+        "folder" => actions::folder_menu(),
         "tab" => actions::tab_menu(),
         "main" => actions::main_menu(),
-        "connections-button" => actions::connections_button(facts.favorite),
-        which @ ("connections" | "favorite-connections") => actions::connections(which, facts.favorite),
+        "connections-button" => actions::connections_button(),
+        which @ ("connections" | "top-connections") => actions::connections(which),
         _ => actions::menu_bar(),
     };
     let mut rows = Vec::new();
@@ -60,16 +60,15 @@ fn add(menu: &[Entry], rows: &mut Vec<String>) {
         match e {
             Entry::Do { id, label } => rows.push(["do", id, label].join(FIELD)),
             Entry::Own(name) => rows.push(["own", name].join(FIELD)),
-            Entry::Site(label, title) => rows.push(["site", label, title].join(FIELD)),
+            Entry::Site(label, title, pinned) => rows.push(["site", label, title, if *pinned { "1" } else { "0" }].join(FIELD)),
+            Entry::Heading(title) => rows.push(["heading", title].join(FIELD)),
             Entry::Line => rows.push("line".into()),
-            Entry::Sub(label, inside) => branch("sub", label, inside, rows),
-            Entry::Group(title, inside) => branch("group", title, inside, rows),
+            Entry::Sub(label, inside) => {
+                rows.push(["sub", label].join(FIELD));
+                add(inside, rows);
+                rows.push("end".into());
+            }
         }
     }
 }
 
-fn branch(kind: &str, label: &str, inside: &[Entry], rows: &mut Vec<String>) {
-    rows.push([kind, label].join(FIELD));
-    add(inside, rows);
-    rows.push("end".into());
-}

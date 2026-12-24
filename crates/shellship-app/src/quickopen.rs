@@ -26,6 +26,7 @@ fn candidates(ctx: &Ctx) -> Vec<Cand> {
 fn go(ctx: &Rc<Ctx>, target: &Target) {
     let Some(tab) = ctx.active_tab() else { return };
     match target {
+        Target::Pair(id) => ctx.go_to(id, false),
         Target::Folder(l) => tab.navigate(l.clone()),
         Target::File(dir, name) => tab.navigate_selecting(dir.clone(), name),
     }

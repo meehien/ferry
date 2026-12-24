@@ -103,7 +103,7 @@ fn build_item(item: &Item, layout: &ToolbarLayout, way: gtk::Orientation) -> gtk
             b.upcast()
         }
         Kind::Connections => {
-            let b = menu_button(shellship_model::actions::connections_button(false));
+            let b = menu_button(shellship_model::actions::connections_button());
             b.set_tooltip_text(Some(&item.tip));
             b.set_child(Some(&if labelled { content() } else { icons::icon(item.icon) }));
             if labelled {
@@ -340,6 +340,7 @@ fn context_menu(place: &str, lines: Vec<MenuLine>) -> gio::Menu {
 fn menu_button(entries: Vec<shellship_model::actions::Entry>) -> gtk::MenuButton {
     // Submenus open beside it, as in the other menus.
     let popover = gtk::PopoverMenu::from_model_full(&crate::actions::menu(entries), gtk::PopoverMenuFlags::NESTED);
+    crate::sites::fill(&popover);
     gtk::MenuButton::builder().popover(&popover).css_classes(["flat"]).build()
 }
 
@@ -362,6 +363,7 @@ fn program_icon(title: &adw::HeaderBar) -> gtk::Image {
 
 fn menu_bar() -> gtk::PopoverMenuBar {
     let bar = gtk::PopoverMenuBar::from_model(Some(&crate::actions::menu(shellship_model::actions::menu_bar())));
+    crate::sites::fill(&bar);
     bar.set_valign(gtk::Align::Center);
     bar
 }
@@ -456,8 +458,7 @@ pub fn install(window: &adw::ApplicationWindow, view: &adw::ToolbarView, edges: 
         if st.view.upgrade().is_none() {
             return false;
         }
-        // The menus show the connections.
-        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys | Change::Favorites) {
+        if matches!(change, Change::Toolbar | Change::Commands | Change::Keys) {
             rebuild(&st);
         }
         true

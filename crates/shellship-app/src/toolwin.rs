@@ -331,7 +331,12 @@ pub fn present(ctx: &Rc<Ctx>, tool: Rc<dyn Tool>) {
             groups[i % columns].add(&rows.row(r));
         }
         groups.iter().for_each(|g| options.append(g));
-        body.append(&gtk::ScrolledWindow::builder().child(&options).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build());
+        if has_table {
+            body.append(&gtk::ScrolledWindow::builder().child(&options).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build());
+        } else {
+            // The window is as high as this form. In a scrolled window it was cut off beside a text that can wrap.
+            body.append(&options);
+        }
     }
     let (table, show_table): (Option<Table>, Rc<dyn Fn()>) = if has_table {
         let (w, table, show) = table(&tool, tell.clone());

@@ -229,6 +229,26 @@ impl Ctx {
             .collect()
     }
 
+    /// A favorite, by its id. A pair has a folder for each pane.
+    pub fn go_to(&self, id: &str, new_tab: bool) {
+        let Some((loc, right)) = shellship_model::places::decode(id) else { return };
+        let active = self.active_index();
+        let both = right.is_some();
+        if both {
+            shellship_model::places::show_both_panes();
+        }
+        for (n, loc) in std::iter::once(loc).chain(right).enumerate() {
+            let pane = self.pane(if both { n } else { active });
+            // Same device: go there in the current tab. Another server (or this
+            // computer from a server tab) opens a tab, so the open connections stay.
+            match pane.current() {
+                Some(t) if !new_tab && t.loc.borrow().server() == loc.server() => t.navigate(loc),
+                _ => drop(pane.open_tab(loc)),
+            }
+        }
+        self.activate(active);
+    }
+
     pub fn active_index(&self) -> usize {
         self.active.get()
     }
@@ -2136,9 +2156,8 @@ fn context_menu(tab: &Tab) -> gio::Menu {
         link: matches!(&entries[..], [one] if one.is_link),
         archive: entries.iter().any(shellship_model::archives::is_archive),
         remote: here.server().is_some(),
-        favorite: crate::favorites::is_favorite(&here),
     };
-    crate::actions::menu(if entries.is_empty() { actions::folder_menu(facts) } else { actions::selection_menu(facts) })
+    crate::actions::menu(if entries.is_empty() { actions::folder_menu() } else { actions::selection_menu(facts) })
 }
 
 // ---- icon and column views ----------------------------------------------------------------

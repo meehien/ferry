@@ -29,7 +29,7 @@ constexpr QChar FieldEnd(0x1f);
 constexpr int LabelRole = Qt::UserRole + 1;
 constexpr int GroupRole = Qt::UserRole + 2;
 // After the name.
-enum { Colour = 1, Connected, Favorite, Columns };
+enum { Colour = 1, Connected, Pinned, Columns };
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
 
@@ -221,7 +221,7 @@ void ConnectionWindow::fillList() {
     bool used[Columns] = {};
     const QStringList lines = take(shellship_sites(u8(m_search->text()).constData())).split(RowEnd, Qt::SkipEmptyParts);
     for (const QString &line : lines) {
-        // Depth, title, label, group, open, color, tip, connected, favorite.
+        // Depth, title, label, group, open, color, tip, connected, pinned.
         const QStringList s = line.split(FieldEnd);
         const int depth = s.value(0).toInt();
         parents.resize(depth);
@@ -247,8 +247,8 @@ void ConnectionWindow::fillList() {
             i->setToolTip(Connected, tr("Connected"));
         }
         if (s.value(8) == QLatin1String("1")) {
-            i->setIcon(Favorite, QIcon::fromTheme(QStringLiteral("starred")));
-            i->setToolTip(Favorite, tr("Favorite"));
+            i->setIcon(Pinned, QIcon::fromTheme(QStringLiteral("window-pin")));
+            i->setToolTip(Pinned, tr("Pinned to the menu"));
         }
         for (int c = 1; c < Columns; ++c)
             used[c] |= !i->icon(c).isNull();
@@ -285,12 +285,12 @@ void ConnectionWindow::siteMenu(const QPoint &pos) {
     if (label.isEmpty())
         return;
     m_list->setCurrentItem(i);
-    const bool favorite = !i->icon(Favorite).isNull();
+    const bool pinned = !i->icon(Pinned).isNull();
     QMenu menu(this);
     menu.addAction(QIcon::fromTheme(QStringLiteral("network-connect")), tr("Connect"), this, &ConnectionWindow::connectNow);
-    menu.addAction(QIcon::fromTheme(favorite ? QStringLiteral("non-starred") : QStringLiteral("starred")), favorite ? tr("Remove from Favorites") : tr("Add to Favorites"), this,
-                   [this, label, favorite] {
-                       shellship_site_favorite(u8(label).constData(), !favorite);
+    menu.addAction(QIcon::fromTheme(pinned ? QStringLiteral("window-unpin") : QStringLiteral("window-pin")), pinned ? tr("Unpin From Menu") : tr("Pin to Menu"), this,
+                   [this, label, pinned] {
+                       shellship_site_pin(u8(label).constData(), !pinned);
                        fillList();
                        showState();
                    });

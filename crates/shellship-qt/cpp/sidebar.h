@@ -13,8 +13,7 @@ public:
 signals:
     void editConnectionRequested(const QString &server);
     void openRequested(const QString &encoded);
-    // Favorites changed here (removed): menus and other lists refresh.
-    void favoritesChanged();
+    void editFavoriteRequested(const QString &id);
     // A tag in the Tags section: filter the active tab by it.
     void tagRequested(const QString &tag);
 

@@ -9,6 +9,8 @@ use crate::vfs::{FileEntry, Location};
 pub enum Target {
     Folder(Location),
     File(Location, String),
+    /// A favorite with a folder for each pane: its id (places.rs).
+    Pair(String),
 }
 
 /// One result: `icon` is a freedesktop icon name.
@@ -56,6 +58,7 @@ pub fn candidates(panes: &[(Location, Vec<FileEntry>)], file_icon: impl Fn(&File
         let key = match &c.target {
             Target::Folder(l) => l.encode(),
             Target::File(l, n) => l.join(n).encode(),
+            Target::Pair(id) => id.clone(),
         };
         if seen.insert(key) {
             out.push(c);
@@ -72,7 +75,8 @@ pub fn candidates(panes: &[(Location, Vec<FileEntry>)], file_icon: impl Fn(&File
         }
     }
     for p in places::places() {
-        push(Cand { title: p.name, detail: p.detail, icon: "starred-symbolic".into(), target: Target::Folder(p.loc) }, &mut out);
+        let target = if p.right.is_some() { Target::Pair(p.id()) } else { Target::Folder(p.loc) };
+        push(Cand { title: p.name, detail: p.detail, icon: "starred-symbolic".into(), target }, &mut out);
     }
     for s in places::servers() {
         push(Cand { title: crate::sites::title(&s), detail: "Server".into(), icon: "network-server-symbolic".into(), target: Target::Folder(Location::Remote { server: s, path: String::new() }) }, &mut out);

@@ -16,7 +16,7 @@ class QLabel;
 class QSplitter;
 class QToolButton;
 class QToolBar;
-class FavoritesMenu;
+class ButtonMenu;
 class QMenu;
 class Pane;
 class Sidebar;
@@ -100,7 +100,8 @@ private:
     void contextMenu(TabView *view, const QPoint &pos, bool onItem);
     void fillFavoritesMenu();
     // A menu that is filled whenever it opens; `name`: in actions.rs.
-    QMenu *ownMenu(const char *name, const QString &title, const char *icon);
+    QAction *addSite(ButtonMenu *menu, QAction *before, const QStringList &f);
+    void showTopConnections();
     void tabMenu(const QPoint &pos);
     // The selected folders, or that of the tab.
     QStringList chosenFolders() const;
@@ -120,7 +121,9 @@ private:
     QString m_browsingTexts;
     void openTerminal();
     void openVsCode();
-    void toggleFavorite();
+    void addFavorite();
+    void editFavorite(const QString &id);
+    bool openPair(const QString &id, bool newTab);
     void copyPath();
     void getInfo();
     void checksums();
@@ -156,8 +159,17 @@ private:
     QPointer<QWidget> m_icon;
     QToolButton *m_kept = nullptr;
     QToolButton *m_transfersButton;
-    FavoritesMenu *m_favorites;
-    QMenu *m_connections;
+    ButtonMenu *m_favorites;
+    ButtonMenu *m_connections;
+    ButtonMenu *m_allConnections;
+    // The menus with the pinned and most used connections: these entries, and the line below them.
+    struct Top {
+        QPointer<ButtonMenu> menu;
+        QAction *line;
+        QStringList rows{};
+        QList<QAction *> entries{};
+    };
+    QList<Top> m_tops;
     QPointer<QLineEdit> m_search;
     QMenu *m_commands;
     QMenu *m_tags;
@@ -166,7 +178,6 @@ private:
     QHash<QAction *, QList<QKeySequence>> m_fixedKeys;
     void setKeys(QAction *action);
     QAction *m_hidden;
-    QAction *m_favoriteConnection;
     QMenu *m_sortBy = nullptr;
     QMenu *m_groupBy = nullptr;
     QAction *m_sidebarAction;

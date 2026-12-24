@@ -4,7 +4,7 @@
 //! password prompt, not two).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use shellship_core::sftp::Session;
@@ -43,6 +43,8 @@ thread_local! {
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
     static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
     static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
+    /// Their use is counted. A connection that breaks off and comes back is still the same use.
+    static COUNTED: RefCell<HashSet<Server>> = RefCell::default();
 }
 
 pub fn status(server: &Server) -> Status {
@@ -205,6 +207,10 @@ async fn connect(server: Server, number: u64, old: Option<Arc<Conn>>) {
             return;
         }
     };
+    let own = TARGETS.with(|t| t.borrow().is_none());
+    if result.is_ok() && own && COUNTED.with(|c| c.borrow_mut().insert(server.clone())) {
+        crate::sites::visited(&label);
+    }
     for w in waiters {
         let _ = w.send(result.clone());
     }
@@ -231,6 +237,7 @@ pub fn check(server: &Server) -> bool {
 
 /// Close the server's connection.
 pub fn disconnect(server: &Server) {
+    COUNTED.with(|c| c.borrow_mut().remove(server));
     let slot = SLOTS.with(|m| m.borrow_mut().remove(server));
     if let Some(Slot::Ready(c)) = slot {
         crate::log::connection(false, &server.label(), || "Disconnected".into());

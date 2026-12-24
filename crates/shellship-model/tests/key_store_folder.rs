@@ -51,7 +51,7 @@ fn ssh_finds_the_keys_after_a_move() {
     assert!(!new.exists());
     // Beside the settings, and the connections go along.
     let key = usual.join("id_ed25519");
-    sites::set_favorite(&Server::new("box"), true);
+    sites::pin(&Server::new("box"), true);
     sites::use_key(&key, &["box".into()]);
     options::set("key-store-folder", "keys").unwrap();
     assert!(home.join("keys/id_ed25519").exists() && !key.exists());

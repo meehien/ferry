@@ -2,12 +2,13 @@
 
 use shellship_model::actions::{self, Entry, Facts};
 use shellship_model::commands::{self, List};
+use shellship_model::favorite::Favorite;
 use shellship_model::settings::{self, Change, ColumnLayout};
 use shellship_model::shortcut::Shortcut;
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::vfs::Location;
 use shellship_model::views::{self, Group};
-use shellship_model::{options, places, sites, tags};
+use shellship_model::{options, sites, tags};
 
 use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
@@ -36,10 +37,8 @@ pub fn run(id: &str) {
         "reload" => t.browser.reload_now(),
         "quick-open" => sheets::small::quick_open(""),
         "add-favorite" => {
-            let loc = t.loc();
-            let on = !places::is_favorite(&loc);
-            places::set_favorite(&loc, on);
-            a.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
+            let [l, r] = a.panes().map(|p| p.tab().loc());
+            tool::open(Favorite::add([&l, &r], a.active()));
         }
         "open-selected" => files::open_selected(),
         "open-with" => files::choose_program(),
@@ -137,11 +136,6 @@ pub fn run(id: &str) {
         }
         "connect" => sheets::connection::quick(),
         "manage-connections" => sheets::connection::open(None),
-        "favorite-connection" => on_server(|s| {
-            let on = !sites::is_favorite(&s);
-            sites::set_favorite(&s, on);
-            app().toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, sites::title(&s), if on { "to" } else { "from" }));
-        }),
         "connection-settings" => on_server(|s| sheets::connection::open(Some(&s.label()))),
         "server-information" => on_server(|s| sheets::small::server(&s)),
         "disconnect" => on_server(|s| app().disconnect(&s)),
@@ -219,7 +213,6 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "show-status-bar" => settings::peek(|s| s.status_bar),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
-        "favorite-connection" => return t.loc().server().map_or((false, None), |_| (true, None)),
         "go-up" => return (t.loc().parent().is_some(), None),
         _ => match id.split_once("::") {
             Some(("view-mode", m)) => t.view.borrow().mode == m,
@@ -249,12 +242,6 @@ fn named(id: &'static str, label: &str) -> Item {
     }
 }
 
-/// Is the server of the tab a favorite?
-#[must_use]
-pub fn on_favorite() -> bool {
-    app().tab().loc().server().is_some_and(sites::is_favorite)
-}
-
 /// macOS always shows the menus.
 #[must_use]
 pub fn is_here(id: &str) -> bool {
@@ -264,20 +251,15 @@ pub fn is_here(id: &str) -> bool {
 /// A menu of shellship-model.
 #[must_use]
 pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
-    actions::only(menu, &is_here).into_iter()
+    actions::only(actions::live(menu), &is_here).into_iter()
         .filter_map(|e| {
             Some(match e {
                 Entry::Do { id, label } => named(id, label),
                 Entry::Line => Item::line(),
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
-                Entry::Group(title, inside) => Item::sub(title, move || entries(inside.clone())),
-                Entry::Site(label, title) => Item::new(title, move || {
-                    if let Some(s) = sites::all().into_iter().find(|s| s.label == label) {
-                        app().go(crate::bars::home_of(&s.server), false);
-                    }
-                }),
-                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own, on_favorite()))),
-                Entry::Own(own @ "favorite-connections") => Item::sub("Favorite Connections", move || entries(actions::connections(own, on_favorite()))),
+                Entry::Heading(title) => Item::heading(title),
+                Entry::Site(label, title, pinned) => site(label, title, pinned),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own))),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
                 Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),
@@ -287,6 +269,22 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// A connection: to open, or to pin.
+fn site(label: String, title: String, pinned: bool) -> Item {
+    let server = move || sites::all().into_iter().find(|s| s.label == label).map(|s| s.server);
+    let pin = server.clone();
+    Item::new(title, move || {
+        if let Some(s) = server() {
+            app().go(crate::bars::home_of(&s), false);
+        }
+    })
+    .pin(pinned, move || {
+        if let Some(s) = pin() {
+            sites::pin(&s, !pinned);
+        }
+    })
 }
 
 fn own_commands() -> Vec<Item> {
@@ -366,8 +364,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
         f.archive = all.iter().any(|e| !e.is_dir && shellship_model::archives::is_archive(e));
         entries(actions::selection_menu(f))
     } else {
-        f.favorite = places::is_favorite(&loc);
-        let mut m = entries(actions::folder_menu(f));
+        let mut m = entries(actions::folder_menu());
         // A way back while a bar is hidden.
         let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.mac(), s.toolbar.visible));
         if !bar || !tools {

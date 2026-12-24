@@ -29,14 +29,18 @@ pub struct Item {
     pub dot: Option<Color>,
     pub what: What,
     pub edits: Option<Edits>,
+    pub pin: Option<Pin>,
 }
+
+/// An entry that can be pinned: whether it is, and the way to change that.
+#[derive(Clone)]
+pub struct Pin(pub bool, pub Rc<dyn Fn()>);
 
 /// The buttons of an entry that can be edited and removed.
 #[derive(Clone)]
 pub struct Edits {
     pub edit: Rc<dyn Fn()>,
-    /// It gives the menu as it is afterwards.
-    pub remove: Rc<dyn Fn() -> Vec<Item>>,
+    pub remove: Rc<dyn Fn()>,
 }
 
 impl Item {
@@ -44,7 +48,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, what, edits: None }
+        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, what, edits: None, pin: None }
     }
     pub fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -77,8 +81,13 @@ impl Item {
         self
     }
     #[must_use]
-    pub fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() -> Vec<Item> + 'static) -> Item {
+    pub fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() + 'static) -> Item {
         self.edits = Some(Edits { edit: Rc::new(edit), remove: Rc::new(remove) });
+        self
+    }
+    #[must_use]
+    pub fn pin(mut self, on: bool, change: impl Fn() + 'static) -> Item {
+        self.pin = Some(Pin(on, Rc::new(change)));
         self
     }
     #[must_use]
@@ -100,10 +109,16 @@ pub fn keys(k: &str) -> String {
     if cfg!(target_os = "macos") { k.replace("Ctrl+", "⌘").replace("Alt+", "⌥").replace("Shift+", "⇧").replace("Meta+", "⌃") } else { k.to_string() }
 }
 
+type Source = Rc<dyn Fn() -> Vec<Item>>;
+
 struct Level {
     /// Another one for each menu that opens.
     id: i32,
     items: Vec<Item>,
+    /// Gives the entries again after one was changed in the menu.
+    source: Option<Source>,
+    /// The interface has the entries from before.
+    old: Cell<bool>,
     /// Where it was asked for, and the other edge of what it belongs to.
     at: (f32, f32),
     other: (f32, f32),
@@ -135,9 +150,13 @@ const LINE: f32 = 9.0;
 const EDGE: f32 = 6.0;
 
 impl Level {
+    fn above(&self, n: usize) -> f32 {
+        self.items[..n].iter().map(Item::height).sum()
+    }
+
     /// Where the menu of entry `n` opens, and the other edges.
     fn beside(&self, n: usize) -> ((f32, f32), (f32, f32)) {
-        let above: f32 = self.items[..n].iter().map(Item::height).sum();
+        let above = self.above(n);
         let (x, y, width) = self.place;
         ((x + width - 4.0, y + above), (x + 4.0, y + above + ROW + 2.0 * EDGE))
     }
@@ -156,12 +175,21 @@ impl Level {
 impl Menus {
     /// At a place: of the pointer, or below something that begins `above` it.
     pub fn open(&self, items: Vec<Item>, at: (f32, f32), above: f32, width: f32) {
+        self.show_first(items, None, at, above, width);
+    }
+
+    /// One whose entries can change while it is open.
+    pub fn open_live(&self, source: impl Fn() -> Vec<Item> + 'static, at: (f32, f32), above: f32) {
+        self.show_first(source(), Some(Rc::new(source)), at, above, 0.0);
+    }
+
+    fn show_first(&self, items: Vec<Item>, source: Option<Source>, at: (f32, f32), above: f32, width: f32) {
         if items.is_empty() {
             return self.close();
         }
         let current = if width > 0.0 { items.iter().position(|i| i.on == Some(true)) } else { None };
         self.away.stop();
-        *self.levels.borrow_mut() = vec![Level { id: self.new_id(), items, at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
+        *self.levels.borrow_mut() = vec![Level { id: self.new_id(), items, source, old: Cell::new(false), at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
         app().change(MENUS);
     }
 
@@ -257,7 +285,7 @@ impl Menus {
         let (at, other) = next.1;
         let items = next.0();
         let current = first.then(|| items.iter().position(Item::usable)).flatten();
-        self.levels.borrow_mut().push(Level { id: self.new_id(), items, at, other, width: 0.0, place: (at.0, at.1, 0.0), current });
+        self.levels.borrow_mut().push(Level { id: self.new_id(), items, source: Some(next.0), old: Cell::new(false), at, other, width: 0.0, place: (at.0, at.1, 0.0), current });
         app().change(MENUS);
         true
     }
@@ -277,20 +305,51 @@ impl Menus {
         }
     }
 
-    /// The button "edit" or "remove" of an entry. The menu stays open when something is removed from it.
+    /// The button "edit", "remove" or "pin" of an entry. The last two leave the menu open.
     pub fn press(&self, level: usize, n: usize, what: &str) {
-        let Some(edits) = self.levels.borrow().get(level).and_then(|l| l.items.get(n)).and_then(|i| i.edits.clone()) else { return };
-        if what == "edit" {
-            self.close();
-            return (edits.edit)();
+        let Some(i) = self.levels.borrow().get(level).and_then(|l| l.items.get(n)).cloned() else { return };
+        match (what, i.edits, i.pin) {
+            ("edit", Some(e), _) => {
+                self.close();
+                (e.edit)();
+            }
+            ("remove", Some(e), _) => {
+                (e.remove)();
+                self.again();
+            }
+            ("pin", _, Some(p)) => {
+                (p.1)();
+                self.again();
+            }
+            _ => {}
         }
-        let items = (edits.remove)();
+    }
+
+    /// The open menus with their entries as they are now.
+    fn again(&self) {
+        let sources: Vec<Option<Source>> = self.levels.borrow().iter().map(|l| l.source.clone()).collect();
+        let items: Vec<Option<Vec<Item>>> = sources.into_iter().map(|s| s.map(|s| s())).collect();
         let mut all = self.levels.borrow_mut();
-        if let Some(l) = all.get_mut(level) {
-            l.current = items.get(n).filter(|i| i.usable()).map(|_| n);
-            (l.id, l.items) = (self.new_id(), items);
-            all.truncate(level + 1);
+        let mut open = all.len();
+        for (n, items) in items.into_iter().enumerate() {
+            let next = {
+                let l = &mut all[n];
+                let Some(items) = items else { continue };
+                // The current entry stays the same one. One that has gone leaves its place to the next.
+                let was = l.current.map(|c| (c, l.items[c].label.clone()));
+                l.items = items;
+                l.old.set(true);
+                l.current = was.and_then(|(c, label)| l.items.iter().position(|i| i.label == label && i.usable()).or((c < l.items.len() && l.items[c].usable()).then_some(c)));
+                l.current.filter(|c| matches!(l.items[*c].what, What::Sub(_))).map(|c| l.beside(c))
+            };
+            match (next, all.get_mut(n + 1)) {
+                (Some((at, other)), Some(l)) => (l.at, l.other) = (at, other),
+                (None, Some(_)) => open = open.min(n + 1),
+                _ => {}
+            }
         }
+        all.truncate(open);
+        drop(all);
         app().change(MENUS);
     }
 
@@ -372,6 +431,8 @@ impl Menus {
             colour: i.dot.unwrap_or_default(),
             heading: matches!(i.what, What::Heading),
             edits: i.edits.is_some(),
+            pins: i.pin.is_some(),
+            pinned: i.pin.as_ref().is_some_and(|p| p.0),
         };
         let levels = self.levels.borrow();
         for n in (levels.len()..shown.row_count()).rev() {
@@ -381,13 +442,32 @@ impl Menus {
             let old = shown.row_data(n);
             let stays = old.as_ref().is_some_and(|m| m.id == l.id);
             let entries = match old {
-                Some(m) if stays => m.entries,
+                Some(m) if stays => {
+                    // In the same panel, so that it stays where it was scrolled to.
+                    if l.old.take()
+                        && let Some(rows) = m.entries.as_any().downcast_ref::<VecModel<ui::MenuEntry>>()
+                    {
+                        let signs = rows.row_data(0).is_some_and(|e| e.checkable);
+                        let new: Vec<_> = l.items.iter().map(|i| entry(i, signs)).collect();
+                        while rows.row_count() > new.len() {
+                            rows.remove(rows.row_count() - 1);
+                        }
+                        for (n, e) in new.into_iter().enumerate() {
+                            match rows.row_data(n) {
+                                Some(old) if old == e => {}
+                                Some(_) => rows.set_row_data(n, e),
+                                None => rows.push(e),
+                            }
+                        }
+                    }
+                    m.entries
+                }
                 _ => {
                     let signs = l.items.iter().any(|i| i.on.is_some() || i.dot.is_some());
                     model(l.items.iter().map(|i| entry(i, signs)).collect())
                 }
             };
-            let new = ui::Menu { id: l.id, x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries, current: l.current.map_or(-1, |n| n as i32) };
+            let new = ui::Menu { id: l.id, x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries, current: l.current.map_or(-1, |n| n as i32), current_y: l.current.map_or(0.0, |n| l.above(n)) };
             if stays {
                 shown.set_row_data(n, new);
             } else {
@@ -407,7 +487,7 @@ mod tests {
     #[test]
     fn the_way_to_the_menu_beside() {
         let items = vec![Item::new("a", || {}); 5];
-        let l = |x: f32| Level { id: 1, items: items.clone(), at: (0.0, 0.0), other: (0.0, 0.0), width: 0.0, place: (x, 100.0, 150.0), current: None };
+        let l = |x: f32| Level { id: 1, items: items.clone(), source: None, old: Cell::new(false), at: (0.0, 0.0), other: (0.0, 0.0), width: 0.0, place: (x, 100.0, 150.0), current: None };
         let (right, left) = (l(200.0), l(-150.0));
         assert!(right.is_ahead((100.0, 110.0), (110.0, 116.0)) && left.is_ahead((100.0, 110.0), (90.0, 116.0)));
         for to in [(100.0, 116.0), (90.0, 112.0), (101.0, 120.0), (104.0, 90.0)] {

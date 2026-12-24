@@ -35,7 +35,7 @@
 #include "hub.h"
 #include "layout.h"
 #include "look.h"
-#include "favoritesmenu.h"
+#include "buttonmenu.h"
 #include "dialogs.h"
 #include "keyswindow.h"
 #include "logwindow.h"
@@ -104,6 +104,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
     m_sidebar = new Sidebar(horizontal);
     m_sidebar->hide();
     connect(m_sidebar, &Sidebar::openRequested, this, &MainWindow::openHere);
+    connect(m_sidebar, &Sidebar::editFavoriteRequested, this, &MainWindow::editFavorite);
     connect(m_sidebar, &Sidebar::editConnectionRequested, this, [this](const QString &label) { connectDialog(m_active, label); });
     connect(m_sidebar, &Sidebar::tagRequested, this, &MainWindow::filterTag);
     m_split = new QSplitter(Qt::Horizontal, horizontal);
@@ -113,6 +114,10 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
         m_split->addWidget(m_panes[i]);
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
         connect(m_panes[i], &Pane::connectRequested, this, [this](Pane *p) { quickConnect(p); });
+        connect(m_panes[i], &Pane::placeRequested, this, [this, p = m_panes[i]](const QString &id) {
+            if (!openPair(id, true))
+                p->openTab(id);
+        });
         connect(m_panes[i], &Pane::fileOpened, this, [this](const QString &enc) { openFile(enc, shellship_double_click_edits()); });
         connect(m_panes[i], &Pane::allOpened, this, &MainWindow::openAll);
         connect(m_panes[i], &Pane::tabCreated, this, &MainWindow::watchTab);
@@ -274,7 +279,7 @@ void MainWindow::buildActions() {
                 return QIcon::fromTheme(QString::fromLatin1(name));
         return QIcon::fromTheme(QStringLiteral("code-context"));
     }());
-    act("bookmark-new", "add-favorite", [this] { toggleFavorite(); });
+    act("bookmark-new", "add-favorite", [this] { addFavorite(); });
     act("edit-select-all", "select-all", [this] { if (auto *t = activeTab()) t->selectAll(); }, {QKeySequence::SelectAll});
     act("edit-select-invert", "select-invert", [this] { if (auto *t = activeTab()) t->invertSelection(); });
     act("view-filter", "filter", [this] { if (auto *t = activeTab()) t->toggleFilter(); });
@@ -318,15 +323,6 @@ void MainWindow::buildActions() {
             toast(tr("This tab is not on a server"));
     });
     act("network-server", "connection-settings", [this] { connectionSettings(); });
-    m_favoriteConnection = act("starred", "favorite-connection", [this] {
-        TabView *t = activeTab();
-        const QByteArray here = t ? utf8(t->encoded()) : QByteArray();
-        const int is = shellship_server_favorite(here.constData());
-        if (is < 0)
-            toast(tr("This tab is not on a server"));
-        else
-            shellship_server_set_favorite(here.constData(), is == 0);
-    });
     act("help-about", "server-information", [this] { serverInformation(); });
     act("view-list-text", "show-log", [this] { LogWindow::present(this); });
     act("help-keyboard-shortcuts", "shortcuts", [this] {
@@ -515,15 +511,23 @@ void MainWindow::buildToolbar() {
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->popup(m_toolbar->mapToGlobal(pos));
     });
-    m_favorites = new FavoritesMenu(tr("&Favorites"), this);
+    m_favorites = new ButtonMenu(tr("&Favorites"), this);
     m_favorites->setIcon(QIcon::fromTheme(QStringLiteral("starred")));
     connect(m_favorites, &QMenu::aboutToShow, this, &MainWindow::fillFavoritesMenu);
-    connect(m_favorites, &FavoritesMenu::removed, this, &MainWindow::fillFavoritesMenu);
+    connect(m_favorites, &ButtonMenu::changed, this, &MainWindow::fillFavoritesMenu);
+    connect(m_favorites, &ButtonMenu::editRequested, this, &MainWindow::editFavorite);
 
     m_favorites->setObjectName(QStringLiteral("menu-favorites"));
-    ownMenu("favorite-connections", tr("Favorite Connections"), "starred");
-    ownMenu("connections", tr("All Connections"), "network-server");
-    m_connections = ownMenu("connections-button", tr("Connections"), "network-server");
+    m_allConnections = new ButtonMenu(tr("All Connections"), this);
+    m_allConnections->setObjectName(QStringLiteral("menu-connections"));
+    m_allConnections->setIcon(QIcon::fromTheme(QStringLiteral("network-server")));
+    connect(m_allConnections, &QMenu::aboutToShow, this, [this] {
+        m_allConnections->clear();
+        fillMenu(m_allConnections, "connections");
+    });
+    connect(m_allConnections, &ButtonMenu::changed, this, &MainWindow::showTopConnections);
+    m_connections = new ButtonMenu(this);
+    fillMenu(m_connections, "connections-button");
     // The ☰ menu, as Dolphin's while its menu bar is hidden.
     m_appMenu = new QMenu(this);
     fillMenu(m_appMenu, "main");
@@ -844,8 +848,22 @@ void MainWindow::activate(Pane *pane) {
 }
 
 void MainWindow::openHere(const QString &encoded) {
-    if (m_active)
+    if (!openPair(encoded, false) && m_active)
         m_active->openLocation(encoded);
+}
+
+// A favorite with a folder for each pane. False: it is something else.
+bool MainWindow::openPair(const QString &id, bool newTab) {
+    const QStringList both = take(shellship_pair(utf8(id).constData())).split(QChar(0x1f));
+    if (both.size() != 2)
+        return false;
+    for (int i = 0; i < 2; ++i) {
+        if (newTab)
+            m_panes[i]->openTab(both[i]);
+        else
+            m_panes[i]->openLocation(both[i]);
+    }
+    return true;
 }
 
 // ---- dialogs ------------------------------------------------------------------------------
@@ -934,19 +952,6 @@ QString MainWindow::askName(TabView *view, const QString &title, const QString &
     return edit->text().trimmed();
 }
 
-QMenu *MainWindow::ownMenu(const char *name, const QString &title, const char *icon) {
-    auto *menu = new QMenu(title, this);
-    menu->setObjectName(QStringLiteral("menu-") + QLatin1String(name));
-    menu->setIcon(QIcon::fromTheme(QString::fromLatin1(icon)));
-    connect(menu, &QMenu::aboutToShow, this, [this, menu, name] {
-        menu->clear();
-        qDeleteAll(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly));
-        TabView *t = activeTab();
-        fillMenu(menu, name, t && shellship_server_favorite(utf8(t->encoded()).constData()) == 1 ? SHELLSHIP_MENU_FAVORITE : 0);
-    });
-    return menu;
-}
-
 void MainWindow::fillFavoritesMenu() {
     m_favorites->clear();
     for (const QString &line : take(shellship_places()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
@@ -955,27 +960,24 @@ void MainWindow::fillFavoritesMenu() {
             continue;
         QString icon = f[2];
         icon.remove(QLatin1String("-symbolic"));
-        QAction *a = m_favorites->add(QIcon::fromTheme(icon), plain(f[0]), f[3]);
+        QAction *a = m_favorites->addFavorite(QIcon::fromTheme(icon), plain(f[0]), f[3]);
         connect(a, &QAction::triggered, this, [this, enc = f[3]] { openHere(enc); });
     }
     m_favorites->addSeparator();
-    TabView *t = activeTab();
-    const bool fav = t && shellship_is_favorite(utf8(t->encoded()).constData());
-    QAction *toggle = m_favorites->addAction(QIcon::fromTheme(fav ? QStringLiteral("bookmark-remove") : QStringLiteral("bookmark-new")),
-                                             fav ? tr("Remove Current Folder from Favorites") : tr("Add Current Folder to Favorites"));
-    connect(toggle, &QAction::triggered, this, &MainWindow::toggleFavorite);
+    m_favorites->addAction(findChild<QAction *>(QStringLiteral("add-favorite")));
 }
 
-void MainWindow::toggleFavorite() {
-    TabView *t = activeTab();
-    if (!t)
+void MainWindow::addFavorite() {
+    TabView *l = m_panes[0]->current(), *r = m_panes[1]->current();
+    if (!l || !r)
         return;
-    const QByteArray enc = utf8(t->encoded());
-    const bool on = !shellship_is_favorite(enc.constData());
-    shellship_set_favorite(enc.constData(), on);
-    toast(on ? tr("Added “%1” to Favorites").arg(t->display()) : tr("Removed “%1” from Favorites").arg(t->display()));
-    if (m_sidebar->isVisible())
-        m_sidebar->reload();
+    shellship_tool_add_favorite(l->id(), r->id(), m_active == m_panes[1] ? 1 : 0);
+    showTool();
+}
+
+void MainWindow::editFavorite(const QString &id) {
+    if (shellship_tool_edit_favorite(utf8(id).constData()))
+        showTool();
 }
 
 void MainWindow::quickOpen() {
@@ -990,7 +992,7 @@ void MainWindow::quickOpen() {
         if (!t)
             return;
         if (name.isEmpty())
-            m_active->openLocation(enc);
+            openHere(enc);
         else
             t->navigateSelecting(enc, name);
         t->focusList();
@@ -1462,11 +1464,22 @@ void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
         } else if (f[0] == QLatin1String("end")) {
             open.removeLast();
         } else if (f[0] == QLatin1String("sub")) {
-            open << (menu ? menu->addMenu(f[1]) : bar->addMenu(QLatin1Char('&') + f[1]));
-        } else if (f[0] == QLatin1String("group")) {
-            open << menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")), plain(f[1]));
+            auto *sub = new ButtonMenu(menu ? f[1] : QLatin1Char('&') + f[1], at);
+            menu ? menu->addMenu(sub) : bar->addMenu(sub);
+            open << sub;
+        } else if (f[0] == QLatin1String("heading")) {
+            menu->addSection(plain(f[1]));
         } else if (f[0] == QLatin1String("site")) {
-            menu->addAction(QIcon::fromTheme(QStringLiteral("network-server")), plain(f[2]), this, [this, label = f[1]] { openHere(take(shellship_site_location(utf8(label).constData()))); });
+            if (auto *m = qobject_cast<ButtonMenu *>(menu))
+                addSite(m, nullptr, f);
+        } else if (f[0] == QLatin1String("own") && f[1] == QLatin1String("top-connections")) {
+            // In front of the line that follows, each time the menu opens.
+            if (auto *m = qobject_cast<ButtonMenu *>(menu)) {
+                QAction *line = m->addSeparator();
+                m_tops.append({m, line});
+                connect(m, &QMenu::aboutToShow, this, &MainWindow::showTopConnections);
+                connect(m, &ButtonMenu::changed, this, &MainWindow::showTopConnections);
+            }
         } else if (f[0] == QLatin1String("own")) {
             if (auto *m = findChild<QMenu *>(QStringLiteral("menu-") + f[1]))
                 menu->addMenu(m);
@@ -1481,6 +1494,29 @@ void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
             other->setShortcutContext(Qt::WidgetShortcut);
             other->setEnabled(a->isEnabled());
         }
+    }
+}
+
+// A connection as an entry: the row of shellship_menu.
+QAction *MainWindow::addSite(ButtonMenu *menu, QAction *before, const QStringList &f) {
+    QAction *a = menu->addSite(before, plain(f.value(2)), f.value(1), f.value(3) == QLatin1String("1"));
+    connect(a, &QAction::triggered, this, [this, label = f.value(1)] { openHere(take(shellship_site_location(utf8(label).constData()))); });
+    return a;
+}
+
+// The pinned and the most used connections, in the menus that have them.
+void MainWindow::showTopConnections() {
+    m_tops.removeIf([](const Top &t) { return !t.menu; });
+    const QStringList rows = take(shellship_menu("top-connections", 0)).split(QChar(0x1e), Qt::SkipEmptyParts);
+    for (Top &t : m_tops) {
+        if (rows == t.rows)
+            continue;
+        t.rows = rows;
+        qDeleteAll(t.entries);
+        t.entries.clear();
+        for (const QString &row : rows)
+            t.entries << addSite(t.menu, t.line, row.split(QChar(0x1f)));
+        t.line->setVisible(!rows.isEmpty());
     }
 }
 
@@ -1519,8 +1555,6 @@ void MainWindow::contextMenu(TabView *view, const QPoint &pos, bool onItem) {
             facts |= SHELLSHIP_MENU_ARCHIVE;
         fillMenu(&menu, "selection", facts);
     } else {
-        if (shellship_is_favorite(utf8(view->encoded()).constData()))
-            facts |= SHELLSHIP_MENU_FAVORITE;
         fillMenu(&menu, "folder", facts);
         // A way back while the bars are hidden.
         if (!m_toolbarAction->isChecked() || !m_menuBarAction->isChecked())
@@ -1773,7 +1807,6 @@ void MainWindow::showView() {
     TabView *t = activeTab();
     if (!t || !m_sortBy)
         return;
-    m_favoriteConnection->setEnabled(t->remote());
     m_hidden->setChecked(t->viewOption(TabView::ShowHidden) == QLatin1String("1"));
     const QStringList now{t->viewOption(TabView::Mode), t->viewOption(TabView::Sort), t->viewOption(TabView::Descending), t->viewOption(TabView::GroupBy)};
     for (QAction *a : m_viewActions + m_sortBy->actions() + m_groupBy->actions())

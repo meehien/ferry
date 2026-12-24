@@ -1,0 +1,154 @@
+//! The connections in menus. Each has a button to pin it, so these entries are widgets of their own in the places that
+//! actions.rs leaves for them.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk::{gio, glib, prelude::*};
+use shellship_model::actions::{self, Entry};
+use shellship_model::settings::{self, Change};
+
+use crate::layout;
+use crate::vfs::Location;
+
+/// The places: the pinned and the most used ones, and all of them.
+pub const TOP: &str = "connections-top";
+pub const ALL: &str = "connections-all";
+
+/// Fill the places of a menu, and of the menus in it.
+pub fn fill(menu: &impl IsA<gtk::Widget>) {
+    let w = menu.as_ref();
+    if let Some(m) = w.downcast_ref::<gtk::PopoverMenu>() {
+        for (place, which) in [(TOP, "top-connections"), (ALL, "connections")] {
+            // Each menu only knows its own places.
+            if m.menu_model().is_some_and(|m| has(&m, place)) {
+                m.add_child(&list(which), place);
+            }
+        }
+    }
+    let mut next = w.first_child();
+    while let Some(c) = next {
+        next = c.next_sibling();
+        fill(&c);
+    }
+}
+
+fn has(menu: &gio::MenuModel, place: &str) -> bool {
+    (0..menu.n_items()).any(|n| {
+        let own = menu.item_attribute_value(n, "custom", None).is_some_and(|v| v.str() == Some(place));
+        own || menu.item_link(n, gio::MENU_LINK_SECTION).is_some_and(|s| has(&s, place))
+    })
+}
+
+struct Shown {
+    entries: Vec<Entry>,
+    lines: Vec<(gtk::Box, gtk::Button)>,
+}
+
+fn list(which: &'static str) -> gtk::Widget {
+    let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["shellship-sites"]).build();
+    let shown = Rc::new(RefCell::new(Shown { entries: Vec::new(), lines: Vec::new() }));
+    let weak = all.downgrade();
+    let show = Rc::new(move || {
+        if let Some(b) = weak.upgrade() {
+            show(&b, which, &mut shown.borrow_mut());
+        }
+    });
+    let s = show.clone();
+    all.connect_map(move |_| s());
+    let weak = all.downgrade();
+    settings::listen(move |change| {
+        let Some(b) = weak.upgrade() else { return false };
+        if change == Change::Favorites && b.is_mapped() {
+            // Later: this can come from one of its buttons.
+            let show = show.clone();
+            glib::idle_add_local_once(move || show());
+        }
+        true
+    });
+    if which == "top-connections" {
+        return all.upcast();
+    }
+    // Room for the scroll bar beside the pins.
+    all.set_margin_end(layout::units(2));
+    gtk::ScrolledWindow::builder().child(&all).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).propagate_natural_width(true).max_content_height(layout::lines(26)).build().upcast()
+}
+
+fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
+    let new = actions::connections(which);
+    let names = |all: &[Entry]| all.iter().map(|e| if let Entry::Site(label, title, _) = e { Entry::Site(label.clone(), title.clone(), false) } else { e.clone() }).collect::<Vec<_>>();
+    let pins = new.iter().filter_map(|e| if let Entry::Site(_, _, pinned) = e { Some(*pinned) } else { None });
+    // Only the pins are different: the lines stay, and so does the place that the user has scrolled to.
+    if !new.is_empty() && names(&new) == names(&shown.entries) {
+        for ((line, pin), on) in shown.lines.iter().zip(pins) {
+            set_pin(line, pin, on);
+        }
+        shown.entries = new;
+        return;
+    }
+    while let Some(c) = b.first_child() {
+        b.remove(&c);
+    }
+    shown.lines.clear();
+    for e in &new {
+        match e {
+            Entry::Heading(t) => b.append(&gtk::Label::builder().label(t).xalign(0.0).css_classes(["heading"]).build()),
+            Entry::Site(label, title, pinned) => {
+                let (line, pin) = site(label, title);
+                set_pin(&line, &pin, *pinned);
+                b.append(&line);
+                shown.lines.push((line, pin));
+            }
+            _ => {}
+        }
+    }
+    if which == "top-connections" && !new.is_empty() {
+        b.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
+    if which == "connections" && new.is_empty() {
+        b.append(&gtk::Label::builder().label("No connections yet").css_classes(["heading"]).build());
+    }
+    shown.entries = new;
+}
+
+fn set_pin(line: &gtk::Box, pin: &gtk::Button, on: bool) {
+    pin.set_tooltip_text(Some(if on { "Unpin" } else { "Pin" }));
+    if on {
+        line.add_css_class("pinned");
+    } else {
+        line.remove_css_class("pinned");
+    }
+}
+
+fn site(label: &str, title: &str) -> (gtk::Box, gtk::Button) {
+    let line = gtk::Box::builder().css_classes(["line"]).build();
+    let open = gtk::Button::builder().css_classes(["flat"]).hexpand(true).build();
+    open.set_child(Some(&gtk::Label::builder().label(title).xalign(0.0).build()));
+    let l = label.to_string();
+    open.connect_clicked(move |b| {
+        let Some(s) = shellship_model::sites::all().into_iter().find(|s| s.label == l) else { return };
+        let id = Location::Remote { server: s.server, path: String::new() }.encode();
+        let window = b.root();
+        // The menu, and those that it belongs to.
+        let mut at = b.parent();
+        while let Some(w) = at {
+            if let Some(p) = w.downcast_ref::<gtk::Popover>() {
+                p.popdown();
+            }
+            at = w.parent();
+        }
+        if let Some(w) = window {
+            crate::favorites::open_action(&w, &id);
+        }
+    });
+    let pin = gtk::Button::builder().child(&crate::icons::small("pin", 14)).valign(gtk::Align::Center).css_classes(["flat"]).build();
+    let l = label.to_string();
+    pin.connect_clicked(move |_| {
+        if let Some(s) = shellship_model::sites::all().into_iter().find(|s| s.label == l) {
+            shellship_model::sites::pin(&s.server, !s.pinned);
+        }
+    });
+    line.append(&open);
+    line.append(&pin);
+    (line, pin)
+}

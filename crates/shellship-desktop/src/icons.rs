@@ -16,8 +16,8 @@ const WINDOW: &[(&str, &str)] = &[
     ("window-close", "M3.5 3.5l9 9M12.5 3.5l-9 9"),
 ];
 
-/// The star of what is among the favorites.
-const FULL_STAR: &str = "star-full";
+/// Filled: the pin of a connection that has one.
+const FULL_PIN: &str = "pin-full";
 
 macro_rules! files {
     ($($name:literal),*) => { &[$(($name, include_bytes!(concat!("../icons/", $name, ".svg")))),*] };
@@ -34,7 +34,7 @@ thread_local! {
 /// It follows the colour of the text.
 #[must_use]
 pub fn plain(name: &str) -> bool {
-    name == FULL_STAR || shellship_model::icons::path(name).is_some() || WINDOW.iter().any(|(n, _)| *n == name)
+    name == FULL_PIN || shellship_model::icons::path(name).is_some() || WINDOW.iter().any(|(n, _)| *n == name)
 }
 
 /// `folder` is the colour of folders, `side` the size on the screen in pixels. It is drawn here once: an SVG would be
@@ -51,7 +51,7 @@ fn make(name: &str, folder: Color, side: i32) -> Image {
         let c = |v: u8| f32::from(v) / 255.0;
         shellship_model::theme::folder_svg(shellship_model::theme::Rgb(c(folder.red()), c(folder.green()), c(folder.blue())))
     } else if let Some(svg) = shellship_model::icons::svg(name.trim_end_matches("-full"), "#fff") {
-        if name == FULL_STAR { svg.replace("fill=\"none\"", "fill=\"#fff\"") } else { svg }
+        if name == FULL_PIN { svg.replace("fill=\"none\"", "fill=\"#fff\"") } else { svg }
     } else if let Some((_, d)) = WINDOW.iter().find(|(n, _)| *n == name) {
         format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="{d}" fill="none" stroke="#fff" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##)
     } else {
@@ -81,6 +81,7 @@ pub fn of(desktop: &str) -> &'static str {
         "preferences-system-symbolic" => "settings",
         "applications-graphics-symbolic" => "palette",
         "view-list-symbolic" => "view-columns",
+        "view-dual-symbolic" => "panes",
         "shellship-toolbar-symbolic" => "toolbar",
         "input-keyboard-symbolic" => "keyboard",
         "network-wired-symbolic" => "network",
@@ -105,7 +106,7 @@ mod tests {
 
     #[test]
     fn every_picture_can_be_drawn() {
-        for name in shellship_model::icons::LINES.iter().chain(WINDOW).map(|l| l.0).chain(FILES.iter().map(|f| f.0)).chain(["folder", FULL_STAR]) {
+        for name in shellship_model::icons::LINES.iter().chain(WINDOW).map(|l| l.0).chain(FILES.iter().map(|f| f.0)).chain(["folder", FULL_PIN]) {
             for side in [14, 16, 33, 64] {
                 let size = get(name, Color::from_rgb_u8(1, 2, 3), side).size();
                 assert_eq!((size.width, size.height), (side as u32, side as u32), "{name}");

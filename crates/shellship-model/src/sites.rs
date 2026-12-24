@@ -19,8 +19,8 @@ type Values = BTreeMap<String, String>;
 
 /// Set for connections that the user saved.
 const SAVED: &str = "saved";
-/// Set for those in the menu of favorites.
-const FAVORITE: &str = "favorite";
+/// Set for those that are always in the menu of connections.
+const PINNED: &str = "favorite";
 
 enum Kind {
     Text { hint: &'static str },
@@ -84,7 +84,7 @@ const FIELDS: [Field; 25] = [
     field("address-family", "Network", "Internet protocol", "", Kind::Choice(|| pairs(FAMILY)), |v| one_of(FAMILY, v), true),
     // Not shown.
     field(SAVED, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),
-    field(FAVORITE, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),
+    field(PINNED, "", "", "", Kind::Shared, |v| one_of(&[("true", "")], v), false),
 ];
 
 const COMPRESSION: &[(&str, &str)] = &[("", "As in ~/.ssh/config"), ("yes", "On"), ("no", "Off")];
@@ -228,7 +228,8 @@ pub struct Site {
     pub note: String,
     /// It can be deleted here. Others are in ~/.ssh/config.
     pub saved: bool,
-    pub favorite: bool,
+    /// Always in the menu of connections.
+    pub pinned: bool,
 }
 
 impl Site {
@@ -258,7 +259,7 @@ pub fn all() -> Vec<Site> {
             colour: get("colour"),
             note: get("note"),
             saved: !alias,
-            favorite: !get(FAVORITE).is_empty(),
+            pinned: !get(PINNED).is_empty(),
         })
     };
     let mut out: Vec<Site> = settings::peek(|s| {
@@ -360,20 +361,63 @@ pub fn tip(s: &Site) -> String {
     [label, s.note.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-pub fn is_favorite(server: &Server) -> bool {
-    !value(&server.label(), FAVORITE).is_empty()
+/// So many are in the menu itself. More are only there when they are pinned.
+const TOP: usize = 5;
+/// After so many seconds a use counts half.
+const HALF: f64 = 30.0 * 24.0 * 3600.0;
+
+fn score((score, at): (f64, i64), now: i64) -> f64 {
+    score * 0.5f64.powf((now - at).max(0) as f64 / HALF)
 }
 
-/// Put a connection in the menu of favorites, or take it out. One that was not saved is saved with it.
-pub fn set_favorite(server: &Server, on: bool) {
+/// The user has connected to it.
+pub(crate) fn visited(label: &str) {
+    let now = crate::fmt::now_secs();
+    settings::update(Change::Session, |s| {
+        let v = s.visits.entry(label.into()).or_insert((0.0, now));
+        *v = (score(*v, now) + 1.0, now);
+    });
+}
+
+/// Those of the menu itself: the pinned ones by name, then the most used ones while there is room.
+#[must_use]
+pub fn top() -> Vec<Site> {
+    let (mut pinned, others): (Vec<Site>, Vec<Site>) = all().into_iter().partition(|s| s.pinned);
+    pinned.sort_by_key(|s| s.title.to_lowercase());
+    let now = crate::fmt::now_secs();
+    let (visits, recent) = settings::peek(|s| (s.visits.clone(), s.recent.clone()));
+    // Without a count, the folders that were open last say something.
+    let recent: Vec<String> = recent.iter().filter_map(|r| Some(Location::decode(r)?.server()?.label())).collect();
+    let mut used: Vec<(f64, usize, Site)> = others
+        .into_iter()
+        .filter_map(|s| {
+            let last = recent.iter().position(|r| *r == s.label);
+            let often = visits.get(&s.label).map(|v| score(*v, now));
+            (often.is_some() || last.is_some()).then(|| (often.unwrap_or(0.0), last.unwrap_or(usize::MAX), s))
+        })
+        .collect();
+    used.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let room = TOP.saturating_sub(pinned.len());
+    pinned.extend(used.into_iter().take(room).map(|(_, _, s)| s));
+    pinned
+}
+
+/// A group's name as a heading: "Work / Web".
+#[must_use]
+pub fn heading(group: &str) -> String {
+    if group == SSH_CONFIG { group.into() } else { group.replace('/', " / ") }
+}
+
+/// A connection stays in the menu, or no longer. One that was not saved is saved with it.
+pub fn pin(server: &Server, on: bool) {
     let label = server.label();
     let alias = crate::sshconfig::hosts().contains(&label);
     change_values(&label, |m| {
         if !on {
-            m.remove(FAVORITE);
+            m.remove(PINNED);
             return;
         }
-        m.insert(FAVORITE.into(), "true".into());
+        m.insert(PINNED.into(), "true".into());
         if !alias {
             m.insert(SAVED.into(), "true".into());
         }
@@ -433,6 +477,7 @@ pub(crate) fn keys_moved(files: &[(std::path::PathBuf, std::path::PathBuf)]) {
 pub fn remove(label: &str) {
     settings::update(Change::Favorites, |s| {
         s.servers.remove(label);
+        s.visits.remove(label);
     });
     crate::places::forget_summaries();
 }
@@ -492,7 +537,7 @@ impl Draft {
             n.push_str(" (copy)");
         }
         d.values.remove(SAVED);
-        d.values.remove(FAVORITE);
+        d.values.remove(PINNED);
         d.before = Values::new();
         d
     }
@@ -645,6 +690,9 @@ impl Draft {
         settings::update(Change::Favorites, |s| {
             if let Some(old) = moved.as_ref().filter(|_| !from_alias) {
                 s.servers.remove(old);
+                if let Some(v) = s.visits.remove(old) {
+                    s.visits.insert(label.clone(), v);
+                }
                 move_favorites(s, old, &server);
             }
             if new.is_empty() {
@@ -689,11 +737,11 @@ impl Editor {
         self.drafts.entry(self.shown.clone()).or_insert_with(|| Draft::load(label.as_deref()))
     }
 
-    /// Put a connection among the favorites or take it out, also in what is being edited.
-    pub fn favorite(&mut self, server: &Server, on: bool) {
-        set_favorite(server, on);
+    /// Pin a connection or take the pin away, also in what is being edited.
+    pub fn pin(&mut self, server: &Server, on: bool) {
+        self::pin(server, on);
         let label = server.label();
-        let stored = [FAVORITE, SAVED].map(|k| (k, value(&label, k)));
+        let stored = [PINNED, SAVED].map(|k| (k, value(&label, k)));
         if let Some(d) = self.drafts.get_mut(&Some(label)) {
             for m in [&mut d.values, &mut d.before] {
                 for (k, v) in &stored {
@@ -741,10 +789,14 @@ impl Editor {
 
 /// Favorites on a server follow it to its new address.
 fn move_favorites(s: &mut settings::Settings, old: &str, new: &Server) {
+    let moved = |l: Location| match l {
+        Location::Remote { server, path } if server.label() == old => Location::Remote { server: new.clone(), path },
+        l => l,
+    };
     for f in &mut s.favorites {
-        let Some(Location::Remote { server, path }) = Location::decode(f) else { continue };
-        if server.label() == old {
-            let to = Location::Remote { server: new.clone(), path }.encode();
+        let Some((loc, right)) = crate::places::decode(f) else { continue };
+        let to = crate::places::encode(&moved(loc), right.map(moved).as_ref());
+        if to != *f {
             if let Some(name) = s.favorite_names.remove(f) {
                 s.favorite_names.insert(to.clone(), name);
             }
@@ -867,12 +919,16 @@ pub(crate) mod tests {
 
             // A new address takes the favorites along.
             let fav = |host: &str| Location::Remote { server: Server::new(host), path: "/srv".into() };
-            crate::places::replace_favorite(&fav("me@box"), &fav("me@box"), "Files");
+            crate::places::save(None, &fav("me@box").encode(), "Files");
+            let pair = |s: &str| crate::places::encode(&Location::Local("/a".into()), Some(&fav(s)));
+            crate::places::save(None, &pair("me@box"), "Both");
+            visited("me@box");
             d.set("host", "box2");
             d.save(true).unwrap();
             assert!(value("me@box", "name").is_empty());
             assert_eq!((value("me@box2", "name").as_str(), d.label()), ("My box", Some("me@box2")));
-            assert_eq!(settings::get().favorites, [fav("me@box2").encode()]);
+            assert_eq!(settings::get().favorites, [fav("me@box2").encode(), pair("me@box2")]);
+            assert!(settings::peek(|s| s.visits.keys().eq(["me@box2"]) && s.favorite_names[&pair("me@box2")] == "Both"));
             assert_eq!(settings::get().favorite_names[&fav("me@box2").encode()], "Files");
             // Not over another one.
             d.set("host", "alone");
@@ -906,31 +962,60 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn favorites() {
+    fn pins() {
         alone("Host web\n", |_| {
             let mut e = Editor::default();
             e.show(None);
             e.draft().set("host", "box");
             e.save(true).unwrap();
             e.draft().set("note", "typed");
-            e.favorite(&Server::new("box"), true);
-            assert!(is_favorite(&Server::new("box")) && e.unsaved() == 1);
+            let is = |label: &str| !value(label, PINNED).is_empty();
+            e.pin(&Server::new("box"), true);
+            assert!(is("box") && e.unsaved() == 1);
             e.save(true).unwrap();
-            assert!(is_favorite(&Server::new("box")) && value("box", "note") == "typed");
+            assert!(is("box") && value("box", "note") == "typed");
             // One of ~/.ssh/config is no saved connection, so there is nothing to delete.
             e.show(Some("web"));
-            e.favorite(&Server::new("web"), true);
-            assert!(is_favorite(&Server::new("web")) && !e.draft().saved());
+            e.pin(&Server::new("web"), true);
+            assert!(is("web") && !e.draft().saved());
             // Only connected so far, and an alias.
-            set_favorite(&Server::new("guest"), true);
-            set_favorite(&Server::new("web"), true);
+            pin(&Server::new("guest"), true);
+            pin(&Server::new("web"), true);
             settings::forget();
             let of = |f: fn(&Site) -> bool| all().into_iter().filter(f).map(|s| s.label).collect::<Vec<_>>();
-            assert_eq!(of(|s| s.favorite), ["box", "guest", "web"]);
+            assert_eq!(of(|s| s.pinned), ["box", "guest", "web"]);
             assert_eq!(of(|s| s.saved), ["box", "guest"]);
-            set_favorite(&Server::new("web"), false);
+            pin(&Server::new("web"), false);
             assert!(settings::peek(|s| !s.servers.contains_key("web")));
-            assert!(Draft::load(Some("box")).duplicate().get(FAVORITE).is_empty());
+            assert!(Draft::load(Some("box")).duplicate().get(PINNED).is_empty());
+        });
+    }
+
+    #[test]
+    fn what_is_in_the_menu() {
+        alone("Host web\n", |_| {
+            for h in ["a", "b", "c", "d", "e", "f"] {
+                draft(&[("host", h)]).save(true).unwrap();
+            }
+            let now = || top().into_iter().map(|s| s.label).collect::<Vec<_>>().join(" ");
+            assert_eq!(now(), "");
+            // The last ones, until something is known about how often.
+            settings::update(Change::Session, |s| s.recent = ["d", "b", "gone"].map(|h| Location::Remote { server: Server::new(h), path: "/x".into() }.encode()).to_vec());
+            assert_eq!(now(), "d b");
+            for h in ["a", "web", "web", "c", "c", "c", "gone"] {
+                visited(h);
+            }
+            assert_eq!(now(), "c web a d b");
+            pin(&Server::new("f"), true);
+            settings::forget();
+            assert_eq!(now(), "f c web a d");
+            // An old use counts less.
+            settings::update(Change::Session, |s| s.visits.get_mut("c").unwrap().1 -= 100 * 24 * 3600);
+            assert_eq!(now(), "f web a c d");
+            for h in ["a", "b", "c", "d", "e"] {
+                pin(&Server::new(h), true);
+            }
+            assert_eq!(now(), "a b c d e f", "all that are pinned, and no others");
         });
     }
 
@@ -1058,7 +1143,7 @@ pub(crate) mod tests {
             assert_eq!(rows.iter().take(4).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["name", "host", "port", "user"]);
             assert_eq!(rows.iter().filter(|r| r.changed).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tar-folders"]);
             for (i, r) in rows.iter().enumerate() {
-                assert!(!r.title.is_empty() && !r.help.ends_with('.') && r.id != SAVED && r.id != FAVORITE, "{r:?}");
+                assert!(!r.title.is_empty() && !r.help.ends_with('.') && r.id != SAVED && r.id != PINNED, "{r:?}");
                 assert!(!rows[..i].iter().any(|o| o.id == r.id));
                 // Each section in one piece.
                 assert!(i == 0 || rows[i - 1].section == r.section || !rows[..i].iter().any(|o| o.section == r.section));

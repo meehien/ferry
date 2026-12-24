@@ -105,7 +105,7 @@ fn edit<T>(f: impl FnOnce(&mut Editor) -> T) -> T {
 }
 
 /// The list, for connections with these words: depth, title, label (empty: a group), the group for
-/// [`shellship_site_fold`], whether it is open, id of the colour tag, tip, connected, and favorite.
+/// [`shellship_site_fold`], whether it is open, id of the colour tag, tip, connected, and pinned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
     let flag = |b: bool| if b { "1" } else { "0" };
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
         let depth = l.depth.to_string();
         match &l.site {
             None => [&depth, &l.title, "", &l.group, flag(l.open), "", "", "0", "0"].join(FIELD),
-            Some(s) => [&depth, &l.title, &s.label, "", "0", &s.colour, &sites::tip(s), flag(shellship_model::conn::peek(&s.server).is_some()), flag(s.favorite)].join(FIELD),
+            Some(s) => [&depth, &l.title, &s.label, "", "0", &s.colour, &sites::tip(s), flag(shellship_model::conn::peek(&s.server).is_some()), flag(s.pinned)].join(FIELD),
         }
     };
     out(sites::lines(&unsafe { arg(words) }).into_iter().map(line).collect::<Vec<_>>().join(ROW))
@@ -128,11 +128,11 @@ fn site(label: &str) -> Option<sites::Site> {
     sites::all().into_iter().find(|s| s.label == label)
 }
 
-/// Among the favorites, or not.
+/// Always in the menu, or not.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_site_favorite(label: *const c_char, on: bool) {
+pub unsafe extern "C" fn shellship_site_pin(label: *const c_char, on: bool) {
     if let Some(s) = site(&unsafe { arg(label) }) {
-        edit(|e| e.favorite(&s.server, on));
+        edit(|e| e.pin(&s.server, on));
     }
 }
 
@@ -140,19 +140,6 @@ pub unsafe extern "C" fn shellship_site_favorite(label: *const c_char, on: bool)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_site_location(label: *const c_char) -> *mut c_char {
     out(site(&unsafe { arg(label) }).map(|s| Location::Remote { server: s.server, path: String::new() }.encode()).unwrap_or_default())
-}
-
-/// Is the server of an encoded location a favorite? -1: it is on this computer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_server_favorite(encoded: *const c_char) -> i32 {
-    server(&unsafe { arg(encoded) }).map_or(-1, |s| i32::from(sites::is_favorite(&s)))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_server_set_favorite(encoded: *const c_char, on: bool) {
-    if let Some(s) = server(&unsafe { arg(encoded) }) {
-        sites::set_favorite(&s, on);
-    }
 }
 
 fn server(encoded: &str) -> Option<Server> {

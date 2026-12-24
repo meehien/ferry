@@ -173,9 +173,9 @@ fn everything_is_pressed_where_it_is() {
     }
     // A tab goes to the other pane, where it is let go. It is held in the middle: macOS has the close button at the left.
     let own = a.mac();
+    let [l, r] = a.panes();
     for mac in [!own, own] {
         a.set_mac(mac);
-        let [l, r] = a.panes();
         let extra = l.open(a.tab().loc());
         stage::settle();
         let _ = s.draw();
@@ -279,6 +279,53 @@ fn everything_is_pressed_where_it_is() {
     assert!(a.menus.is_open() && folders() == before - 1);
     a.menus.close();
     stage::settle();
+    let _ = s.draw();
+    // The menu of connections has all of them in one list, and the pin of one brings it to the front. Both menus stay.
+    let shown = |level: usize| {
+        let entries = a.menus.model().row_data(level).expect("a menu").entries;
+        entries.iter().filter(|e| !e.line).map(|e| e.label.to_string()).collect::<Vec<_>>()
+    };
+    let point_at = |label: &str| {
+        let b = button(label);
+        stage::point(&s.window, b.absolute_position().x + 20.0, b.absolute_position().y + b.size().height / 2.0);
+        stage::settle();
+        let _ = s.draw();
+    };
+    on(&s, "Connections");
+    let first = ["Manage Connections…", "Connect to Server…"];
+    assert_eq!(shown(0), [&first[..], &["Raspberry Pi", "web", "All Connections"]].concat());
+    on(&s, "All Connections");
+    let _ = s.draw();
+    assert_eq!(shown(1), ["Raspberry Pi", "Work", "Backup", "Work / Web", "Staging", "web", "~/.ssh/config", "database", "archive-of-the-department"]);
+    point_at("Backup");
+    on(&s, "Pin “Backup”");
+    let _ = s.draw();
+    assert_eq!(shown(0), [&first[..], &["Backup", "Raspberry Pi", "web", "All Connections"]].concat());
+    on(&s, "Unpin “Backup”");
+    let _ = s.draw();
+    assert!(a.menus.model().row_count() == 2 && shown(0).len() == 5);
+    a.menus.close();
+    stage::settle();
+    // A favorite can be a pair: it has a folder for each pane, and a name.
+    let at = |p: &str| shellship_model::vfs::Location::Local(s.home.join(p));
+    let (left, right) = (at("Documents/Reports"), at("Projects/website"));
+    l.tab().browser.navigate(left.clone());
+    r.tab().browser.navigate(right.clone());
+    a.activate(1);
+    stage::settle();
+    let _ = s.draw();
+    on(&s, "Favorites");
+    on(&s, "Add to Favorites…");
+    a.sheets.top().expect("a form").sheet.clone().set("name", "Both of them");
+    let _ = s.draw();
+    on(&s, "Add");
+    l.tab().browser.navigate(at("Music"));
+    r.tab().browser.navigate(at("Music"));
+    stage::settle();
+    let _ = s.draw();
+    on(&s, "Favorites");
+    on(&s, "Both of them");
+    assert_eq!((l.tab().loc(), r.tab().loc(), a.active()), (left, right, 1));
     let _ = s.draw();
     // An item of the toolbar is dragged from one part to another.
     let row = |label: &str| {

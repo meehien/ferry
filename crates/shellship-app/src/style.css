@@ -283,7 +283,7 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 /* ---- connections --------------------------------------------------------- */
 .shellship-connections > row { min-height: 26px; padding: 0 8px; margin: 0 6px; border-radius: 6px; }
 .shellship-connections .group label { font-weight: 600; }
-.shellship-connections .star { color: var(--shellship-star); }
+.shellship-connections .pin { color: var(--shellship-icon); }
 .shellship-connections .status-dot.offline { box-shadow: none; }
 
 .shellship-above-buttons > toast { margin-bottom: 58px; }
@@ -376,6 +376,15 @@ popover.menu modelbutton,
 popover listview > row,
 popover list > row { border-radius: 6px; }
 popover.menu separator { margin: 4px 0; }
+/* Connections, which have a button of their own for the pin. */
+.shellship-sites .line > button { font-weight: normal; border-radius: 6px; min-height: 32px; padding: 0 12px; }
+.shellship-sites .line { border-radius: 6px; }
+.shellship-sites .line:hover, .shellship-sites .line:focus-within { background-color: var(--shellship-hover); }
+.shellship-sites .line > button:first-child { background: none; }
+.shellship-sites .line > button:last-child { min-width: 24px; min-height: 24px; padding: 0; margin: 1px; opacity: 0; }
+.shellship-sites .line:hover > button:last-child, .shellship-sites .line:focus-within > button:last-child, .shellship-sites .line.pinned > button:last-child { opacity: 1; }
+.shellship-sites .line:not(.pinned) > button:last-child { color: var(--shellship-faint); }
+.shellship-sites .heading { font-weight: 600; color: var(--shellship-faint); padding: 6px 12px 2px 12px; }
 
 /* The sign with something to know (layout::hint). */
 .shellship-hint { opacity: 0.45; }

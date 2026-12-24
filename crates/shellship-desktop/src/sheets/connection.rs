@@ -222,7 +222,7 @@ impl Sheet for Window {
                     colour: crate::list::tag_colour(&s.colour),
                     on: shown.as_ref() == Some(&s.label),
                     sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
-                    star: s.favorite,
+                    pinned: s.pinned,
                     tip: sites::tip(&s).into(),
                     ..row
                 }
@@ -293,11 +293,11 @@ impl Sheet for Window {
             Item::new(label, move || me.clone().button(id, (0.0, 0.0)))
         };
         let me = self.clone();
-        let star = Item::new(if site.favorite { "Remove from Favorites" } else { "Add to Favorites" }, move || {
-            me.editor.borrow_mut().favorite(&site.server, !site.favorite);
+        let pin = Item::new(if site.pinned { "Unpin From Menu" } else { "Pin to Menu" }, move || {
+            me.editor.borrow_mut().pin(&site.server, !site.pinned);
             app().change(SHEETS | SIDE);
         });
-        vec![item("connect", "Connect"), star, Item::line(), item("copy", "Duplicate"), item("remove", "Delete…").when(saved)]
+        vec![item("connect", "Connect"), pin, Item::line(), item("copy", "Duplicate"), item("remove", "Delete…").when(saved)]
     }
     fn side_find(self: Rc<Self>, text: &str) {
         self.search.replace(text.into());

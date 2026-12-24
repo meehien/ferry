@@ -25,6 +25,11 @@ QSize ShellShipStyle::sizeFromContents(ContentsType type, const QStyleOption *op
     return s;
 }
 
+int ShellShipStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const {
+    // One that is too high scrolls, rather than having columns.
+    return hint == SH_Menu_Scrollable ? 1 : QProxyStyle::styleHint(hint, option, widget, data);
+}
+
 void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
     // The tab of a pane: a bar above it in the pane that is used, and none in the other one (Breeze has one in both).
     const auto *tab = element == CE_TabBarTabShape ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;

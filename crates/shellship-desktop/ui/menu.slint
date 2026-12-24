@@ -32,7 +32,7 @@ component EntryRow inherits Rectangle {
     // In a colour of its own: opacity would need a picture of its own for each such line.
     property <color> fg: e.heading ? C.secondary : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
     // Beside the buttons
-    property <length> own: self.width - (e.edits && current ? 48px + M.unit : 0);
+    property <length> own: self.width - (e.edits && current ? 48px + M.unit : e.pins && (current || e.pinned) ? 24px + M.unit : 0);
     if !e.line: Rectangle {
         x: 0;
         width: root.own;
@@ -56,6 +56,7 @@ component EntryRow inherits Rectangle {
         Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
         if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : e.enabled ? C.secondary : C.secondary.transparentize(0.55); } }
         if e.edits: Rectangle { width: 48px; }
+        if e.pins: Rectangle { width: 24px; }
         if e.sub: VerticalLayout { alignment: center; Picture { name: "right"; size: 14px; tone: current ? C.on-accent : C.secondary; } }
     }
     TouchArea {
@@ -71,6 +72,12 @@ component EntryRow inherits Rectangle {
         width: 48px;
         VerticalLayout { alignment: center; EntryButton { sign: "edit"; label: "Edit “" + e.label + "”"; tone: root.fg; clicked => { root.press("edit"); } } }
         VerticalLayout { alignment: center; EntryButton { sign: "close"; label: "Remove “" + e.label + "”"; tone: root.fg; clicked => { root.press("remove"); } } }
+    }
+    if e.pins && (current || e.pinned): VerticalLayout {
+        x: parent.width - self.width - M.unit;
+        width: 24px;
+        alignment: center;
+        EntryButton { sign: e.pinned ? "pin-full" : "pin"; label: (e.pinned ? "Unpin “" : "Pin “") + e.label + "”"; tone: current ? root.fg : C.secondary; clicked => { root.press("pin"); } }
     }
 }
 
@@ -99,7 +106,13 @@ export component MenuPanel inherits Rectangle {
     changed y => { Act.menu-place(root.level, root.x, root.y, root.width); }
     changed width => { Act.menu-place(root.level, root.x, root.y, root.width); }
     TouchArea { }
-    Flickable {
+    // The entry that the arrow keys go to is seen.
+    property <length> at: menu.current >= 0 ? menu.current-y : -1px;
+    changed at => {
+        if (self.at >= 0 && -view.content-y > self.at) { view.content-y = -self.at; }
+        if (self.at >= 0 && self.at + 24px + view.content-y > view.height) { view.content-y = view.height - self.at - 24px; }
+    }
+    view := Flickable {
         x: M.unit;
         y: M.unit;
         width: parent.width - 2 * M.unit;
@@ -118,6 +131,15 @@ export component MenuPanel inherits Rectangle {
                 press(what) => { Act.menu-button(root.level, i, what); }
             }
         }
+    }
+    // How far it is, when not all of it fits.
+    if wanted > self.height: Rectangle {
+        x: parent.width - 5px;
+        y: M.unit + (view.height - self.height) * (-view.content-y / (list.preferred-height - view.height));
+        width: 3px;
+        height: max(24px, view.height * view.height / list.preferred-height);
+        border-radius: 1.5px;
+        background: C.text.transparentize(0.6);
     }
 }
 

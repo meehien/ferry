@@ -177,7 +177,11 @@ fn own_settings(home: &Path) {
         s.editors = vec![fields(&[("id", "b1"), ("files", "*.html, *.css"), ("command", "code --wait {file}")])];
     });
     let at = |p: &str| Location::Local(home.join(p));
-    settings::update(Change::Favorites, |s| s.favorites = vec![at("Projects/website").encode(), at("Documents/Reports").encode()]);
+    settings::update(Change::Favorites, |s| {
+        let site = shellship_model::places::encode(&at("Projects/website"), Some(&Location::Remote { server: shellship_model::vfs::Server::new("web"), path: "/srv/www".into() }));
+        s.favorite_names.insert(site.clone(), "Website".into());
+        s.favorites = vec![site, at("Projects/website").encode(), at("Documents/Reports").encode()];
+    });
     settings::update(Change::Favorites, |s| {
         for (label, values) in [
             ("web", &[("group", "Work/Web"), ("favorite", "true"), ("colour", "green")][..]),
@@ -328,7 +332,7 @@ pub fn scenes() -> Vec<Scene> {
         a.menus.hover(0, 4, (0.0, 0.0));
     }));
     add("menu-of-connections", Box::new(|a| {
-        a.menus.open(act::entries(shellship_model::actions::connections_button(false)), (420.0, 60.0), 0.0, 0.0);
+        a.menus.open_live(|| act::entries(shellship_model::actions::connections_button()), (420.0, 60.0), 0.0);
         settle();
         let n = a.menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
         a.menus.hover(0, n.expect("all connections"), (0.0, 0.0));
@@ -402,7 +406,7 @@ pub fn scenes() -> Vec<Scene> {
     add("connect", run("connect"));
     add("connections", run("manage-connections"));
     add("menu-of-favorites", Box::new(|a| {
-        a.menus.open(bars::favorites(), (420.0, 60.0), 0.0, 0.0);
+        a.menus.open_live(bars::favorites, (420.0, 60.0), 0.0);
         a.menus.hover(0, 0, (0.0, 0.0));
     }));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
@@ -426,7 +430,8 @@ pub fn scenes() -> Vec<Scene> {
     add("workspaces", run("workspaces"));
     add("shortcuts", run("shortcuts"));
     add("about", run("about"));
-    add("favorite", Box::new(|a| sheets::small::favorite(&a.tab().loc())));
+    add("add-favorite", run("add-favorite"));
+    add("favorite", Box::new(|_| bars::edit_favorite(&settings::peek(|s| s.favorites[0].clone()))));
     add("command", Box::new(|_| sheets::command::open(shellship_model::commands::List::Commands, Some("a1"))));
     add("editor", Box::new(|_| sheets::command::open(shellship_model::commands::List::Editors, None)));
     add("errors", Box::new(|_| sheets::small::errors(&["/srv/www/a: Permission denied".into(), "/srv/www/b: No space left on device".into()])));

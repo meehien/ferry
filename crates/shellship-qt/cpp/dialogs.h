@@ -1,5 +1,5 @@
-// The smaller windows: Get Info, Server Information, Preview, Workspaces, Quick Select, Edit
-// Favorite, Keyboard Shortcuts.
+// The smaller windows: Get Info, Server Information, Preview, Workspaces, Quick Select,
+// Keyboard Shortcuts.
 #pragma once
 
 #include <QDialog>
@@ -81,5 +81,3 @@ public:
     explicit ServerInfoDialog(TabView *view, QWidget *parent = nullptr);
 };
 
-// Edit Favorite: name, computer or server, folder. Returns true when changed.
-bool editFavoriteDialog(const QString &encoded, QWidget *parent);

@@ -28,11 +28,11 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **Shortcuts:** Settings > Shortcuts changes the keys of every action. ShellShip asks before it takes keys from another action or command.
 - **Confirmations:** Settings > General lists what ShellShip asks before it does something (e.g. delete, or quit during transfers), and each can be turned off. What happens when a file already exists at the target is in Settings > Transfers. The question before a permanent delete always stays, because that cannot be undone.
 - **Portable mode:** with a folder `shellship-data` beside the program, the settings, the queue and the key store are kept in it. On Windows ShellShip makes this folder at the first start and takes over the settings from the profile, except below `Program Files` or where it can't write. Keys are only stored encrypted there, and saved passwords stay in the computer's own password store. On a removable drive (and in portable mode on Linux and macOS) `~/.ssh/config` is not changed, so there only ShellShip uses the key store.
-- **Connections:** Connect to Server (Ctrl+K) is a small window with host, port, user and key file. Connections > All Connections > Manage Connections opens a window that lists the saved connections in a tree of groups that open and close (`Work/Web` is a group in a group), and the hosts from `~/.ssh/config`. Everything about a server is set there:
+- **Connections:** Connect to Server (Ctrl+K) is a small window with host, port, user and key file. Connections > Manage Connections opens a window that lists the saved connections in a tree of groups that open and close (`Work/Web` is a group in a group), and the hosts from `~/.ssh/config`. Everything about a server is set there:
   - name, address, user, key file, note, and the folders that open on the server and in the other pane;
   - protocol, SSH engine, file-name encoding, compression, keepalive, jump host, proxy (SOCKS 5 or HTTP), IPv4 or IPv6, and the command that answers SFTP (for example with `sudo -n`). An option that is not set follows Settings or `~/.ssh/config`;
   - a key file can be chosen from the keys that ShellShip knows. A relative path starts at ShellShip's folder, i.e. beside the program in portable mode;
-  - the Connections menu, also in ☰ and on the toolbar, opens each of them. Favorite Connections has those that were added with Add to Favorites;
+  - the Connections menu, also in ☰ and on the toolbar, has the pinned ones, and the most used ones until there are five. All Connections lists all of them below the names of their groups, and the pin at the end of each line puts a connection in the menu itself (in the menu bar of macOS with the Option key);
   - ShellShip keeps these values in its own settings and leaves the hosts in `~/.ssh/config` as they are;
   - Import reads connections from WinSCP, PuTTY and FileZilla. Passwords are left out;
   - Server Information in the menu shows what the server can do, the ciphers in use and the fingerprint of its key.
@@ -85,7 +85,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
   - when ShellShip does not run, `ssh` and VS Code ask for the passphrase themselves;
   - keys can be created in the store, imported from a file and exported with another passphrase. A key in the folder can have its own passphrase;
   - a host with `IdentitiesOnly yes` or its own `IdentityAgent` needs an `IdentityFile` line with the key from the store's folder. FIDO keys can't be stored.
-- **Favorites:** folders of this computer and of servers. The menu of the star in the toolbar edits and removes them, also the ones of the system.
+- **Favorites** (Ctrl+D): a folder for each pane, or only one folder, on this computer or on servers, with a name of your choice. The menu of the star in the toolbar edits and removes them, also the ones of the system.
 - **Workspaces**, Sync Browsing, a Keyboard Shortcuts window (Ctrl+?).
 
 ## Install

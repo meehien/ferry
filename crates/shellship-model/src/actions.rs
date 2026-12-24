@@ -5,7 +5,7 @@ use crate::commands::{self, List};
 use crate::options::{FrontEnd, Row, Shape};
 use crate::settings::{self, Change};
 use crate::shortcut::Shortcut;
-use crate::sites::{self, Branch};
+use crate::sites;
 
 /// An action of the window. `id` is its name in the front ends ("win.<id>" in
 /// GTK, the object name in Qt).
@@ -36,7 +36,7 @@ pub const ACTIONS: &[Action] = &[
     a(GO, "go-home", "Home Folder", "Alt+Home"),
     a(GO, "reload", "Refresh", "Ctrl+R"),
     a(GO, "quick-open", "Quick Open…", "Ctrl+P"),
-    a(GO, "add-favorite", "Add to Favorites", "Ctrl+D"),
+    a(GO, "add-favorite", "Add to Favorites…", "Ctrl+D"),
     a(FILES, "open-selected", "Open", ""),
     a(FILES, "open-with", "Open With…", ""),
     a(FILES, "edit", "Open in Editor", "F4"),
@@ -101,7 +101,6 @@ pub const ACTIONS: &[Action] = &[
     a(SERVERS, "disconnect", "Disconnect", ""),
     a(SERVERS, "connection-settings", "Connection Settings…", ""),
     a(SERVERS, "server-information", "Server Information", ""),
-    a(SERVERS, "favorite-connection", "Add Server to Favorites", ""),
     a(SERVERS, "ssh-keys", "SSH Keys…", "Ctrl+Shift+K"),
     a(SERVERS, "terminal", "Open Terminal Here", "Ctrl+Alt+T"),
     a(SERVERS, "open-vscode", "Open in VS Code", ""),
@@ -281,13 +280,13 @@ pub enum Entry {
     /// An action; one that a front end does not have is left out there.
     Do { id: &'static str, label: &'static str },
     Sub(&'static str, Vec<Entry>),
-    /// A menu that is filled from elsewhere: "commands", "tags", "sort-by", "group-by" or "favorites",
-    /// and "connections" and "favorite-connections" ([`connections`]).
+    /// A menu that is filled from elsewhere: "commands", "tags", "sort-by", "group-by" or "favorites", and
+    /// "connections" with all of them ([`connections`]). "top-connections" is no menu: its entries are in this one.
     Own(&'static str),
-    /// A group of connections.
-    Group(String, Vec<Entry>),
-    /// A connection, to open: its label and its title.
-    Site(String, String),
+    /// Above the connections of a group.
+    Heading(String),
+    /// A connection, to open: its label and its title, and whether it is pinned.
+    Site(String, String, bool),
     Line,
 }
 
@@ -300,7 +299,6 @@ pub struct Facts {
     pub link: bool,
     pub archive: bool,
     pub remote: bool,
-    pub favorite: bool,
 }
 
 fn act(id: &'static str) -> Entry {
@@ -379,14 +377,13 @@ pub fn selection_menu(f: Facts) -> Vec<Entry> {
 
 /// Of the folder that is shown.
 #[must_use]
-pub fn folder_menu(f: Facts) -> Vec<Entry> {
+pub fn folder_menu() -> Vec<Entry> {
     let mut m = vec![new()];
     m.extend(acts(&["clipboard-paste", "-", "find", "reload", "-"]));
     m.extend([Entry::Own("sort-by"), Entry::Own("group-by")]);
     m.extend(acts(&["show-hidden", "view-options", "-", "terminal", "open-vscode"]));
     m.extend([Entry::Own("commands"), Entry::Line, copy_as_text()]);
-    m.push(named("add-favorite", if f.favorite { "Remove from Favorites" } else { "Add to Favorites" }));
-    m.push(act("get-info"));
+    m.extend(acts(&["add-favorite", "get-info"]));
     m
 }
 
@@ -395,40 +392,44 @@ pub fn tab_menu() -> Vec<Entry> {
     acts(&["duplicate-tab", "tab-to-other", "-", "pin-tab", "tab-options", "-", "close-tab", "close-other-tabs"])
 }
 
-/// The menu "connections" with all of them in their groups, or "favorite-connections".
-/// `favorite`: the server of the active tab is one.
+/// The connections of a menu: "top-connections", or "connections" for all of them below the names of their groups.
 #[must_use]
-pub fn connections(which: &str, favorite: bool) -> Vec<Entry> {
-    fn entries(from: Vec<Branch>) -> Vec<Entry> {
-        from.into_iter()
-            .map(|b| match b {
-                Branch::Group(title, _, inside) => Entry::Group(title, entries(inside)),
-                Branch::One(s) => Entry::Site(s.label, s.title),
-            })
-            .collect()
+pub fn connections(which: &str) -> Vec<Entry> {
+    let one = |s: sites::Site| Entry::Site(s.label, s.title, s.pinned);
+    if which == "top-connections" {
+        return sites::top().into_iter().map(one).collect();
     }
-    let (all, last) = if which == "favorite-connections" {
-        let mut all: Vec<_> = sites::all().into_iter().filter(|s| s.favorite).collect();
-        all.sort_by_key(|s| s.title.to_lowercase());
-        (all.into_iter().map(Branch::One).collect(), named("favorite-connection", if favorite { "Remove from Favorites" } else { "Add to Favorites" }))
-    } else {
-        (sites::branches(sites::all()), act("manage-connections"))
-    };
-    let mut m = entries(all);
-    if !m.is_empty() {
-        m.push(Entry::Line);
+    let (mut m, mut group) = (Vec::new(), String::new());
+    // Those without a group come first.
+    for s in sites::all() {
+        if s.group != group {
+            group.clone_from(&s.group);
+            m.push(Entry::Heading(sites::heading(&group)));
+        }
+        m.push(one(s));
     }
-    m.push(last);
     m
 }
 
-/// Of the toolbar's button for connections.
+/// Of the toolbar's button for connections. The menu of the menu bar begins with the same.
 #[must_use]
-pub fn connections_button(favorite: bool) -> Vec<Entry> {
-    let mut m = connections("favorite-connections", favorite);
-    m.extend([Entry::Line, Entry::Own("connections")]);
-    m.extend(acts(&["connect"]));
+pub fn connections_button() -> Vec<Entry> {
+    let mut m = acts(&["manage-connections", "connect", "-"]);
+    m.extend([Entry::Own("top-connections"), Entry::Line, Entry::Own("connections")]);
     m
+}
+
+/// A menu when it opens: with the connections that are in it now.
+#[must_use]
+pub fn live(menu: Vec<Entry>) -> Vec<Entry> {
+    let any = !sites::all().is_empty();
+    menu.into_iter()
+        .flat_map(|e| match e {
+            Entry::Own(which @ "top-connections") => connections(which),
+            Entry::Own("connections") if !any => Vec::new(),
+            e => vec![e],
+        })
+        .collect()
 }
 
 /// The menu of the toolbar: the menus of the menu bar, one below the other. What the program itself has is at the end.
@@ -458,8 +459,8 @@ pub fn menu_bar() -> Vec<Entry> {
     go.push(act("add-favorite"));
     let mut tools = acts(&["compress", "extract", "compare", "checksums", "show-original", "-", "sync", "saved", "workspaces", "-", "terminal", "open-vscode"]);
     tools.extend([Entry::Own("commands"), Entry::Line, act("preferences")]);
-    let mut servers = vec![act("connect"), Entry::Line, Entry::Own("favorite-connections"), Entry::Own("connections"), Entry::Line];
-    servers.extend(acts(&["connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
+    let mut servers = connections_button();
+    servers.extend(acts(&["-", "connection-settings", "server-information", "disconnect", "-", "ssh-keys"]));
     vec![
         Entry::Sub("File", file),
         Entry::Sub("Edit", edit),
@@ -579,12 +580,12 @@ mod tests {
         all(&menu_bar(), &mut bar);
         all(&tab_menu(), &mut bar);
         for a in ACTIONS {
-            let elsewhere = ["change-link", "edit-commands", "favorite-connection", "manage-connections"].contains(&a.id);
+            let elsewhere = ["change-link", "edit-commands"].contains(&a.id);
             assert!(bar.contains(&a.id) || elsewhere, "{}", a.id);
         }
         let facts = Facts { files: true, folders: true, link: true, archive: true, ..Facts::default() };
         let mut rest = Vec::new();
-        for m in [selection_menu(facts), folder_menu(facts), main_menu()] {
+        for m in [selection_menu(facts), folder_menu(), main_menu()] {
             // A menu that does not fit is not read.
             assert!(m.iter().filter(|e| **e != Entry::Line).count() <= 18, "{m:?}");
             all(&m, &mut rest);
@@ -607,6 +608,37 @@ mod tests {
         assert_eq!(bar.len(), main.len(), "twice in the menus");
         let titles = |m: Vec<Entry>| m.into_iter().filter_map(|e| if let Entry::Sub(t, _) = e { Some(t) } else { None }).collect::<Vec<_>>();
         assert_eq!(titles(main_menu()), titles(menu_bar())[..6]);
+    }
+
+    #[test]
+    fn menus_of_connections() {
+        crate::sites::tests::alone("Host alias\n", |_| {
+            let text = |m: Vec<Entry>| {
+                let one = |e: Entry| match e {
+                    Entry::Do { id, .. } | Entry::Own(id) => id.to_string(),
+                    Entry::Heading(t) => format!("[{t}]"),
+                    Entry::Site(_, t, pinned) => format!("{t}{}", if pinned { "*" } else { "" }),
+                    Entry::Line => "-".into(),
+                    Entry::Sub(t, _) => t.into(),
+                };
+                m.into_iter().map(one).collect::<Vec<_>>().join(" ")
+            };
+            let button = || text(only(live(connections_button()), &|_| true));
+            assert_eq!(button(), "manage-connections connect - connections");
+            for (host, group) in [("b", "Work/Web"), ("a", "Work"), ("c", "")] {
+                let mut d = crate::sites::Draft::load(None);
+                d.set("host", host);
+                d.set("group", group);
+                d.save(true).unwrap();
+            }
+            crate::sites::visited("a");
+            crate::sites::pin(&crate::vfs::Server::new("b"), true);
+            assert_eq!(button(), "manage-connections connect - b* a - connections");
+            assert_eq!(text(connections("connections")), "c [Work] a [Work / Web] b* [~/.ssh/config] alias");
+        });
+        crate::sites::tests::alone("", |_| {
+            assert_eq!(only(live(connections_button()), &|_| true), acts(&["manage-connections", "connect"]));
+        });
     }
 
     #[test]

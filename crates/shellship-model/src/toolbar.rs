@@ -56,7 +56,7 @@ pub fn items() -> Vec<Item> {
         ("views", "View", "view-list", "List, icons or columns", Views, "", false),
         ("search", "Search", "search", "Narrow this folder down. Return looks in its folders as well", Search, "find", false),
         ("favorites", "Favorites", "star", "Favorites", Favorites, "", true),
-        ("connections", "Connections", "server", "Favorite and other connections", Connections, "", true),
+        ("connections", "Connections", "server", "Connections", Connections, "", true),
         ("connect", "Connect", "connect", "Connect to a server", Action, "connect", true),
         ("disconnect", "Disconnect", "disconnect", "Disconnect from this server", Action, "disconnect", true),
         ("terminal", "Terminal", "terminal", "Open a terminal here", Action, "terminal", true),

@@ -26,6 +26,7 @@ mod quickopen;
 mod serverinfo;
 mod shortcuts;
 mod sidebar;
+mod sites;
 mod theme;
 mod toolbar;
 mod toolwin;

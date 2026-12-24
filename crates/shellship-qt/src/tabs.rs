@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ffi::c_char;
 
 use shellship_model::copyto::CopyTo;
+use shellship_model::favorite::Favorite;
 use shellship_model::history::Narrow;
 use shellship_model::marks::{self, Mark};
 use shellship_model::programs::OpenWith;
@@ -76,6 +77,19 @@ pub unsafe extern "C" fn shellship_tab_badge(id: u64, size: u32, pixels: *mut u8
     // SAFETY: the caller has this much room, see above.
     unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), pixels, all.len()) };
     true
+}
+
+/// Add to Favorites, for the folders of browsers `left` and `right`; `active`: the pane that is used.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tool_add_favorite(left: u64, right: u64, active: u32) {
+    if let (Some(l), Some(r)) = (browser(left), browser(right)) {
+        open(Favorite::add([&l.location(), &r.location()], active as usize));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_tool_edit_favorite(id: *const c_char) -> bool {
+    Favorite::edit(&unsafe { arg(id) }).map(open).is_some()
 }
 
 #[unsafe(no_mangle)]

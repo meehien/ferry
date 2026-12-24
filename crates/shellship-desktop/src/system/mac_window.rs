@@ -11,7 +11,7 @@ use shellship_model::actions::{self, Entry};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::encode::{Encode, Encoding};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBezierPath, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowStyleMask,
     NSWindowTitleVisibility, NSWindowToolbarStyle,
@@ -96,6 +96,13 @@ define_class!(
             menu.removeAllItems();
             for i in (self.ivars())() {
                 menu.addItem(&entry(&i, self.mtm()));
+                // With the Option key the entry of a connection pins it.
+                if let Some(p) = &i.pin {
+                    let e = own(&format!("{} “{}”", if p.0 { "Unpin" } else { "Pin" }, i.label), "", p.1.clone(), true, self.mtm());
+                    e.setKeyEquivalentModifierMask(NSEventModifierFlags::Option);
+                    e.setAlternate(true);
+                    menu.addItem(&e);
+                }
             }
         }
 
@@ -144,7 +151,7 @@ fn folder(label: &str, fill: Rc<dyn Fn() -> Vec<Item>>, mtm: MainThreadMarker) -
 fn entry(i: &Item, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     let e = match &i.what {
         What::Line => return NSMenuItem::separatorItem(mtm),
-        What::Heading => plain(&i.label, None, "", mtm),
+        What::Heading => return heading(&i.label, mtm),
         What::Sub(f) => folder(&i.label, f.clone(), mtm),
         What::Do(f) if i.enabled => own(&i.label, &i.keys, f.clone(), true, mtm),
         // Without an action it is grey.
@@ -155,6 +162,14 @@ fn entry(i: &Item, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
         e.setImage(Some(&dot(c, mtm)));
     }
     e
+}
+
+/// As the system draws it, since macOS 14.
+fn heading(label: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    if NSMenuItem::class().metaclass().responds_to(sel!(sectionHeaderWithTitle:)) {
+        return NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(label), mtm);
+    }
+    plain(label, None, "", mtm)
 }
 
 /// The colour of a tag.

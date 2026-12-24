@@ -126,6 +126,8 @@ void shellship_tool_find(uint64_t id, const char *name);
 void shellship_tool_link(uint64_t id, const char *to);
 void shellship_tool_change_link(uint64_t req, uint64_t id, const char *name); // answered with "" once it is open, or an error
 void shellship_tool_tab_options(uint64_t id);
+void shellship_tool_add_favorite(uint64_t left, uint64_t right, uint32_t active);
+bool shellship_tool_edit_favorite(const char *id);
 void shellship_tool_copy_to(uint64_t id, const uint32_t *idx, uint32_t n, const char *tabs, bool is_move);
 void shellship_tool_sync(uint64_t left, uint64_t right, uint64_t active, const uint32_t *idx, uint32_t n);
 void shellship_tool_saved(void);
@@ -253,12 +255,10 @@ char *shellship_option_takes(const char *id, const char *keys); // null, or the 
 char *shellship_settings_export(const char *file);
 char *shellship_settings_import(const char *file);
 // Connections, and the one that the connection window shows (see options.rs).
-char *shellship_sites(const char *words); // depth, title, label (empty: a group), group, open, colour, tip, connected, favorite
+char *shellship_sites(const char *words); // depth, title, label (empty: a group), group, open, colour, tip, connected, pinned
 void shellship_site_fold(const char *group, bool closed);
-void shellship_site_favorite(const char *label, bool on);
+void shellship_site_pin(const char *label, bool on);
 char *shellship_site_location(const char *label);
-int32_t shellship_server_favorite(const char *encoded); // -1: on this computer
-void shellship_server_set_favorite(const char *encoded, bool on);
 void shellship_site_begin(const char *label);
 void shellship_site_show(const char *label);
 char *shellship_site_state(void);
@@ -278,10 +278,9 @@ bool shellship_browser_on_server(uint64_t id, const char *server);
 char *shellship_session_tabs(uint32_t pane, uint32_t *selected);
 uint32_t shellship_session_active(void);
 void shellship_save_session(const char *left, uint32_t left_selected, const char *right, uint32_t right_selected, uint32_t active);
-bool shellship_is_favorite(const char *encoded);
-void shellship_set_favorite(const char *encoded, bool on);
-char *shellship_favorite(const char *encoded);
-char *shellship_edit_favorite(const char *encoded, const char *name, bool on_server, const char *server, const char *port, const char *folder);
+bool shellship_is_favorite(const char *id);
+void shellship_remove_favorite(const char *id);
+char *shellship_pair(const char *id); // the folders for both panes, or null
 void shellship_quickopen_begin(uint64_t active, uint64_t other);
 char *shellship_quickopen_rank(const char *query, uint32_t limit);
 
@@ -394,9 +393,9 @@ char *shellship_window(int32_t *width, int32_t *height, bool *maximized);
 void shellship_save_window(int32_t width, int32_t height, bool maximized, const char *geometry);
 
 // Names, keys and menus (actions.rs). An action: label, keys. A menu ("bar", "main", "selection", "folder", "tab",
-// "connections", "favorite-connections" or "connections-button"): rows of do (id, label), sub (label) and
-// group (title) up to their end, site (label, title), own (name) and line.
-enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16, SHELLSHIP_MENU_FAVORITE = 32 };
+// "connections", "top-connections" or "connections-button"): rows of do (id, label), sub (label) up to its
+// end, heading (title), site (label, title, pinned), own (name) and line.
+enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16 };
 char *shellship_tip(const char *text, const char *id); // "text (Ctrl+R)"
 char *shellship_hidden_items(uint32_t n);
 char *shellship_action(const char *id);

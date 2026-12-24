@@ -11,7 +11,7 @@ use crate::pane::{Ctx, Pane};
 use crate::settings::{self, Change, ToolbarStyle};
 use crate::vfs::Location;
 use shellship_model::afterwards::{self, Ended, Then};
-use shellship_model::sites;
+use shellship_model::favorite::Favorite;
 use shellship_model::tablook::{Look, TabOptions};
 use shellship_model::views::Group;
 
@@ -285,26 +285,6 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
         }
     });
     window.add_action(&pinned);
-    let favorite = ["favorite-connection", "unfavorite-connection"].map(|name| gio::SimpleAction::new(name, None));
-    for (a, on) in favorite.iter().zip([true, false]) {
-        let c = ctx.clone();
-        a.connect_activate(move |_, _| {
-            if let Some(s) = c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
-                sites::set_favorite(&s, on);
-            }
-        });
-        window.add_action(a);
-    }
-    let weak = Rc::downgrade(ctx);
-    let show_favorite = move || {
-        let Some(c) = weak.upgrade() else { return false };
-        let is = c.active_tab().and_then(|t| t.loc.borrow().server().map(sites::is_favorite));
-        favorite[0].set_enabled(is == Some(false));
-        favorite[1].set_enabled(is == Some(true));
-        true
-    };
-    let show = show_favorite.clone();
-    settings::listen(move |change| change != Change::Favorites || show());
     // What the search field has.
     let narrow = gio::SimpleAction::new_stateful("narrow", Some(glib::VariantTy::STRING), &"".to_variant());
     let c = ctx.clone();
@@ -316,7 +296,6 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
     window.add_action(&narrow);
     let weak = Rc::downgrade(ctx);
     ctx.follow(move |v, tab| {
-        show_favorite();
         if let Some(t) = weak.upgrade().and_then(|c| c.active_tab()) {
             narrow.set_state(&t.filter().to_variant());
         }
@@ -456,29 +435,17 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
             c.other().open_tab(to);
         }
     });
-    let open = gio::SimpleAction::new("open-location", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    open.connect_activate(move |_, v| {
-        let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) else { return };
-        // Same device: go there in the current tab. Another server (or this
-        // computer from a server tab) opens a tab, so the open connections stay.
-        match c.active_tab() {
-            Some(t) if t.loc.borrow().server() == loc.server() => t.navigate(loc),
-            _ => {
-                c.active_pane().open_tab(loc);
+    // Also a favorite with a folder for each pane. From the tab bar's "+": always a new tab.
+    for (name, new_tab) in [("open-location", false), ("open-location-tab", true)] {
+        let open = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+        let c = ctx.clone();
+        open.connect_activate(move |_, v| {
+            if let Some(id) = v.and_then(|v| v.str()) {
+                c.go_to(id, new_tab);
             }
-        }
-    });
-    window.add_action(&open);
-    // From the tab bar's "+": always a new tab.
-    let open_tab = gio::SimpleAction::new("open-location-tab", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    open_tab.connect_activate(move |_, v| {
-        if let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) {
-            c.active_pane().open_tab(loc);
-        }
-    });
-    window.add_action(&open_tab);
+        });
+        window.add_action(&open);
+    }
 
     // Servers.
     let w = window.clone();
@@ -513,28 +480,24 @@ fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx:
 
     // Favorites.
     add(window, ctx, "add-favorite", |c| {
-        if let Some(t) = c.active_tab() {
-            let loc = t.loc.borrow().clone();
-            let on = !crate::favorites::is_favorite(&loc);
-            crate::favorites::set_favorite(&loc, on);
-            c.toast(&format!("{} “{}” {} Favorites", if on { "Added" } else { "Removed" }, loc.name(), if on { "to" } else { "from" }));
+        let shown = |n: usize| c.pane(n).current().map(|t| t.loc.borrow().clone());
+        if let (Some(l), Some(r)) = (shown(0), shown(1)) {
+            crate::toolwin::present(c, Favorite::add([&l, &r], c.active_index()));
         }
     });
-    let remove = gio::SimpleAction::new("remove-favorite", Some(glib::VariantTy::STRING));
-    remove.connect_activate(|_, v| {
-        if let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) {
-            crate::favorites::set_favorite(&loc, false);
-        }
-    });
-    window.add_action(&remove);
-    let edit = gio::SimpleAction::new("edit-favorite", Some(glib::VariantTy::STRING));
-    let w = window.clone();
-    edit.connect_activate(move |_, v| {
-        if let Some(loc) = v.and_then(|v| v.str().map(String::from)).and_then(|s| Location::decode(&s)) {
-            crate::favorites::edit_dialog(&w, loc);
-        }
-    });
-    window.add_action(&edit);
+    for (name, edit) in [("remove-favorite", false), ("edit-favorite", true)] {
+        let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+        let c = ctx.clone();
+        a.connect_activate(move |_, v| {
+            let Some(id) = v.and_then(|v| v.str()) else { return };
+            if !edit {
+                crate::favorites::remove(id);
+            } else if let Some(f) = Favorite::edit(id) {
+                crate::toolwin::present(&c, f);
+            }
+        });
+        window.add_action(&a);
+    }
 
     // Dialogs.
     let w = window.clone();

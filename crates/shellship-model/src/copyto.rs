@@ -64,7 +64,7 @@ impl CopyTo {
             }
         };
         tabs.into_iter().for_each(|l| add(l, "Open tab"));
-        places::places().into_iter().for_each(|p| add(p.loc, "Favorite"));
+        places::places().into_iter().flat_map(|p| [Some(p.loc), p.right]).flatten().for_each(|l| add(l, "Favorite"));
         settings::get().recent.iter().filter_map(|r| Location::decode(r)).for_each(|l| add(l, "Recent"));
         let folder = all.first().map(|a| written(&a.0, here)).unwrap_or_default();
         let name = if let [one] = items.as_slice() { one.target_name.clone() } else { String::new() };

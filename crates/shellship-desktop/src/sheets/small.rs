@@ -8,12 +8,11 @@ use shellship_model::copying;
 use shellship_model::exec::spawn_local;
 use shellship_model::fmt;
 use shellship_model::jobs;
-use shellship_model::places;
 use shellship_model::preview as reader;
 use shellship_model::quickopen::{self, Cand, Target};
 use shellship_model::serverinfo;
 use shellship_model::settings::{self, Change, Workspace};
-use shellship_model::vfs::{Location, Server};
+use shellship_model::vfs::Server;
 use shellship_model::views;
 use slint::Image;
 
@@ -92,6 +91,7 @@ impl Sheet for QuickOpen {
         close(&self);
         let t = app().tab();
         match c.target {
+            Target::Pair(id) => app().go_to(&id, false),
             Target::Folder(l) => t.browser.navigate(l),
             Target::File(dir, name) => t.browser.navigate_selecting(dir, &name),
         }
@@ -523,85 +523,6 @@ impl Sheet for Copying {
         if id == "copy" {
             (self.go)(&self.form.borrow());
         }
-    }
-}
-
-// ---- a favorite -----------------------------------------------------------------------------------------
-
-struct Favorite {
-    loc: Location,
-    name: RefCell<String>,
-    on_server: Cell<bool>,
-    server: RefCell<String>,
-    port: RefCell<String>,
-    folder: RefCell<String>,
-    problem: RefCell<String>,
-}
-
-pub fn favorite(loc: &Location) {
-    let name = settings::peek(|s| s.favorite_names.get(&loc.encode()).cloned()).unwrap_or_else(|| places::default_name(loc));
-    let (server, port, folder) = match loc {
-        Location::Local(p) => (String::new(), String::new(), places::tilde(p)),
-        Location::Remote { server, path } => (server.host.clone(), server.port.map(|p| p.to_string()).unwrap_or_default(), path.clone()),
-    };
-    let f = Favorite { loc: loc.clone(), name: RefCell::new(name), on_server: Cell::new(loc.server().is_some()), server: RefCell::new(server), port: RefCell::new(port), folder: RefCell::new(folder), problem: RefCell::default() };
-    super::show(Rc::new(f), "name");
-}
-
-impl Sheet for Favorite {
-    fn size(&self) -> &'static str {
-        "form"
-    }
-    fn view(&self) -> View {
-        let remote = self.on_server.get();
-        let mut rows = vec![
-            Row::new("text", "name", "Name").value(self.name.borrow().as_str()),
-            Row::new("choice", "where", "Where").choices(vec![("here".into(), "Local".into()), ("server".into(), "Server".into())]).value(if remote { "server" } else { "here" }),
-        ];
-        if remote {
-            rows.push(Row::new("text", "server", "Server").hint("alias, host or user@host").value(self.server.borrow().as_str()));
-            rows.push(Row::new("text", "port", "Port").hint("22").value(self.port.borrow().as_str()));
-        }
-        rows.push(Row::new(if remote { "text" } else { "file" }, "folder", "Folder").hint(if remote { "Login folder" } else { "" }).value(self.folder.borrow().as_str()));
-        let problem = self.problem.borrow().clone();
-        View { title: "Edit Favorite".into(), rows, bad: !problem.is_empty(), status: problem, left: vec![btn("remove", "Remove from Favorites")], right: vec![btn("close", "Cancel"), btn("save", "Save").primary()], ..View::default() }
-    }
-    fn set(self: Rc<Self>, id: &str, value: &str) {
-        match id {
-            "where" => self.on_server.set(value == "server"),
-            "server" => drop(self.server.replace(value.into())),
-            "port" => drop(self.port.replace(value.into())),
-            "folder" => drop(self.folder.replace(value.into())),
-            _ => drop(self.name.replace(value.into())),
-        }
-        self.problem.borrow_mut().clear();
-        redraw();
-    }
-    fn typed(self: Rc<Self>, id: &str, value: &str) {
-        self.set(id, value);
-    }
-    fn press(self: Rc<Self>, id: &str, button: &str, _at: At) {
-        if (id, button) == ("folder", "choose") {
-            spawn_local(async move {
-                if let Some(p) = crate::files::choose("Choose Folder", true).await {
-                    self.set("folder", &places::tilde(&p));
-                }
-            });
-        }
-    }
-    fn button(self: Rc<Self>, id: &str, _at: At) {
-        match id {
-            "save" => match places::location_from_form(self.on_server.get(), &self.server.borrow(), &self.port.borrow(), &self.folder.borrow()) {
-                Ok(new) => places::replace_favorite(&self.loc, &new, &self.name.borrow()),
-                Err(why) => {
-                    self.problem.replace(why.into());
-                    return redraw();
-                }
-            },
-            "remove" => places::set_favorite(&self.loc, false),
-            _ => {}
-        }
-        close(&self);
     }
 }
 
