@@ -254,7 +254,7 @@ impl Pane {
             let look = t.look().at(&loc);
             ui::Tab {
                 title: look.title(&loc).into(),
-                icon: if loc.server().is_some() { "server" } else { "computer" }.into(),
+                icon: look.picture(&loc).into(),
                 tip: loc.display().into(),
                 pinned: look.pinned,
                 coloured: look.rgb().is_some(),

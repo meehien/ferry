@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gtk::{gio, glib, prelude::*};
 use shellship_model::actions::{self, Entry};
 use shellship_model::settings::{self, Change};
+use shellship_model::sites::Site;
 
 use crate::layout;
 use crate::vfs::Location;
@@ -76,8 +77,8 @@ fn list(which: &'static str) -> gtk::Widget {
 
 fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
     let new = actions::connections(which);
-    let names = |all: &[Entry]| all.iter().map(|e| if let Entry::Site(label, title, _) = e { Entry::Site(label.clone(), title.clone(), false) } else { e.clone() }).collect::<Vec<_>>();
-    let pins = new.iter().filter_map(|e| if let Entry::Site(_, _, pinned) = e { Some(*pinned) } else { None });
+    let names = |all: &[Entry]| all.iter().map(|e| if let Entry::Site(s) = e { Entry::Site(Box::new(Site { pinned: false, ..(**s).clone() })) } else { e.clone() }).collect::<Vec<_>>();
+    let pins = new.iter().filter_map(|e| if let Entry::Site(s) = e { Some(s.pinned) } else { None });
     // Only the pins are different: the lines stay, and so does the place that the user has scrolled to.
     if !new.is_empty() && names(&new) == names(&shown.entries) {
         for ((line, pin), on) in shown.lines.iter().zip(pins) {
@@ -93,9 +94,9 @@ fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
     for e in &new {
         match e {
             Entry::Heading(t) => b.append(&gtk::Label::builder().label(t).xalign(0.0).css_classes(["heading"]).build()),
-            Entry::Site(label, title, pinned) => {
-                let (line, pin) = site(label, title);
-                set_pin(&line, &pin, *pinned);
+            Entry::Site(s) => {
+                let (line, pin) = site(s);
+                set_pin(&line, &pin, s.pinned);
                 b.append(&line);
                 shown.lines.push((line, pin));
             }
@@ -120,11 +121,14 @@ fn set_pin(line: &gtk::Box, pin: &gtk::Button, on: bool) {
     }
 }
 
-fn site(label: &str, title: &str) -> (gtk::Box, gtk::Button) {
+fn site(s: &Site) -> (gtk::Box, gtk::Button) {
     let line = gtk::Box::builder().css_classes(["line"]).build();
     let open = gtk::Button::builder().css_classes(["flat"]).hexpand(true).build();
-    open.set_child(Some(&gtk::Label::builder().label(title).xalign(0.0).build()));
-    let l = label.to_string();
+    let content = crate::layout::line(1);
+    content.append(&crate::icons::sign(&s.sign, "", 16));
+    content.append(&gtk::Label::builder().label(&s.title).xalign(0.0).build());
+    open.set_child(Some(&content));
+    let l = s.label.clone();
     open.connect_clicked(move |b| {
         let Some(s) = shellship_model::sites::all().into_iter().find(|s| s.label == l) else { return };
         let id = Location::Remote { server: s.server, path: String::new() }.encode();
@@ -142,7 +146,7 @@ fn site(label: &str, title: &str) -> (gtk::Box, gtk::Button) {
         }
     });
     let pin = gtk::Button::builder().child(&crate::icons::small("pin", 14)).valign(gtk::Align::Center).css_classes(["flat"]).build();
-    let l = label.to_string();
+    let l = s.label.clone();
     pin.connect_clicked(move |_| {
         if let Some(s) = shellship_model::sites::all().into_iter().find(|s| s.label == l) {
             shellship_model::sites::pin(&s.server, !s.pinned);

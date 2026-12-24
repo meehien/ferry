@@ -86,6 +86,9 @@ char *shellship_tab_title(uint64_t id);
 bool shellship_tab_pinned(uint64_t id);
 void shellship_tab_pin(uint64_t id, bool on);
 char *shellship_tab_colour(uint64_t id); // "#rrggbb" or ""
+char *shellship_tab_icon(uint64_t id); // for look::named, or ""
+char *shellship_sign_label(const char *id);
+char *shellship_signs(const char *text); // rows: group, then id 0x1c label
 uint32_t shellship_tab_colour_style(void); // 1: a bar, 2: a tint
 bool shellship_tab_badge(uint64_t id, uint32_t size, uint8_t *pixels);
 bool shellship_filter_fits(const char *text, const char *name);

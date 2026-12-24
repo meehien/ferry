@@ -485,7 +485,7 @@ impl Sheet for Window {
             };
         }
         let mut store = Row::new("item", "store", "Encrypted key store").value(self.store.borrow().as_str());
-        store.icon = "lock";
+        store.icon = "lock".into();
         store.buttons = vec![btn("change", Window::store_button())];
         if matches!(keystore::state(), State::Locked | State::Unlocked) {
             store.buttons.push(sign("more", "more", "More"));

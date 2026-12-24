@@ -565,6 +565,11 @@ pub unsafe extern "C" fn shellship_location_from_uri(uri: *const c_char) -> *mut
     }
 }
 
+/// An icon that the user can choose, for `look::named`: "sign:<name>:<colour, or nothing>".
+pub(crate) fn picture(sign: &shellship_model::signs::Sign) -> String {
+    format!("sign:{}:{}", sign.icon, sign.rgb().unwrap_or_default())
+}
+
 /// Favorite places, then connections: one per line,
 /// "name\tdetail\ticon name\tencoded location\tkind" (kind: place or server). A favorite can have a
 /// location for each pane, see [`shellship_pair`].
@@ -575,13 +580,15 @@ pub extern "C" fn shellship_places() -> *mut c_char {
         .into_iter()
         .map(|p| {
             // Breeze has another name for it.
-            let icon = if p.right.is_some() { "view-split-left-right" } else { p.icon };
+            let usual = if p.right.is_some() { "view-split-left-right" } else { p.icon };
+            let icon = if p.sign.icon.is_empty() { usual.into() } else { picture(&p.sign) };
             format!("{}\t{}\t{icon}\t{}\tplace", clean(&p.name), clean(&p.detail), clean(&p.id()))
         })
         .collect();
     for s in shellship_model::places::servers() {
         let loc = Location::Remote { server: s.clone(), path: String::new() };
-        lines.push(format!("{}\t{}\tnetwork-server-symbolic\t{}\tserver", clean(&shellship_model::sites::title(&s)), clean(&s.label()), clean(&loc.encode())));
+        let icon = picture(&shellship_model::signs::of_server(&s));
+        lines.push(format!("{}\t{}\t{icon}\t{}\tserver", clean(&shellship_model::sites::title(&s)), clean(&s.label()), clean(&loc.encode())));
     }
     out(lines.join("\n"))
 }

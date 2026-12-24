@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::options::{self, Row, Shape};
 use crate::proxy::Proxy;
+use crate::signs::Sign;
 use crate::settings::{self, Change};
 use crate::vfs::{Location, Server};
 
@@ -29,6 +30,7 @@ enum Kind {
     /// The same, with ShellShip's keys and those of ~/.ssh to choose from.
     Key { hint: &'static str },
     Choice(fn() -> Pairs),
+    Icon,
     /// An option from Settings that a server can have its own value for.
     Shared,
 }
@@ -56,9 +58,10 @@ const ADDRESS: [Field; 3] = [
     field("user", "Connection", "User", "", Kind::Text { hint: "as in ~/.ssh/config" }, line, true),
 ];
 
-const FIELDS: [Field; 25] = [
+const FIELDS: [Field; 26] = [
     field("name", "Connection", "Name", "", Kind::Text { hint: "" }, line, false),
     field("group", "Connection", "Group", "", Kind::Text { hint: "" }, line, false),
+    field("icon", "Connection", "Icon", "", Kind::Icon, icon, false),
     field("colour", "Connection", "Color", "", Kind::Choice(colours), choice_of_colour, false),
     field("note", "Connection", "Note", "", Kind::Text { hint: "" }, line, false),
     field("protocol", "Files", "Protocol", crate::protocol::HINT, Kind::Choice(|| pairs(crate::protocol::CHOICES)), |v| one_of(crate::protocol::CHOICES, v), true),
@@ -109,6 +112,10 @@ fn line(v: &str) -> Result<String, String> {
 
 fn one_of(all: &[(&str, &str)], v: &str) -> Result<String, String> {
     if v.is_empty() || all.iter().any(|(id, _)| *id == v) { Ok(v.into()) } else { Err(format!("“{v}” is not possible.")) }
+}
+
+fn icon(v: &str) -> Result<String, String> {
+    if v.is_empty() || crate::signs::label(v).is_some() { Ok(v.into()) } else { Err(format!("“{v}” is not possible.")) }
 }
 
 fn choice_of_colour(v: &str) -> Result<String, String> {
@@ -216,15 +223,14 @@ pub fn start_folder(server: &Server, home: &str) -> String {
 
 // ---- the list --------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     pub server: Server,
     pub label: String,
     /// Its name, or its label.
     pub title: String,
     pub group: String,
-    /// "" or the id of a colour tag.
-    pub colour: String,
+    pub sign: Sign,
     pub note: String,
     /// It can be deleted here. Others are in ~/.ssh/config.
     pub saved: bool,
@@ -256,7 +262,7 @@ pub fn all() -> Vec<Site> {
             label: label.into(),
             title: if name.is_empty() { label.into() } else { name },
             group: if group.is_empty() && alias { SSH_CONFIG.into() } else { group },
-            colour: get("colour"),
+            sign: Sign { icon: Some(get("icon")).filter(|i| !i.is_empty()).unwrap_or_else(|| "server".into()), colour: get("colour") },
             note: get("note"),
             saved: !alias,
             pinned: !get(PINNED).is_empty(),
@@ -454,11 +460,14 @@ pub(crate) fn no_key(key: &std::path::Path) {
     }
 }
 
-/// The colour of a connection, from one of its tabs.
-pub(crate) fn set_colour(label: &str, colour: &str) {
-    if value(label, "colour") != colour {
+/// The colour and the icon of a connection, from one of its tabs.
+pub(crate) fn set_sign(label: &str, sign: &Sign) {
+    let new = [("colour", &sign.colour), ("icon", &sign.icon)];
+    if new.iter().any(|(id, v)| value(label, id) != **v) {
         change_values(label, |m| {
-            if colour.is_empty() { m.remove("colour") } else { m.insert("colour".into(), colour.into()) };
+            for (id, v) in new {
+                if v.is_empty() { m.remove(id) } else { m.insert(id.into(), v.clone()) };
+            }
         });
     }
 }
@@ -608,6 +617,7 @@ impl Draft {
                 Kind::File { hint, folder } => Shape::File { hint: hint.to_string(), folder: *folder, keys: false },
                 Kind::Key { hint } => Shape::File { hint: hint.to_string(), folder: false, keys: true },
                 Kind::Choice(all) => Shape::Choice(all()),
+                Kind::Icon => Shape::Icon { usual: "server".into() },
                 Kind::Shared => Shape::Choice(Pairs::new()),
             },
             // Only what has a default to go back to; the first section is the connection itself.
@@ -798,8 +808,10 @@ fn move_favorites(s: &mut settings::Settings, old: &str, new: &Server) {
         let Some((loc, right)) = crate::places::decode(f) else { continue };
         let to = crate::places::encode(&moved(loc), right.map(moved).as_ref());
         if to != *f {
-            if let Some(name) = s.favorite_names.remove(f) {
-                s.favorite_names.insert(to.clone(), name);
+            for of in [&mut s.favorite_names, &mut s.favorite_icons] {
+                if let Some(v) = of.remove(f) {
+                    of.insert(to.clone(), v);
+                }
             }
             *f = to;
         }
@@ -920,9 +932,9 @@ pub(crate) mod tests {
 
             // A new address takes the favorites along.
             let fav = |host: &str| Location::Remote { server: Server::new(host), path: "/srv".into() };
-            crate::places::save(None, &fav("me@box").encode(), "Files");
+            crate::places::save(None, &fav("me@box").encode(), "Files", "");
             let pair = |s: &str| crate::places::encode(&Location::Local("/a".into()), Some(&fav(s)));
-            crate::places::save(None, &pair("me@box"), "Both");
+            crate::places::save(None, &pair("me@box"), "Both", "nas");
             visited("me@box");
             d.set("host", "box2");
             d.save(true).unwrap();
@@ -931,6 +943,7 @@ pub(crate) mod tests {
             assert_eq!(settings::get().favorites, [fav("me@box2").encode(), pair("me@box2")]);
             assert!(settings::peek(|s| s.visits.keys().eq(["me@box2"]) && s.favorite_names[&pair("me@box2")] == "Both"));
             assert_eq!(settings::get().favorite_names[&fav("me@box2").encode()], "Files");
+            assert_eq!(settings::get().favorite_icons[&pair("me@box2")], "nas");
             // Not over another one.
             d.set("host", "alone");
             d.set("user", "");
@@ -1121,7 +1134,7 @@ pub(crate) mod tests {
             for (id, bad) in [
                 ("jump", "-oProxyCommand=x"), ("jump", "a b"), ("jump", "ok,$(x)"), ("proxy", "ftp://x"), ("proxy", "h;x"), ("remote-folder", "www"),
                 ("local-folder", "www"), ("key-file", "key-that-is-not-there"), ("key-file", "~/nothing"), ("key-file", "~/k.ppk"), ("key-file", "~/${X}"),
-                ("keepalive", "7"), ("compression", "maybe"), ("ssh-engine", "fast"), ("encoding", "x"), ("colour", "pink"), ("sftp-server", "a\nb"), ("name", "a\u{1b}b"),
+                ("keepalive", "7"), ("compression", "maybe"), ("ssh-engine", "fast"), ("encoding", "x"), ("colour", "pink"), ("icon", "trash"), ("sftp-server", "a\nb"), ("name", "a\u{1b}b"),
             ] {
                 assert_eq!(problem(&[("host", "box"), (id, bad)]), id, "{id}={bad}");
                 assert!(bad.starts_with("~/") || bad.starts_with("key-") || !is_value(id, bad), "{id}={bad} from the file");

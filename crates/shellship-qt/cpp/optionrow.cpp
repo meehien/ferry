@@ -4,6 +4,8 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QCoreApplication>
 #include <QEvent>
@@ -25,6 +27,7 @@
 
 #include "bridge.h"
 #include "layout.h"
+#include "look.h"
 #include "messagebox.h"
 
 #include <functional>
@@ -157,7 +160,11 @@ OptionRow::OptionRow(const QStringList &row, Source source, QWidget *parent) : Q
 void OptionRow::build() {
     const QString kind = m_row.value(Kind);
     const QStringList detail = m_row.value(Detail).split(PartEnd);
-    if (kind == QLatin1String("switch")) {
+    if (kind == QLatin1String("icon")) {
+        auto *b = new QPushButton(this);
+        connect(b, &QPushButton::clicked, this, &OptionRow::chooseIcon);
+        m_control = b;
+    } else if (kind == QLatin1String("switch")) {
         auto *c = new QCheckBox(this);
         c->setMinimumSize(ui::icon() + 2, ui::icon() + 2);
         connect(c, &QCheckBox::toggled, this, [this](bool on) { set(on ? QStringLiteral("true") : QStringLiteral("false")); });
@@ -311,6 +318,70 @@ void OptionRow::chooseKey() {
     menu.exec(e->mapToGlobal(QPoint(e->width() - menu.sizeHint().width(), e->height())));
 }
 
+// All icons below the names of their groups, or those that fit the search.
+void OptionRow::chooseIcon() {
+    QDialog d(this);
+    d.setWindowTitle(m_row.value(Title));
+    auto *layout = new QVBoxLayout(&d);
+    auto *search = new QLineEdit(&d);
+    search->setPlaceholderText(tr("Search icons"));
+    search->setClearButtonEnabled(true);
+    layout->addWidget(search);
+    auto *content = new QWidget(&d);
+    auto *all = new QVBoxLayout(content);
+    layout->addWidget(ui::scrolled(content, &d), 1);
+    QString picked;
+    const QString now = m_row.value(Value);
+    const auto fill = [&] {
+        while (QLayoutItem *i = all->takeAt(0)) {
+            delete i->widget();
+            delete i;
+        }
+        const QStringList groups = take(shellship_signs(search->text().toUtf8().constData())).split(RowEnd, Qt::SkipEmptyParts);
+        for (const QString &row : groups) {
+            QStringList icons = row.split(FieldEnd);
+            all->addWidget(ui::heading(icons.takeFirst(), content, all->isEmpty()));
+            auto *line = new QWidget(content);
+            auto *l = new QHBoxLayout(line);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->setSpacing(ui::unit() / 3);
+            for (const QString &icon : std::as_const(icons)) {
+                const QString id = icon.section(PairEnd, 0, 0);
+                auto *b = new QToolButton(line);
+                b->setIcon(look::named(QStringLiteral("sign:%1:").arg(id)));
+                b->setIconSize(QSize(ui::icon() * 5 / 4, ui::icon() * 5 / 4));
+                b->setFixedSize(2 * ui::icon() + 4, 2 * ui::icon() + 4);
+                b->setToolTip(icon.section(PairEnd, 1));
+                b->setAccessibleName(b->toolTip());
+                b->setAutoRaise(true);
+                b->setCheckable(true);
+                b->setChecked(id == now);
+                connect(b, &QToolButton::clicked, &d, [&d, &picked, id] {
+                    picked = id;
+                    d.accept();
+                });
+                l->addWidget(b);
+            }
+            l->addStretch(1);
+            all->addWidget(line);
+        }
+        if (groups.isEmpty())
+            all->addWidget(ui::empty(tr("Nothing found"), content));
+        all->addStretch(1);
+    };
+    fill();
+    connect(search, &QLineEdit::textChanged, &d, fill);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
+    QPushButton *usual = buttons->addButton(tr("Use Default Icon"), QDialogButtonBox::ResetRole);
+    usual->setEnabled(!now.isEmpty());
+    connect(usual, &QPushButton::clicked, &d, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    layout->addWidget(buttons);
+    ui::size(&d, "icons");
+    if (d.exec() == QDialog::Accepted)
+        set(picked);
+}
+
 void OptionRow::fillColours() {
     auto *c = static_cast<QComboBox *>(m_control);
     const QSignalBlocker block(c);
@@ -350,6 +421,11 @@ void OptionRow::display(const QStringList &row) {
         // Not under the user's cursor.
         if (!e->isModified() || !e->hasFocus())
             e->setText(kind == QLatin1String("text") && value == detail.value(1) ? QString() : value);
+    } else if (kind == QLatin1String("icon")) {
+        auto *b = static_cast<QPushButton *>(m_control);
+        const QString own = take(shellship_sign_label(value.toUtf8().constData()));
+        b->setText(own.isEmpty() ? tr("Default") : own);
+        b->setIcon(look::named(QStringLiteral("sign:%1:").arg(own.isEmpty() ? detail.value(0) : value)));
     } else if (kind == QLatin1String("keys")) {
         auto *k = static_cast<QKeySequenceEdit *>(m_control);
         k->setKeySequence(QKeySequence(value, QKeySequence::PortableText));

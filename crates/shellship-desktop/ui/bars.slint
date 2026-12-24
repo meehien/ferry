@@ -252,7 +252,7 @@ export component Sidebar inherits Rectangle {
                 spacing: M.unit;
                 if !p.header: Rectangle {
                     width: M.icon;
-                    if !p.coloured: Picture { name: p.icon; }
+                    if !p.coloured: Picture { name: p.icon; tone: p.tinted ? p.colour : C.icon; }
                     if p.coloured: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: p.colour; }
                 }
                 Label {

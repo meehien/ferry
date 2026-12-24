@@ -13,6 +13,9 @@ void apply();
 QColor colour(const char *key, const QColor &other);
 // Folders, in the colour of the theme.
 QIcon folder();
+// An icon by the name that Rust gives: "sign:<name in icons.rs>:<colour>" is one that the user can choose (without a
+// colour it has that of the text), others are the desktop's.
+QIcon named(const QString &name);
 // An icon of the toolbar by its name in icons.rs: ShellShip's, or the desktop's one for it.
 QIcon tool(const QByteArray &name);
 

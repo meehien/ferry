@@ -217,9 +217,9 @@ impl Sheet for Window {
                 let row = Side { title: l.title.into(), depth: l.depth as i32, ..Side::default() };
                 let Some(s) = l.site else { return Side { fold: 1 + i32::from(l.open), ..row } };
                 Side {
-                    icon: "server".into(),
-                    coloured: !s.colour.is_empty(),
-                    colour: crate::list::tag_colour(&s.colour),
+                    icon: s.sign.icon.as_str().into(),
+                    coloured: s.sign.rgb().is_some(),
+                    colour: crate::bars::tint(&s.sign).unwrap_or_default(),
                     on: shown.as_ref() == Some(&s.label),
                     sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
                     pinned: s.pinned,

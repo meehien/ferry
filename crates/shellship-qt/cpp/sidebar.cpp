@@ -5,6 +5,7 @@
 #include <QStorageInfo>
 
 #include "bridge.h"
+#include "look.h"
 #include "layout.h"
 #include "filemodel.h"
 
@@ -24,7 +25,7 @@ QTreeWidgetItem *section(QTreeWidget *tree, const QString &title) {
 
 void entry(QTreeWidgetItem *parent, const QString &name, const QString &detail, const QString &icon, const QString &encoded) {
     auto *i = new QTreeWidgetItem(parent, {name});
-    i->setIcon(0, QIcon::fromTheme(icon));
+    i->setIcon(0, look::named(icon));
     i->setToolTip(0, detail);
     i->setData(0, EncodedRole, encoded);
 }
@@ -85,14 +86,12 @@ void Sidebar::reload() {
         const QStringList f = line.split(QLatin1Char('\t'));
         if (f.size() < 5)
             continue;
-        QString icon = f[2];
-        icon.remove(QLatin1String("-symbolic"));
         if (f[4] == QLatin1String("server")) {
             if (!servers)
                 servers = section(this, tr("Servers"));
-            entry(servers, f[0], f[1], icon, f[3]);
+            entry(servers, f[0], f[1], f[2], f[3]);
         } else {
-            entry(places, f[0], f[1], icon, f[3]);
+            entry(places, f[0], f[1], f[2], f[3]);
         }
     }
     // Mounted file systems with a real path, as Dolphin's Devices.

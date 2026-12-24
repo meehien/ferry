@@ -425,6 +425,8 @@ pub enum Shape {
     /// `keys`: with [`crate::keys::choices`] before it.
     File { hint: String, folder: bool, keys: bool },
     Colour,
+    /// One of [`crate::signs::GROUPS`], chosen from their pictures. `usual`: the one that is shown without a choice.
+    Icon { usual: String },
     /// A keyboard shortcut: pressed, not typed.
     Keys,
     /// Only text: what the rows above it lead to.

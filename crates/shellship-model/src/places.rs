@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::settings::{self, Change};
+use crate::signs::Sign;
+use crate::sites;
 use crate::vfs::{Location, Server};
 
 /// One place. `icon` is a freedesktop icon name.
@@ -15,6 +17,8 @@ pub struct Place {
     pub name: String,
     pub detail: String,
     pub icon: &'static str,
+    /// One that the user has chosen for it, or for its connection; the colour is that of the connection.
+    pub sign: Sign,
     /// Its folder. Of a pair, the one in the left pane.
     pub loc: Location,
     /// Of a pair: the folder in the right pane.
@@ -109,7 +113,8 @@ fn add(name: String, icon: &'static str, loc: Location, out: &mut Vec<Place>) {
     if out.iter().any(|p: &Place| p.right.is_none() && p.loc == loc) {
         return;
     }
-    out.push(Place { name, detail: detail(&loc), icon, loc, right: None, shellship: true });
+    let sign = loc.server().map(|s| Sign { icon: sites::value(&s.label(), "icon"), colour: sites::value(&s.label(), "colour") }).unwrap_or_default();
+    out.push(Place { name, detail: detail(&loc), icon, sign, loc, right: None, shellship: true });
 }
 
 /// The folders that every user has, and the bookmarks of the desktop.
@@ -150,10 +155,13 @@ pub fn places() -> Vec<Place> {
         let name = s.favorite_names.get(enc).cloned().unwrap_or_else(|| default_name(&loc, right.as_ref()));
         if let Some(right) = right {
             let detail = format!("{} ↔ {}", detail(&loc), detail(&right));
-            out.push(Place { name, detail, icon: "view-dual-symbolic", loc, right: Some(right), shellship: true });
+            out.push(Place { name, detail, icon: "view-dual-symbolic", sign: Sign::default(), loc, right: Some(right), shellship: true });
         } else {
             let icon = if loc.server().is_some() { "folder-remote-symbolic" } else { "folder-symbolic" };
             add(name, icon, loc, &mut out);
+        }
+        if let (Some(own), Some(p)) = (s.favorite_icons.get(enc), out.iter_mut().find(|p| p.id() == *enc)) {
+            p.sign.icon.clone_from(own);
         }
     }
     out
@@ -203,6 +211,7 @@ pub fn remove(id: &str) {
     settings::update(Change::Favorites, |s| {
         s.favorites.retain(|f| f != id);
         s.favorite_names.remove(id);
+        s.favorite_icons.remove(id);
         s.hidden_places.retain(|f| f != id);
         if of_the_system {
             s.hidden_places.push(id.into());
@@ -220,7 +229,8 @@ pub fn is_favorite(id: &str) -> bool {
 }
 
 /// Store a favorite: a new one, or in the place of `old`. An empty name, or the default one, means that it follows the folders.
-pub fn save(old: Option<&str>, new: &str, name: &str) {
+/// `icon`: one of its own, or "".
+pub fn save(old: Option<&str>, new: &str, name: &str, icon: &str) {
     let Some((loc, right)) = decode(new) else { return };
     let name = name.trim();
     let usual = |id: &str| decode(id).is_some_and(|(l, r)| name == default_name(&l, r.as_ref()));
@@ -229,11 +239,12 @@ pub fn save(old: Option<&str>, new: &str, name: &str) {
     settings::update(Change::Favorites, |s| {
         if let Some(old) = old {
             s.favorite_names.remove(old);
+            s.favorite_icons.remove(old);
             // From now on it is one of ShellShip's own.
             if was && !s.hidden_places.iter().any(|p| p == old) {
                 s.hidden_places.push(old.into());
             }
-        } else if is && !custom {
+        } else if is && !custom && icon.is_empty() {
             // The folder comes back as it was.
             return s.hidden_places.retain(|p| p != new);
         }
@@ -253,6 +264,7 @@ pub fn save(old: Option<&str>, new: &str, name: &str) {
         } else {
             s.favorite_names.remove(new);
         }
+        if icon.is_empty() { s.favorite_icons.remove(new) } else { s.favorite_icons.insert(new.into(), icon.into()) };
     });
 }
 
@@ -403,17 +415,17 @@ mod tests {
             let id = |p: &str| Location::Local(p.into()).encode();
             let (a, b, c) = (id("/a"), id("/b"), id("/c"));
             for f in [&a, &b, &c] {
-                save(None, f, "");
+                save(None, f, "", "");
             }
             let web = Location::Remote { server: Server::new("web"), path: "/srv".into() };
             let both = encode(&Location::Local("/b".into()), Some(&web));
-            save(Some(&b), &both, "Website");
+            save(Some(&b), &both, "Website", "");
             settings::forget();
             assert_eq!(settings::get().favorites, [a.clone(), both.clone(), c.clone()]);
             let p = places().into_iter().find(|p| p.right.is_some()).unwrap();
             assert_eq!((p.name.as_str(), p.detail.as_str(), p.id() == both), ("Website", "/b ↔ web:/srv", true));
             // The default name is not stored.
-            save(Some(&both), &both, "b ↔ web · srv");
+            save(Some(&both), &both, "b ↔ web · srv", "");
             assert!(settings::peek(|s| s.favorite_names.is_empty()));
             assert!(!can_move(&a, -1) && can_move(&a, 1) && !can_move(&c, 1));
             shift(&c, -1);
@@ -421,9 +433,9 @@ mod tests {
             shift(&c, -1);
             assert_eq!(settings::get().favorites, [c.clone(), a.clone(), both.clone()]);
             // Onto one that is there.
-            save(Some(&both), &a, "");
+            save(Some(&both), &a, "", "");
             assert_eq!(settings::get().favorites, [c.clone(), a.clone()]);
-            save(None, &a, "Named");
+            save(None, &a, "Named", "");
             assert_eq!(settings::peek(|s| s.favorite_names[&a].clone()), "Named");
             remove(&a);
             assert_eq!(settings::get().favorites, [c]);
@@ -439,13 +451,13 @@ mod tests {
             remove(&home);
             settings::forget();
             assert!(!is_favorite(&home) && settings::get().favorites.is_empty());
-            save(None, &home, "");
+            save(None, &home, "", "");
             assert!(places()[0].id() == home && settings::peek(|s| s.favorites.is_empty() && s.hidden_places.is_empty()));
-            save(Some(&home), &home, "Mine");
+            save(Some(&home), &home, "Mine", "");
             assert_eq!(places().iter().filter(|p| p.id() == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Mine"]);
             remove(&home);
             assert!(!is_favorite(&home));
-            save(None, &home, "Again");
+            save(None, &home, "Again", "");
             assert_eq!(places().iter().filter(|p| p.id() == home).map(|p| p.name.clone()).collect::<Vec<_>>(), ["Again"]);
         });
     }

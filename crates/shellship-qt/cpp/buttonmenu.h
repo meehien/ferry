@@ -11,7 +11,7 @@ public:
     // `id`: of the favorite.
     QAction *addFavorite(const QIcon &icon, const QString &text, const QString &id);
     // A connection, in front of `before` (null: at the end).
-    QAction *addSite(QAction *before, const QString &text, const QString &label, bool pinned);
+    QAction *addSite(QAction *before, const QIcon &icon, const QString &text, const QString &label, bool pinned);
     // For the check of the layout: the highlight of a line, and those of the buttons in it.
     Q_INVOKABLE QList<QRect> places(QAction *a) const;
 

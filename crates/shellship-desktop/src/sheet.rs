@@ -25,7 +25,7 @@ pub struct Row {
     pub value: String,
     pub hint: String,
     pub detail: String,
-    pub icon: &'static str,
+    pub icon: String,
     /// Value and label.
     pub choices: Vec<(String, String)>,
     pub on: bool,
@@ -107,6 +107,11 @@ impl Row {
             }
             Shape::File { hint, .. } => (row.kind, row.hint) = ("file", hint.clone()),
             Shape::Colour => (row.kind, row.hint) = ("colour", "#rrggbb".into()),
+            Shape::Icon { usual } => {
+                let own = shellship_model::signs::label(&r.value);
+                (row.kind, row.hint) = ("icon", own.unwrap_or("Default").into());
+                row.icon = own.map_or(usual.clone(), |_| r.value.clone());
+            }
             Shape::Keys => row.kind = "keys",
             Shape::Example => row.kind = "example",
         }
@@ -542,7 +547,7 @@ fn row(old: Option<&ui::Row>, r: Row, recording: Option<&str>) -> ui::Row {
         help: r.help.into(),
         hint: r.hint.into(),
         detail: r.detail.into(),
-        icon: r.icon.into(),
+        icon: r.icon.as_str().into(),
         enabled: r.enabled,
         changed: r.changed,
         bad: r.bad,

@@ -389,18 +389,14 @@ impl Window {
         for l in self.lines.borrow().iter() {
             let line = layout::line(1);
             line.set_margin_start(layout::chars(2) * l.depth as i32);
-            let icon = match (&l.site, l.open) {
-                (Some(_), _) => "network-server-symbolic",
-                (None, true) => "pan-down-symbolic",
-                (None, false) => "pan-end-symbolic",
-            };
-            line.append(&gtk::Image::from_icon_name(icon));
+            line.append(&match (&l.site, l.open) {
+                (Some(s), _) => crate::icons::sign(&s.sign, "", 16),
+                (None, true) => gtk::Image::from_icon_name("pan-down-symbolic").upcast(),
+                (None, false) => gtk::Image::from_icon_name("pan-end-symbolic").upcast(),
+            });
             line.append(&gtk::Label::builder().label(&l.title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
             let row = gtk::ListBoxRow::builder().child(&line).build();
             if let Some(s) = &l.site {
-                if !s.colour.is_empty() {
-                    line.append(&gtk::Box::builder().css_classes(["tag-dot", &s.colour]).valign(gtk::Align::Center).build());
-                }
                 line.append(&favorites::status_dot(&s.server));
                 // Always there, so that the signs before it stay in line.
                 let pin = crate::icons::small("pin", 13);

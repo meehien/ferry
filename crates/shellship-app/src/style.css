@@ -394,6 +394,11 @@ popover.menu separator { margin: 4px 0; }
 .shellship-sites .line:not(.pinned) > button:last-child { color: var(--shellship-faint); }
 .shellship-sites .heading { font-weight: 600; color: var(--shellship-faint); padding: 6px 12px 2px 12px; }
 
+/* Icons to choose from */
+.shellship-signs button.toggle { min-width: 36px; min-height: 36px; padding: 0; }
+.shellship-signs button.toggle:checked { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
+.shellship-signs .heading { font-size: 0.85em; color: var(--shellship-secondary); }
+
 /* The sign with something to know (layout::hint). */
 .shellship-hint { opacity: 0.45; }
 .shellship-hint:hover { opacity: 0.9; }

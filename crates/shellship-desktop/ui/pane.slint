@@ -16,6 +16,7 @@ component TabHead inherits Rectangle {
     property <length> bar: t.coloured && M.tab-bar ? 4px : 0px;
     // No room for a picture, a button and some of the text: then the button is only in the tab in front, and takes all of it.
     property <bool> tight: root.width < 2 * M.control + 2 * M.unit;
+    property <color> tone: t.coloured ? t.colour : t.on ? C.text : C.icon;
     property <bool> at-end: t.pinned || (root.closes && !M.mac);
     // It gives way when the tabs do not fit.
     horizontal-stretch: M.wide-tabs ? 1 : 0;
@@ -66,11 +67,11 @@ component TabHead inherits Rectangle {
         spacing: M.unit;
         VerticalLayout {
             alignment: center;
-            if !M.mac || !root.closes: Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
+            if !M.mac || !root.closes: Picture { name: t.icon; size: 14px; tone: root.tone; }
             if M.mac && root.closes: Rectangle {
                 width: 14px;
                 height: M.control;
-                Picture { visible: button.opacity == 0; name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
+                Picture { visible: button.opacity == 0; name: t.icon; size: 14px; tone: root.tone; }
                 button := LineButton { tip: "Close"; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
             }
         }

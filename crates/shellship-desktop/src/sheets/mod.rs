@@ -6,6 +6,7 @@ pub mod command;
 pub mod connection;
 pub mod ended;
 pub mod form;
+pub mod icons;
 pub mod info;
 pub mod keys;
 pub mod settings;
@@ -69,6 +70,7 @@ pub fn press(row: Option<Row>, button: &str, at: At, set: impl Fn(&str) + 'stati
             menu.push(Item::new("From a File…", look));
             app().menus.open(menu, at, 0.0, 0.0);
         }
+        ("choose", Shape::Icon { .. }) => icons::open(&row.title, &row.value, set),
         _ => {}
     }
 }

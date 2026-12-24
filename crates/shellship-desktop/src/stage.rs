@@ -184,7 +184,7 @@ fn own_settings(home: &Path) {
     });
     settings::update(Change::Favorites, |s| {
         for (label, values) in [
-            ("web", &[("group", "Work/Web"), ("favorite", "true"), ("colour", "green")][..]),
+            ("web", &[("group", "Work/Web"), ("favorite", "true"), ("colour", "green"), ("icon", "nvr")][..]),
             ("deploy@staging.example.org", &[("name", "Staging"), ("group", "Work/Web"), ("saved", "true"), ("key-file", "~/.ssh/id_ed25519")]),
             ("admin@backup.example.org", &[("name", "Backup"), ("group", "Work"), ("saved", "true")]),
             ("me@raspberry.local", &[("name", "Raspberry Pi"), ("saved", "true"), ("favorite", "true")]),
@@ -418,6 +418,10 @@ pub fn scenes() -> Vec<Scene> {
         a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(609.0, 78.0) });
     }));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
+    add("icon-of-a-connection", Box::new(|_| {
+        sheets::connection::open(Some("web"));
+        sheets::icons::open("Icon", "nvr", |_| {});
+    }));
     add("server", Box::new(|_| sheets::small::server(&shellship_model::vfs::Server::new("web"))));
     add("keys", Box::new(|_| drop(keys())));
     let of_keys = |id: &'static str| {

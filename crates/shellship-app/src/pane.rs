@@ -1910,7 +1910,12 @@ impl Tab {
         if let Some(page) = self.page.borrow().as_ref() {
             page.set_title(&look.title(&loc));
             page.set_tooltip(&glib::markup_escape_text(&loc.display()));
-            page.set_icon(Some(&gio::ThemedIcon::new(if loc.server().is_some() { "network-server-symbolic" } else { "computer-symbolic" })));
+            let usual = if loc.server().is_some() { "network-server-symbolic" } else { "computer-symbolic" };
+            let own = !look.icon.is_empty() || !look.colour.is_empty();
+            let sign = shellship_model::signs::Sign { icon: look.picture(&loc), colour: look.colour.clone() };
+            let text = own.then(|| settings::peek(|s| crate::theme::palette(s).1["text"].hex()));
+            let icon = text.and_then(|t| crate::icons::file(&sign, &t)).unwrap_or_else(|| gio::ThemedIcon::new(usual).upcast());
+            page.set_icon(Some(&icon));
             const SIZE: usize = 32;
             let badge = look.badge(SIZE).map(|rgba| gdk::MemoryTexture::new(SIZE as i32, SIZE as i32, gdk::MemoryFormat::R8g8b8a8Premultiplied, &glib::Bytes::from_owned(rgba), SIZE * 4));
             page.set_indicator_icon(badge.as_ref());

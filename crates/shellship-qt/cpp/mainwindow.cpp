@@ -958,9 +958,7 @@ void MainWindow::fillFavoritesMenu() {
         const QStringList f = line.split(QLatin1Char('\t'));
         if (f.value(4) != QLatin1String("place"))
             continue;
-        QString icon = f[2];
-        icon.remove(QLatin1String("-symbolic"));
-        QAction *a = m_favorites->addFavorite(QIcon::fromTheme(icon), plain(f[0]), f[3]);
+        QAction *a = m_favorites->addFavorite(look::named(f[2]), plain(f[0]), f[3]);
         connect(a, &QAction::triggered, this, [this, enc = f[3]] { openHere(enc); });
     }
     m_favorites->addSeparator();
@@ -1501,7 +1499,7 @@ void MainWindow::fillMenu(QWidget *at, const char *name, int facts) {
 
 // A connection as an entry: the row of shellship_menu.
 QAction *MainWindow::addSite(ButtonMenu *menu, QAction *before, const QStringList &f) {
-    QAction *a = menu->addSite(before, plain(f.value(2)), f.value(1), f.value(3) == QLatin1String("1"));
+    QAction *a = menu->addSite(before, look::named(f.value(4)), plain(f.value(2)), f.value(1), f.value(3) == QLatin1String("1"));
     connect(a, &QAction::triggered, this, [this, label = f.value(1)] { openHere(take(shellship_site_location(utf8(label).constData()))); });
     return a;
 }

@@ -14,6 +14,7 @@ const WINDOWS: &[(&str, i32, i32)] = &[
     ("tool-form", 76, 0),
     ("tool-list", 100, 42),
     ("quick-open", 76, 24),
+    ("icons", 62, 36),
     ("workspaces", 66, 18),
     ("shortcuts", 72, 36),
     ("server", 84, 36),

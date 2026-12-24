@@ -277,7 +277,8 @@ void Pane::updateTab(TabView *view) {
         if (before || sign)
             m_tabs->setTabButton(i, other, sign);
         delete before;
-        m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
+        const QString icon = take(shellship_tab_icon(view->id()));
+        m_tabs->setTabIcon(i, look::named(!icon.isEmpty() ? icon : view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
     }
     updateCloseButtons();
     m_tabs->update();
@@ -332,10 +333,7 @@ void Pane::fillPlacesMenu(QMenu *menu) {
             servers = true;
             menu->addSection(tr("Servers"));
         }
-        // Freedesktop names; Breeze has the -symbolic ones too, but plain ones fit menus.
-        QString icon = f[2];
-        icon.remove(QLatin1String("-symbolic"));
-        QAction *a = menu->addAction(QIcon::fromTheme(icon), f[0]);
+        QAction *a = menu->addAction(look::named(f[2]), f[0]);
         a->setToolTip(f[1]);
         const QString enc = f[3];
         connect(a, &QAction::triggered, this, [this, enc] { emit placeRequested(enc); });

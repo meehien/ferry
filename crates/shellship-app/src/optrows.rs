@@ -321,6 +321,25 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
                 clear.set_sensitive(!r.value.is_empty());
             }))
         }
+        Shape::Icon { usual } => {
+            let row = adw::ActionRow::builder().title(title).focusable(false).build();
+            let b = gtk::MenuButton::builder().valign(gtk::Align::Center).build();
+            row.add_suffix(&b);
+            row.set_activatable_widget(Some(&b));
+            let now: Rc<RefCell<String>> = Rc::default();
+            let n = now.clone();
+            b.set_create_popup_func(move |b| b.set_popover(Some(&signs(&n.borrow(), set.clone()))));
+            let (weak, usual) = (b.downgrade(), usual.clone());
+            (row.upcast(), Box::new(move |r| {
+                let Some(b) = weak.upgrade() else { return };
+                let own = shellship_model::signs::label(&r.value);
+                let content = layout::line(1);
+                content.append(&crate::icons::small(own.map_or(usual.as_str(), |_| r.value.as_str()), 16));
+                content.append(&gtk::Label::new(Some(own.unwrap_or("Default"))));
+                b.set_child(Some(&content));
+                now.replace(r.value.clone());
+            }))
+        }
         Shape::Example => {
             let row = adw::ActionRow::builder().title(title).subtitle_selectable(true).css_classes(["property"]).build();
             let weak = row.downgrade();
@@ -384,6 +403,54 @@ fn control(r: &Row, set: Rc<dyn Fn(&str)>) -> (adw::PreferencesRow, Box<dyn Fn(&
             }))
         }
     }
+}
+
+/// The icons to choose from, below the names of their groups.
+fn signs(now: &str, set: Rc<dyn Fn(&str)>) -> gtk::Popover {
+    let search = gtk::SearchEntry::builder().placeholder_text("Search icons").build();
+    let list = layout::column(1);
+    let scrolled = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(layout::lines(20)).build();
+    let default = gtk::Button::builder().label("Use Default Icon").sensitive(!now.is_empty()).build();
+    let all = layout::column(1);
+    all.append(&search);
+    all.append(&scrolled);
+    all.append(&default);
+    let popover = gtk::Popover::builder().child(&all).css_classes(["shellship-signs"]).build();
+    let choose = {
+        let popover = popover.downgrade();
+        Rc::new(move |id: &str| {
+            if let Some(p) = popover.upgrade() {
+                p.popdown();
+            }
+            set(id);
+        })
+    };
+    let (now, c) = (now.to_string(), choose.clone());
+    let fill = move |text: &str| {
+        while let Some(w) = list.first_child() {
+            list.remove(&w);
+        }
+        for (group, icons) in shellship_model::signs::find(text) {
+            list.append(&gtk::Label::builder().label(group).xalign(0.0).css_classes(["heading"]).build());
+            // As many as a group has: the groups stay below each other when some are left out.
+            let grid = gtk::Grid::builder().column_homogeneous(true).build();
+            for (n, (id, label)) in icons.into_iter().enumerate() {
+                let b = gtk::ToggleButton::builder().child(&crate::icons::small(id, 20)).tooltip_text(label).active(id == now).css_classes(["flat"]).build();
+                let c = c.clone();
+                b.connect_clicked(move |_| c(id));
+                grid.attach(&b, n as i32, 0, 1, 1);
+            }
+            grid.set_halign(gtk::Align::Start);
+            list.append(&grid);
+        }
+        if list.first_child().is_none() {
+            list.append(&gtk::Label::builder().label("Nothing found").css_classes(["dim-label"]).build());
+        }
+    };
+    fill("");
+    search.connect_search_changed(move |s| fill(&s.text()));
+    default.connect_clicked(move |_| choose(""));
+    popover
 }
 
 /// After a click the button takes the next keys. Escape leaves it as it was, Backspace is no shortcut.

@@ -3,6 +3,7 @@
 use adw::prelude::*;
 use gtk::gio;
 
+use crate::icons;
 use crate::layout;
 use crate::favorites::{self, Place};
 use crate::settings::{self, Change};
@@ -16,9 +17,10 @@ fn fill(list: &gtk::ListBox) {
         let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
         list.append(&gtk::ListBoxRow::builder().child(&label).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
-    let item = |icon: &str, name: &str, tooltip: &str, suffix: Option<gtk::Widget>, id: String| {
+    let item = |icon: gtk::Widget, name: &str, tooltip: &str, suffix: Option<gtk::Widget>, id: String| {
         let b = layout::line(1);
-        b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
+        icon.add_css_class("item-icon");
+        b.append(&icon);
         b.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
         if let Some(s) = suffix {
             b.append(&s);
@@ -30,7 +32,7 @@ fn fill(list: &gtk::ListBox) {
     };
     let place = |p: Place| {
         let shellship = p.shellship.then(|| p.id());
-        item(p.icon, &p.name, &p.detail, None, p.id());
+        item(icons::sign(&p.sign, p.icon, 16), &p.name, &p.detail, None, p.id());
         if let (Some(enc), Some(row)) = (shellship, list.last_child()) {
             // SAFETY: read back with the same type in the right-click handler.
             unsafe { row.set_data("shellship-favorite", enc) };
@@ -44,7 +46,7 @@ fn fill(list: &gtk::ListBox) {
         section("SERVERS");
         for s in servers {
             let (dot, label) = (favorites::status_dot(&s).upcast(), s.label());
-            item("network-server-symbolic", &shellship_model::sites::title(&s), &label, Some(dot), Location::Remote { server: s, path: String::new() }.encode());
+            item(icons::sign(&shellship_model::signs::of_server(&s), "", 16), &shellship_model::sites::title(&s), &label, Some(dot), Location::Remote { server: s, path: String::new() }.encode());
             if let Some(row) = list.last_child() {
                 // SAFETY: read back with the same type in the right-click handler.
                 unsafe { row.set_data("shellship-server", label) };
@@ -54,7 +56,7 @@ fn fill(list: &gtk::ListBox) {
     section("DEVICES");
     for d in favorites::devices() {
         let detail = gtk::Label::builder().label(&d.detail).css_classes(["detail"]).build();
-        item(d.icon, &d.name, &d.detail, Some(detail.upcast()), d.id());
+        item(icons::sign(&d.sign, d.icon, 16), &d.name, &d.detail, Some(detail.upcast()), d.id());
     }
     section("TAGS");
     for (id, label) in crate::tags::COLOURS {

@@ -7,6 +7,7 @@
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::icons;
 use crate::layout;
 use crate::conn::{self, Status};
 use crate::vfs::{Location, Server};
@@ -15,7 +16,7 @@ pub use shellship_model::places::*;
 
 /// Mounted file systems: the root and every mount with a local path.
 pub fn devices() -> Vec<Place> {
-    let mut out = vec![Place { name: "File System".into(), detail: "/".into(), icon: "drive-harddisk-symbolic", loc: Location::Local("/".into()), right: None, shellship: false }];
+    let mut out = vec![Place { name: "File System".into(), detail: "/".into(), icon: "drive-harddisk-symbolic", sign: Default::default(), loc: Location::Local("/".into()), right: None, shellship: false }];
     for mount in gio::VolumeMonitor::get().mounts() {
         if let Some(path) = mount.root().path() {
             let removable = mount.can_eject() || mount.can_unmount();
@@ -23,6 +24,7 @@ pub fn devices() -> Vec<Place> {
                 name: mount.name().to_string(),
                 detail: tilde(&path),
                 icon: if removable { "drive-removable-media-symbolic" } else { "drive-harddisk-symbolic" },
+                sign: Default::default(),
                 loc: Location::Local(path),
                 right: None,
                 shellship: false,
@@ -83,9 +85,10 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         let l = gtk::Label::builder().label(title).xalign(0.0).css_classes(["section-title"]).build();
         list.append(&gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).focusable(false).css_classes(["section"]).build());
     };
-    let row = |icon: &str, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: String| {
+    let row = |icon: gtk::Widget, name: &str, detail: &gtk::Label, suffix: Option<gtk::Widget>, target: String| {
         let b = layout::line(2);
-        b.append(&gtk::Image::builder().icon_name(icon).css_classes(["item-icon"]).build());
+        icon.add_css_class("item-icon");
+        b.append(&icon);
         let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         text.append(&gtk::Label::builder().label(name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
         detail.set_xalign(0.0);
@@ -128,7 +131,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
             buttons.append(&remove);
             buttons.upcast()
         });
-        row(p.icon, &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.id());
+        row(icons::sign(&p.sign, p.icon, 16), &p.name, &gtk::Label::new(Some(&p.detail)), suffix, p.id());
     }
     let servers = if with_servers { servers() } else { Vec::new() };
     if !servers.is_empty() {
@@ -136,7 +139,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
         for s in servers {
             let detail = gtk::Label::new(Some(""));
             fill_summary(&s, &detail);
-            row("network-server-symbolic", &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() }.encode());
+            row(icons::sign(&shellship_model::signs::of_server(&s), "", 16), &shellship_model::sites::title(&s), &detail, Some(status_dot(&s).upcast()), Location::Remote { server: s, path: String::new() }.encode());
         }
     }
 }

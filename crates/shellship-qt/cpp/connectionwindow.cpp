@@ -17,7 +17,7 @@
 #include <QVBoxLayout>
 
 #include "bridge.h"
-#include "filemodel.h"
+#include "look.h"
 #include "layout.h"
 #include "messagebox.h"
 #include "optionrow.h"
@@ -29,7 +29,7 @@ constexpr QChar FieldEnd(0x1f);
 constexpr int LabelRole = Qt::UserRole + 1;
 constexpr int GroupRole = Qt::UserRole + 2;
 // After the name.
-enum { Colour = 1, Connected, Pinned, Columns };
+enum { Connected = 1, Pinned, Columns };
 
 QByteArray u8(const QString &s) { return s.toUtf8(); }
 
@@ -221,7 +221,7 @@ void ConnectionWindow::fillList() {
     bool used[Columns] = {};
     const QStringList lines = take(shellship_sites(u8(m_search->text()).constData())).split(RowEnd, Qt::SkipEmptyParts);
     for (const QString &line : lines) {
-        // Depth, title, label, group, open, color, tip, connected, pinned.
+        // Depth, title, label, group, open, icon, tip, connected, pinned.
         const QStringList s = line.split(FieldEnd);
         const int depth = s.value(0).toInt();
         parents.resize(depth);
@@ -237,11 +237,9 @@ void ConnectionWindow::fillList() {
                 current = i;
             continue;
         }
-        i->setIcon(0, QIcon::fromTheme(QStringLiteral("network-server")));
+        i->setIcon(0, look::named(s.value(5)));
         i->setData(0, LabelRole, label);
         i->setToolTip(0, s.value(6));
-        if (!s.value(5).isEmpty())
-            i->setIcon(Colour, FileModel::tagDots({s.value(5)}));
         if (s.value(7) == QLatin1String("1")) {
             i->setIcon(Connected, QIcon::fromTheme(QStringLiteral("network-connect")));
             i->setToolTip(Connected, tr("Connected"));

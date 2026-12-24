@@ -35,6 +35,7 @@ private:
     void fillColours();
     void choose(bool folder);
     void chooseKey();
+    void chooseIcon();
     void buildKeys();
     bool mayTakeKeys(const char *keys);
     bool isText() const;

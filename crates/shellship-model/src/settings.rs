@@ -391,6 +391,8 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// Names given to favorites (the favorite → its name).
     pub favorite_names: BTreeMap<String, String>,
+    /// The icons of those that have one of their own.
+    pub favorite_icons: BTreeMap<String, String>,
     /// Folders of the system (Documents, Downloads…) that the user took from the favorites, encoded.
     pub hidden_places: Vec<String>,
     /// Tabs per pane (encoded locations) and the selected tab, from the last run.
@@ -502,6 +504,7 @@ impl Default for Settings {
             toolbar: ToolbarLayout::default(),
             favorites: Vec::new(),
             favorite_names: BTreeMap::new(),
+            favorite_icons: BTreeMap::new(),
             hidden_places: Vec::new(),
             session: Vec::new(),
             active_pane: 0,
@@ -625,6 +628,10 @@ impl Settings {
                     s.favorite_names.insert(loc.clone(), name.to_string());
                 }
             }
+        }
+        if let Ok(icons) = kf.string_list("places", "favorite-icons") {
+            let own = s.favorites.iter().zip(icons.iter()).filter(|(_, i)| crate::signs::label(i).is_some());
+            s.favorite_icons = own.map(|(loc, i)| (loc.clone(), i.to_string())).collect();
         }
         let strings = |key: &str| kf.string_list("columns", key).ok().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>());
         if let Some(order) = strings("order") {
@@ -819,6 +826,8 @@ impl Settings {
         kf.set_string_list("places", "hidden", &self.hidden_places.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();
         kf.set_string_list("places", "favorite-names", &names);
+        let icons: Vec<&str> = self.favorites.iter().map(|f| self.favorite_icons.get(f).map_or("", String::as_str)).collect();
+        kf.set_string_list("places", "favorite-icons", &icons);
         let c = &self.view.columns;
         kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1037,6 +1046,7 @@ mod tests {
         s.toolbar.position = "left".into();
         s.favorites = vec!["local|/a;b\\c d".into(), " sftp|h|22|/x".into()];
         s.favorite_names.insert(" sftp|h|22|/x".into(), "Web; root".into());
+        s.favorite_icons.insert(" sftp|h|22|/x".into(), "nvr".into());
         s.view.columns.order = vec!["size".into(), "name".into(), "owner".into()];
         s.view.columns.local = vec![];
         s.view.columns.set_shown("owner", true, false);
@@ -1059,7 +1069,7 @@ mod tests {
         assert!(!t.toolbar.visible && !t.toolbar.menu_bar && !t.toolbar.blend && t.toolbar.position == "left");
         assert!(!t.toolbar.shows_label("connect", true) && t.toolbar.shows_label("sync", false));
         assert_eq!(t.favorites, s.favorites);
-        assert_eq!(t.favorite_names, s.favorite_names);
+        assert_eq!((t.favorite_names, t.favorite_icons), (s.favorite_names, s.favorite_icons));
         assert_eq!(t.view, s.view);
         let columns = &t.view.columns;
         assert!(!columns.shows("owner", true) && columns.shows("permissions", true) && columns.shows("name", false));

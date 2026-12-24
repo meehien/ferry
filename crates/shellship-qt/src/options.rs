@@ -27,6 +27,7 @@ fn line(r: &Row) -> String {
         Shape::Text { hint, empty } => ("text", [hint.as_str(), empty].join(PART)),
         Shape::File { hint, folder, keys } => ("file", [hint.as_str(), if *folder { "folder" } else { "file" }, if *keys { "keys" } else { "" }].join(PART)),
         Shape::Colour => ("colour", String::new()),
+        Shape::Icon { usual } => ("icon", usual.clone()),
         Shape::Keys => ("keys", String::new()),
         Shape::Example => ("example", String::new()),
     };
@@ -111,7 +112,7 @@ pub extern "C" fn shellship_wide_tabs() -> bool {
 }
 
 /// The list, for connections with these words: depth, title, label (empty: a group), the group for
-/// [`shellship_site_fold`], whether it is open, id of the colour tag, tip, connected, and pinned.
+/// [`shellship_site_fold`], whether it is open, icon, tip, connected, and pinned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
     let flag = |b: bool| if b { "1" } else { "0" };
@@ -119,7 +120,7 @@ pub unsafe extern "C" fn shellship_sites(words: *const c_char) -> *mut c_char {
         let depth = l.depth.to_string();
         match &l.site {
             None => [&depth, &l.title, "", &l.group, flag(l.open), "", "", "0", "0"].join(FIELD),
-            Some(s) => [&depth, &l.title, &s.label, "", "0", &s.colour, &sites::tip(s), flag(shellship_model::conn::peek(&s.server).is_some()), flag(s.pinned)].join(FIELD),
+            Some(s) => [&depth, &l.title, &s.label, "", "0", &crate::ffi::picture(&s.sign), &sites::tip(s), flag(shellship_model::conn::peek(&s.server).is_some()), flag(s.pinned)].join(FIELD),
         }
     };
     out(sites::lines(&unsafe { arg(words) }).into_iter().map(line).collect::<Vec<_>>().join(ROW))
@@ -156,6 +157,20 @@ fn server(encoded: &str) -> Option<Server> {
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_key_choices() -> *mut c_char {
     out(shellship_model::keys::choices().iter().map(|(path, name)| [path.as_str(), name].join(FIELD)).collect::<Vec<_>>().join(ROW))
+}
+
+/// What an icon is called; empty: there is no such icon.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_sign_label(id: *const c_char) -> *mut c_char {
+    out(shellship_model::signs::label(&unsafe { arg(id) }).unwrap_or_default())
+}
+
+/// The icons to choose from that the text finds: a row for each group, its name and then name and label of each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shellship_signs(text: *const c_char) -> *mut c_char {
+    let groups = shellship_model::signs::find(&unsafe { arg(text) });
+    let row = |(name, all): (&str, Vec<(&str, &str)>)| std::iter::once(name.to_string()).chain(all.into_iter().map(|(id, l)| format!("{id}{PAIR}{l}"))).collect::<Vec<_>>().join(FIELD);
+    out(groups.into_iter().map(row).collect::<Vec<_>>().join(ROW))
 }
 
 /// The window opens: nothing is typed yet. `label`: the connection to show (null: a new one).

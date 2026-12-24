@@ -285,8 +285,8 @@ pub enum Entry {
     Own(&'static str),
     /// Above the connections of a group.
     Heading(String),
-    /// A connection, to open: its label and its title, and whether it is pinned.
-    Site(String, String, bool),
+    /// A connection, to open or to pin.
+    Site(Box<sites::Site>),
     Line,
 }
 
@@ -395,7 +395,7 @@ pub fn tab_menu() -> Vec<Entry> {
 /// The connections of a menu: "top-connections", or "connections" for all of them below the names of their groups.
 #[must_use]
 pub fn connections(which: &str) -> Vec<Entry> {
-    let one = |s: sites::Site| Entry::Site(s.label, s.title, s.pinned);
+    let one = |s: sites::Site| Entry::Site(Box::new(s));
     if which == "top-connections" {
         return sites::top().into_iter().map(one).collect();
     }
@@ -616,7 +616,7 @@ mod tests {
                 let one = |e: Entry| match e {
                     Entry::Do { id, .. } | Entry::Own(id) => id.to_string(),
                     Entry::Heading(t) => format!("[{t}]"),
-                    Entry::Site(_, t, pinned) => format!("{t}{}", if pinned { "*" } else { "" }),
+                    Entry::Site(s) => format!("{}{}", s.title, if s.pinned { "*" } else { "" }),
                     Entry::Line => "-".into(),
                     Entry::Sub(t, _) => t.into(),
                 };

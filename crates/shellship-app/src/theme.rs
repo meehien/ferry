@@ -47,6 +47,7 @@ fn tab_colours(out: &mut String) {
     let full = |colour: &str| format!("linear-gradient({colour}, {colour})");
     let line = full("var(--accent-bg-color)");
     for (id, _, colour) in shellship_model::tablook::COLOURS {
+        let _ = writeln!(out, ".tint-{id}, .tint-{id}.item-icon {{ color: {colour}; }}");
         let mix = |with: &str, part: u32, base: &str| format!("color-mix(in srgb, {with} {part}%, var({base}))");
         let mine = |tint: u32, plain: u32| if style.tint { mix(colour, tint, "--shellship-pane-header") } else { mix("var(--window-fg-color)", plain, "--shellship-pane-header") };
         let front = if style.tint { mix(colour, 24, "--shellship-tab-selected") } else { "var(--shellship-tab-selected)".into() };

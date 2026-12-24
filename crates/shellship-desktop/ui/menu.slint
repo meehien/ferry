@@ -38,6 +38,7 @@ component EntryRow inherits Rectangle {
             if e.on && !e.dot: Picture { name: e.radio ? "dot" : "check"; size: 14px; tone: fg; }
             if e.dot: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: e.colour; border-width: e.on ? 2px : 0; border-color: fg; }
         }
+        if e.icon != "": VerticalLayout { alignment: center; Picture { name: e.icon; size: 14px; tone: e.tinted && !current ? e.tint : current ? fg : C.icon; } }
         Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
         if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : e.enabled ? C.secondary : C.secondary.transparentize(0.55); } }
         if e.edits: Rectangle { width: 48px - M.unit; }

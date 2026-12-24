@@ -114,7 +114,7 @@ fn tools() -> Vec<Row> {
         for (i, p) in ids.iter().enumerate().filter_map(|(i, id)| Some((i, all.iter().find(|p| p.id == *id)?))) {
             let b = vec![sign("more", "more", "More"), sign("hide", "close", "Remove from Toolbar")];
             let mut r = Row::new("item", &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b).among("tools");
-            r.icon = p.icon;
+            r.icon = p.icon.into();
             out.push(r);
         }
         out.push(Row::new("buttons", &format!("tools:{}", zone.id()), "").among("tools").buttons(vec![btn("add", "Add Item…")]));

@@ -105,6 +105,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_place_has_a_picture() {
+        for desktop in ["user-home", "folder", "folder-remote", "view-dual", "network-server", "computer", "user-trash", "drive-harddisk"] {
+            let name = of(&format!("{desktop}-symbolic"));
+            assert!(shellship_model::icons::path(name).is_some(), "{desktop}: {name}");
+        }
+    }
+
+    #[test]
     fn every_picture_can_be_drawn() {
         for name in shellship_model::icons::LINES.iter().chain(WINDOW).map(|l| l.0).chain(FILES.iter().map(|f| f.0)).chain(["folder", FULL_PIN]) {
             for side in [14, 16, 33, 64] {

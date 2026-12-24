@@ -12,6 +12,7 @@ use shellship_model::favorite::Favorite;
 use shellship_model::jobs::{self, Job, State};
 use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, ToolbarStyle, Zone};
+use shellship_model::signs::{self, Sign};
 use shellship_model::vfs::{Location, Server};
 use shellship_model::toolbar::{self, Kind as Shape, MenuLine};
 use shellship_model::{places, tags};
@@ -150,7 +151,8 @@ pub fn favorites() -> Vec<Item> {
         .into_iter()
         .map(|p| {
             let (a, b, c) = (p.id(), p.id(), p.id());
-            Item::new(p.name, move || app().go_to(&a, false)).edits(move || edit_favorite(&b), move || places::remove(&c))
+            let (icon, colour) = picture(&p);
+            Item::new(p.name, move || app().go_to(&a, false)).picture(&icon, colour).edits(move || edit_favorite(&b), move || places::remove(&c))
         })
         .collect();
     all.push(Item::line());
@@ -169,18 +171,31 @@ pub fn edit_favorite(id: &str) {
 pub fn new_tab_menu() -> Vec<Item> {
     let mut all = vec![act::item("new-tab"), Item::line(), Item::heading("Places")];
     all.extend(places::places().into_iter().map(|p| {
-        let id = p.id();
-        Item::new(p.name, move || app().go_to(&id, true))
+        let (id, (icon, colour)) = (p.id(), picture(&p));
+        Item::new(p.name, move || app().go_to(&id, true)).picture(&icon, colour)
     }));
     let servers = places::servers();
     if !servers.is_empty() {
         all.push(Item::line());
         all.push(Item::heading("Servers"));
-        all.extend(servers.into_iter().map(|s| Item::new(shellship_model::sites::title(&s), move || app().go(home_of(&s), true))));
+        all.extend(servers.into_iter().map(|s| {
+            let sign = signs::of_server(&s);
+            Item::new(shellship_model::sites::title(&s), move || app().go(home_of(&s), true)).picture(&sign.icon, tint(&sign))
+        }));
     }
     all.push(Item::line());
     all.push(act::item("connect"));
     all
+}
+
+/// The colour of a connection's icon.
+pub(crate) fn tint(sign: &Sign) -> Option<slint::Color> {
+    sign.rgb().map(crate::models::colour)
+}
+
+/// The icon of a favorite, and its colour.
+fn picture(p: &places::Place) -> (String, Option<slint::Color>) {
+    (if p.sign.icon.is_empty() { crate::icons::of(p.icon).into() } else { p.sign.icon.clone() }, tint(&p.sign))
 }
 
 pub(crate) fn home_of(s: &Server) -> Location {
@@ -231,8 +246,8 @@ impl Bars {
         let here = app().tab();
         title(&mut spots, &mut rows, "Places");
         for p in places::places() {
-            let id = p.id();
-            rows.push(ui::Place { title: p.name.into(), detail: p.detail.into(), icon: crate::icons::of(p.icon).into(), ..Default::default() });
+            let (id, (icon, colour)) = (p.id(), picture(&p));
+            rows.push(ui::Place { title: p.name.into(), detail: p.detail.into(), icon: icon.into(), tinted: colour.is_some(), colour: colour.unwrap_or_default(), ..Default::default() });
             spots.push(Spot::Place(id, p.shellship));
         }
         let servers = places::servers();
@@ -240,7 +255,9 @@ impl Bars {
             title(&mut spots, &mut rows, "Servers");
         }
         for s in servers {
-            rows.push(ui::Place { title: shellship_model::sites::title(&s).into(), detail: s.label().into(), icon: "server".into(), connected: conn::status(&s) == Status::Online, ..Default::default() });
+            let sign = signs::of_server(&s);
+            let colour = tint(&sign);
+            rows.push(ui::Place { title: shellship_model::sites::title(&s).into(), detail: s.label().into(), icon: sign.icon.into(), tinted: colour.is_some(), colour: colour.unwrap_or_default(), connected: conn::status(&s) == Status::Online, ..Default::default() });
             spots.push(Spot::Server(s));
         }
         title(&mut spots, &mut rows, "Devices");

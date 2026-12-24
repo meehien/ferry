@@ -58,19 +58,21 @@ public:
 
 class Lines : public Drawn {
 public:
-    explicit Lines(QByteArray name) : m_name(std::move(name)) {}
+    explicit Lines(QByteArray name, QColor own = QColor()) : m_name(std::move(name)), m_own(own) {}
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State) override {
         const QPalette p = QApplication::palette("QToolBar");
         const QColor c = mode == QIcon::Selected   ? p.color(QPalette::HighlightedText)
+                         : m_own.isValid()         ? m_own
                          : mode == QIcon::Disabled ? p.color(QPalette::Disabled, QPalette::ButtonText)
                                                    : p.color(QPalette::Active, QPalette::ButtonText);
         const QByteArray colour = c.name().toLatin1();
         draw(painter, rect, QString::fromLatin1(m_name + colour), [&] { return shellship_icon_svg(m_name.constData(), colour.constData()); });
     }
-    QIconEngine *clone() const override { return new Lines(m_name); }
+    QIconEngine *clone() const override { return new Lines(m_name, m_own); }
 
 private:
     QByteArray m_name;
+    QColor m_own;
 };
 
 class Folder : public Drawn {
@@ -212,6 +214,14 @@ void apply() {
 QColor colour(const char *key, const QColor &other) { return theme.isEmpty() ? other : of(key); }
 
 QIcon folder() { return QIcon(new Folder); }
+
+QIcon named(const QString &name) {
+    if (name.startsWith(QLatin1String("sign:")))
+        return QIcon(new Lines(name.section(QLatin1Char(':'), 1, 1).toLatin1(), QColor(name.section(QLatin1Char(':'), 2))));
+    // Freedesktop names; Breeze has the -symbolic ones too, but plain ones fit menus.
+    QString plain = name;
+    return QIcon::fromTheme(plain.remove(QLatin1String("-symbolic")));
+}
 
 QIcon tool(const QByteArray &name) {
     if (take(shellship_setting("toolbar-icons")) != QLatin1String("desktop"))

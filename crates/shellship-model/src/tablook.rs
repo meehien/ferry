@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::options::{Row, Shape};
 use crate::settings;
+use crate::signs::{self, Sign};
 use crate::tool::{self, News, Tell, Tool};
 use crate::vfs::Location;
 
@@ -37,6 +38,8 @@ pub struct Look {
     pub pinned: bool,
     /// An id from [`COLOURS`], or empty. The tabs of a server have the colour of its connection, see [`Look::at`].
     pub colour: String,
+    /// One of `signs.rs`, or empty. It is kept as the colour is.
+    pub icon: String,
     /// Empty: the name of the computer or server.
     pub name: String,
 }
@@ -49,17 +52,25 @@ impl Look {
     /// As it is shown for a tab at `loc`.
     pub fn at(&self, loc: &Location) -> Look {
         match loc.server() {
-            Some(server) => Look { colour: crate::sites::value(&server.label(), "colour"), ..self.clone() },
+            Some(server) => {
+                let get = |id| crate::sites::value(&server.label(), id);
+                Look { colour: get("colour"), icon: get("icon"), ..self.clone() }
+            }
             None => self.clone(),
         }
     }
 
-    /// What the user chose for a tab at `loc`. A server keeps its colour with the connection, so that it is there the next
+    /// What the user chose for a tab at `loc`. A server keeps its colour and icon with the connection, so that it is there the next
     /// time and in its other tabs. The result is what the tab keeps.
     fn keep(self, loc: &Location) -> Look {
         let Some(server) = loc.server() else { return self };
-        crate::sites::set_colour(&server.label(), &self.colour);
-        Look { colour: String::new(), ..self }
+        crate::sites::set_sign(&server.label(), &Sign { icon: self.icon, colour: self.colour });
+        Look { colour: String::new(), icon: String::new(), ..self }
+    }
+
+    /// The picture of a tab at `loc`, of which this is the look as it is shown.
+    pub fn picture(&self, loc: &Location) -> String {
+        if self.icon.is_empty() { signs::usual(loc).into() } else { self.icon.clone() }
     }
 
     /// The text for a tab at `loc`.
@@ -99,7 +110,9 @@ impl Look {
         }
         // The name is the last field, and ends at the first tab.
         let name: String = self.name.chars().filter(|c| !c.is_control()).collect();
-        format!("tab|{}|{}|{name}\t{location}", u8::from(self.pinned), self.colour)
+        // Versions without icons see no colour in this field when there is an icon.
+        let icon = if self.icon.is_empty() { String::new() } else { format!(":{}", self.icon) };
+        format!("tab|{}|{}{icon}|{name}\t{location}", u8::from(self.pinned), self.colour)
     }
 }
 
@@ -109,8 +122,10 @@ pub fn split(text: &str) -> (Look, &str) {
         let (look, location) = text.strip_prefix("tab|")?.split_once('\t')?;
         let mut f = look.splitn(3, '|');
         let (pinned, colour, name) = (f.next()? == "1", f.next()?, f.next()?);
+        let (colour, icon) = colour.split_once(':').unwrap_or((colour, ""));
         let colour = COLOURS.iter().find(|c| c.0 == colour).map_or("", |c| c.0);
-        Some((Look { pinned, colour: colour.into(), name: name.into() }, location))
+        let icon = if signs::label(icon).is_some() { icon } else { "" };
+        Some((Look { pinned, colour: colour.into(), icon: icon.into(), name: name.into() }, location))
     };
     read().unwrap_or((Look::default(), text))
 }
@@ -137,6 +152,7 @@ pub(crate) fn colours_to_connections(s: &mut settings::Settings) {
 /// Tab Options: a form for the look of one tab.
 pub struct TabOptions {
     look: RefCell<Look>,
+    picture: &'static str,
     /// What it is called without a name of its own.
     usual: String,
     apply: Box<dyn Fn(Look)>,
@@ -145,7 +161,7 @@ pub struct TabOptions {
 impl TabOptions {
     pub fn open(loc: &Location, look: Look, apply: impl Fn(Look) + 'static) -> Rc<dyn Tool> {
         let at = loc.clone();
-        Rc::new(TabOptions { look: RefCell::new(look.at(loc)), usual: crate::browser::device_name(loc), apply: Box::new(move |look| apply(look.keep(&at))) })
+        Rc::new(TabOptions { look: RefCell::new(look.at(loc)), picture: signs::usual(loc), usual: crate::browser::device_name(loc), apply: Box::new(move |look| apply(look.keep(&at))) })
     }
 }
 
@@ -159,6 +175,7 @@ impl Tool for TabOptions {
         let colours = std::iter::once((String::new(), "None".to_string())).chain(COLOURS.iter().map(|c| (c.0.to_string(), c.1.to_string()))).collect();
         vec![
             tool::text("name", "Name", "", &self.usual, &look.name),
+            tool::row("icon", "Icon", "", Shape::Icon { usual: self.picture.into() }, look.icon.clone()),
             tool::row("colour", "Color", "", Shape::Choice(colours), look.colour.clone()),
             tool::switch("pinned", "Pinned", "", look.pinned),
         ]
@@ -169,6 +186,7 @@ impl Tool for TabOptions {
         match id {
             "name" => look.name = value.trim().into(),
             "colour" => look.colour = value.into(),
+            "icon" => look.icon = value.into(),
             _ => look.pinned = value == "true",
         }
     }
@@ -191,10 +209,10 @@ mod tests {
     fn colour_of_a_server() {
         crate::sites::tests::alone("", |_| {
             let (web, here) = (Location::decode("sftp|web||/srv").unwrap(), Location::Local("/srv".into()));
-            let red = Look { colour: "red".into(), name: "Web".into(), ..Look::default() };
+            let red = Look { colour: "red".into(), icon: "nvr".into(), name: "Web".into(), ..Look::default() };
             assert_eq!(red.clone().keep(&here), red, "a folder of this computer has nothing else");
             let kept = red.clone().keep(&web);
-            assert!(kept.colour.is_empty() && kept.name == "Web");
+            assert!(kept.colour.is_empty() && kept.icon.is_empty() && kept.name == "Web");
             // Also in another tab, and after a new start.
             settings::forget();
             assert_eq!((kept.at(&web), Look::default().at(&web).colour.as_str(), Look::default().at(&here).colour.as_str()), (red, "red", ""));
@@ -218,9 +236,9 @@ mod tests {
         let l = "sftp|web||/srv/a|b";
         assert_eq!(split(l), (Look::default(), l));
         assert_eq!(Look::default().join(l), l);
-        let look = Look { pinned: true, colour: "red".into(), name: "a|b\tc".into() };
+        let look = Look { pinned: true, colour: "red".into(), icon: "nas".into(), name: "a|b\tc".into() };
         let (back, loc) = (split(&look.join(l)).0, look.join(l));
-        assert_eq!((back.pinned, back.colour.as_str(), back.name.as_str()), (true, "red", "a|bc"));
+        assert_eq!((back.pinned, back.colour.as_str(), back.icon.as_str(), back.name.as_str()), (true, "red", "nas", "a|bc"));
         assert_eq!(location(&loc), Location::decode(l));
         let plain = Look { colour: "red".into(), ..Look::default() };
         let pin = look.badge(16).unwrap();

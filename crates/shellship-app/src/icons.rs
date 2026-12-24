@@ -2,7 +2,8 @@
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene, gsk};
+use gtk::{gio, glib, graphene, gsk};
+use shellship_model::signs::Sign;
 
 /// The usual size of an icon on a button.
 pub const SIZE: i32 = 18;
@@ -57,6 +58,27 @@ pub fn small(name: &str, size: i32) -> gtk::Widget {
     w.imp().size.set(size);
     w.imp().path.replace(shellship_model::icons::path(name).and_then(|d| gsk::Path::parse(d).ok()));
     w.upcast()
+}
+
+/// The icon of a connection or favorite, in its colour. `usual`: the one of the desktop when it has none.
+pub fn sign(sign: &Sign, usual: &str, size: i32) -> gtk::Widget {
+    let w: gtk::Widget = if sign.icon.is_empty() { gtk::Image::from_icon_name(usual).upcast() } else { small(&sign.icon, size) };
+    if !sign.colour.is_empty() {
+        w.add_css_class(&format!("tint-{}", sign.colour));
+    }
+    w
+}
+
+/// The same as a file, for what only takes these (the tabs). `text`: the colour of an icon that has none.
+pub fn file(sign: &Sign, text: &str) -> Option<gio::Icon> {
+    let colour = sign.rgb().unwrap_or(text);
+    let dir = glib::user_cache_dir().join("shellship").join("icons");
+    let path = dir.join(format!("sign-{}-{}.svg", sign.icon, colour.trim_start_matches('#')));
+    if !path.exists() {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::write(&path, shellship_model::icons::svg(&sign.icon, colour)?).ok()?;
+    }
+    Some(gio::FileIcon::new(&gio::File::for_path(path)).upcast())
 }
 
 /// An icon by its name in icons.rs: ShellShip's, or the desktop's one for it when the user prefers these.

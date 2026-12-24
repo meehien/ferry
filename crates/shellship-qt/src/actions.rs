@@ -60,7 +60,7 @@ fn add(menu: &[Entry], rows: &mut Vec<String>) {
         match e {
             Entry::Do { id, label } => rows.push(["do", id, label].join(FIELD)),
             Entry::Own(name) => rows.push(["own", name].join(FIELD)),
-            Entry::Site(label, title, pinned) => rows.push(["site", label, title, if *pinned { "1" } else { "0" }].join(FIELD)),
+            Entry::Site(s) => rows.push(["site", &s.label, &s.title, if s.pinned { "1" } else { "0" }, &crate::ffi::picture(&s.sign)].join(FIELD)),
             Entry::Heading(title) => rows.push(["heading", title].join(FIELD)),
             Entry::Line => rows.push("line".into()),
             Entry::Sub(label, inside) => {

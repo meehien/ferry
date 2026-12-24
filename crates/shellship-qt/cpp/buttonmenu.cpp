@@ -27,8 +27,8 @@ QAction *ButtonMenu::addFavorite(const QIcon &icon, const QString &text, const Q
     return a;
 }
 
-QAction *ButtonMenu::addSite(QAction *before, const QString &text, const QString &label, bool pinned) {
-    auto *a = new QAction(QIcon::fromTheme(QStringLiteral("network-server")), withRoom(text, 1), this);
+QAction *ButtonMenu::addSite(QAction *before, const QIcon &icon, const QString &text, const QString &label, bool pinned) {
+    auto *a = new QAction(icon, withRoom(text, 1), this);
     a->setProperty(Site, label);
     a->setProperty(Pinned, pinned);
     insertAction(before, a);

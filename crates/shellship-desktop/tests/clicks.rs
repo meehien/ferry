@@ -396,6 +396,26 @@ fn everything_is_pressed_where_it_is() {
     assert!(button("From a File…").size().width > 1.0);
     stage::clear();
 
+    // A connection gets an icon, and goes back to the usual one.
+    shellship_desktop::sheets::connection::open(Some("web"));
+    stage::settle();
+    let icon = || shellship_model::sites::value("web", "icon");
+    for (choice, saved) in [("nas", "nas"), ("", "")] {
+        let form = a.sheets.top().expect("the form");
+        form.sheet.clone().press("icon", "choose", (0.0, 0.0));
+        stage::settle();
+        let window = a.sheets.top().expect("the icons");
+        assert_eq!(window.sheet.view().title, "Icon");
+        window.sheet.clone().find("storage");
+        assert_eq!(window.sheet.view().rows.len(), 2, "one group");
+        if choice.is_empty() { window.sheet.clone().button("default", (0.0, 0.0)) } else { window.sheet.clone().press("icons", choice, (0.0, 0.0)) }
+        stage::settle();
+        form.sheet.clone().button("save", (0.0, 0.0));
+        stage::settle();
+        assert_eq!(icon(), saved);
+    }
+    stage::clear();
+
     // A key with a passphrase is imported for a connection; a wrong passphrase asks again.
     let keys = stage::keys();
     a.menus.open(keys.menu(1), (400.0, 300.0), 0.0, 0.0);

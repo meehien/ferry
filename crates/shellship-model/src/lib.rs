@@ -61,6 +61,7 @@ pub mod secrets;
 pub mod serverinfo;
 pub mod settings;
 pub mod shortcut;
+pub mod signs;
 pub mod siteimport;
 pub mod sites;
 pub mod sizes;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes crates/shellship-model/src/icons.rs: the icons of names.txt, from the Lucide set.
+"""Writes crates/shellship-model/src/icons.rs: the icons of names.txt, from the Lucide set
+and from the folder own.
 
   curl -L https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz | tar xz
   scripts/icons/make-icons.py package
@@ -23,7 +24,9 @@ def path(kind, a):
     f = lambda k, d=0.0: float(a.get(k, d))
     if kind == "path":
         # A relative start would count from the end of the path before it.
-        start = re.match(r"m\s*(-?[\d.]+)[\s,]*(-?[\d.]+)\s*(.*)", a["d"], re.S)
+        # "16.36.8" are two numbers.
+        number = r"(-?(?:\d+\.?\d*|\.\d+))"
+        start = re.match(rf"m\s*{number}[\s,]*{number}\s*(.*)", a["d"], re.S)
         if not start:
             return a["d"]
         x, y, rest = start.groups()
@@ -46,7 +49,7 @@ def path(kind, a):
 
 
 def elements(name):
-    svg = ET.parse(package / "icons" / f"{name}.svg").getroot()
+    svg = ET.parse((here if name.startswith("own/") else package / "icons") / f"{name}.svg").getroot()
     return [(e.tag.rsplit("}", 1)[-1], e.attrib) for e in svg]
 
 

@@ -258,7 +258,7 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                 Entry::Line => Item::line(),
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
                 Entry::Heading(title) => Item::heading(title),
-                Entry::Site(label, title, pinned) => site(label, title, pinned),
+                Entry::Site(s) => site(*s),
                 Entry::Own(own @ "connections") => Item::sub("All Connections", move || entries(actions::connections(own))),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
@@ -272,19 +272,9 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
 }
 
 /// A connection: to open, or to pin.
-fn site(label: String, title: String, pinned: bool) -> Item {
-    let server = move || sites::all().into_iter().find(|s| s.label == label).map(|s| s.server);
-    let pin = server.clone();
-    Item::new(title, move || {
-        if let Some(s) = server() {
-            app().go(crate::bars::home_of(&s), false);
-        }
-    })
-    .pin(pinned, move || {
-        if let Some(s) = pin() {
-            sites::pin(&s, !pinned);
-        }
-    })
+fn site(s: sites::Site) -> Item {
+    let (server, pin, pinned) = (s.server.clone(), s.server, s.pinned);
+    Item::new(s.title, move || app().go(crate::bars::home_of(&server), false)).picture(&s.sign.icon, crate::bars::tint(&s.sign)).pin(pinned, move || sites::pin(&pin, !pinned))
 }
 
 fn own_commands() -> Vec<Item> {

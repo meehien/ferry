@@ -29,7 +29,7 @@ component FormRow inherits Rectangle {
     in property <bool> resets;
     // One column for the controls of all rows.
     in property <length> control-width;
-    property <bool> wide: r.kind == "note" || r.kind == "area" || r.kind == "item" || r.kind == "buttons" || r.kind == "cells" || r.kind == "heading" || r.kind == "line" || r.kind == "secret" || r.kind == "tick" || r.kind == "code";
+    property <bool> wide: r.kind == "note" || r.kind == "area" || r.kind == "item" || r.kind == "buttons" || r.kind == "cells" || r.kind == "heading" || r.kind == "line" || r.kind == "secret" || r.kind == "tick" || r.kind == "code" || r.kind == "signs";
     accessible-role: groupbox;
     accessible-label: r.title;
     property <length> pointer: Moving.y - self.absolute-position.y;
@@ -134,7 +134,11 @@ component FormRow inherits Rectangle {
                     Button { text: r.on ? "Press the new keys" : r.value == "" ? "None" : r.value; enabled: r.enabled; on: r.on; clicked => { Act.row-button(r.id, "keys", 0, 0); } }
                 }
                 if r.kind == "keys" && r.value != "" && !r.on: VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: r.enabled; tip: "No Keys"; clicked => { Act.row(sheet, r.id, ""); } } }
-                if r.kind == "keys": Rectangle { }
+                if r.kind == "icon": VerticalLayout {
+                    alignment: center;
+                    Button { icon: r.icon; text: r.hint; enabled: r.enabled; opened(x, y) => { Act.row-button(r.id, "choose", x, y); } }
+                }
+                if r.kind == "keys" || r.kind == "icon": Rectangle { }
                 if r.kind == "colour": VerticalLayout {
                     alignment: center;
                     Rectangle {
@@ -219,6 +223,23 @@ component FormRow inherits Rectangle {
             }
         }
         if r.kind == "item": Rectangle { height: 4px; }
+        // Pictures to choose one from
+        if r.kind == "signs": HorizontalLayout {
+            alignment: start;
+            spacing: 2px;
+            for b in r.buttons: Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: M.radius;
+                background: b.on ? C.accent : sp.hover ? C.tint-strong : transparent;
+                accessible-role: button;
+                accessible-label: b.tip;
+                accessible-checked: b.on;
+                accessible-action-default => { sp.clicked(); }
+                Picture { name: b.icon; size: 20px; tone: b.on ? C.on-accent : C.text; }
+                sp := Press { tip: b.tip; clicked => { Act.row-button(r.id, b.id, 0, 0); } }
+            }
+        }
         if r.kind == "buttons": HorizontalLayout {
             padding-top: 3px;
             padding-bottom: 3px;
@@ -454,7 +475,7 @@ export component SheetView inherits Rectangle {
                         padding-right: 1.5 * M.unit;
                         spacing: s.side-tree ? M.unit : 1.5 * M.unit;
                         if e.fold > 0: Rectangle { width: M.icon; Picture { name: e.fold == 2 ? "down" : "right"; size: 12px; } }
-                        if e.icon != "" && !e.header: VerticalLayout { alignment: center; Picture { name: e.icon; tone: e.on ? C.on-accent : C.icon; } }
+                        if e.icon != "" && !e.header: VerticalLayout { alignment: center; Picture { name: e.icon; tone: e.on ? C.on-accent : e.coloured ? e.colour : C.icon; } }
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
@@ -462,7 +483,6 @@ export component SheetView inherits Rectangle {
                             if e.detail != "" && !e.header: Label { text: e.detail; color: e.on ? C.on-accent : C.secondary; font-size: 11px; overflow: elide; may-elide: true; min-width: 0; }
                         }
                         if e.pinned: VerticalLayout { alignment: center; Picture { name: "pin-full"; size: 11px; tone: e.on ? C.on-accent : C.secondary; } }
-                        if e.coloured: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: e.colour; } }
                         if e.sign != "": VerticalLayout { alignment: center; Picture { name: e.sign; size: 12px; tone: e.on ? C.on-accent : C.good; } }
                     }
                     TipOn { text: e.tip; hover: st.has-hover; at-x: st.absolute-position.x + st.mouse-x; at-y: st.absolute-position.y + parent.height + 2px; }

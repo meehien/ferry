@@ -92,6 +92,14 @@ pub extern "C" fn shellship_tab_colour(id: u64) -> *mut c_char {
     out(seen(id).rgb().unwrap_or_default())
 }
 
+/// The icon of a tab for `look::named`; empty: the usual one.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tab_icon(id: u64) -> *mut c_char {
+    let look = seen(id);
+    let Some(b) = browser(id).filter(|_| !look.icon.is_empty() || !look.colour.is_empty()) else { return out("") };
+    out(crate::ffi::picture(&shellship_model::signs::Sign { icon: look.picture(&b.location()), colour: look.colour }))
+}
+
 /// How the colours are shown: 1 for a bar (0: a frame), and 2 for a tint.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_tab_colour_style() -> u32 {

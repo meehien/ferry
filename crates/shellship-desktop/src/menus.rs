@@ -27,6 +27,8 @@ pub struct Item {
     pub on: Option<bool>,
     pub radio: bool,
     pub dot: Option<Color>,
+    /// A picture in front of it, and its colour if that is not the usual one.
+    pub picture: Option<(String, Option<Color>)>,
     pub what: What,
     pub edits: Option<Edits>,
     pub pin: Option<Pin>,
@@ -48,7 +50,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, what, edits: None, pin: None }
+        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None }
     }
     pub fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -78,6 +80,11 @@ impl Item {
     #[must_use]
     pub fn dot(mut self, colour: Color) -> Item {
         self.dot = Some(colour);
+        self
+    }
+    #[must_use]
+    pub fn picture(mut self, icon: &str, colour: Option<Color>) -> Item {
+        self.picture = Some((icon.into(), colour));
         self
     }
     #[must_use]
@@ -433,6 +440,9 @@ impl Menus {
             edits: i.edits.is_some(),
             pins: i.pin.is_some(),
             pinned: i.pin.as_ref().is_some_and(|p| p.0),
+            icon: i.picture.as_ref().map_or("", |p| p.0.as_str()).into(),
+            tinted: i.picture.as_ref().is_some_and(|p| p.1.is_some()),
+            tint: i.picture.as_ref().and_then(|p| p.1).unwrap_or_default(),
         };
         let levels = self.levels.borrow();
         for n in (levels.len()..shown.row_count()).rev() {
