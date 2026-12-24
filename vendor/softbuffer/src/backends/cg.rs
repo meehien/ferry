@@ -1,14 +1,17 @@
 //! Softbuffer implementation using CoreGraphics.
+//!
+//! Changed for ShellShip: the pixels are those of an `IOSurface`, which the window server shows without a copy, and the
+//! surfaces are used again. `Buffer::age` says what is in them, so that only what has changed is drawn.
 use crate::backend_interface::*;
 use crate::error::InitError;
-use crate::{util, Rect, SoftBufferError};
+use crate::{Rect, SoftBufferError};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass, MainThreadMarker, Message};
-use objc2_core_foundation::{CFRetained, CGPoint};
-use objc2_core_graphics::{
-    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
-    CGImageByteOrderInfo, CGImageComponentInfo, CGImagePixelFormatInfo,
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint};
+use objc2_io_surface::{
+    kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow, kIOSurfaceHeight, kIOSurfacePixelFormat,
+    kIOSurfaceWidth, IOSurfaceLockOptions, IOSurfaceRef,
 };
 use objc2_foundation::{
     ns_string, NSDictionary, NSKeyValueChangeKey, NSKeyValueChangeNewKey,
@@ -20,10 +23,9 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawWindowHandle};
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::mem::size_of;
 use std::num::NonZeroU32;
 use std::ops::Deref;
-use std::ptr::{self, slice_from_raw_parts_mut, NonNull};
+use std::ptr;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -103,7 +105,16 @@ pub struct CGImpl<D, W> {
     /// Can also be retrieved from `layer.superlayer()`.
     root_layer: SendCALayer,
     observer: Retained<Observer>,
-    color_space: CFRetained<CGColorSpace>,
+    /// The pictures of the present size: the one that is shown, and those that were shown before it.
+    pictures: Vec<Picture>,
+    /// The one of the size before, until there is one of the present size.
+    last: Vec<Picture>,
+    /// The window for widths whose lines a surface cannot have without a gap. What changes in it is copied into the pictures.
+    own: Vec<u32>,
+    /// What changed for the picture that is shown, if it was copied from there.
+    changed: Vec<Rect>,
+    /// How many were shown.
+    shown: u64,
     /// The width of the underlying buffer.
     width: usize,
     /// The height of the underlying buffer.
@@ -225,8 +236,8 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
         // resized to something that doesn't fit, see #177.
         layer.setContentsGravity(unsafe { kCAGravityTopLeft });
 
-        // Initialize color space here, to reduce work later on.
-        let color_space = CGColorSpace::new_device_rgb().unwrap();
+        // No pixel is transparent, so nothing has to be drawn below it.
+        layer.setOpaque(true);
 
         // Grab initial width and height from the layer (whose properties have just been initialized
         // by the observer using `NSKeyValueObservingOptionInitial`).
@@ -239,7 +250,11 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
             layer: SendCALayer(layer),
             root_layer: SendCALayer(root_layer),
             observer,
-            color_space,
+            pictures: Vec::new(),
+            last: Vec::new(),
+            own: Vec::new(),
+            changed: Vec::new(),
+            shown: 0,
             width,
             height,
             _display: PhantomData,
@@ -253,116 +268,258 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
     }
 
     fn resize(&mut self, width: NonZeroU32, height: NonZeroU32) -> Result<(), SoftBufferError> {
-        self.width = width.get() as usize;
-        self.height = height.get() as usize;
+        let (width, height) = (width.get() as usize, height.get() as usize);
+        if (self.width, self.height) != (width, height) {
+            let shown = self.shown;
+            self.last.extend(self.pictures.drain(..).filter(|p| p.shown == shown));
+            self.own = Vec::new();
+        }
+        self.width = width;
+        self.height = height;
         Ok(())
     }
 
     fn buffer_mut(&mut self) -> Result<BufferImpl<'_, D, W>, SoftBufferError> {
-        Ok(BufferImpl {
-            buffer: util::PixelBuffer(vec![0; self.width * self.height]),
-            imp: self,
+        if line_length(self.width) != self.width * 4 {
+            let age = u8::from(!self.own.is_empty());
+            self.own.resize(self.width * self.height, 0);
+            return Ok(BufferImpl { picture: None, age, imp: self });
+        }
+        let picture = self.next()?;
+        picture.lock()?;
+        let age = match picture.shown {
+            0 => 0,
+            n => (self.shown + 1 - n).try_into().unwrap_or(0),
+        };
+        Ok(BufferImpl { picture: Some(picture), age, imp: self })
+    }
+}
+
+/// How long a line of a surface has to be, in bytes. The window server shows nothing of one with other lines.
+fn line_length(width: usize) -> usize {
+    // SAFETY: a constant of the framework.
+    IOSurfaceRef::align_property(unsafe { kIOSurfaceBytesPerRow }, width * 4)
+}
+
+impl<D, W> CGImpl<D, W> {
+    /// The picture to draw into. Two take turns, never more: the one behind has not been on the screen since the last
+    /// refresh, because the window is drawn once for each. (A surface counts as in use as long as a layer has it, so that
+    /// says nothing.)
+    fn next(&mut self) -> Result<Picture, SoftBufferError> {
+        if self.pictures.len() < 2 {
+            return Picture::new(self.width, self.height, &self.layer);
+        }
+        let behind = usize::from(self.pictures[0].shown > self.pictures[1].shown);
+        Ok(self.pictures.swap_remove(behind))
+    }
+
+    fn show(&mut self, mut picture: Picture) {
+        self.shown += 1;
+        picture.shown = self.shown;
+        without_animation(|| {
+            let (layer, window) = (&picture.layer, &self.layer);
+            layer.setContentsScale(window.contentsScale());
+            layer.setFrame(window.bounds());
+            // The layer has this surface already, and does not know that the pixels are new. A change of something else,
+            // by less than anybody can see, has them shown.
+            let mut part = layer.contentsRect();
+            part.size.height = if part.size.height == 1.0 { 1.0 - 1e-7 } else { 1.0 };
+            layer.setContentsRect(part);
+            layer.setZPosition(1.0);
+            self.pictures.iter().for_each(|p| p.layer.setZPosition(0.0));
+        });
+        self.last.clear();
+        self.pictures.push(picture);
+    }
+
+    /// Bring the changes of our own memory into the next picture, and show it.
+    fn copy(&mut self, changed: Vec<Rect>) -> Result<(), SoftBufferError> {
+        let picture = self.next()?;
+        // It also has not got what changed for the one that is shown.
+        let all = [Rect { x: 0, y: 0, width: self.width_now(), height: self.height_now() }];
+        let there = picture.shown != 0 && picture.shown + 1 == self.shown;
+        let parts: Vec<&Rect> = if there { changed.iter().chain(&self.changed).collect() } else { all.iter().collect() };
+        picture.lock()?;
+        let (line, to) = (line_length(self.width), picture.surface.base_address().cast::<u8>().as_ptr());
+        for r in parts {
+            let (x, width) = (r.x as usize, (r.width.get() as usize).min(self.width.saturating_sub(r.x as usize)));
+            for y in r.y as usize..(r.y as usize + r.height.get() as usize).min(self.height) {
+                let from = &self.own[y * self.width + x..][..width];
+                // SAFETY: the surface is locked and has `height` lines of `line` bytes, of which this is a part.
+                unsafe { ptr::copy_nonoverlapping(from.as_ptr().cast(), to.add(y * line + x * 4), width * 4) };
+            }
+        }
+        picture.unlock();
+        self.show(picture);
+        self.changed = changed;
+        Ok(())
+    }
+
+    fn width_now(&self) -> NonZeroU32 {
+        NonZeroU32::new(self.width as u32).unwrap()
+    }
+
+    fn height_now(&self) -> NonZeroU32 {
+        NonZeroU32::new(self.height as u32).unwrap()
+    }
+}
+
+/// A surface with the pixels of the window.
+/// It always has the same layer: a layer that gets another surface makes the window server work much more.
+#[derive(Debug)]
+struct Picture {
+    surface: CFRetained<IOSurfaceRef>,
+    layer: SendCALayer,
+    pixels: usize,
+    /// It was the picture of this number, 0: of none.
+    shown: u64,
+}
+
+// SAFETY: IOSurface can be used from any thread, and the pixels are only reached through the picture.
+unsafe impl Send for Picture {}
+// SAFETY: Same as above.
+unsafe impl Sync for Picture {}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        without_animation(|| self.layer.removeFromSuperlayer());
+    }
+}
+
+/// A change of a layer is animated for a quarter of a second otherwise.
+fn without_animation(change: impl FnOnce()) {
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    change();
+    CATransaction::commit();
+}
+
+impl Picture {
+    fn new(width: usize, height: usize, window: &CALayer) -> Result<Self, SoftBufferError> {
+        let failed = || SoftBufferError::PlatformError(Some("no memory for the picture of the window".to_string()), None);
+        let number = |n: usize| CFNumber::new_i64(n as i64);
+        let values = [
+            number(width),
+            number(height),
+            number(4),
+            number(line_length(width)),
+            number(u32::from_be_bytes(*b"BGRA") as usize),
+        ];
+        // SAFETY: constants of the framework.
+        let keys: [&CFString; 5] = unsafe {
+            [
+                kIOSurfaceWidth,
+                kIOSurfaceHeight,
+                kIOSurfaceBytesPerElement,
+                kIOSurfaceBytesPerRow,
+                kIOSurfacePixelFormat,
+            ]
+        };
+        let values: [&CFType; 5] = [&values[0], &values[1], &values[2], &values[3], &values[4]];
+        let properties = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+        // SAFETY: the keys and values are those that it knows.
+        let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }.ok_or_else(failed)?;
+        if surface.bytes_per_row() != line_length(width) || surface.alloc_size() < line_length(width) * height {
+            return Err(failed());
+        }
+        let layer = CALayer::new();
+        without_animation(|| {
+            layer.setAnchorPoint(CGPoint::new(0.0, 0.0));
+            // No pixel is transparent, so nothing has to be drawn below it.
+            layer.setOpaque(true);
+            // SAFETY: a constant, and an `IOSurface` is valid for `contents`.
+            unsafe {
+                layer.setContentsGravity(kCAGravityTopLeft);
+                layer.setContents(Some(surface.as_ref()));
+            }
+            layer.setZPosition(-1.0);
+            window.addSublayer(&layer);
+        });
+        Ok(Self {
+            surface,
+            layer: SendCALayer(layer),
+            pixels: width * height,
+            shown: 0,
         })
+    }
+
+    fn lock(&self) -> Result<(), SoftBufferError> {
+        // SAFETY: the seed can be null.
+        match unsafe { self.surface.lock(IOSurfaceLockOptions::empty(), ptr::null_mut()) } {
+            0 => Ok(()),
+            e => Err(SoftBufferError::PlatformError(Some(format!("IOSurfaceLock: {e}")), None)),
+        }
+    }
+
+    fn unlock(&self) {
+        // SAFETY: as in `lock`.
+        unsafe { self.surface.unlock(IOSurfaceLockOptions::empty(), ptr::null_mut()) };
     }
 }
 
 #[derive(Debug)]
 pub struct BufferImpl<'a, D, W> {
     imp: &'a mut CGImpl<D, W>,
-    buffer: util::PixelBuffer,
+    /// Locked, and with its lines one after the other. None: it is our own memory.
+    picture: Option<Picture>,
+    age: u8,
+}
+
+impl<D, W> Drop for BufferImpl<'_, D, W> {
+    fn drop(&mut self) {
+        // Not shown, because nothing has changed. It has what it had before.
+        if let Some(p) = self.picture.take() {
+            p.unlock();
+            self.imp.pictures.push(p);
+        }
+    }
 }
 
 impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_, D, W> {
     fn width(&self) -> NonZeroU32 {
-        NonZeroU32::new(self.imp.width as u32).unwrap()
+        self.imp.width_now()
     }
 
     fn height(&self) -> NonZeroU32 {
-        NonZeroU32::new(self.imp.height as u32).unwrap()
+        self.imp.height_now()
     }
 
     #[inline]
     fn pixels(&self) -> &[u32] {
-        &self.buffer
+        match &self.picture {
+            // SAFETY: the surface is locked, has so many pixels, and nothing else writes to it.
+            Some(p) => unsafe { std::slice::from_raw_parts(p.surface.base_address().cast::<u32>().as_ptr(), p.pixels) },
+            None => &self.imp.own,
+        }
     }
 
     #[inline]
     fn pixels_mut(&mut self) -> &mut [u32] {
-        &mut self.buffer
+        match &mut self.picture {
+            // SAFETY: as above, and this is the only reference to them.
+            Some(p) => unsafe { std::slice::from_raw_parts_mut(p.surface.base_address().cast::<u32>().as_ptr(), p.pixels) },
+            None => &mut self.imp.own,
+        }
     }
 
     fn age(&self) -> u8 {
-        0
+        self.age
     }
 
     fn present(self) -> Result<(), SoftBufferError> {
-        unsafe extern "C-unwind" fn release(
-            _info: *mut c_void,
-            data: NonNull<c_void>,
-            size: usize,
-        ) {
-            let data = data.cast::<u32>();
-            let slice = slice_from_raw_parts_mut(data.as_ptr(), size / size_of::<u32>());
-            // SAFETY: This is the same slice that we passed to `Box::into_raw` below.
-            drop(unsafe { Box::from_raw(slice) })
-        }
-
-        let data_provider = {
-            let len = self.buffer.len() * size_of::<u32>();
-            let buffer: *mut [u32] = Box::into_raw(self.buffer.0.into_boxed_slice());
-            // Convert slice pointer to thin pointer.
-            let data_ptr = buffer.cast::<c_void>();
-
-            // SAFETY: The data pointer and length are valid.
-            // The info pointer can safely be NULL, we don't use it in the `release` callback.
-            unsafe {
-                CGDataProvider::with_data(ptr::null_mut(), data_ptr, len, Some(release)).unwrap()
-            }
-        };
-
-        // `CGBitmapInfo` consists of a combination of `CGImageAlphaInfo`, `CGImageComponentInfo`
-        // `CGImageByteOrderInfo` and `CGImagePixelFormatInfo` (see e.g. `CGBitmapInfoMake`).
-        //
-        // TODO: Use `CGBitmapInfo::new` once the next version of objc2-core-graphics is released.
-        let bitmap_info = CGBitmapInfo(
-            CGImageAlphaInfo::NoneSkipFirst.0
-                | CGImageComponentInfo::Integer.0
-                | CGImageByteOrderInfo::Order32Little.0
-                | CGImagePixelFormatInfo::Packed.0,
-        );
-
-        let image = unsafe {
-            CGImage::new(
-                self.imp.width,
-                self.imp.height,
-                8,
-                32,
-                self.imp.width * 4,
-                Some(&self.imp.color_space),
-                bitmap_info,
-                Some(&data_provider),
-                ptr::null(),
-                false,
-                CGColorRenderingIntent::RenderingIntentDefault,
-            )
-        }
-        .unwrap();
-
-        // The CALayer has a default action associated with a change in the layer contents, causing
-        // a quarter second fade transition to happen every time a new buffer is applied. This can
-        // be avoided by wrapping the operation in a transaction and disabling all actions.
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-
-        // SAFETY: The contents is `CGImage`, which is a valid class for `contents`.
-        unsafe { self.imp.layer.setContents(Some(image.as_ref())) };
-
-        CATransaction::commit();
-        Ok(())
+        let all = Rect { x: 0, y: 0, width: self.width(), height: self.height() };
+        self.present_with_damage(&[all])
     }
 
-    fn present_with_damage(self, _damage: &[Rect]) -> Result<(), SoftBufferError> {
-        self.present()
+    fn present_with_damage(mut self, damage: &[Rect]) -> Result<(), SoftBufferError> {
+        match self.picture.take() {
+            Some(p) => {
+                p.unlock();
+                self.imp.show(p);
+                Ok(())
+            }
+            None => self.imp.copy(damage.to_vec()),
+        }
     }
 }
 

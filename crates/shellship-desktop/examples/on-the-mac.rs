@@ -1,4 +1,4 @@
-//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | right:x,y | control:x,y | type:TEXT | key:NAME | select:NAME,NAME | Menu>Entry ...]` presses at each
+//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | right:x,y | control:x,y | type:TEXT | key:NAME | size:W,H | select:NAME,NAME | Menu>Entry ...]` presses at each
 //! place of the window (from its top left corner), selects files or uses an entry of the menu bar, says what
 //! arrived, and puts pictures of the window in the folder. SHELLSHIP_OPEN is the folder that it shows.
 //! It needs no permission, because it only touches and photographs its own window.
@@ -146,6 +146,8 @@ mod mac {
                 } else if let Some(name) = what.strip_prefix("key:") {
                     let k = if name == "Return" { Key::Return } else { Key::Escape };
                     step(100, Box::new(move || key(k.into())));
+                } else if let Some((w, h)) = what.strip_prefix("size:").and_then(|s| s.split_once(',')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
+                    step(100, Box::new(move || app().ui.window().set_size(slint::LogicalSize::new(w, h))));
                 } else if let Some(names) = what.strip_prefix("select:").map(String::from) {
                     step(100, Box::new(move || {
                         while let Some(o) = app().sheets.top() {

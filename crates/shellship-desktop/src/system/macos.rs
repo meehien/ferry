@@ -17,8 +17,10 @@ pub fn text_sizes() -> (f32, f32) {
 }
 
 /// As Slint makes it, but without its menus, and with a window that has our title bar from the start.
+/// ShellShip draws the window itself and only what has changed, as on Windows. With OpenGL the system keeps four pictures of the
+/// window and more on the graphics card, together about 90 MB. SHELLSHIP_RENDERER=femtovg is that way, to compare them (examples/usage.rs).
 pub fn backend() -> Result<(), slint::PlatformError> {
-    let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_window_attributes_hook(|a| {
+    let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_renderer_name(std::env::var("SHELLSHIP_RENDERER").unwrap_or("software".into())).with_window_attributes_hook(|a| {
         let ours = shellship_model::settings::peek(|s| s.toolbar.blend);
         a.with_titlebar_transparent(ours).with_title_hidden(ours).with_fullsize_content_view(ours)
     });
