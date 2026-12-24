@@ -86,7 +86,7 @@ component TabHead inherits Rectangle {
         clicked => { Act.tab-close(pane, n); }
     }
     if t.pinned: Rectangle { x: parent.width - self.width; width: M.control; height: M.control; Picture { name: "pin"; size: 12px; } }
-    TipOn { text: t.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 29px; }
+    TipOn { text: t.tip; hover: ta.has-hover; place: ta.absolute-position; place-width: ta.width; place-height: ta.height; mouse-x: ta.mouse-x; }
 }
 
 component Tags inherits HorizontalLayout {
@@ -201,7 +201,7 @@ component FileRow inherits Rectangle {
         }
     }
     ta := RowTouch { pane: root.pane; at: n; }
-    TipOn { text: e.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+    TipOn { text: e.tip; hover: ta.has-hover; place: ta.absolute-position; place-width: ta.width; place-height: ta.height; mouse-x: ta.mouse-x; }
 }
 
 component Heads inherits Rectangle {
@@ -486,7 +486,7 @@ export component PaneView inherits Rectangle {
                                         color: e.selected && p.active ? C.on-accent : e.sign != "" ? e.sign-colour : C.text;
                                     }
                                     gt := RowTouch { pane: root.n; at: i; }
-                                    TipOn { text: e.tip != "" ? e.tip : e.name; hover: gt.has-hover; at-x: gt.absolute-position.x + gt.mouse-x; at-y: gt.absolute-position.y + gt.height + 4px; }
+                                    TipOn { text: e.tip != "" ? e.tip : e.name; hover: gt.has-hover; place: gt.absolute-position; place-width: gt.width; place-height: gt.height; mouse-x: gt.mouse-x; }
                                 }
                             }
                         }

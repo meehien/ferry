@@ -41,7 +41,7 @@ export component Press {
         border-color: C.accent-text;
         border-radius: root.radius;
     }
-    TipOn { text: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+    TipOn { text: root.tip; hover: ta.has-hover; place: ta.absolute-position; place-width: ta.width; place-height: ta.height; mouse-x: ta.mouse-x; }
 }
 
 // A button with a text, an icon or both. kind: "" | "primary" | "danger" | "flat".
@@ -344,7 +344,7 @@ export component Info inherits Rectangle {
     accessible-description: text;
     Picture { name: "info"; size: 14px; tone: ta.has-hover ? C.text : C.faint; }
     ta := TouchArea { }
-    TipOn { text: root.text; hover: ta.has-hover; at-x: root.absolute-position.x; at-y: root.absolute-position.y + root.height + 2px; }
+    TipOn { text: root.text; hover: ta.has-hover; place: root.absolute-position; place-width: root.width; place-height: root.height; mouse-x: 0px; }
 }
 
 export component Spinner inherits Rectangle {

@@ -66,12 +66,19 @@ export global Icons {
     pure callback plain(string) -> bool;
 }
 
-// The hover text of the window: one at a time, above everything.
+// The hover text of the window: one at a time, above everything. What it belongs to can go away with the pointer on it, and
+// then says nothing any more. Therefore the window itself ends it (app.rs, App::tip).
 export global Tip {
     in-out property <string> text;
+    // Where the pointer was, and the place that it is about.
+    in-out property <length> at;
     in-out property <length> x;
     in-out property <length> y;
+    in-out property <length> width;
+    in-out property <length> height;
     in-out property <bool> shown;
+    // Something was pressed: no other one until the pointer comes to the next place.
+    in-out property <bool> quiet;
 }
 
 // All text is a Label. Only places of a fixed width may shorten a text (may-elide), and they show all of it on hover.
@@ -95,25 +102,31 @@ export component Picture inherits Image {
     image-fit: contain;
 }
 
-// Shows `text` after the pointer rested for 0.6 s.
+// Shows `text` after the pointer rested for 0.6 s on a place of the window.
 export component TipOn {
     in property <string> text;
     in property <bool> hover;
-    in property <length> at-x;
-    in property <length> at-y;
+    in property <Point> place;
+    in property <length> place-width;
+    in property <length> place-height;
+    in property <length> mouse-x;
     width: 0;
     height: 0;
     Timer {
         interval: 600ms;
-        running: root.hover && root.text != "" && !(Tip.shown && Tip.text == root.text);
+        running: root.hover && root.text != "" && !Tip.quiet && !(Tip.shown && Tip.text == root.text);
         triggered => {
             Tip.text = root.text;
-            Tip.x = root.at-x;
-            Tip.y = root.at-y;
+            Tip.x = root.place.x;
+            Tip.y = root.place.y;
+            Tip.width = root.place-width;
+            Tip.height = root.place-height;
+            Tip.at = root.place.x + root.mouse-x;
             Tip.shown = true;
         }
     }
     changed hover => {
+        if (self.hover) { Tip.quiet = false; }
         if (!self.hover && Tip.text == root.text) { Tip.shown = false; }
     }
 }

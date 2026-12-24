@@ -276,7 +276,7 @@ export component Sidebar inherits Rectangle {
                 }
                 clicked => { Act.place(i, false); }
             }
-            TipOn { text: p.header ? "" : p.detail; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 30px; }
+            TipOn { text: p.header ? "" : p.detail; hover: ta.has-hover; place: ta.absolute-position; place-width: ta.width; place-height: ta.height; mouse-x: ta.mouse-x; }
         }
     }
 }
@@ -295,7 +295,7 @@ component JobRow inherits Rectangle {
             preferred-width: 0;
             Label { width: 100%; text: j.title; overflow: elide; may-elide: true; }
             t1 := TouchArea { }
-            TipOn { text: j.title; hover: t1.has-hover; at-x: t1.absolute-position.x + t1.mouse-x; at-y: t1.absolute-position.y + 30px; }
+            TipOn { text: j.title; hover: t1.has-hover; place: t1.absolute-position; place-width: t1.width; place-height: t1.height; mouse-x: t1.mouse-x; }
         }
         VerticalLayout {
             alignment: center;
@@ -307,7 +307,7 @@ component JobRow inherits Rectangle {
             preferred-width: 0;
             Label { width: 100%; text: j.status; color: j.bad ? C.bad : C.secondary; overflow: elide; may-elide: true; }
             t2 := TouchArea { }
-            TipOn { text: j.status; hover: t2.has-hover; at-x: t2.absolute-position.x + t2.mouse-x; at-y: t2.absolute-position.y + 30px; }
+            TipOn { text: j.status; hover: t2.has-hover; place: t2.absolute-position; place-width: t2.width; place-height: t2.height; mouse-x: t2.mouse-x; }
         }
         HorizontalLayout {
             alignment: end;

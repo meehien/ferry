@@ -326,6 +326,7 @@ impl Pane {
             crate::sites::fill(&popover);
             b.set_popover(Some(&popover));
         });
+        crate::layout::quiet(&add);
         bar.set_end_action_widget(Some(&add));
         // Double-click on the bar's empty space: the same menu, at the pointer.
         let dbl = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();

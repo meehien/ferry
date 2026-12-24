@@ -339,7 +339,7 @@ component LineRow inherits Rectangle {
             }
         }
     }
-    TipOn { text: l.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 2px; }
+    TipOn { text: l.tip; hover: ta.has-hover; place: ta.absolute-position; place-width: ta.width; place-height: ta.height; mouse-x: ta.mouse-x; }
 }
 
 component Table inherits Rectangle {
@@ -485,7 +485,7 @@ export component SheetView inherits Rectangle {
                         if e.pinned: VerticalLayout { alignment: center; Picture { name: "pin-full"; size: 11px; tone: e.on ? C.on-accent : C.secondary; } }
                         if e.sign != "": VerticalLayout { alignment: center; Picture { name: e.sign; size: 12px; tone: e.on ? C.on-accent : C.good; } }
                     }
-                    TipOn { text: e.tip; hover: st.has-hover; at-x: st.absolute-position.x + st.mouse-x; at-y: st.absolute-position.y + parent.height + 2px; }
+                    TipOn { text: e.tip; hover: st.has-hover; place: st.absolute-position; place-width: st.width; place-height: st.height; mouse-x: st.mouse-x; }
                 }
             }
             if s.side-buttons.length > 0: HorizontalLayout {

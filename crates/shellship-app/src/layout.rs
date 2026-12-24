@@ -99,6 +99,11 @@ pub fn line(gap: i32) -> gtk::Box {
     gtk::Box::builder().spacing(units(gap)).build()
 }
 
+/// The text of a button that opens a menu is not above its menu.
+pub fn quiet(b: &gtk::MenuButton) {
+    b.connect_active_notify(|b| b.set_has_tooltip(!b.is_active() && b.tooltip_text().is_some()));
+}
+
 /// The rare thing to know that nobody can guess: a small sign, the text appears
 /// when the pointer is on it. No window explains what its names already say.
 pub fn hint(text: &str) -> gtk::Image {

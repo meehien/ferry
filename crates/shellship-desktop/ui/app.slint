@@ -295,8 +295,10 @@ export component AppWindow inherits Window {
 
         if Tip.shown: Rectangle {
             property <length> most: 420px;
-            x: max(4px, min(Tip.x + 8px, root.width - self.width - 4px));
-            y: Tip.y + self.height + 4px <= root.height ? Tip.y : max(4px, Tip.y - self.height - 40px);
+            property <length> below: Tip.y + Tip.height + 4px;
+            x: max(4px, min(Tip.at + 8px, root.width - self.width - 4px));
+            y: below + self.height + 4px <= root.height ? below : max(4px, Tip.y - self.height - 4px);
+            Timer { interval: 10s; running: true; triggered => { Tip.shown = false; Tip.quiet = true; } }
             width: min(most, one.preferred-width + 18px);
             height: tip.preferred-height + 10px;
             background: C.popover;

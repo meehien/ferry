@@ -151,5 +151,7 @@ fn popover() -> gtk::Popover {
 }
 
 pub fn button() -> gtk::MenuButton {
-    gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover()).css_classes(["flat"]).build()
+    let b = gtk::MenuButton::builder().tooltip_text("Favorites").popover(&popover()).css_classes(["flat"]).build();
+    layout::quiet(&b);
+    b
 }

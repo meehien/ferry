@@ -6,7 +6,7 @@ use shellship_desktop::stage::{self, Stage};
 use shellship_model::settings::{self, Zone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{LogicalPosition, Model};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 fn press(s: &Stage, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
@@ -458,5 +458,46 @@ fn everything_is_pressed_where_it_is() {
     backup("");
     keys.sheet.clone().button("all", (0.0, 0.0));
     assert!(wait(&|| !keys.sheet.view().busy && keys.sheet.line(0).cells[2] == "All connections"));
+    stage::clear();
+    hover_texts(&s);
+}
+
+/// They end with whatever happens next, also when what they belong to is gone.
+fn hover_texts(s: &Stage) {
+    use shellship_desktop::start::heard;
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+    use slint::winit_030::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent as Event};
+    let a = app();
+    let tip = || a.ui.global::<shellship_desktop::ui::Tip>();
+    let b = button("New Tab");
+    let (x, y) = (b.absolute_position().x + b.size().width / 2.0, b.absolute_position().y + b.size().height / 2.0);
+    let move_to = |x: f32, y: f32| {
+        heard(&Event::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x.into(), y.into()) });
+        stage::point(&s.window, x, y);
+    };
+    let comes = || (0..20).any(|_| {
+        stage::settle();
+        tip().get_shown()
+    });
+    let device_id = DeviceId::dummy();
+    for (what, end) in [
+        ("another program", Event::Focused(false)),
+        ("out of the window", Event::CursorLeft { device_id }),
+        ("the wheel", Event::MouseWheel { device_id, delta: MouseScrollDelta::LineDelta(0.0, 1.0), phase: TouchPhase::Moved }),
+    ] {
+        move_to(x, y);
+        assert!(comes() && tip().get_text() == "New Tab", "before {what}");
+        move_to(x + 2.0, y);
+        assert!(tip().get_shown(), "it stays on its button");
+        heard(&end);
+        assert!(!tip().get_shown() && !comes(), "{what}");
+        move_to(x, y + 300.0);
+        stage::settle();
+    }
+    // Its button is gone: only the window hears where the pointer goes.
+    move_to(x, y);
+    assert!(comes());
+    heard(&Event::CursorMoved { device_id, position: PhysicalPosition::new(f64::from(x), f64::from(y) + 300.0) });
+    assert!(!tip().get_shown());
     stage::clear();
 }

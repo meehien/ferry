@@ -127,6 +127,7 @@ fn build_row(job: &Rc<Job>) -> Row {
 /// The order in the queue, and the speed limit.
 fn more_button(job: &Rc<Job>) -> gtk::MenuButton {
     let b = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Order and Speed").valign(gtk::Align::Center).css_classes(["flat", "circular"]).build();
+    crate::layout::quiet(&b);
     let group = gio::SimpleActionGroup::new();
     b.insert_action_group("job", Some(&group));
     let j = job.clone();

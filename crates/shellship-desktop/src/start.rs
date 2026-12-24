@@ -10,7 +10,7 @@ use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, Change};
 use shellship_model::vfs::Location;
 use shellship_model::{askpass, conn, jobs, keeping, theme};
-use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::winit::event::{ElementState, WindowEvent};
 use slint::winit_030::winit::window::Theme;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle};
@@ -105,6 +105,7 @@ thread_local! {
 /// What Slint does not pass on: files from other programs, and light or dark.
 /// What the program does with the news about its window.
 pub fn heard(e: &WindowEvent) {
+    tip(e);
     match e {
         WindowEvent::ThemeChanged(t) => {
             theme::set_system_dark(*t == Theme::Dark);
@@ -122,6 +123,24 @@ pub fn heard(e: &WindowEvent) {
             if first {
                 slint::Timer::single_shot(Duration::ZERO, take_dropped);
             }
+        }
+        _ => {}
+    }
+}
+
+/// The end of the hover text, whatever has become of the thing that it is about.
+fn tip(e: &WindowEvent) {
+    let a = app();
+    let t = a.ui.global::<ui::Tip>();
+    match e {
+        WindowEvent::CursorMoved { position, .. } if t.get_shown() => {
+            let at = position.to_logical::<f32>(f64::from(a.ui.window().scale_factor()));
+            let on = (t.get_x()..t.get_x() + t.get_width()).contains(&at.x) && (t.get_y()..t.get_y() + t.get_height()).contains(&at.y);
+            t.set_shown(on);
+        }
+        WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+            t.set_shown(false);
+            t.set_quiet(true);
         }
         _ => {}
     }

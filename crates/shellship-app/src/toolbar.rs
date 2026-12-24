@@ -341,7 +341,9 @@ fn menu_button(entries: Vec<shellship_model::actions::Entry>) -> gtk::MenuButton
     // Submenus open beside it, as in the other menus.
     let popover = gtk::PopoverMenu::from_model_full(&crate::actions::menu(entries), gtk::PopoverMenuFlags::NESTED);
     crate::sites::fill(&popover);
-    gtk::MenuButton::builder().popover(&popover).css_classes(["flat"]).build()
+    let b = gtk::MenuButton::builder().popover(&popover).css_classes(["flat"]).build();
+    layout::quiet(&b);
+    b
 }
 
 fn main_menu() -> gtk::MenuButton {

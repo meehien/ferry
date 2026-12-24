@@ -48,7 +48,9 @@ fn field(title: &str, now: &str, names: Vec<String>) -> (adw::ActionRow, gtk::En
                 p.popdown();
             }
         });
-        b.append(&gtk::MenuButton::builder().icon_name("pan-down-symbolic").tooltip_text("Choose").popover(&popover).build());
+        let choose = gtk::MenuButton::builder().icon_name("pan-down-symbolic").tooltip_text("Choose").popover(&popover).build();
+        layout::quiet(&choose);
+        b.append(&choose);
     }
     row.add_suffix(&b);
     (row, entry)
