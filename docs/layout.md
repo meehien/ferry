@@ -10,6 +10,17 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 - `shellship-desktop` draws its windows inside the main one. `ui/sheet.slint` lays all of them out, `src/sheet.rs` has their content, and `ui/theme.slint` has the unit, the font and the colours.
 - All fields of a form have the same width and end at the same edge. Buttons are where the desktop has them: in the title bar in the GTK version, at the bottom right in the Qt version and on Windows and macOS.
 
+## Buttons in a line
+
+Tabs, fields, titles and the entries of menus can have small buttons (close, clear, edit, pin). One rule places all of them:
+
+1. The picture is in the middle of the button, i.e. of what lights up under the pointer.
+2. The button is in the middle of the height of its line, with 3 pixels or more above and below it. So it never touches a line or a frame.
+3. The last button is as far from the end of the line as from its top and bottom: `gap = (height of the line - size of the button) / 2`, on all three sides.
+4. Buttons side by side have the same size, and at least 2 pixels between them.
+
+Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a square as high as its line with the button in the middle, and `ui::atEnd()` in `layout.h` does the same for Qt. GTK has it in `style.css`, except for the lines of libadwaita, which have their own distance at the end. The checks below measure every button that is shown.
+
 ## Names and menus
 
 `crates/shellship-model/src/actions.rs` has the name, the keys and the menus of each action, for all front ends. What is used every day is in the menu itself, the rest is in a submenu.
@@ -35,7 +46,7 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 
 ## The check of the Slint version
 
-`crates/shellship-desktop/tests/layout.rs` shows every window, menu and page of the settings at four sizes, without a display. It fails when a text is cut, when texts or buttons lie over each other or outside of their place, and when a button is smaller than 24 pixels. A new window needs a line in `scenes()` in `src/stage.rs`.
+`crates/shellship-desktop/tests/layout.rs` shows every window, menu and page of the settings at four sizes, without a display. It fails when a text is cut, when texts or buttons lie over each other or outside of their place, when a button is smaller than 24 pixels, and when one breaks the rule above. A new window needs a line in `scenes()` in `src/stage.rs`.
 
     cargo test --release -p shellship-desktop --features shots --test layout
 
@@ -43,7 +54,7 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 
 ## The check of the GTK and Qt versions
 
-The two programs in `scripts/layout-check` are loaded into ShellShip and look at every window that is shown. They write down text that is cut, things that overlap or are outside of their place, buttons that are too small, and edges that are nearly aligned.
+The two programs in `scripts/layout-check` are loaded into ShellShip and look at every window that is shown. They write down text that is cut, things that overlap or are outside of their place, buttons that are too small or break the rule above, and edges that are nearly aligned.
 
     gcc -shared -fPIC -o gtk.so scripts/layout-check/gtk.c $(pkg-config --cflags --libs libadwaita-1)
     LAYOUT_CHECK=/tmp/layout.txt LD_PRELOAD=$PWD/gtk.so shellship
@@ -51,4 +62,4 @@ The two programs in `scripts/layout-check` are loaded into ShellShip and look at
     g++ -std=c++20 -shared -fPIC -o qt.so scripts/layout-check/qt.cpp $(pkg-config --cflags --libs Qt6Widgets)
     LAYOUT_CHECK=/tmp/layout.txt LD_PRELOAD=$PWD/qt.so shellship-qt
 
-Open all windows, once with a larger font and once on a small screen. Each line of the file is a window, what is wrong and where.
+Open all windows, once with a larger font and once on a small screen. Each line of the file is a window, what is wrong and where. The lines with `measured` are the buttons that were compared with the rule above, so an empty list is no success.

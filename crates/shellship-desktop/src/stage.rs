@@ -413,6 +413,9 @@ pub fn scenes() -> Vec<Scene> {
     add("menu-of-favorites", Box::new(|a| {
         a.menus.open_live(bars::favorites, (420.0, 60.0), 0.0);
         a.menus.hover(0, 0, (0.0, 0.0));
+        settle();
+        // On the button that removes the first one.
+        a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(609.0, 78.0) });
     }));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
     add("server", Box::new(|_| sheets::small::server(&shellship_model::vfs::Server::new("web"))));
@@ -425,7 +428,6 @@ pub fn scenes() -> Vec<Scene> {
         }) as Box<dyn Fn(&App)>
     };
     add("keys-menu", of_keys("more"));
-    add("keys-use-for", of_keys("use"));
     add("keys-import", Box::new(|a| {
         a.menus.open(keys().menu(1), (420.0, 300.0), 0.0, 0.0);
         pick("Import…");
@@ -472,22 +474,26 @@ pub fn scenes() -> Vec<Scene> {
     add("one-bar", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.menu_bar = false)));
     add("main-menu", Box::new(|_| bars::tool_pressed("menu", 1100.0, 34.0)));
     add("without-status-bar", run("show-status-bar"));
+    // The pointer is on the button that closes the first tab.
+    let on_cross = |x: f32, y: f32| move |a: &App| a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let cross = on_cross(294.0, 60.0);
+    add("tabs-with-the-pointer-on-a-cross", Box::new(move |a| {
+        many_tabs(a);
+        settle();
+        cross(a);
+    }));
     add("as-on-macos", Box::new(|a| {
         act::run("show-status-bar");
         a.set_mac(true);
         a.change(crate::app::TOOLS);
     }));
-    add("tabs-of-the-flat-theme", Box::new(|a| {
-        let [l, r] = a.panes();
-        for (p, names) in [(&r, ["Staging", "Local"].as_slice()), (&l, ["Backup", "Local", "web"].as_slice())] {
-            let loc = p.tab().loc();
-            for n in names {
-                p.open_as(shellship_model::tablook::Look { name: (*n).into(), ..Default::default() }, loc.clone());
-            }
-        }
-        a.activate(0);
-        l.select(2);
-    }));
+    add("tabs-of-the-flat-theme", Box::new(on_cross(229.0, 68.0)));
+    for (id, _) in &shellship_model::tablook::STYLES[1..] {
+        add(&format!("tabs-with-{id}"), Box::new(move |a| {
+            a.panes()[0].select(2);
+            setting("tab-colors", id);
+        }));
+    }
     for style in settings::ToolbarStyle::ALL {
         add(&format!("toolbar-on-macos-{}", style.id()), Box::new(move |_| settings::update(Change::Toolbar, |s| s.toolbar.set_style(style))));
     }
@@ -519,6 +525,19 @@ pub fn scenes() -> Vec<Scene> {
     }));
     add("light", Box::new(|_| setting("theme", "light")));
     all
+}
+
+fn many_tabs(a: &App) {
+    let [l, r] = a.panes();
+    for (p, names) in [(&r, ["Staging", "Local"].as_slice()), (&l, ["Backup", "Local", "web"].as_slice())] {
+        let loc = p.tab().loc();
+        for n in names {
+            let colour = match *n { "Backup" | "Staging" => "green", "web" => "red", _ => "" };
+            p.open_as(shellship_model::tablook::Look { name: (*n).into(), colour: colour.into(), ..Default::default() }, loc.clone());
+        }
+    }
+    a.activate(0);
+    l.select(0);
 }
 
 /// Hold the pointer over a place of the window.

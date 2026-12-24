@@ -277,10 +277,17 @@ impl Pane {
             glib::idle_add_local_once(move || {
                 if let Some(b) = b.upgrade() {
                     left_align_titles(&b);
+                    colour_tabs(b.upcast_ref());
                 }
             });
         });
         bar.connect_map(left_align_titles);
+        // A pane keeps one tab: the only one has no button to close it.
+        let weak = bar.downgrade();
+        view.connect_n_pages_notify(move |v| {
+            let Some(b) = weak.upgrade() else { return };
+            if v.n_pages() < 2 { b.add_css_class("one-tab") } else { b.remove_css_class("one-tab") }
+        });
         let weak = bar.downgrade();
         let width = move || {
             let Some(b) = weak.upgrade() else { return false };
@@ -1903,6 +1910,15 @@ impl Tab {
             let badge = look.badge(SIZE).map(|rgba| gdk::MemoryTexture::new(SIZE as i32, SIZE as i32, gdk::MemoryFormat::R8g8b8a8Premultiplied, &glib::Bytes::from_owned(rgba), SIZE * 4));
             page.set_indicator_icon(badge.as_ref());
             page.set_indicator_tooltip(if look.pinned { "Pinned" } else { "" });
+            // The tab has the class of its page, see `colour_tabs`.
+            let child = page.child();
+            shellship_model::tablook::COLOURS.iter().for_each(|c| child.remove_css_class(&format!("tab-{}", c.0)));
+            if look.rgb().is_some() {
+                child.add_css_class(&format!("tab-{}", look.colour));
+            }
+            if let Some(bar) = child.ancestor(adw::TabView::static_type()).and_then(|v| v.prev_sibling()).and_downcast::<adw::TabBar>() {
+                colour_tabs(bar.upcast_ref());
+            }
         }
     }
 
@@ -2500,6 +2516,23 @@ fn left_align_titles(bar: &adw::TabBar) {
         }
     }
     walk(bar.upcast_ref());
+}
+
+/// Each tab gets the class for the colour of its page.
+fn colour_tabs(w: &gtk::Widget) {
+    let mut next = w.first_child();
+    while let Some(c) = next {
+        next = c.next_sibling();
+        if c.type_().name() != "AdwTab" {
+            colour_tabs(&c);
+            continue;
+        }
+        let page = c.find_property("page").and_then(|_| c.property::<Option<adw::TabPage>>("page"));
+        for (id, ..) in shellship_model::tablook::COLOURS {
+            let class = format!("tab-{id}");
+            if page.as_ref().is_some_and(|p| p.child().has_css_class(&class)) { c.add_css_class(&class) } else { c.remove_css_class(&class) }
+        }
+    }
 }
 
 /// The titles that are there get the room for the present width of the tabs: as wide as this, they begin at the left.

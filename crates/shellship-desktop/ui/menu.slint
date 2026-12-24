@@ -2,22 +2,7 @@ import { C, M, Label, Picture } from "theme.slint";
 import { Menu, MenuEntry } from "types.slint";
 import { Act } from "act.slint";
 import { Grip } from "top.slint";
-
-component EntryButton inherits Rectangle {
-    in property <string> sign;
-    in property <string> label;
-    in property <color> tone;
-    callback clicked;
-    width: 24px;
-    height: 24px;
-    border-radius: 4px;
-    background: ta.has-hover ? root.tone.transparentize(0.75) : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    Picture { name: root.sign; size: 14px; tone: root.tone; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
+import { LineButton } from "widgets.slint";
 
 component EntryRow inherits Rectangle {
     in property <MenuEntry> e;
@@ -32,7 +17,7 @@ component EntryRow inherits Rectangle {
     // In a colour of its own: opacity would need a picture of its own for each such line.
     property <color> fg: e.heading ? C.secondary : !e.enabled ? C.text.transparentize(0.55) : current ? C.on-accent : C.text;
     // Beside the buttons
-    property <length> own: self.width - (e.edits && current ? 48px + M.unit : e.pins && (current || e.pinned) ? 24px + M.unit : 0);
+    property <length> own: self.width - (e.edits && current ? 48px : e.pins && (current || e.pinned) ? 24px : 0);
     if !e.line: Rectangle {
         x: 0;
         width: root.own;
@@ -55,8 +40,8 @@ component EntryRow inherits Rectangle {
         }
         Label { text: e.label; color: fg; horizontal-stretch: 1; font-weight: e.heading ? 600 : 400; }
         if e.keys != "": HorizontalLayout { padding-left: 4 * M.unit; Label { text: e.keys; color: current ? C.on-accent : e.enabled ? C.secondary : C.secondary.transparentize(0.55); } }
-        if e.edits: Rectangle { width: 48px; }
-        if e.pins: Rectangle { width: 24px; }
+        if e.edits: Rectangle { width: 48px - M.unit; }
+        if e.pins: Rectangle { width: 24px - M.unit; }
         if e.sub: VerticalLayout { alignment: center; Picture { name: "right"; size: 14px; tone: current ? C.on-accent : C.secondary; } }
     }
     TouchArea {
@@ -68,16 +53,16 @@ component EntryRow inherits Rectangle {
         pointer-event(e) => { if (e.kind == PointerEventKind.move) { self.here(); } }
     }
     if e.edits && current: HorizontalLayout {
-        x: parent.width - self.width - M.unit;
+        x: parent.width - self.width;
         width: 48px;
-        VerticalLayout { alignment: center; EntryButton { sign: "edit"; label: "Edit “" + e.label + "”"; tone: root.fg; clicked => { root.press("edit"); } } }
-        VerticalLayout { alignment: center; EntryButton { sign: "close"; label: "Remove “" + e.label + "”"; tone: root.fg; clicked => { root.press("remove"); } } }
+        VerticalLayout { alignment: center; LineButton { line: root.height; sign-size: 14px; lit: root.fg; under: root.fg.transparentize(0.75); sign: "edit"; label: "Edit “" + e.label + "”"; tone: root.fg; clicked => { root.press("edit"); } } }
+        VerticalLayout { alignment: center; LineButton { line: root.height; sign-size: 14px; lit: root.fg; under: root.fg.transparentize(0.75); sign: "close"; label: "Remove “" + e.label + "”"; tone: root.fg; clicked => { root.press("remove"); } } }
     }
     if e.pins && (current || e.pinned): VerticalLayout {
-        x: parent.width - self.width - M.unit;
+        x: parent.width - self.width;
         width: 24px;
         alignment: center;
-        EntryButton { sign: e.pinned ? "pin-full" : "pin"; label: (e.pinned ? "Unpin “" : "Pin “") + e.label + "”"; tone: current ? root.fg : C.secondary; clicked => { root.press("pin"); } }
+        LineButton { line: root.height; sign-size: 14px; lit: root.fg; under: root.fg.transparentize(0.75); sign: e.pinned ? "pin-full" : "pin"; label: (e.pinned ? "Unpin “" : "Pin “") + e.label + "”"; tone: current ? root.fg : C.secondary; clicked => { root.press("pin"); } }
     }
 }
 

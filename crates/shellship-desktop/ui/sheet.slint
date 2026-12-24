@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { C, M, Label, Picture, TipOn } from "theme.slint";
-import { Press, Button, Switch, Check, Select, Field, Info, Spinner, Tick } from "widgets.slint";
+import { Press, LineButton, Button, Switch, Check, Select, Field, Info, Spinner, Tick } from "widgets.slint";
 import { Sheet, Row, Line, Side, Column, Btn } from "types.slint";
 import { Act } from "act.slint";
 import { MacButtons } from "top.slint";
@@ -403,14 +403,13 @@ export component SheetView inherits Rectangle {
         }
         HorizontalLayout {
             padding-left: M.mac ? 0 : root.pad;
-            padding-right: M.unit;
             spacing: 2px;
             if M.mac: MacButtons { clicked => { Act.close(); } }
             Label { text: s.title; font-size: 15px; font-weight: 600; overflow: elide; may-elide: true; min-width: 0; }
             if s.info != "": VerticalLayout { alignment: center; Info { text: s.info; } }
             Rectangle { horizontal-stretch: 1; }
             if s.busy: VerticalLayout { alignment: center; Spinner { } }
-            if !M.mac: VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: true; keys: false; tip: "Close (Esc)"; clicked => { Act.close(); } } }
+            if !M.mac: VerticalLayout { alignment: center; LineButton { line: head.height; size: M.control; tip: "Close (Esc)"; clicked => { Act.close(); } } }
         }
         Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
     }

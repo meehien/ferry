@@ -1,18 +1,8 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { C, M, Label, Picture, TipOn } from "theme.slint";
-import { Press, Button, Field, Spinner } from "widgets.slint";
+import { Press, Button, LineButton, Field, Spinner } from "widgets.slint";
 import { Pane, Tab, Entry, Column, Crumb } from "types.slint";
 import { Act } from "act.slint";
-
-component TabClose inherits Button {
-    height: 24px;
-    min-width: 24px;
-    icon: "close";
-    kind: "flat";
-    enabled: true;
-    keys: false;
-    tip: "Close";
-}
 
 component TabHead inherits Rectangle {
     in property <Tab> t;
@@ -21,6 +11,12 @@ component TabHead inherits Rectangle {
     in property <int> count;
     // Of the pane that is used: the bar above it says so.
     in property <bool> active;
+    // A pane keeps one tab: the only one has no button.
+    property <bool> closes: !t.pinned && count > 1;
+    property <length> bar: t.coloured && M.tab-bar ? 4px : 0px;
+    // No room for a picture, a button and some of the text: then the button is only in the tab in front, and takes all of it.
+    property <bool> tight: root.width < 2 * M.control + 2 * M.unit;
+    property <bool> at-end: t.pinned || (root.closes && !M.mac);
     // It gives way when the tabs do not fit.
     horizontal-stretch: M.wide-tabs ? 1 : 0;
     min-width: root.least;
@@ -35,8 +31,11 @@ component TabHead inherits Rectangle {
     accessible-label: t.title;
     accessible-item-selected: t.on;
     accessible-action-default => { Act.tab(pane, n); }
-    if t.on && root.active: Rectangle { x: M.unit; y: 2px; width: parent.width - 2 * M.unit; height: 2px; border-radius: 1px; background: C.accent; }
-    if t.coloured: Rectangle { x: M.unit; y: parent.height - 4px; width: parent.width - 2 * M.unit; height: 2px; border-radius: 1px; background: t.colour; }
+    if t.coloured && M.tab-tint: Rectangle { border-radius: M.radius; background: t.colour.with-alpha(t.on ? 24% : 14%); }
+    // The left edge of a rounded shape as large as the tab.
+    if root.bar > 0: Rectangle { x: 0; width: root.bar; clip: true; Rectangle { x: 0; width: root.width; border-radius: M.radius; background: t.colour; } }
+    if t.coloured && !M.tab-bar: Rectangle { border-radius: M.radius; border-width: 1px; border-color: t.colour; }
+    if t.on && root.active: Rectangle { x: root.bar + M.unit; y: 2px; width: parent.width - root.bar - 2 * M.unit; height: 2px; border-radius: 1px; background: C.accent; }
     ta := TouchArea {
         property <bool> drags;
         pointer-event(e) => {
@@ -60,27 +59,32 @@ component TabHead inherits Rectangle {
         }
     }
     lay := HorizontalLayout {
-        padding-left: 1.5 * M.unit;
-        padding-right: 3px;
+        visible: !(root.tight && root.at-end && (t.on || t.pinned));
+        // The picture is where a button would be, as it changes places with one on macOS.
+        padding-left: (root.height - 14px) / 2 + root.bar;
+        padding-right: root.at-end ? M.control : (root.height - 14px) / 2;
         spacing: M.unit;
-        // On macOS the button takes the place of the picture under the pointer.
         VerticalLayout {
             alignment: center;
-            if !M.mac || t.pinned: Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
-            if M.mac && !t.pinned: Rectangle {
+            if !M.mac || !root.closes: Picture { name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
+            if M.mac && root.closes: Rectangle {
                 width: 14px;
-                height: 24px;
+                height: M.control;
                 Picture { visible: button.opacity == 0; name: t.icon; size: 14px; tone: t.on ? C.text : C.icon; }
-                button := TabClose { width: 24px; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
+                button := LineButton { tip: "Close"; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
             }
         }
         Label { text: t.title; color: t.off ? C.faint : t.on ? C.text : C.secondary; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
-        VerticalLayout {
-            alignment: center;
-            if !t.pinned && !M.mac: TabClose { opacity: t.on || ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
-            if t.pinned: Rectangle { width: 24px; height: 24px; Picture { name: "pin"; size: 12px; } }
-        }
     }
+    // Not in the layout: it stays whole when the tab is narrower than its content.
+    if root.closes && !M.mac: LineButton {
+        x: parent.width - self.width;
+        visible: t.on || !root.tight;
+        tip: "Close";
+        opacity: t.on || ta.has-hover || self.hover ? 1 : 0;
+        clicked => { Act.tab-close(pane, n); }
+    }
+    if t.pinned: Rectangle { x: parent.width - self.width; width: M.control; height: M.control; Picture { name: "pin"; size: 12px; } }
     TipOn { text: t.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 29px; }
 }
 
@@ -305,7 +309,7 @@ export component PaneView inherits Rectangle {
                 padding: M.unit / 2;
                 spacing: M.unit / 2;
                 alignment: M.wide-tabs ? stretch : start;
-                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; least: clamp((root.width - M.control - M.unit) / p.tabs.length - M.unit / 2, 24px, 60px); }
+                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; least: clamp((root.width - M.control - M.unit) / p.tabs.length - M.unit / 2, M.control, 60px); }
                 Rectangle {
                     horizontal-stretch: 0;
                     border-radius: M.radius;
@@ -331,13 +335,12 @@ export component PaneView inherits Rectangle {
                 double-clicked => { Act.path-edit(root.n, true); }
             }
             if !p.editing: HorizontalLayout {
-                padding-left: M.unit;
-                padding-right: M.unit;
-                property <bool> long: crumbs.preferred-width > root.width - 2 * M.unit - 28px;
+                padding-left: long ? 0 : M.unit;
+                property <bool> long: crumbs.preferred-width > root.width - M.unit - M.control;
                 // The folders above, when they have no room.
                 if long: VerticalLayout {
                     alignment: center;
-                    Button { height: 24px; icon: "more"; kind: "flat"; enabled: true; keys: false; tip: "Folders Above"; opened(x, y) => { Act.crumbs(root.n, x, y); } }
+                    LineButton { size: 22px; sign: "more"; tip: "Folders Above"; clicked => { Act.crumbs(root.n, self.absolute-position.x, self.absolute-position.y + self.height); } }
                 }
                 way := Flickable {
                     horizontal-stretch: 1;
@@ -379,7 +382,7 @@ export component PaneView inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
-                    Button { height: 24px; icon: "edit"; kind: "flat"; enabled: true; keys: false; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
+                    LineButton { size: 22px; sign: "edit"; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
                 }
             }
             if p.editing: Field {

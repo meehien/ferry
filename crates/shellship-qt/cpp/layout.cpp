@@ -81,6 +81,12 @@ int chars(int count) { return metrics().horizontalAdvance(QLatin1Char('0')) * co
 
 int icon() { return metrics().lineSpacing() * 5 / 4; }
 
+QRect atEnd(const QRect &line, int size, int before) {
+    const int gap = (line.height() - size) / 2;
+    // The highlights of two are as far from each other as their lines would be.
+    return QRect(line.right() + 1 - gap - size - before * (size + qMax(gap, 4)), line.top() + gap, size, size);
+}
+
 void size(QDialog *window, const char *name) {
     const QFontMetrics m = metrics();
     const QSize all = room(window);

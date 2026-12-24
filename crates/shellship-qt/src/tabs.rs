@@ -69,7 +69,20 @@ pub extern "C" fn shellship_tab_pin(id: u64, on: bool) {
     change(id, Look { pinned: on, ..look(id) });
 }
 
-/// The sign for the colour or pin into `pixels`, which has size x size x 4 bytes
+/// The colour of a tab ("" for none).
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tab_colour(id: u64) -> *mut c_char {
+    out(look(id).rgb().unwrap_or_default())
+}
+
+/// How the colours are shown: 1 for a bar (0: a frame), and 2 for a tint.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_tab_colour_style() -> u32 {
+    let s = shellship_model::tablook::style();
+    u32::from(s.bar) | u32::from(s.tint) << 1
+}
+
+/// The sign for the pin into `pixels`, which has size x size x 4 bytes
 /// (RGBA, premultiplied); false if the tab has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shellship_tab_badge(id: u64, size: u32, pixels: *mut u8) -> bool {

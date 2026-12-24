@@ -37,7 +37,35 @@ pub fn css(s: &Settings) -> String {
         let _ = writeln!(out, ".{} columnview > listview > row {{ min-height: {}px; }}", d.css_class(), d.row_height());
     }
     let _ = writeln!(out, "columnview {{ font-size: {:.2}em; }}", s.list_text as f32 * 0.95 / 100.0);
+    tab_colours(&mut out);
     out
+}
+
+/// The colours of the tabs, as chosen in Settings. In the pane that is used the line of the tab in front begins after the bar.
+fn tab_colours(out: &mut String) {
+    let style = shellship_model::tablook::style();
+    let full = |colour: &str| format!("linear-gradient({colour}, {colour})");
+    let line = full("var(--accent-bg-color)");
+    for (id, _, colour) in shellship_model::tablook::COLOURS {
+        let mix = |with: &str, part: u32, base: &str| format!("color-mix(in srgb, {with} {part}%, var({base}))");
+        let mine = |tint: u32, plain: u32| if style.tint { mix(colour, tint, "--shellship-pane-header") } else { mix("var(--window-fg-color)", plain, "--shellship-pane-header") };
+        let front = if style.tint { mix(colour, 24, "--shellship-tab-selected") } else { "var(--shellship-tab-selected)".into() };
+        for (state, inside) in [("", mine(14, 4)), (":hover", mine(20, 8)), (":selected", front.clone())] {
+            let tab = format!("tabbar tab.tab-{id}{state}");
+            let _ = if style.bar {
+                writeln!(out, ".shellship-pane {tab} {{ padding-left: 11px; background-color: {inside}; background-image: {}; background-size: 4px 100%; background-position: left; background-repeat: no-repeat; }}", full(colour))
+            } else {
+                // One shape in another. GTK leaves out the corners at the left of a border and of an inset shadow here.
+                writeln!(out, ".shellship-pane {tab} {{ border: 1px solid transparent; min-height: 26px; padding: 0 4px 0 6px; background-origin: border-box; background-image: {}, {}; background-clip: padding-box, border-box; }}", full(&inside), full(colour))
+            };
+        }
+        let tab = format!(".shellship-pane.active tabbar tab.tab-{id}:selected");
+        let _ = if style.bar {
+            writeln!(out, "{tab} {{ background-image: {line}, {}; background-size: calc(100% - 16px) 2px, 4px 100%; background-position: 10px 2px, 0 0; }}", full(colour))
+        } else {
+            writeln!(out, "{tab} {{ background-image: {line}, {}, {}; background-size: calc(100% - 12px) 2px, auto, auto; background-position: center 2px, 0 0, 0 0; background-repeat: no-repeat; background-clip: border-box, padding-box, border-box; }}", full(&front), full(colour))
+        };
+    }
 }
 
 thread_local! {

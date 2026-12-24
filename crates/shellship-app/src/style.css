@@ -153,12 +153,15 @@ paned.shellship-main > separator { min-width: 1px; background-color: var(--shell
 .shellship-pane tabbar tabbox > separator { margin: 0; min-width: 0; background: none; }
 .shellship-pane tabbar tabbox > tabboxchild { margin: 0; }
 /* A button like the others: as high as the one for a new tab, and as round. */
-.shellship-pane tabbar tab { min-height: 26px; padding: 0 6px; border-radius: 5px; margin: 0 3px 0 0; font-size: 0.92em; background-color: var(--shellship-hover); }
-.shellship-pane tabbar tab .tab-close-button, .shellship-pane tabbar tab .tab-indicator { min-width: 20px; min-height: 20px; padding: 0; margin: 0; }
+.shellship-pane tabbar tab { min-height: 28px; padding: 0 5px 0 7px; border-radius: 5px; margin: 0 3px 0 0; font-size: 0.92em; background-color: var(--shellship-hover); }
+.shellship-pane tabbar tab .tab-indicator { min-width: 20px; min-height: 20px; padding: 0; margin: 0; }
+/* 5px to the edges of the tab, so its highlight stays clear of the line. */
+.shellship-pane tabbar tab .tab-close-button { min-width: 18px; min-height: 18px; padding: 0; margin: 0; border-radius: 3px; }
+.shellship-pane tabbar.one-tab tab .tab-close-button { min-width: 2px; opacity: 0; -gtk-icon-size: 0; }
 .shellship-pane tabbar tab image { -gtk-icon-size: 14px; }
 .shellship-pane tabbar .start-action, .shellship-pane tabbar .end-action { padding: 0; }
 .shellship-pane tabbar tab:selected { background-color: var(--shellship-tab-selected); }
-.shellship-pane tabbar .shellship-tab-add > button { min-width: 26px; min-height: 26px; padding: 0; margin: 0; border-radius: 5px; background-color: var(--shellship-hover); }
+.shellship-pane tabbar .shellship-tab-add > button { min-width: 28px; min-height: 28px; padding: 0; margin: 0; border-radius: 5px; background-color: var(--shellship-hover); }
 .shellship-pane tabbar .shellship-tab-add image { -gtk-icon-size: 14px; }
 /* The line in the tab says which pane is used. */
 .shellship-pane.active tabbar tab:selected { background-image: linear-gradient(var(--accent-bg-color), var(--accent-bg-color)); background-size: calc(100% - 12px) 2px; background-position: center 2px; background-repeat: no-repeat; }
@@ -243,6 +246,9 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 .shellship-favorites list { background: transparent; }
 .shellship-favorites row { min-height: 34px; padding: 2px 8px; border-radius: 6px; }
 .shellship-favorites row:hover { background-color: var(--shellship-hover); }
+/* Their buttons are as far from the end as from the top and the bottom. */
+.shellship-favorites row button { min-width: 24px; min-height: 24px; padding: 0; border-radius: 5px; }
+.shellship-favorites row .at-end { margin-right: -1px; }
 .shellship-favorites row.section { min-height: 20px; margin-top: 6px; }
 .shellship-favorites row.section:hover { background: none; }
 .shellship-favorites image.item-icon { color: var(--shellship-icon); }
@@ -383,7 +389,7 @@ popover.menu separator { margin: 4px 0; }
 .shellship-sites .line { border-radius: 6px; }
 .shellship-sites .line:hover, .shellship-sites .line:focus-within { background-color: var(--shellship-hover); }
 .shellship-sites .line > button:first-child { background: none; }
-.shellship-sites .line > button:last-child { min-width: 24px; min-height: 24px; padding: 0; margin: 1px; opacity: 0; }
+.shellship-sites .line > button:last-child { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
 .shellship-sites .line:hover > button:last-child, .shellship-sites .line:focus-within > button:last-child, .shellship-sites .line.pinned > button:last-child { opacity: 1; }
 .shellship-sites .line:not(.pinned) > button:last-child { color: var(--shellship-faint); }
 .shellship-sites .heading { font-weight: 600; color: var(--shellship-faint); padding: 6px 12px 2px 12px; }

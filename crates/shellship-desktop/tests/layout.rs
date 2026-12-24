@@ -143,6 +143,57 @@ fn faults(layer: &ElementHandle, window: Area) -> Vec<String> {
     out
 }
 
+/// A line that has buttons at its ends.
+const LINES: [&str; 3] = ["TabHead", "EntryRow", "Field"];
+
+/// The rule for buttons: a picture is in the middle of its button, a button in the middle of its line, and one at the end
+/// is as far from there as from the top and the bottom.
+fn uneven(layer: &ElementHandle) -> Vec<String> {
+    let mut out = Vec::new();
+    let is_seen = |e: &ElementHandle| e.computed_opacity() > 0.01 && Area::of(e).is_seen();
+    let named = |e: &ElementHandle| e.accessible_label().unwrap_or_default().to_string();
+    // What lights up under the pointer: all of the button, or a part of it.
+    let lit = |e: &ElementHandle| e.query_descendants().match_id("LineButton::mark").find_first().map_or_else(|| Area::of(e), |m| Area::of(&m));
+    let buttons = |e: &ElementHandle| e.query_descendants().match_accessible_role(AccessibleRole::Button).find_all().into_iter().filter(is_seen).collect::<Vec<_>>();
+    for b in buttons(layer) {
+        let pictures: Vec<Area> = below(&b, "Picture").iter().filter(|e| is_seen(e)).map(Area::of).collect();
+        if let [p] = pictures[..]
+            && below(&b, "Label").iter().all(|l| !is_seen(l))
+        {
+            let l = lit(&b);
+            let (left, right, top, bottom) = (p.x - l.x, l.x + l.w - p.x - p.w, p.y - l.y, l.y + l.h - p.y - p.h);
+            if (left - right).abs() > 1.0 || (top - bottom).abs() > 1.0 || left.min(top) < 1.0 {
+                out.push(format!("a picture that is not in the middle: “{}”, {left} left, {right} right, {top} above, {bottom} below", named(&b)));
+            }
+        }
+    }
+    for line in LINES.iter().flat_map(|k| below(layer, k)).filter(is_seen) {
+        let at = Area::of(&line);
+        // The line itself can be a button, and so can what lies under all of it.
+        let mut own: Vec<(String, Area)> = buttons(&line).iter().filter(|b| b.type_name().is_some_and(|t| t == "LineButton")).map(|b| (named(b), lit(b))).collect();
+        own.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        for (name, b) in &own {
+            let (above, below) = (b.y - at.y, at.y + at.h - b.y - b.h);
+            if (above - below).abs() > 1.0 || above < 3.0 {
+                out.push(format!("a button that is not in the middle of its line: “{name}”, {above} above, {below} below"));
+            }
+        }
+        for w in own.windows(2) {
+            if w[1].1.x - w[0].1.x - w[0].1.w < 2.0 || (w[0].1.w, w[0].1.h) != (w[1].1.w, w[1].1.h) {
+                out.push(format!("buttons side by side: “{}” {:?} and “{}” {:?}", w[0].0, w[0].1, w[1].0, w[1].1));
+            }
+        }
+        if let Some((name, b)) = own.last() {
+            // macOS has the one of a tab at the beginning, where the picture is otherwise.
+            let (end, above) = (at.x + at.w - b.x - b.w, b.y - at.y);
+            if (end - above).abs() > 1.0 && b.x + b.w / 2.0 > at.x + at.w / 2.0 {
+                out.push(format!("a button that is not at the end of its line: “{name}”, {end} to the end, {above} above"));
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn everything_has_its_place() {
     let stage = stage::open(1280.0, 800.0, 1.0);
@@ -157,7 +208,8 @@ fn everything_has_its_place() {
             assert!(!all.is_empty(), "{name}: nothing to look at");
             for l in all {
                 texts += below(&l, "Label").len();
-                found.extend(faults(&l, Area { x: 0.0, y: 0.0, w, h }).into_iter().map(|f| format!("{name} {w}x{h} {}: {f}", l.type_name().unwrap_or_default())));
+                let wrong = faults(&l, Area { x: 0.0, y: 0.0, w, h }).into_iter().chain(uneven(&l));
+                found.extend(wrong.map(|f| format!("{name} {w}x{h} {}: {f}", l.type_name().unwrap_or_default())));
             }
         }
         stage.size(1280.0, 800.0, 1.0);

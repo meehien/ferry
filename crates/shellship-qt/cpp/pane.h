@@ -35,6 +35,10 @@ public:
     void openLocation(const QString &encoded);
     // Another theme.
     void applyLook();
+    QWidget *closeButton(int tab) const;
+    void updateCloseButtons();
+    // For the check of the layout
+    Q_INVOKABLE QRect tabShape(int tab) const;
     // For the session and workspaces.
     QStringList storedTabs() const;
     int currentIndex() const;

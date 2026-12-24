@@ -10,12 +10,15 @@
 
 namespace {
 constexpr const char *Favorite = "favorite", *Site = "site", *Pinned = "pinned";
+
+// The highlight of a button: 2px around its icon.
+int box() { return ui::icon() + 2; }
 }
 
 QString ButtonMenu::withRoom(const QString &text, int buttons) const {
     // The menu keeps room at the right for keys, as wide as this text.
     const int blank = qMax(1, fontMetrics().horizontalAdvance(QLatin1Char(' ')));
-    return text + QLatin1Char('\t') + QString(buttons * ui::icon() / blank + 1, QLatin1Char(' '));
+    return text + QLatin1Char('\t') + QString(buttons * (box() + ui::unit() / 2) / blank + 1, QLatin1Char(' '));
 }
 
 QAction *ButtonMenu::addFavorite(const QIcon &icon, const QString &text, const QString &id) {
@@ -40,12 +43,19 @@ QList<ButtonMenu::Button> ButtonMenu::buttons(const QAction *a) {
     return a->property(Site).isValid() ? QList<Button>{Pin} : QList<Button>{};
 }
 
+// What lights up: 4px less at both ends.
+QRect ButtonMenu::line(QAction *a) const { return actionGeometry(a).adjusted(4, 0, -4, 0); }
+
 QRect ButtonMenu::place(QAction *a, Button b) const {
-    const QRect row = actionGeometry(a);
-    const int size = ui::icon();
-    const QRect right(row.right() - ui::unit() - size, row.center().y() - size / 2, size, size);
-    const QRect r = b == Edit ? right.translated(-size - ui::unit() / 2, 0) : right;
-    return isRightToLeft() ? QRect(row.left() + row.right() - r.right(), r.top(), size, size) : r;
+    const QRect r = ui::atEnd(line(a), box(), b == Edit ? 1 : 0);
+    return isRightToLeft() ? QRect(line(a).left() + line(a).right() - r.right(), r.top(), r.width(), r.height()) : r;
+}
+
+QList<QRect> ButtonMenu::places(QAction *a) const {
+    QList<QRect> all{line(a)};
+    for (Button b : buttons(a))
+        all << place(a, b);
+    return all;
 }
 
 ButtonMenu::Button ButtonMenu::at(const QPoint &pos) const {
@@ -75,9 +85,8 @@ void ButtonMenu::paintEvent(QPaintEvent *event) {
                 p.setRenderHint(QPainter::Antialiasing);
                 p.drawRoundedRect(r, 3, 3);
             }
-            const int gap = r.width() / 8;
             const QString icon = b == Edit ? QStringLiteral("document-edit") : b == Remove ? QStringLiteral("window-close") : pinned && active ? QStringLiteral("window-unpin") : QStringLiteral("window-pin");
-            QIcon::fromTheme(icon).paint(&p, r.adjusted(gap, gap, -gap, -gap), Qt::AlignCenter, active ? QIcon::Selected : QIcon::Normal);
+            QIcon::fromTheme(icon).paint(&p, r.adjusted(2, 2, -2, -2), Qt::AlignCenter, active ? QIcon::Selected : QIcon::Normal);
         }
     }
 }

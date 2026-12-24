@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QDialogButtonBox>
+#include <QRect>
 #include <QScrollArea>
 #include <QString>
 
@@ -23,6 +24,10 @@ int unit();
 int chars(int count);
 // The usual icon size of buttons in a list of things.
 int icon();
+
+// The place of a button in a line (a tab, an entry of a menu): in the middle of its height, and as far from the end as from
+// the top and the bottom. `before`: how many of them come after it.
+QRect atEnd(const QRect &line, int size, int before = 0);
 
 // The size of a window by its name in layout.rs. One that is as high as its
 // content stays so when the content changes, up to the height of the screen.

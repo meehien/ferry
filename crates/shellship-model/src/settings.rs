@@ -380,6 +380,8 @@ pub struct Settings {
     pub zebra: bool,
     /// The tabs share the whole width of their pane; None: as the theme has it.
     pub wide_tabs: Option<bool>,
+    /// How a tab shows its colour: an id of `tablook::STYLES`.
+    pub tab_colours: String,
     /// The line under each pane; without it one only shows while something runs.
     pub status_bar: bool,
     /// File-list text size, percent of the UI font.
@@ -452,6 +454,8 @@ pub struct Settings {
     pub key_store: bool,
     /// Where its keys are; empty: the usual place.
     pub key_store_folder: String,
+    /// Keys that only the connections offer which choose them, as in a connection's "key-file".
+    pub kept_keys: Vec<String>,
     /// Files: "Today 09:14" and "Yesterday" instead of full dates.
     pub relative_dates: bool,
     /// Files: sizes in KiB/MiB (1024) instead of KB/MB (1000).
@@ -491,6 +495,7 @@ impl Default for Settings {
             colors: BTreeMap::new(),
             zebra: false,
             wide_tabs: None,
+            tab_colours: "bar".into(),
             status_bar: true,
             list_text: 100,
             qt_theme: "desktop".into(),
@@ -529,6 +534,7 @@ impl Default for Settings {
             ssh_engine: "auto".into(),
             key_store: false,
             key_store_folder: String::new(),
+            kept_keys: Vec::new(),
             relative_dates: true,
             binary_sizes: false,
             upload_limit: 0,
@@ -697,6 +703,9 @@ impl Settings {
                 s.saved.push(values);
             }
         }
+        if let Ok(list) = kf.string_list("general", "keys-only-where-chosen") {
+            s.kept_keys = list.iter().map(|v| v.to_string()).collect();
+        }
         if let Ok(list) = kf.string_list("places", "recent") {
             s.recent = list.iter().map(|v| v.to_string()).collect();
         }
@@ -822,6 +831,7 @@ impl Settings {
             kf.set_integer("session", &format!("pane{pane}-selected"), *selected as i32);
         }
         kf.set_integer("session", "active", self.active_pane as i32);
+        kf.set_string_list("general", "keys-only-where-chosen", &self.kept_keys.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("places", "recent", &self.recent.iter().map(String::as_str).collect::<Vec<_>>());
         let visits: Vec<String> = self.visits.iter().map(|(label, (score, at))| format!("{score:.3}|{at}|{label}")).collect();
         kf.set_string_list("places", "visits", &visits.iter().map(String::as_str).collect::<Vec<_>>());
@@ -926,6 +936,7 @@ pub fn export(file: &std::path::Path) -> Result<(), String> {
     let mut s = get();
     s.recent.clear();
     s.visits.clear();
+    s.kept_keys.clear();
     let kf = s.write();
     let out = KeyFile::new();
     for g in kf.groups().iter().filter(|g| !OWN.contains(&g.as_str())) {
@@ -959,6 +970,7 @@ pub fn import(file: &std::path::Path) -> Result<(), String> {
         visits: old.visits,
         key_store: old.key_store,
         key_store_folder: old.key_store_folder.clone(),
+        kept_keys: old.kept_keys,
         ..Settings::read(&kf)
     };
     update(Change::Session, |s| *s = new);

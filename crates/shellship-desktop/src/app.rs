@@ -484,6 +484,9 @@ impl App {
         m.set_list(s.list_text as f32 / 100.0);
         m.set_mono(crate::system::MONO.into());
         m.set_wide_tabs(theme::wide_tabs(&s));
+        let style = shellship_model::tablook::style();
+        m.set_tab_bar(style.bar);
+        m.set_tab_tint(style.tint);
     }
 
     // ---- the end ----------------------------------------------------------------------------------

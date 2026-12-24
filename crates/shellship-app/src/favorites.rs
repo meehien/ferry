@@ -106,7 +106,7 @@ fn fill_popover(list: &gtk::ListBox, with_servers: bool) {
     }
     for p in places() {
         let suffix = p.shellship.then(|| {
-            let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).build();
+            let buttons = gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).css_classes(["at-end"]).build();
             let enc = p.id();
             let edit = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Edit Favorite").css_classes(["flat", "circular"]).build();
             let e = enc.clone();

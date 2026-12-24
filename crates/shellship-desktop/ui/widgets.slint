@@ -65,7 +65,8 @@ export component Button inherits Rectangle {
     property <bool> strong: kind == "primary" || kind == "danger";
     property <color> fg: strong ? (kind == "primary" ? C.on-accent : white) : on ? C.accent-text : C.text;
     height: M.control;
-    min-width: max(M.control, lay.preferred-width);
+    // With only a picture it is a square.
+    min-width: text == "" ? self.height : max(M.control, lay.preferred-width);
     preferred-width: self.min-width;
     horizontal-stretch: 0;
     border-radius: M.radius;
@@ -79,7 +80,7 @@ export component Button inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if (enabled) { press(); } }
     lay := HorizontalLayout {
-        padding-left: root.text == "" ? M.unit : 2 * M.unit;
+        padding-left: root.text == "" ? 0 : 2 * M.unit;
         padding-right: self.padding-left;
         spacing: M.unit;
         alignment: center;
@@ -92,6 +93,36 @@ export component Button inherits Rectangle {
         tip: root.tip;
         clicked => { root.press(); }
     }
+}
+
+// A button at the end of a line: of a tab, a field, an entry of a menu or a title. It is a square as high as the line, with
+// a smaller highlight in its middle. So the highlight is as far from the end of the line as from its top and bottom.
+export component LineButton inherits Rectangle {
+    in property <length> line: M.control;
+    // Of the highlight
+    in property <length> size: 18px;
+    in property <string> sign: "close";
+    in property <length> sign-size: 16px;
+    in property <string> tip;
+    in property <string> label: tip;
+    in property <color> tone: C.icon;
+    in property <color> lit: C.text;
+    in property <color> under: C.tint-strong;
+    out property <bool> hover: p.hover;
+    callback clicked;
+    width: line;
+    height: line;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    mark := Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size < 24px ? 3px : M.radius;
+        background: p.hover ? root.under : transparent;
+        Picture { name: root.sign; size: root.sign-size; tone: p.hover ? root.lit : root.tone; }
+    }
+    p := Press { keys: false; tip: root.tip; clicked => { root.clicked(); } }
 }
 
 export component Switch inherits Rectangle {
@@ -226,7 +257,7 @@ export component Field inherits Rectangle {
     public function take-end() { input.focus(); input.set-selection-offsets(100000, 100000); }
     property <bool> dirty;
     property <length> room-left: icon == "" ? 1.5 * M.unit : M.icon + 2 * M.unit;
-    property <length> room-right: clear && text != "" ? M.control : 1.5 * M.unit;
+    property <length> room-right: clear && text != "" ? root.height : 1.5 * M.unit;
     height: M.control;
     min-width: 40px;
     horizontal-stretch: 1;
@@ -293,14 +324,9 @@ export component Field inherits Rectangle {
             }
         }
     }
-    if clear && text != "": Button {
+    if clear && text != "": LineButton {
         x: parent.width - self.width;
-        width: M.control;
-        text: "";
-        icon: "close";
-        kind: "flat";
-        enabled: true;
-        keys: false;
+        line: root.height;
         tip: "Clear";
         clicked => { root.text = ""; root.edited(""); root.commit(""); }
     }

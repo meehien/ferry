@@ -12,6 +12,8 @@ public:
     QAction *addFavorite(const QIcon &icon, const QString &text, const QString &id);
     // A connection, in front of `before` (null: at the end).
     QAction *addSite(QAction *before, const QString &text, const QString &label, bool pinned);
+    // For the check of the layout: the highlight of a line, and those of the buttons in it.
+    Q_INVOKABLE QList<QRect> places(QAction *a) const;
 
 signals:
     // Something was removed or pinned.
@@ -29,6 +31,7 @@ private:
     enum Button { None, Edit, Remove, Pin };
     static QList<Button> buttons(const QAction *a);
     QString withRoom(const QString &text, int buttons) const;
+    QRect line(QAction *a) const;
     QRect place(QAction *a, Button b) const;
     Button at(const QPoint &pos) const;
     void use(QAction *a, Button b);

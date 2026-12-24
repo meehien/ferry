@@ -23,6 +23,7 @@
 #include "bridge.h"
 #include "layout.h"
 #include "look.h"
+#include "style.h"
 #include "tabview.h"
 
 namespace {
@@ -106,9 +107,29 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
 
 void Pane::applyLook() {
     m_tabs->setExpanding(shellship_wide_tabs());
+    ShellShipStyle::setTabColours(shellship_tab_colour_style());
     // The line below the tabs belongs to those of the desktop.
     m_tabs->setDrawBase(!look::colour("window", QColor()).isValid());
+    // The size of the close buttons goes with the theme.
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (QWidget *close = closeButton(i))
+            close->resize(close->sizeHint());
     m_tabs->update();
+}
+
+QWidget *Pane::closeButton(int tab) const {
+    return m_tabs->tabButton(tab, QTabBar::ButtonPosition(m_tabs->style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, m_tabs)));
+}
+
+QRect Pane::tabShape(int tab) const { return ShellShipStyle::tabShape(m_tabs, tab); }
+
+// A pane keeps one tab: the only one can't be closed, nor one that is pinned.
+void Pane::updateCloseButtons() {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto *v = qobject_cast<TabView *>(m_tabs->tabData(i).value<QObject *>());
+        if (QWidget *close = closeButton(i))
+            close->setVisible(m_tabs->count() > 1 && v && !shellship_tab_pinned(v->id()));
+    }
 }
 
 TabView *Pane::current() const { return qobject_cast<TabView *>(m_stack->currentWidget()); }
@@ -211,6 +232,7 @@ void Pane::dropEvent(QDropEvent *event) {
                 from->m_tabs->removeTab(i);
                 break;
             }
+        from->updateCloseButtons();
         from->m_stack->removeWidget(v);
         adopt(v, at);
     }
@@ -226,6 +248,7 @@ void Pane::closeTab(int index) {
         return;
     }
     m_tabs->removeTab(index);
+    updateCloseButtons();
     if (v) {
         m_stack->removeWidget(v);
         v->deleteLater();
@@ -238,10 +261,9 @@ void Pane::updateTab(TabView *view) {
             continue;
         m_tabs->setTabText(i, take(shellship_tab_title(view->id())).replace(QLatin1Char('&'), QLatin1String("&&")));
         m_tabs->setTabToolTip(i, view->display());
-        // The colour or pin is on the side without the button that closes the tab.
+        view->setProperty("colour", QColor(take(shellship_tab_colour(view->id()))));
+        // The pin is on the side without the button that closes the tab.
         const auto side = QTabBar::ButtonPosition(m_tabs->style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, m_tabs));
-        if (QWidget *close = m_tabs->tabButton(i, side))
-            close->setVisible(!shellship_tab_pinned(view->id()));
         const int size = qRound(14 * devicePixelRatioF());
         QImage badge(size, size, QImage::Format_RGBA8888_Premultiplied);
         QLabel *sign = nullptr;
@@ -257,6 +279,8 @@ void Pane::updateTab(TabView *view) {
         delete before;
         m_tabs->setTabIcon(i, QIcon::fromTheme(view->remote() ? QStringLiteral("network-server") : QStringLiteral("computer")));
     }
+    updateCloseButtons();
+    m_tabs->update();
 }
 
 QWidget *Pane::statusLine() const { return m_status; }
@@ -404,5 +428,6 @@ void Pane::replaceTabs(const QStringList &encoded, int selected) {
             v->deleteLater();
         }
     }
+    updateCloseButtons();
     setCurrentTab(selected);
 }

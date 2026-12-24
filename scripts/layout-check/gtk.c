@@ -64,6 +64,59 @@ static gboolean loose(GtkWidget *w) {
         is(w, "GtkColumnListView") || is(w, "GtkColumnViewRowWidget") || is(w, "GtkSwitch") || is(w, "GtkScrollbar") || is(w, "GtkRange") || is(w, "GtkGizmo") || is(w, "AdwToastOverlay") || is(w, "AdwIndicatorBin") || is(w, "AdwFadingLabel") || GTK_IS_PICTURE(w) || GTK_IS_IMAGE(w);
 }
 
+/* The only thing in a button, if that is a picture. */
+static GtkWidget *picture_of(GtkWidget *w) {
+    GtkWidget *found = NULL;
+    for (; w; w = found) {
+        found = NULL;
+        for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+            if (!gtk_widget_get_mapped(c) || GTK_IS_NATIVE(c)) continue;
+            if (found) return NULL;
+            found = c;
+        }
+        if (found && GTK_IS_IMAGE(found)) return found;
+    }
+    return NULL;
+}
+
+/* The rule for buttons (docs/layout.md): a picture is in the middle of its button, a button in the middle of its line, and
+   one at the end of a line of ours is as far from there as from the top and the bottom. */
+static void button(GtkWidget *w) {
+    GtkWidget *p = picture_of(w), *line = w, *last = NULL;
+    graphene_rect_t own, r;
+    if (!p || !gtk_widget_compute_bounds(w, w, &own)) return;
+    float left, right, top, bottom;
+#define GAPS(in, of) (left = of.origin.x - in.origin.x, right = in.origin.x + in.size.width - of.origin.x - of.size.width, \
+                      top = of.origin.y - in.origin.y, bottom = in.origin.y + in.size.height - of.origin.y - of.size.height)
+    char *n = name(w), *d = NULL;
+    // The button with its padding, as it lights up.
+    if (gtk_widget_compute_bounds(p, w, &r)) {
+        GAPS(own, r);
+        if (ABS(left - right) > 1 || ABS(top - bottom) > 1)
+            say("a picture that is not in the middle", d = g_strdup_printf("%s %.0f left, %.0f right, %.0f above, %.0f below", n, left, right, top, bottom));
+        g_clear_pointer(&d, g_free);
+    }
+    while (line && !GTK_IS_LIST_BOX_ROW(line) && !is(line, "AdwTab") && !gtk_widget_has_css_class(line, "line")) line = gtk_widget_get_parent(line);
+    graphene_rect_t all;
+    if (line && gtk_widget_get_valign(w) != GTK_ALIGN_START && gtk_widget_compute_bounds(line, line, &all) && gtk_widget_compute_bounds(w, line, &r)) {
+        GAPS(all, r);
+        // Lines of more than one part have buttons that belong to one of them.
+        gboolean one = all.size.height < 60;
+        say("measured", n);
+        if (one && (ABS(top - bottom) > 1 || top < 3))
+            say("a button that is not in the middle of its line", d = g_strdup_printf("%s %.0f above, %.0f below", n, top, bottom));
+        g_clear_pointer(&d, g_free);
+        // The lines of libadwaita have its own distance at the end.
+        for (GtkWidget *c = gtk_widget_get_parent(w); c && c != line && !last; c = gtk_widget_get_parent(c))
+            if (GTK_IS_BOX(c) && gtk_widget_get_last_child(c) != w) last = c;
+        gboolean ours = !is(line, "AdwPreferencesRow");
+        if (one && ours && !last && right < 40 && ABS(right - top) > 1)
+            say("a button that is not at the end of its line", d = g_strdup_printf("%s %.0f to the end, %.0f above", n, right, top));
+        g_free(d);
+    }
+    g_free(n);
+}
+
 static void look(GtkWidget *w, GtkWidget *window) {
     // Nothing to see, or its place is not calculated yet.
     if (!gtk_widget_get_mapped(w) || gtk_widget_get_opacity(w) == 0 || gtk_widget_get_width(w) <= 0 || gtk_widget_get_height(w) <= 0) return;
@@ -73,6 +126,7 @@ static void look(GtkWidget *w, GtkWidget *window) {
         say("text is cut", n);
         g_free(n);
     }
+    if (GTK_IS_BUTTON(w) && !within(w, "GtkSpinButton") && !within(w, "GtkScrollbar")) button(w);
     graphene_rect_t r;
     if (control(w) && !in_list && !GTK_IS_TEXT(w) && !within(w, "AdwHeaderBar") && !within(w, "AdwTabBar") && gtk_widget_compute_bounds(w, window, &r)) {
         char *n = name(w);
@@ -134,6 +188,14 @@ static void check(GtkWidget *w, const char *t, gboolean with_edges) {
     g_array_free(edges, TRUE);
 }
 
+/* The menus and lists that are open. */
+static void popovers(GtkWidget *w) {
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        if (GTK_IS_POPOVER(c) && gtk_widget_get_mapped(c)) check(c, "a menu", FALSE);
+        popovers(c);
+    }
+}
+
 /* A test looks at what is there four times a second; it is the walk that decides how long. */
 static gboolean tick(gpointer data) {
     (void)data;
@@ -147,6 +209,7 @@ static gboolean tick(gpointer data) {
             AdwDialog *d = ADW_IS_APPLICATION_WINDOW(w) ? adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(w)) : NULL;
             if (d) check(GTK_WIDGET(d), adw_dialog_get_title(d), TRUE);
             else check(w, gtk_window_get_title(GTK_WINDOW(w)), !ADW_IS_APPLICATION_WINDOW(w));
+            popovers(w);
         }
         g_object_unref(w);
     }

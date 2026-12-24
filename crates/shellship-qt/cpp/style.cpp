@@ -3,10 +3,56 @@
 #include <QPainter>
 #include <QStyleOptionMenuItem>
 #include <QStyleOptionTab>
+#include <QTabBar>
 #include <QWidget>
+
+#include "layout.h"
 
 namespace {
 QColor chosen, frontTab, otherTab;
+bool tabBar = true, tabTint = false;
+
+// The tabs of a pane in a theme of ShellShip.
+bool ours(const QWidget *tabs) { return tabs && frontTab.isValid() && tabs->property("used").isValid(); }
+
+// What is drawn of the place of a tab.
+QRect shape(const QRect &tab) { return tab.adjusted(1, 1, -1, -1); }
+
+// The colour that the user gave the tab.
+QColor ownColour(const QStyleOptionTab *tab, const QWidget *tabs) {
+    const auto *bar = qobject_cast<const QTabBar *>(tabs);
+    const QObject *view = bar ? bar->tabData(tab->tabIndex).value<QObject *>() : nullptr;
+    return view ? view->property("colour").value<QColor>() : QColor();
+}
+
+constexpr qreal ROUND = 5, BAR = 4;
+
+void drawColour(QPainter *painter, const QRectF &r, QColor colour, bool front) {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    if (tabTint) {
+        QColor fill = colour;
+        fill.setAlphaF(front ? 0.24 : 0.14);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawRoundedRect(r, ROUND, ROUND);
+    }
+    if (tabBar) {
+        // The left edge of a rounded shape as large as the tab.
+        painter->setClipRect(QRectF(r.topLeft(), QSizeF(BAR, r.height())));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(colour);
+        painter->drawRoundedRect(r, ROUND, ROUND);
+    } else {
+        painter->setPen(QPen(colour, 1));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), ROUND, ROUND);
+    }
+    painter->restore();
+}
+
+// The highlight of the button that closes a tab.
+constexpr int CLOSE = 18;
 }
 
 void ShellShipStyle::setHighlight(const QColor &colour) { chosen = colour; }
@@ -14,6 +60,11 @@ void ShellShipStyle::setHighlight(const QColor &colour) { chosen = colour; }
 void ShellShipStyle::setTabs(const QColor &front, const QColor &others) {
     frontTab = front;
     otherTab = others;
+}
+
+void ShellShipStyle::setTabColours(unsigned how) {
+    tabBar = how & 1;
+    tabTint = how & 2;
 }
 
 // Wider menu items, so a long label never runs into its submenu arrow or
@@ -30,6 +81,44 @@ QSize ShellShipStyle::sizeFromContents(ContentsType type, const QStyleOption *op
     return s;
 }
 
+int ShellShipStyle::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const {
+    const bool close = metric == PM_TabCloseIndicatorWidth || metric == PM_TabCloseIndicatorHeight;
+    return close && widget && ours(widget->parentWidget()) ? CLOSE : QProxyStyle::pixelMetric(metric, option, widget);
+}
+
+QRect ShellShipStyle::subElementRect(SubElement element, const QStyleOption *option, const QWidget *widget) const {
+    const auto *tab = element == SE_TabBarTabRightButton && ours(widget) ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;
+    if (!tab || tab->rightButtonSize.isEmpty())
+        return QProxyStyle::subElementRect(element, option, widget);
+    return visualRect(tab->direction, tab->rect, ui::atEnd(shape(tab->rect), tab->rightButtonSize.width()));
+}
+
+void ShellShipStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
+    if (element != PE_IndicatorTabClose || !widget || !ours(widget->parentWidget())) {
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+        return;
+    }
+    QColor ink = option->palette.color(QPalette::WindowText);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    if (option->state & (State_Raised | State_Sunken)) {
+        QColor fill = ink;
+        fill.setAlphaF(option->state & State_Sunken ? 0.24 : 0.16);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawRoundedRect(option->rect, 3, 3);
+    } else {
+        ink.setAlphaF(0.75);
+    }
+    const QPointF c = QRectF(option->rect).center();
+    painter->setPen(QPen(ink, 1.3, Qt::SolidLine, Qt::RoundCap));
+    painter->drawLine(c + QPointF(-4, -4), c + QPointF(4, 4));
+    painter->drawLine(c + QPointF(-4, 4), c + QPointF(4, -4));
+    painter->restore();
+}
+
+QRect ShellShipStyle::tabShape(const QTabBar *bar, int tab) { return ours(bar) ? shape(bar->tabRect(tab)) : bar->tabRect(tab); }
+
 int ShellShipStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const {
     // One that is too high scrolls, rather than having columns.
     return hint == SH_Menu_Scrollable ? 1 : QProxyStyle::styleHint(hint, option, widget, data);
@@ -38,18 +127,22 @@ int ShellShipStyle::styleHint(StyleHint hint, const QStyleOption *option, const 
 void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {
     // The tab of a pane: a bar above it in the pane that is used, and none in the other one (Breeze has one in both).
     const auto *tab = element == CE_TabBarTabShape ? qstyleoption_cast<const QStyleOptionTab *>(option) : nullptr;
-    if (tab && widget && widget->property("used").isValid() && frontTab.isValid()) {
+    if (tab && ours(widget)) {
         // Buttons like the others, as round as they are. The line in the one in front says which pane is used.
         const bool front = tab->state & State_Selected;
-        QRectF r = QRectF(tab->rect).adjusted(1, 1, -1, -2);
+        QRectF r = shape(tab->rect);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setPen(Qt::NoPen);
         painter->setBrush(front ? frontTab : (tab->state & State_MouseOver) ? frontTab.darker(108) : otherTab);
-        painter->drawRoundedRect(r, 5, 5);
+        painter->drawRoundedRect(r, ROUND, ROUND);
+        const QColor own = ownColour(tab, widget);
+        if (own.isValid())
+            drawColour(painter, r, own, front);
+        const qreal bar = own.isValid() && tabBar ? BAR : 0;
         if (front && widget->property("used").toBool()) {
             painter->setBrush(tab->palette.color(QPalette::Active, QPalette::Highlight));
-            painter->drawRoundedRect(QRectF(r.left() + 6, r.top() + 2, r.width() - 12, 2), 1, 1);
+            painter->drawRoundedRect(QRectF(r.left() + bar + 6, r.top() + 2, r.width() - bar - 12, 2), 1, 1);
         }
         painter->restore();
         return;
@@ -58,6 +151,8 @@ void ShellShipStyle::drawControl(ControlElement element, const QStyleOption *opt
         QStyleOptionTab plain(*tab);
         plain.palette.setColor(QPalette::Highlight, tab->palette.color(QPalette::Window));
         QProxyStyle::drawControl(element, &plain, painter, widget);
+        if (const QColor own = ownColour(tab, widget); own.isValid())
+            drawColour(painter, shape(tab->rect), own, tab->state & State_Selected);
         if ((tab->state & State_Selected) && widget->property("used").toBool())
             painter->fillRect(QRect(tab->rect.topLeft(), QSize(tab->rect.width(), 2)), tab->palette.color(QPalette::Active, QPalette::Highlight));
         return;

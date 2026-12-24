@@ -23,6 +23,8 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <algorithm>
+
 namespace {
 
 class Check : public QObject {
@@ -81,8 +83,48 @@ private:
             edges();
     }
 
+    // The rule for buttons (docs/layout.md): in the middle of the line, and as far from its end as from its top and bottom.
+    void line(const QRect &all, QList<QRect> buttons, const QString &of) {
+        if (buttons.isEmpty() || all.isEmpty())
+            return;
+        std::sort(buttons.begin(), buttons.end(), [](const QRect &a, const QRect &b) { return a.left() < b.left(); });
+        say("measured", of);
+        for (const QRect &b : std::as_const(buttons)) {
+            const int above = b.top() - all.top(), below = all.bottom() - b.bottom();
+            if (qAbs(above - below) > 1 || above < 3)
+                say("a button that is not in the middle of its line", of + QStringLiteral(" %1 above, %2 below").arg(above).arg(below));
+        }
+        const int end = all.right() - buttons.last().right(), above = buttons.last().top() - all.top();
+        if (qAbs(end - above) > 1)
+            say("a button that is not at the end of its line", of + QStringLiteral(" %1 to the end, %2 above").arg(end).arg(above));
+        for (int i = 1; i < buttons.size(); ++i)
+            if (buttons[i].left() - buttons[i - 1].right() < 3 || buttons[i].size() != buttons[i - 1].size())
+                say("buttons side by side", of);
+    }
+
+    void lines(QWidget *w) {
+        if (auto *bar = qobject_cast<QTabBar *>(w); bar && bar->property("used").isValid()) {
+            for (int i = 0; i < bar->count(); ++i) {
+                QWidget *b = bar->tabButton(i, QTabBar::RightSide);
+                QRect shape;
+                QMetaObject::invokeMethod(bar->parentWidget()->parentWidget(), "tabShape", Qt::DirectConnection, Q_RETURN_ARG(QRect, shape), Q_ARG(int, i));
+                if (b && b->isVisible())
+                    line(shape, {b->geometry()}, QStringLiteral("tab ") + bar->tabText(i));
+            }
+        } else if (auto *menu = qobject_cast<QMenu *>(w); menu && menu->inherits("ButtonMenu")) {
+            for (QAction *a : menu->actions()) {
+                QList<QRect> places; // the line itself is the first one
+                QMetaObject::invokeMethod(menu, "places", Qt::DirectConnection, Q_RETURN_ARG(QList<QRect>, places), Q_ARG(QAction *, a));
+                const QRect all = places.isEmpty() ? QRect() : places.takeFirst();
+                if (!places.isEmpty())
+                    line(all, places, QStringLiteral("menu line ") + a->text().section(QLatin1Char('\t'), 0, 0));
+            }
+        }
+    }
+
     void inside(QWidget *w) {
         text(w);
+        lines(w);
         // These lay out their own parts.
         const bool own = qobject_cast<QAbstractSpinBox *>(w) || qobject_cast<QLineEdit *>(w) || qobject_cast<QComboBox *>(w) || qobject_cast<QTabBar *>(w) || qobject_cast<QHeaderView *>(w) || qobject_cast<QMenu *>(w);
         if (own)
