@@ -108,7 +108,7 @@ Then:
 
 Windows (x86-64), built in a container on any computer with Podman:
 
-    scripts/build-windows.sh      # writes dist/shellship.exe and dist/shellship-cli.exe
+    scripts/build-windows.sh      # writes dist/ShellShip.exe and dist/shellship-cli.exe
 
 Keep the two files in the same folder, because the terminal button starts `shellship-cli.exe`. They need no installation.
 
