@@ -100,7 +100,7 @@ fn everything_is_pressed_where_it_is() {
         };
         let marked = || {
             let shown = a.menus.model();
-            (0..shown.row_count()).filter_map(|n| shown.row_data(n)).map(|m| m.entries.row_data(m.current as usize).map(|e| e.label.to_string())).collect::<Vec<_>>()
+            (0..shown.row_count()).filter_map(|n| shown.row_data(n)).map(|m| m.entries.iter().zip(m.current.iter()).find(|(_, on)| *on).map(|(e, _)| e.label.to_string())).collect::<Vec<_>>()
         };
         let (tools, inside) = (middle("Tools"), middle("Saved Syncs and Searches…"));
         assert_eq!(marked(), [Some("Tools".into()), None]);

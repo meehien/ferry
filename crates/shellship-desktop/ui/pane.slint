@@ -1,7 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { C, M, Label, Picture, TipOn } from "theme.slint";
 import { Press, Button, LineButton, Field, Spinner } from "widgets.slint";
-import { Pane, Tab, Entry, Column, Crumb } from "types.slint";
+import { Pane, Spot, Tab, Entry, Column, Crumb } from "types.slint";
 import { Act } from "act.slint";
 
 component TabHead inherits Rectangle {
@@ -289,6 +289,7 @@ component SideList inherits Rectangle {
 
 export component PaneView inherits Rectangle {
     in property <Pane> p;
+    in property <Spot> spot;
     in property <int> n;
     background: C.list;
     clip: true;
@@ -421,11 +422,11 @@ export component PaneView inherits Rectangle {
                     if p.mode == "columns": Rectangle { width: 1px; background: C.border; }
                     list := ListView {
                         horizontal-stretch: 1;
-                        property <int> tick: p.scroll-tick;
-                        property <int> top: p.top-tick;
+                        property <int> tick: spot.scroll-tick;
+                        property <int> top: spot.top-tick;
                         function show() {
-                            if (p.scroll-row * p.row-height + self.content-y < 0) { self.content-y = -p.scroll-row * p.row-height; }
-                            else if ((p.scroll-row + 1) * p.row-height + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (p.scroll-row + 1) * p.row-height); }
+                            if (spot.scroll-row * p.row-height + self.content-y < 0) { self.content-y = -spot.scroll-row * p.row-height; }
+                            else if ((spot.scroll-row + 1) * p.row-height + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (spot.scroll-row + 1) * p.row-height); }
                         }
                         changed tick => { self.show(); }
                         changed top => { self.content-y = 0; }
@@ -446,10 +447,10 @@ export component PaneView inherits Rectangle {
                 }
                 if p.mode == "icons": grid := ListView {
                     property <int> per: max(1, floor((root.width - 14px) / 116px));
-                    property <int> tick: p.scroll-tick;
+                    property <int> tick: spot.scroll-tick;
                     function show() {
-                        if (floor(p.scroll-row / self.per) * 96px + self.content-y < 0) { self.content-y = -floor(p.scroll-row / self.per) * 96px; }
-                        else if ((floor(p.scroll-row / self.per) + 1) * 96px + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (floor(p.scroll-row / self.per) + 1) * 96px); }
+                        if (floor(spot.scroll-row / self.per) * 96px + self.content-y < 0) { self.content-y = -floor(spot.scroll-row / self.per) * 96px; }
+                        else if ((floor(spot.scroll-row / self.per) + 1) * 96px + self.content-y > self.visible-height) { self.content-y = min(0px, self.visible-height - (floor(spot.scroll-row / self.per) + 1) * 96px); }
                     }
                     changed tick => { self.show(); }
                     for line in ceil(p.rows.length / self.per): Rectangle {
@@ -541,7 +542,7 @@ export component PaneView inherits Rectangle {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Act.status-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
                 }
             }
-            Label { x: 1.5 * M.unit; width: parent.width - 3 * M.unit; text: p.status; font-size: M.small; color: C.secondary; overflow: elide; may-elide: true; }
+            Label { x: 1.5 * M.unit; width: parent.width - 3 * M.unit; text: spot.status; font-size: M.small; color: C.secondary; overflow: elide; may-elide: true; }
         }
     }
 }

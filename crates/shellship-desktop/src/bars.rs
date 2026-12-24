@@ -22,7 +22,7 @@ use crate::act;
 use crate::app::{JOBS, LAYOUT, SIDE, TOOLS, app};
 use crate::host::Printed;
 use crate::menus::Item;
-use crate::models::{Lazy, reuse};
+use crate::models::{keep, Lazy, reuse};
 use crate::sheet::{Btn, sign};
 use crate::ui;
 
@@ -211,7 +211,7 @@ impl Bars {
         ui.set_blend(l.blend);
         ui.set_tools_at(l.position.as_str().into());
         ui.set_menu_bar(l.menu_bar && !app().mac());
-        ui.set_menu_titles(crate::app::titles(&menu_titles()));
+        ui.set_menu_titles(keep(Some(&ui.get_menu_titles()), menu_titles().iter().map(|t| (*t).into()).collect()));
         ui.set_tools(l.visible);
         ui.set_tools_under(l.style == ToolbarStyle::TextUnderIcons);
         ui.set_tools_pictures(l.style != ToolbarStyle::TextOnly);

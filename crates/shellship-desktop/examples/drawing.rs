@@ -5,7 +5,7 @@ use std::time::Instant;
 use shellship_desktop::app::app;
 use shellship_desktop::{act, bars, stage};
 use slint::ComponentHandle;
-use slint::platform::WindowAdapter;
+use slint::platform::{Key, WindowAdapter, WindowEvent};
 use slint::platform::software_renderer::RepaintBufferType;
 
 struct Bench {
@@ -61,6 +61,23 @@ fn main() {
     let mut b = Bench { s, pixels: Vec::new() };
     let a = app();
     b.one(&|_| a.ui.window().request_redraw());
+    // A long list in both panes.
+    let many = b.s.home.join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    (0..2000).for_each(|n| std::fs::write(many.join(format!("file-{n}.txt")), "x").unwrap());
+    for t in a.tabs() {
+        t.browser.navigate(shellship_model::vfs::Location::Local(many.clone()));
+    }
+    stage::settle();
+    b.one(&|_| {});
+    let key = |b: &Bench, k: Key| {
+        b.s.window.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+        b.s.window.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+    };
+    b.many("the arrow key", 200, &|b, n| key(b, if n % 60 < 30 { Key::DownArrow } else { Key::UpArrow }));
+    let position = slint::LogicalPosition::new(w * 0.3, h * 0.5);
+    b.many("scrolling", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: if n % 200 < 100 { -30.0 } else { 30.0 } }));
+    b.many("the pointer over the files", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(w * 0.3, h * 0.3 + (n * 3 % 300) as f32) }));
     b.many("everything anew", 20, &|b, _| b.s.window.request_redraw());
     b.many("a menu opens or closes", 40, &|_, n| if n % 2 == 0 { bars::title(2, 90.0, 30.0, true) } else { app().menus.close() });
     b.many("the menu of connections", 40, &|_, n| if n % 2 == 0 { bars::tool_pressed("connections", 700.0, 60.0) } else { app().menus.close() });

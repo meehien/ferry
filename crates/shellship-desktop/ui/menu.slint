@@ -103,7 +103,7 @@ export component MenuPanel inherits Rectangle {
     changed width => { Act.menu-place(root.level, root.x, root.y, root.width); }
     TouchArea { }
     // The entry that the arrow keys go to is seen.
-    property <length> at: menu.current >= 0 ? menu.current-y : -1px;
+    property <length> at: menu.seen[0];
     changed at => {
         if (self.at >= 0 && -view.content-y > self.at) { view.content-y = -self.at; }
         if (self.at >= 0 && self.at + 24px + view.content-y > view.height) { view.content-y = view.height - self.at - 24px; }
@@ -120,7 +120,7 @@ export component MenuPanel inherits Rectangle {
         list := VerticalLayout {
             for e[i] in menu.entries: EntryRow {
                 e: e;
-                current: i == menu.current;
+                current: menu.current[i];
                 signs: root.signs;
                 hover(x, y) => { Act.menu-hover(root.level, i, x, y); }
                 pick => { Act.menu-pick(root.level, i); }

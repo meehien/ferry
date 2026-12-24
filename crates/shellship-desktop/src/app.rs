@@ -14,13 +14,13 @@ use shellship_model::tablook::Look;
 use shellship_model::theme;
 use shellship_model::vfs::{Location, Server};
 use slint::winit_030::{WinitWindowAccessor, winit};
-use slint::{ComponentHandle, ModelRc};
+use slint::ComponentHandle;
 
 use crate::bars::{Bars, Bottom};
 use crate::host::Printed;
 use crate::list::Tab;
 use crate::menus::Menus;
-use crate::models::{colour, reuse, texts};
+use crate::models::{colour, reuse};
 use crate::pane::Pane;
 use crate::sheet::Stack;
 use crate::ui;
@@ -416,6 +416,8 @@ impl App {
             let (n, over) = (self.active.get(), self.over.get());
             ui.set_pane0(a.show(n == 0, over == Some(0)));
             ui.set_pane1(b.show(n == 1, over == Some(1)));
+            ui.set_spot0(a.spot());
+            ui.set_spot1(b.spot());
             ui.set_active(n as i32);
             let loc = self.tab().loc();
             ui.set_caption(format!("{} — ShellShip", loc.display()).into());
@@ -512,7 +514,3 @@ impl App {
     }
 }
 
-/// The titles of the menu bar, as the interface takes them.
-pub fn titles(all: &[&str]) -> ModelRc<slint::SharedString> {
-    texts(all)
-}

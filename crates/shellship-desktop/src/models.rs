@@ -32,6 +32,14 @@ pub fn reuse<T: Clone + PartialEq + 'static>(old: Option<&ModelRc<T>>, new: Vec<
     model(new)
 }
 
+/// The old model if it has just this content: what shows it is then not drawn again.
+pub fn keep<T: Clone + PartialEq + 'static>(old: Option<&ModelRc<T>>, new: Vec<T>) -> ModelRc<T> {
+    match old {
+        Some(m) if m.row_count() == new.len() && m.iter().zip(&new).all(|(a, b)| a == *b) => m.clone(),
+        _ => model(new),
+    }
+}
+
 pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
@@ -126,6 +134,17 @@ mod tests {
         let first = model(vec![1]);
         let second = reuse(Some(&first), vec![2, 3]);
         assert!(first == second && first.row_count() == 2);
+    }
+
+    #[test]
+    fn the_same_model() {
+        let first = model(vec![1, 2]);
+        assert!(keep(Some(&first), vec![1, 2]) == first);
+        for new in [vec![1, 3], vec![1], vec![1, 2, 3], vec![]] {
+            let other = keep(Some(&first), new.clone());
+            assert!(other != first && other.iter().collect::<Vec<_>>() == new);
+        }
+        assert_eq!(keep(None, vec![5]).row_data(0), Some(5));
     }
 
     #[test]

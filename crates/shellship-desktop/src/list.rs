@@ -14,10 +14,10 @@ use shellship_model::tablook::Look;
 use shellship_model::vfs::{self, FileEntry, Location};
 use shellship_model::views::{self, Group, Groups, Header, View};
 use shellship_model::{fmt, tags};
-use slint::Color;
+use slint::{Color, ModelRc, SharedString};
 
 use crate::app::{PANES, app};
-use crate::models::{Lazy, colour, model, texts};
+use crate::models::{Lazy, colour, keep, texts};
 use crate::ui;
 
 /// A row: an entry of the folder, or one that the list adds.
@@ -66,6 +66,8 @@ pub struct Tab {
     before: Beside,
     after: Beside,
     pub lines: Rc<Lazy<ui::Entry>>,
+    /// What the rows have in their columns, for those that were shown: a new model would draw its row again.
+    cells: RefCell<HashMap<usize, (ModelRc<SharedString>, ModelRc<Color>)>>,
     /// The columns that are shown now, in order.
     pub columns: RefCell<Vec<String>>,
     pub name_width: Cell<f32>,
@@ -240,6 +242,7 @@ impl Tab {
                 before: Beside::default(),
                 after: Beside::default(),
                 lines: Lazy::new(move |n| w.upgrade()?.row(n)),
+                cells: RefCell::default(),
                 columns: RefCell::default(),
                 name_width: Cell::new(0.0),
                 scroll: Cell::new(false),
@@ -427,11 +430,20 @@ impl Tab {
                     None if long => e.name.clone(),
                     None => String::new(),
                 };
+                let mut all = self.cells.borrow_mut();
+                // More than there are on a screen: the others have been scrolled away.
+                if all.len() > 400 {
+                    all.clear();
+                }
+                let old = all.get(&n);
+                let cells = keep(old.map(|o| &o.0), columns.iter().map(|c| cell(e, c).into()).collect());
+                let tags = keep(old.map(|o| &o.1), e.tags.iter().map(|t| tag_colour(t)).collect());
+                all.insert(n, (cells.clone(), tags.clone()));
                 ui::Entry {
                     name: e.name.as_str().into(),
                     icon: icon_of(e).into(),
-                    cells: texts(&columns.iter().map(|c| cell(e, c)).collect::<Vec<_>>()),
-                    tags: model(e.tags.iter().map(|t| tag_colour(t)).collect()),
+                    cells,
+                    tags,
                     sign: mark.map_or("", Mark::sign).into(),
                     sign_colour: mark.map(mark_colour).unwrap_or_default(),
                     tip: tip.into(),

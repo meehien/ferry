@@ -7,7 +7,7 @@ use std::rc::Rc;
 use slint::{Color, Model, ModelRc, VecModel};
 
 use crate::app::{MENUS, app};
-use crate::models::model;
+use crate::models::{model, reuse};
 use crate::ui;
 
 #[derive(Clone)]
@@ -493,6 +493,9 @@ impl Menus {
         for (n, l) in levels.iter().enumerate() {
             let old = shown.row_data(n);
             let stays = old.as_ref().is_some_and(|m| m.id == l.id);
+            // Only the entries that differ are drawn again.
+            let current = reuse(old.as_ref().filter(|_| stays).map(|m| &m.current), (0..l.items.len()).map(|n| l.current == Some(n)).collect());
+            let seen = old.as_ref().filter(|_| stays).map_or_else(|| model(vec![-1.0]), |m| m.seen.clone());
             let entries = match old {
                 Some(m) if stays => {
                     // In the same panel, so that it stays where it was scrolled to.
@@ -519,9 +522,15 @@ impl Menus {
                     model(l.items.iter().map(|i| entry(i, signs)).collect())
                 }
             };
-            let new = ui::Menu { id: l.id, x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries, current: l.current.map_or(-1, |n| n as i32), current_y: l.current.map_or(0.0, |n| l.above(n)) };
+            let y = l.current.map_or(-1.0, |n| l.above(n));
+            if seen.row_data(0) != Some(y) {
+                seen.set_row_data(0, y);
+            }
+            let new = ui::Menu { id: l.id, x: l.at.0, y: l.at.1, other_x: l.other.0, other_y: l.other.1, width: l.width, entries, current, seen };
             if stays {
-                shown.set_row_data(n, new);
+                if shown.row_data(n).as_ref() != Some(&new) {
+                    shown.set_row_data(n, new);
+                }
             } else {
                 if n < shown.row_count() {
                     shown.remove(n);

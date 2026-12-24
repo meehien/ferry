@@ -291,15 +291,18 @@ impl Pane {
             path: loc.path_string().into(),
             filtering: t.filtering.get(),
             filter: t.narrow.borrow().text.as_str().into(),
-            status: t.status().into(),
-            scroll_tick: self.ticks.get().0,
-            scroll_row: t.current() as i32,
-            top_tick: self.ticks.get().1,
             before: reuse(Some(&old.before), t.beside(false)),
             after: reuse(Some(&old.after), t.beside(true)),
             drop,
         };
         self.last.replace(p.clone());
         p
+    }
+
+    /// The rest of it, which changes with each key. After [`show`](Self::show).
+    #[must_use]
+    pub fn spot(&self) -> ui::Spot {
+        let (t, (scroll_tick, top_tick)) = (self.tab(), self.ticks.get());
+        ui::Spot { status: t.status().into(), scroll_tick, scroll_row: t.current() as i32, top_tick }
     }
 }

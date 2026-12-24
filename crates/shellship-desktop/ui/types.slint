@@ -20,9 +20,6 @@ export struct Pane {
     state: string, message: string, retry: bool, empty: string,
     editing: bool, path: string,
     filtering: bool, filter: string,
-    status: string,
-    // Changes when `scroll-row` has to come into view.
-    scroll-tick: int, scroll-row: int, top-tick: int,
     before: [Entry], after: [Entry],
     drop: bool,
 }
@@ -69,8 +66,16 @@ export struct Sheet {
 
 // ---- the rest of the window ---------------------------------------------------------------------------
 export struct MenuEntry { label: string, keys: string, line: bool, sub: bool, enabled: bool, checkable: bool, on: bool, radio: bool, dot: bool, colour: color, heading: bool, gap: bool, group: string, first: bool, last: bool, edits: bool, pins: bool, pinned: bool, icon: string, tinted: bool, tint: color }
-export struct Menu { id: int, x: length, other-x: length, y: length, other-y: length, width: length, entries: [MenuEntry], current: int, current-y: length }
+// `current`: of each entry. `seen`: one place, of the entry that has to be seen. They change with each step, and the size of the menu
+// depends on everything in `entries`, so they are in models of their own.
+export struct Menu { id: int, x: length, other-x: length, y: length, other-y: length, width: length, entries: [MenuEntry], current: [bool], seen: [length] }
 export struct Tool { id: string, label: string, icon: string, tip: string, shown: bool, on: bool, enabled: bool, kind: string, place: string }
 export struct Place { title: string, detail: string, icon: string, header: bool, colour: color, coloured: bool, tinted: bool, on: bool, connected: bool }
 export struct Job { title: string, icon: string, status: string, fraction: float, busy: bool, bar: bool, bad: bool, buttons: [Btn] }
+// What changes in a pane with each key. All that uses a part of a struct is drawn again when any other part changes, so this is not in `Pane`.
+export struct Spot {
+    status: string,
+    // Changes when `scroll-row` has to come into view.
+    scroll-tick: int, scroll-row: int, top-tick: int,
+}
 export struct Panel { title: string, closes: bool }
