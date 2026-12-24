@@ -234,6 +234,26 @@ async fn agent() {
     assert!(e.contains("Permission denied"), "{e}");
 }
 
+/// The user's shell on a terminal, and a command on one.
+#[tokio::test(flavor = "multi_thread")]
+async fn shell_on_a_terminal() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = login!("shell", KEYS, "").trusting().key("ed25519");
+    if !l.built_in() {
+        return;
+    }
+    let m = l.connect().await.unwrap();
+    for command in [None, Some(&b"exec \"$SHELL\""[..])] {
+        let (mut ch, _size) = m.native().unwrap().open_terminal(0, command, "xterm", (80, 24)).await.unwrap();
+        ch.stdin.as_mut().unwrap().write_all(b"echo $((40 + 2))-$TERM; exit 7\n").await.unwrap();
+        let mut text = Vec::new();
+        ch.stdout.take().unwrap().read_to_end(&mut text).await.unwrap();
+        assert!(String::from_utf8_lossy(&text).contains("42-xterm"), "{}", String::from_utf8_lossy(&text));
+        assert_eq!(ch.wait().await.unwrap(), 7);
+    }
+    l.end(m).await;
+}
+
 /// A server hangs up after a few keys. ShellShip then tries the next ones, and knows it by these words.
 #[tokio::test(flavor = "multi_thread")]
 async fn too_many_keys() {

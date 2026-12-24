@@ -29,7 +29,7 @@ const DATA: u8 = 0;
 const SIZE: u8 = 1;
 /// To the client: it ended, with a message to show or none.
 const END: u8 = 2;
-/// To the client: run this, a folder and a command with its arguments, with 0 between them.
+/// To the client: run this, a folder, a title for the terminal and a command with its arguments, with 0 between them.
 const RUN: u8 = 3;
 
 const MAX: usize = 1 << 20;
@@ -40,6 +40,11 @@ fn message(kind: u8, data: &[u8]) -> Vec<u8> {
     m.extend((data.len() as u32).to_be_bytes());
     m.extend(data);
     m
+}
+
+/// What gives the terminal this title. Without one, Windows Terminal shows the path of the program.
+fn title(name: &str) -> Vec<u8> {
+    format!("\x1b]0;{}\x07", name.replace(char::is_control, "")).into_bytes()
 }
 
 fn size_bytes((columns, rows): (u16, u16)) -> [u8; 4] {
@@ -153,7 +158,13 @@ async fn client(socket: &str, number: &str) -> std::io::Result<Ended> {
 fn run(what: &[u8]) -> std::io::Result<Ended> {
     let text = String::from_utf8_lossy(what);
     let mut parts = text.split('\0');
-    let (Some(dir), Some(program)) = (parts.next(), parts.next()) else { return Ok(Ended::Code(2)) };
+    let (Some(dir), Some(name), Some(program)) = (parts.next(), parts.next(), parts.next()) else { return Ok(Ended::Code(2)) };
+    if !name.is_empty()
+        && let Ok(raw) = RawTerminal::new()
+    {
+        RawTerminal::output()?.write_all(&title(name))?;
+        drop(raw);
+    }
     match std::process::Command::new(program).args(parts).current_dir(dir).status() {
         Ok(s) => {
             let code = s.code().unwrap_or(1);
@@ -172,10 +183,10 @@ fn run(what: &[u8]) -> std::io::Result<Ended> {
 /// What a terminal can show.
 #[derive(Clone, PartialEq)]
 pub enum What {
-    /// The output of a command on a server.
-    Server(Server, String),
-    /// A command with its arguments in a folder of this computer.
-    Here(PathBuf, Vec<String>),
+    /// The output of a command on a server, or the user's shell there, with a title for the terminal.
+    Server(Server, String, Option<String>),
+    /// A command with its arguments in a folder of this computer, and a title for the terminal ("": none).
+    Here(PathBuf, String, Vec<String>),
 }
 
 type Asked = (Server, oneshot::Sender<Result<Arc<Conn>, String>>);
@@ -251,21 +262,21 @@ async fn serve(mut from: impl AsyncReadExt + Unpin, to: &mut (impl AsyncWriteExt
     let term = String::from_utf8_lossy(&next(&mut from).await?.1).into_owned();
     let size = parse_size(&next(&mut from).await?.1).unwrap_or((80, 24));
     let what = KNOWN.lock().unwrap().iter().find(|k| k.0 == number).map(|k| k.1.clone());
-    let (server, command) = match what.context("ShellShip does not know this terminal")? {
-        What::Server(s, c) => (s, c),
-        What::Here(dir, command) => {
-            let parts: Vec<String> = std::iter::once(dir.display().to_string()).chain(command).collect();
+    let (server, name, command) = match what.context("ShellShip does not know this terminal")? {
+        What::Server(s, title, c) => (s, title, c),
+        What::Here(dir, title, command) => {
+            let parts: Vec<String> = [dir.display().to_string(), title].into_iter().chain(command).collect();
             to.write_all(&message(RUN, parts.join("\0").as_bytes())).await?;
             return Ok(());
         }
     };
     // From now on the terminal passes on every key.
-    to.write_all(&message(DATA, b"")).await?;
+    to.write_all(&message(DATA, &title(&name))).await?;
     let (reply, answer) = oneshot::channel();
     connections.send((server, reply))?;
     let conn = answer.await?.map_err(|e| anyhow!("{e}"))?;
     let native = conn.master.native().context("this connection uses OpenSSH")?;
-    let (mut channel, window) = native.open_terminal(0, command.as_bytes(), &term, size).await?;
+    let (mut channel, window) = native.open_terminal(0, command.as_ref().map(String::as_bytes), &term, size).await?;
     let mut keys = channel.stdin.take().context("no input")?;
     let mut screen = channel.stdout.take().context("no output")?;
     let input = async {
@@ -319,12 +330,13 @@ mod tests {
         assert_eq!(message(DATA, b"ab"), [0, 0, 0, 0, 2, b'a', b'b']);
         assert_eq!(parse_size(&size_bytes((300, 50))), Some((300, 50)));
         assert_eq!(parse_size(b"abc"), None);
+        assert_eq!(title("My\x1b]0;box\x07"), b"\x1b]0;My]0;box\x07");
     }
 
     /// Only a number that ShellShip gave out runs anything.
     #[test]
     fn numbers() {
-        let here = What::Here("/a b".into(), vec!["ssh".into(), "x;y".into()]);
+        let here = What::Here("/a b".into(), "My box".into(), vec!["ssh".into(), "x;y".into()]);
         KNOWN.lock().unwrap().push(("7".into(), here));
         let ask = |number: &'static str| {
             crate::rt::block_on(async move {
@@ -337,7 +349,7 @@ mod tests {
                 (r, if number == "7" { next(&mut answers).await.ok() } else { None })
             })
         };
-        assert_eq!(ask("7"), (Ok(()), Some((RUN, b"/a b\0ssh\0x;y".to_vec()))));
+        assert_eq!(ask("7"), (Ok(()), Some((RUN, b"/a b\0My box\0ssh\0x;y".to_vec()))));
         assert!(ask("8").0.is_err());
     }
 }

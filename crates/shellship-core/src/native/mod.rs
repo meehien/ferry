@@ -212,8 +212,8 @@ pub struct Native {
 pub enum Request<'a> {
     Exec(&'a [u8]),
     Subsystem(&'a str),
-    /// A command on a terminal: TERM, columns, rows.
-    Terminal(&'a [u8], String, u32, u32),
+    /// A command on a terminal, or the user's shell: TERM, columns, rows.
+    Terminal(Option<&'a [u8]>, String, u32, u32),
 }
 
 type Opened = (russh::Channel<Msg>, Arc<Connection>);
@@ -314,8 +314,9 @@ impl Native {
         pipe::start(ch, c, request, None).await
     }
 
-    /// A command on a terminal, with a way to tell its new size.
-    pub async fn open_terminal(self: &Arc<Self>, slot: usize, command: &[u8], term: &str, size: (u32, u32)) -> Result<(Channel, pipe::Size)> {
+    /// A command on a terminal, with a way to tell its new size. None: the user's shell, for which the server shows its
+    /// welcome text.
+    pub async fn open_terminal(self: &Arc<Self>, slot: usize, command: Option<&[u8]>, term: &str, size: (u32, u32)) -> Result<(Channel, pipe::Size)> {
         let (ch, c) = self.session(slot).await?;
         pipe::start_sized(ch, c, Request::Terminal(command, term.to_string(), size.0, size.1), None).await
     }

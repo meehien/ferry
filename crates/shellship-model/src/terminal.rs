@@ -160,19 +160,16 @@ pub fn open(loc: &Location) -> Result<(), String> {
         Location::Remote { server, path } => {
             // The same ControlPath as the tab's connection: instant when it is up, a normal
             // login in the terminal otherwise (also for servers without SFTP).
-            let remote = if path.is_empty() {
-                "exec \"$SHELL\" -l".to_string()
-            } else {
-                format!("cd {} && exec \"$SHELL\" -l", shellship_core::ssh::shell_quote(path))
-            };
             // An open connection keeps its engine when the setting changes.
             let open = crate::conn::peek(server);
+            let at_home = path.is_empty() || open.as_ref().is_some_and(|c| c.home == *path);
+            let remote = (!at_home).then(|| shell_in(path));
             let built_in = match &open {
                 Some(c) => c.master.native().is_some(),
                 None => crate::engine::for_server(&server.label()).is_built_in(),
             };
             let cmd = if built_in {
-                terminal_relay::command(What::Server(server.clone(), remote))
+                terminal_relay::command(What::Server(server.clone(), crate::sites::title(server), remote))
             } else {
                 let master = match open {
                     Some(c) => c.master.clone(),
@@ -188,13 +185,22 @@ pub fn open(loc: &Location) -> Result<(), String> {
                 cmd.extend(more_options()?);
                 // Interactive: a tty, and prompts (if the shared connection is gone) in the terminal.
                 cmd.extend(["-t".into(), "--".into(), server.host.clone()]);
-                cmd.push(remote);
-                easy_to_quote(&home, cmd)
+                cmd.extend(remote);
+                named(&home, crate::sites::title(server), cmd)
             };
             (home, cmd)
         }
     };
     start(loc, &dir, cmd)
+}
+
+/// The command that starts the user's shell in a folder of a server. A server only shows its welcome text when it is asked
+/// for a shell without a command, so this one shows it: the files that sshd, PAM and Dropbear print.
+fn shell_in(path: &str) -> String {
+    const WELCOME: &str = "[ -e ~/.hushlogin ] || { m=/run/motd.dynamic; for f in $m /etc/motd /run/motd.d/* /etc/motd.d/*; do \
+                           [ -f \"$f\" ] || continue; [ \"$f\" != $m ] && [ \"$f\" -ef $m ] && continue; cat \"$f\"; done; } 2>/dev/null";
+    // Not in the user's own shell, which can be one with other rules.
+    format!("sh -c {}; cd {} && exec \"$SHELL\" -l", shellship_core::ssh::shell_quote(WELCOME), shellship_core::ssh::shell_quote(path))
 }
 
 /// What the user adds for ssh in Settings.
@@ -205,7 +211,12 @@ fn more_options() -> Result<Vec<String>, String> {
 
 /// Terminals of Windows read the command again, each in its own way.
 fn easy_to_quote(dir: &Path, cmd: Vec<String>) -> Vec<String> {
-    if cfg!(windows) { terminal_relay::command(What::Here(dir.into(), cmd)) } else { cmd }
+    named(dir, String::new(), cmd)
+}
+
+/// The same, with a title for the terminal ("": its own). Elsewhere `ssh` and the shells give it one.
+fn named(dir: &Path, title: String, cmd: Vec<String>) -> Vec<String> {
+    if cfg!(windows) { terminal_relay::command(What::Here(dir.into(), title, cmd)) } else { cmd }
 }
 
 /// Open a terminal on this computer that runs `cmd`.

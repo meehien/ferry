@@ -128,8 +128,12 @@ pub(super) async fn start_sized(mut ch: russh::Channel<Msg>, c: Arc<Connection>,
         }
         Request::Terminal(command, term, columns, rows) => {
             ch.request_pty(false, &term, columns, rows, 0, 0, &[(russh::Pty::IUTF8, 1)]).await.map_err(|e| lost(&c, &e))?;
-            ch.exec(true, command).await.map_err(|e| lost(&c, &e))?;
-            "exec"
+            match command {
+                Some(command) => ch.exec(true, command).await,
+                None => ch.request_shell(true).await,
+            }
+            .map_err(|e| lost(&c, &e))?;
+            "shell"
         }
     };
     let mut early = Vec::new();
