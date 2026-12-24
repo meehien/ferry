@@ -47,7 +47,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
-    m_tabs->setExpanding(false);
+    m_tabs->setExpanding(shellship_wide_tabs());
     m_tabs->setElideMode(Qt::ElideMiddle);
     m_tabs->setUsesScrollButtons(true);
     m_tabs->setProperty("used", false);
@@ -102,6 +102,8 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
             popupPlaces(QCursor::pos());
     });
 }
+
+void Pane::applyLook() { m_tabs->setExpanding(shellship_wide_tabs()); }
 
 TabView *Pane::current() const { return qobject_cast<TabView *>(m_stack->currentWidget()); }
 

@@ -22,17 +22,20 @@ component TabHead inherits Rectangle {
     // Of the pane that is used: the bar above it says so.
     in property <bool> active;
     // It gives way when the tabs do not fit.
-    horizontal-stretch: 0;
-    min-width: 60px;
+    horizontal-stretch: M.wide-tabs ? 1 : 0;
+    min-width: root.least;
+    clip: true;
+    in property <length> least: 60px;
     preferred-width: min(260px, lay.preferred-width);
-    height: 27px;
+    height: M.wide-tabs ? 31px : 27px;
     background: t.on ? C.tab : ta.has-hover ? C.tint : transparent;
-    border-top-left-radius: t.on && root.active ? 0 : M.radius;
+    border-top-left-radius: M.wide-tabs || (t.on && root.active) ? 0 : M.radius;
     border-top-right-radius: self.border-top-left-radius;
     accessible-role: tab;
     accessible-label: t.title;
     accessible-item-selected: t.on;
     accessible-action-default => { Act.tab(pane, n); }
+    if M.wide-tabs: Rectangle { x: parent.width - 1px; width: 1px; background: C.border; }
     if t.on && root.active: Rectangle { y: 0; height: 2px; background: C.accent; }
     if t.coloured: Rectangle { y: parent.height - 2px; height: 2px; background: t.colour; }
     ta := TouchArea {
@@ -294,17 +297,18 @@ export component PaneView inherits Rectangle {
         Rectangle {
             height: 31px;
             background: C.window;
+            if M.wide-tabs: Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
             TouchArea {
                 // Beside the tabs: the pane becomes the active one with the tab it shows.
                 pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.touch(root.n); } }
                 double-clicked => { Act.tab-add(n, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
             }
             HorizontalLayout {
-                padding-left: M.unit;
-                padding-top: 4px;
-                spacing: 2px;
-                alignment: start;
-                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; }
+                padding-left: M.wide-tabs ? 0 : M.unit;
+                padding-top: M.wide-tabs ? 0 : 4px;
+                spacing: M.wide-tabs ? 0 : 2px;
+                alignment: M.wide-tabs ? stretch : start;
+                for t[i] in p.tabs: TabHead { t: t; pane: root.n; n: i; count: p.tabs.length; active: p.active; least: clamp((root.width - 28px - 2 * M.unit) / p.tabs.length - 2px, 24px, 60px); }
                 add := Button {
                     icon: "add";
                     kind: "flat";

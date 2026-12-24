@@ -174,7 +174,9 @@ fn everything_is_pressed_where_it_is() {
     // A tab goes to the other pane, where it is let go. It is held in the middle: macOS has the close button at the left.
     let own = a.mac();
     let [l, r] = a.panes();
-    for mac in [!own, own] {
+    for (mac, theme) in [(!own, "flat"), (own, "shellship-dark")] {
+        // The tabs of this theme fill the whole bar.
+        settings::update(settings::Change::Theme, |s| s.theme = theme.into());
         a.set_mac(mac);
         let extra = l.open(a.tab().loc());
         stage::settle();

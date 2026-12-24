@@ -378,6 +378,8 @@ pub struct Settings {
     /// Per-theme colour overrides from the colour editor: theme id → key → #rrggbb.
     pub colors: BTreeMap<String, BTreeMap<String, String>>,
     pub zebra: bool,
+    /// The tabs share the whole width of their pane; None: as the theme has it.
+    pub wide_tabs: Option<bool>,
     /// The line under each pane; without it one only shows while something runs.
     pub status_bar: bool,
     /// File-list text size, percent of the UI font.
@@ -488,6 +490,7 @@ impl Default for Settings {
             qt_geometry: String::new(),
             colors: BTreeMap::new(),
             zebra: false,
+            wide_tabs: None,
             status_bar: true,
             list_text: 100,
             qt_theme: "desktop".into(),
@@ -602,6 +605,7 @@ impl Settings {
                 s.colors.insert(theme.to_string(), map);
             }
         }
+        s.wide_tabs = kf.boolean("appearance", "wide-tabs").ok();
         if let Ok(list) = kf.string_list("places", "favorites") {
             s.favorites = list.iter().map(|v| v.to_string()).collect();
         }
@@ -798,6 +802,9 @@ impl Settings {
         kf.set_string("toolbar", "labels", &labels.join(";"));
         kf.set_boolean("toolbar", "visible", t.visible);
         kf.set_boolean("toolbar", "menu-bar", t.menu_bar);
+        if let Some(on) = self.wide_tabs {
+            kf.set_boolean("appearance", "wide-tabs", on);
+        }
         kf.set_string_list("places", "favorites", &self.favorites.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("places", "hidden", &self.hidden_places.iter().map(String::as_str).collect::<Vec<_>>());
         let names: Vec<&str> = self.favorites.iter().map(|f| self.favorite_names.get(f).map(String::as_str).unwrap_or("")).collect();

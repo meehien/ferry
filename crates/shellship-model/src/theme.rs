@@ -110,6 +110,18 @@ pub fn active_preset(s: &Settings) -> &'static Preset {
     preset(&s.theme)
 }
 
+/// The theme has tabs that share the whole width of their pane. In one grey a tab that is only as wide as its name seems
+/// to float.
+pub(crate) fn has_wide_tabs(s: &Settings) -> bool {
+    active_preset(s).id == "flat"
+}
+
+/// The tabs share the whole width: what the user chose, or else as the theme has it.
+#[must_use]
+pub fn wide_tabs(s: &Settings) -> bool {
+    s.wide_tabs.unwrap_or_else(|| has_wide_tabs(s))
+}
+
 /// This is the Qt front end.
 pub fn for_qt() {
     QT.with(|q| q.set(true));

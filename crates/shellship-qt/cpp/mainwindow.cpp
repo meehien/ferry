@@ -1010,6 +1010,8 @@ void MainWindow::showSettings(const QString &page) {
 void MainWindow::settingsChanged(const QString &kind) {
     if (kind == QLatin1String("Theme")) {
         look::apply();
+        for (Pane *p : m_panes)
+            p->applyLook();
         for (TabView *t : TabView::all())
             t->applyLook();
     } else if (kind == QLatin1String("Toolbar")) {

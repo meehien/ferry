@@ -472,6 +472,17 @@ pub fn scenes() -> Vec<Scene> {
         a.set_mac(true);
         a.change(crate::app::TOOLS);
     }));
+    add("tabs-of-the-flat-theme", Box::new(|a| {
+        let [l, r] = a.panes();
+        for (p, names) in [(&r, ["Staging", "Local"].as_slice()), (&l, ["Backup", "Local", "web"].as_slice())] {
+            let loc = p.tab().loc();
+            for n in names {
+                p.open_as(shellship_model::tablook::Look { name: (*n).into(), ..Default::default() }, loc.clone());
+            }
+        }
+        a.activate(0);
+        l.select(2);
+    }));
     for style in settings::ToolbarStyle::ALL {
         add(&format!("toolbar-on-macos-{}", style.id()), Box::new(move |_| settings::update(Change::Toolbar, |s| s.toolbar.set_style(style))));
     }

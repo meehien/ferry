@@ -462,6 +462,7 @@ impl App {
         m.set_small(small);
         m.set_list(s.list_text as f32 / 100.0);
         m.set_mono(crate::system::MONO.into());
+        m.set_wide_tabs(theme::wide_tabs(&s));
     }
 
     // ---- the end ----------------------------------------------------------------------------------

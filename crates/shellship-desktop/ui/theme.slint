@@ -49,6 +49,8 @@ export global M {
     out property <length> radius: 5px;
     // What closes something is on the left, as everywhere on macOS.
     in property <bool> mac;
+    // The tabs of a pane share its whole width.
+    in property <bool> wide-tabs;
 }
 
 // Switched on by the layout test: every Label then says whether its text is cut.

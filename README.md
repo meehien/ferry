@@ -19,7 +19,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 - **Panes and tabs:**
   - a double click on the divider makes both panes equal;
   - the panes are side by side, one above the other, or only one is shown (View > Panes, or Settings > Appearance). Swap Panes (Ctrl+U) exchanges them;
-  - a tab can have a name, a colour and a pin (right-click on it), and the session and workspaces keep them. A pinned tab can't be closed;
+  - a tab can have a name, a colour and a pin (right-click on it), and the session and workspaces keep them. A pinned tab can't be closed. The tabs share the whole width of the pane when Settings > Appearance says so (in the flat theme they do from the start);
   - folders open in a new tab (Ctrl+Return) or in the other pane (Ctrl+Shift+O), and the back and forward buttons of a mouse work;
   - Mark Differences (Ctrl+Shift+M) shows in both lists which files are newer, older, of another size, or not in the other pane;
   - the line under a pane has the free space, also for servers that can tell it.

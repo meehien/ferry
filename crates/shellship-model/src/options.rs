@@ -132,6 +132,11 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
              Kind::Number { min: 70, max: 160, step: 5, unit: "%", zero: "" }, Theme, |s| s.list_text.to_string(), |s, v| if let Ok(n) = v.parse() { s.list_text = n }),
         switch!("zebra", "appearance", "appearance" / "File Lists", "Alternating row colors", "", Theme, zebra),
         text!("panes", ("window", "panes"), "appearance" / "Window", "Panes", "", Kind::Choice(|| pairs(&[("side", "Side by side"), ("stacked", "One above the other"), ("one", "Only one")])), Layout, panes),
+        // Stored only when it is not as the theme has it.
+        opt!("wide-tabs", ("", ""), "appearance" / "Window", "Tabs fill the width", "", Kind::Switch, Theme, |s| theme::wide_tabs(s).to_string(), |s, v| {
+            let on = v == "true";
+            s.wide_tabs = (on != theme::has_wide_tabs(s)).then_some(on);
+        }),
         switch!("status-bar", "window", "appearance" / "Window", "Status bar", "", Layout, status_bar),
         text!("view-mode", ("places", "view"), "files" / "File Lists", "View", "", Kind::Choice(|| pairs(&[("list", "List"), ("icons", "Icons"), ("columns", "Columns")])), Views, view.mode),
         text!("sort", ("files", "sort"), "files" / "File Lists", "Sort by", "", Kind::Choice(|| pairs(settings::ColumnLayout::ALL)), Views, view.sort),
@@ -344,6 +349,10 @@ pub fn reset(id: &str) -> Result<(), String> {
         crate::terminal::reset_line();
         return Ok(());
     }
+    if id == "wide-tabs" {
+        settings::update(Change::Theme, |s| s.wide_tabs = None);
+        return Ok(());
+    }
     set(id, &default_of(find(id).ok_or("Unknown option")?))
 }
 
@@ -440,6 +449,7 @@ fn row(o: &Opt) -> Row {
         },
         changed: match o.id {
             "terminal-command" => settings::peek(crate::terminal::line_is_own),
+            "wide-tabs" => settings::peek(|s| theme::wide_tabs(s) != theme::has_wide_tabs(s)),
             _ => !matches!(o.kind, Kind::Example) && value != default_of(o),
         },
         enabled: o.needs.is_none_or(|(id, v)| get(id).as_deref() == Some(v)),
@@ -588,6 +598,30 @@ pub(crate) fn view_row(id: &str, now: &View, normal: &View) -> Option<Row> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn tabs_as_the_theme_has_them() {
+        in_a_file(|_| {
+            let now = || {
+                settings::forget();
+                let r = row_of("wide-tabs").unwrap();
+                (r.value == "true", r.changed)
+            };
+            assert_eq!(now(), (false, false));
+            set("theme", "flat").unwrap();
+            assert_eq!(now(), (true, false));
+            set("wide-tabs", "false").unwrap();
+            assert_eq!(now(), (false, true));
+            reset("wide-tabs").unwrap();
+            assert_eq!(now(), (true, false));
+            // What was chosen is for all themes.
+            set("theme", "light").unwrap();
+            set("wide-tabs", "true").unwrap();
+            assert_eq!(now(), (true, true));
+            set("theme", "nord").unwrap();
+            assert_eq!(now(), (true, true));
+        });
+    }
 
     pub(crate) fn in_a_file<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
         let _env = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());

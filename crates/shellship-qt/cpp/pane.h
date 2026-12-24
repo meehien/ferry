@@ -33,6 +33,8 @@ public:
     // Open `encoded` here: in the current tab when it is on the same device,
     // otherwise in a new tab (so open connections stay).
     void openLocation(const QString &encoded);
+    // Another theme.
+    void applyLook();
     // For the session and workspaces.
     QStringList storedTabs() const;
     int currentIndex() const;

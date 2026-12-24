@@ -281,6 +281,21 @@ impl Pane {
             });
         });
         bar.connect_map(left_align_titles);
+        let weak = bar.downgrade();
+        let width = move || {
+            let Some(b) = weak.upgrade() else { return false };
+            let wide = settings::peek(shellship_model::theme::wide_tabs);
+            b.set_expand_tabs(wide);
+            title_width(&b, wide);
+            if wide {
+                b.add_css_class("wide");
+            } else {
+                b.remove_css_class("wide");
+            }
+            true
+        };
+        width();
+        settings::listen(move |change| change != Change::Theme || width());
         root.append(&bar);
         root.append(&view);
         root.append(&status);
@@ -2473,7 +2488,8 @@ fn left_align_titles(bar: &adw::TabBar) {
             {
                 label.add_css_class("shellship-tab-title");
                 label.set_xalign(0.0);
-                label.set_size_request(layout::chars(32), -1);
+                let wide = settings::peek(shellship_model::theme::wide_tabs);
+                label.set_size_request(layout::chars(if wide { 200 } else { 32 }), -1);
             }
             return;
         }
@@ -2484,6 +2500,18 @@ fn left_align_titles(bar: &adw::TabBar) {
         }
     }
     walk(bar.upcast_ref());
+}
+
+/// The titles that are there get the room for the present width of the tabs: as wide as this, they begin at the left.
+fn title_width(w: &impl IsA<gtk::Widget>, wide: bool) {
+    let mut next = w.as_ref().first_child();
+    while let Some(c) = next {
+        next = c.next_sibling();
+        if c.has_css_class("shellship-tab-title") {
+            c.set_size_request(layout::chars(if wide { 200 } else { 32 }), -1);
+        }
+        title_width(&c, wide);
+    }
 }
 
 /// Built-in list-view column widths (Name expands to fill).

@@ -104,6 +104,12 @@ fn edit<T>(f: impl FnOnce(&mut Editor) -> T) -> T {
     EDITOR.with(|e| f(&mut e.borrow_mut()))
 }
 
+/// The tabs of this theme share the whole width of their pane.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_wide_tabs() -> bool {
+    shellship_model::settings::peek(shellship_model::theme::wide_tabs)
+}
+
 /// The list, for connections with these words: depth, title, label (empty: a group), the group for
 /// [`shellship_site_fold`], whether it is open, id of the colour tag, tip, connected, and pinned.
 #[unsafe(no_mangle)]
