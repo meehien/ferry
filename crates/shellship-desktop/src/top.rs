@@ -54,7 +54,8 @@ pub fn drag() {
     shellship_model::exec::after(Duration::ZERO, || {
         let w = app();
         let w = w.ui.window();
-        w.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::default(), button: PointerEventButton::Left });
+        // Away from everything, because at the place of the second press it would be a double click.
+        w.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(-9999.0, -9999.0), button: PointerEventButton::Left });
         w.dispatch_event(WindowEvent::PointerExited);
     });
 }

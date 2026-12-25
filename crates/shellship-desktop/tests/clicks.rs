@@ -460,9 +460,41 @@ fn everything_is_pressed_where_it_is() {
     assert!(wait(&|| !keys.sheet.view().busy && keys.sheet.line(0).cells[2] == "All connections"));
     stage::clear();
     hover_texts(&s);
+    double_clicks_on_the_title(&s);
 }
 
 /// They end with whatever happens next, also when what they belong to is gone.
+/// A double click on an empty place of the title makes the window large and small again, each time once.
+fn double_clicks_on_the_title(s: &Stage) {
+    stage::clear();
+    settings::update(settings::Change::Toolbar, |s| s.toolbar.blend = true);
+    stage::settle();
+    let _ = s.draw();
+    let large = || app().ui.window().is_maximized();
+    let (x, y) = (700.0, app().ui.get_title_height() / 2.0);
+    assert!(y > 10.0 && !large());
+    let click = || {
+        let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+        stage::point(&s.window, x, y);
+        s.window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        s.window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    for wanted in [true, false, true, false] {
+        click();
+        assert_eq!(large(), !wanted, "one click");
+        click();
+        stage::settle();
+        assert_eq!(large(), wanted, "a double click");
+        // The next one is not the third of a row.
+        press(s, 640.0, 600.0);
+        let _ = s.draw();
+    }
+    // The second press can also be the start of a drag, and that is no double click.
+    click();
+    drag(s, (x, y), (x + 40.0, y + 5.0));
+    assert!(!large(), "the window was only moved");
+}
+
 fn hover_texts(s: &Stage) {
     use shellship_desktop::start::heard;
     use slint::winit_030::winit::dpi::PhysicalPosition;

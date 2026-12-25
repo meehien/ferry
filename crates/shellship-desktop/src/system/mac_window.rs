@@ -304,7 +304,7 @@ const TOOLBAR: f32 = 50.0;
 
 pub fn dress(window: &Window, bar: Bar) {
     let (Some(w), Some(mtm)) = (native(window), MainThreadMarker::new()) else { return };
-    right_clicks(&w);
+    clicks(&w);
     let ours = matches!(bar, Bar::Ours(_));
     let mask = w.styleMask();
     let full = NSWindowStyleMask::FullSizeContentView;
@@ -323,8 +323,9 @@ pub fn dress(window: &Window, bar: Bar) {
 }
 
 /// The toolbar of macOS has a menu of its own about icons and text, which changes nothing in ours. The right button is
-/// therefore for the window there as well, and so is a click with Control everywhere.
-fn right_clicks(window: &NSWindow) {
+/// therefore for the window there as well, and so is a click with Control everywhere. A double click is only ours too:
+/// macOS would zoom the window on a button as well, and keep the end of the click for itself.
+fn clicks(window: &NSWindow) {
     thread_local! {
         static WINDOW: Cell<isize> = const { Cell::new(0) };
         /// The button is down, and its release goes the same way.
@@ -339,15 +340,17 @@ fn right_clicks(window: &NSWindow) {
         let window = MainThreadMarker::new().filter(|_| e.windowNumber() == WINDOW.get()).and_then(|mtm| e.window(mtm));
         let Some(w) = window else { return event.as_ptr() };
         let at = e.locationInWindow();
+        let title = w.styleMask().contains(NSWindowStyleMask::FullSizeContentView) && at.y >= w.contentLayoutRect().size.height;
+        let pass = || if title && matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseUp) && e.clickCount() > 1 { single(e) } else { event.as_ptr() };
         let pressed = match e.r#type() {
             NSEventType::RightMouseDown => w.toolbar().is_some() && at.y >= w.contentLayoutRect().size.height,
             NSEventType::LeftMouseDown => e.modifierFlags().contains(NSEventModifierFlags::Control),
             _ if DOWN.take() => false,
-            _ => return event.as_ptr(),
+            _ => return pass(),
         };
         let down = matches!(e.r#type(), NSEventType::RightMouseDown | NSEventType::LeftMouseDown);
         if down && !pressed {
-            return event.as_ptr();
+            return pass();
         }
         DOWN.set(pressed);
         let height = w.contentView().map_or(0.0, |v| v.frame().size.height);
@@ -364,6 +367,14 @@ fn right_clicks(window: &NSWindow) {
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(kinds, &handler) };
     // For as long as the program runs.
     std::mem::forget(monitor);
+}
+
+/// The same event as if it were the first click.
+fn single(e: &NSEvent) -> *mut NSEvent {
+    let new = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        e.r#type(), e.locationInWindow(), e.modifierFlags(), e.timestamp(), e.windowNumber(), None, e.eventNumber(), 1, e.pressure(),
+    );
+    new.map_or_else(|| std::ptr::from_ref(e).cast_mut(), Retained::autorelease_ptr)
 }
 
 /// A double click on a title bar does what the user chose for all programs.

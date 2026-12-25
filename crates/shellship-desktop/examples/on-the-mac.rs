@@ -1,4 +1,4 @@
-//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | right:x,y | control:x,y | type:TEXT | key:NAME | size:W,H | select:NAME,NAME | Menu>Entry ...]` presses at each
+//! ShellShip with real mouse events on a Mac: `on-the-mac FOLDER [x,y | double:x,y | right:x,y | control:x,y | type:TEXT | key:NAME | size:W,H | select:NAME,NAME | Menu>Entry ...]` presses at each
 //! place of the window (from its top left corner), selects files or uses an entry of the menu bar, says what
 //! arrived, and puts pictures of the window in the folder. SHELLSHIP_OPEN is the folder that it shows.
 //! It needs no permission, because it only touches and photographs its own window.
@@ -20,7 +20,7 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{MainThreadMarker, class, msg_send};
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
-    use objc2_foundation::{NSData, NSPoint, NSRect, NSString};
+    use objc2_foundation::{NSData, NSPoint, NSProcessInfo, NSRect, NSString};
     use slint::ComponentHandle;
     use slint::platform::{Key, WindowEvent};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -66,6 +66,22 @@ mod mac {
             kind, at, keys, 0.0, w.windowNumber(), None, 0, 1, 1.0,
         );
         NSApplication::sharedApplication(mtm).postEvent_atStart(&e.expect("an event"), false);
+    }
+
+    /// Clicks at a place of the screen, where it stays while the window changes.
+    fn click_on_screen(kind: NSEventType, at: NSPoint, count: isize) {
+        let mtm = MainThreadMarker::new().unwrap();
+        let w = window();
+        let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, w.convertPointFromScreen(at), NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(), w.windowNumber(), None, 0, count, 1.0,
+        );
+        println!("  {kind:?} {count} at {:?}", w.convertPointFromScreen(at));
+        NSApplication::sharedApplication(mtm).postEvent_atStart(&e.expect("an event"), false);
+    }
+
+    fn frame(when: &str) {
+        let (w, a) = (window(), app());
+        println!("  {when}: frame {:?} zoomed {} known as large {}", w.frame(), w.isZoomed(), a.ui.window().is_maximized());
     }
 
     fn key(text: slint::SharedString) {
@@ -133,6 +149,29 @@ mod mac {
                     step(100, Box::new(move || mouse(NSEventType::MouseMoved, x, y)));
                     step(50, Box::new(move || mouse(NSEventType::LeftMouseDown, x, y)));
                     step(50, Box::new(move || mouse(NSEventType::LeftMouseUp, x, y)));
+                } else if let Some((x, y)) = what.strip_prefix("double:").and_then(|at| at.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    let at = std::sync::Arc::new(std::sync::Mutex::new(NSPoint::ZERO));
+                    let place = at.clone();
+                    step(100, Box::new(move || {
+                        frame("before");
+                        let w = window();
+                        *place.lock().unwrap() = w.convertPointToScreen(NSPoint::new(x, w.frame().size.height - y));
+                        mouse(NSEventType::MouseMoved, x, y);
+                    }));
+                    for (kind, count) in [(NSEventType::LeftMouseDown, 1), (NSEventType::LeftMouseUp, 1), (NSEventType::LeftMouseDown, 2), (NSEventType::LeftMouseUp, 2)] {
+                        let at = at.clone();
+                        step(60, Box::new(move || click_on_screen(kind, *at.lock().unwrap(), count)));
+                    }
+                    step(800, Box::new(|| frame("after")));
+                    // The hand does not stay still.
+                    for n in 1..=5 {
+                        let at = at.clone();
+                        step(60, Box::new(move || {
+                            let at = *at.lock().unwrap();
+                            click_on_screen(NSEventType::MouseMoved, NSPoint::new(at.x + 2.0 * n as f64, at.y - n as f64), 0);
+                        }));
+                    }
+                    step(1200, Box::new(|| frame("after the pointer has moved")));
                 } else if let Some((x, y)) = what.strip_prefix("right:").and_then(|at| at.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
                     step(100, Box::new(move || mouse(NSEventType::MouseMoved, x, y)));
                     step(50, Box::new(move || mouse(NSEventType::RightMouseDown, x, y)));
