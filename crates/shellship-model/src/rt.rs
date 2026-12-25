@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::runtime::Runtime;
 
@@ -27,12 +28,36 @@ where
     rt().spawn(f)
 }
 
+/// How much work the interface waits for. The tests go on when there is none.
+static WAITED: AtomicUsize = AtomicUsize::new(0);
+
+struct Waiting;
+
+impl Waiting {
+    fn new() -> Waiting {
+        WAITED.fetch_add(1, Ordering::Relaxed);
+        Waiting
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITED.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[doc(hidden)]
+pub fn waited() -> usize {
+    WAITED.load(Ordering::Relaxed)
+}
+
 /// Run `f` on the runtime and await its result from the GTK side.
 pub async fn run<F, T>(f: F) -> T
 where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
+    let _waiting = Waiting::new();
     match rt().spawn(f).await {
         Ok(v) => v,
         Err(e) => std::panic::resume_unwind(e.into_panic()),
@@ -58,6 +83,7 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
+    let _waiting = Waiting::new();
     match rt().spawn_blocking(f).await {
         Ok(v) => v,
         Err(e) => std::panic::resume_unwind(e.into_panic()),

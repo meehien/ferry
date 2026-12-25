@@ -18,16 +18,29 @@ use crate::{act, bars, files, icons, top, ui};
 /// Further than any list goes.
 const FAR: isize = 1 << 40;
 
+/// What the interface calls. The tests want to know that all of it is used (`heard.rs`).
+macro_rules! on {
+    ($act:expr, $name:ident, |$($p:ident),*| $do:expr) => {
+        $act.$name(|$($p),*| {
+            crate::heard::note(|| stringify!($name).trim_start_matches("on_").replace('_', "-"));
+            $do
+        })
+    };
+    ($act:expr, $name:ident, || $do:expr) => {
+        on!($act, $name, | | $do)
+    };
+}
+
 pub fn connect(ui: &ui::AppWindow) {
     let icons = ui.global::<ui::Icons>();
     icons.on_get(|name, folder, side| icons::get(&name, folder, side));
     icons.on_plain(|name| icons::plain(&name));
 
     let a = ui.global::<ui::Act>();
-    a.on_run(|id| act::run(&id));
-    a.on_toast(|| app().end_toast(None));
-    a.on_key_first(|text, ctrl, alt, shift, meta| key_first(&text, Held { ctrl, alt, shift, meta }));
-    a.on_key(|text, ctrl, alt, shift, meta| key(&text, Held { ctrl, alt, shift, meta }));
+    on!(a, on_run, |id| act::run(&id));
+    on!(a, on_toast, || app().end_toast(None));
+    on!(a, on_key_first, |text, ctrl, alt, shift, meta| key_first(&text, Held { ctrl, alt, shift, meta }));
+    on!(a, on_key, |text, ctrl, alt, shift, meta| key(&text, Held { ctrl, alt, shift, meta }));
     panes(&a);
     around(&a);
     menus(&a);
@@ -47,40 +60,40 @@ fn touch(p: i32) {
 // ---- the panes -----------------------------------------------------------------------------------
 
 fn panes(a: &ui::Act) {
-    a.on_touch(touch);
-    a.on_tab(|p, i| {
+    on!(a, on_touch, |p| touch(p));
+    on!(a, on_tab, |p, i| {
         touch(p);
         app().pane().select(n(i));
     });
-    a.on_tab_close(|p, i| {
+    on!(a, on_tab_close, |p, i| {
         app().activate(n(p));
         app().pane().close(n(i));
     });
-    a.on_tab_menu(|p, i, x, y| {
+    on!(a, on_tab_menu, |p, i, x, y| {
         touch(p);
         app().pane().select(n(i));
         app().menus.open(act::entries(shellship_model::actions::tab_menu()), (x, y), 0.0, 0.0);
     });
-    a.on_tab_moved(|p, from, to| app().panes()[n(p)].move_tab(n(from), n(to)));
-    a.on_tab_drag(|p, i, x, y| files::tab_dragged(n(p), n(i), x, y));
-    a.on_tab_drop(|p, i, x, y| files::tab_dropped(n(p), n(i), x, y));
-    a.on_tab_add(|p, x, y| {
+    on!(a, on_tab_moved, |p, from, to| app().panes()[n(p)].move_tab(n(from), n(to)));
+    on!(a, on_tab_drag, |p, i, x, y| files::tab_dragged(n(p), n(i), x, y));
+    on!(a, on_tab_drop, |p, i, x, y| files::tab_dropped(n(p), n(i), x, y));
+    on!(a, on_tab_add, |p, x, y| {
         touch(p);
         app().menus.open(bars::new_tab_menu(), (x, y), 0.0, 0.0);
     });
-    a.on_crumb(|p, i| {
+    on!(a, on_crumb, |p, i| {
         touch(p);
         let t = app().tab();
         if let Some((_, to)) = t.loc().crumbs().into_iter().nth(n(i)) {
             t.browser.navigate(to);
         }
     });
-    a.on_path_edit(|p, on| {
+    on!(a, on_path_edit, |p, on| {
         app().activate(n(p));
         app().tab().editing.set(on);
         app().change(PANES);
     });
-    a.on_path_go(|p, text| {
+    on!(a, on_path_go, |p, text| {
         touch(p);
         let t = app().tab();
         t.editing.set(false);
@@ -90,8 +103,8 @@ fn panes(a: &ui::Act) {
             None => app().toast(&format!("Can't go to “{text}”")),
         }
     });
-    a.on_filter(|p, text| app().panes()[n(p)].tab().filter(&text));
-    a.on_filter_close(|p, keep| {
+    on!(a, on_filter, |p, text| app().panes()[n(p)].tab().filter(&text));
+    on!(a, on_filter_close, |p, keep| {
         touch(p);
         let t = app().tab();
         if !keep {
@@ -100,9 +113,9 @@ fn panes(a: &ui::Act) {
             t.step(1, false);
         }
     });
-    a.on_retry(|p| app().panes()[n(p)].tab().browser.reload_now());
+    on!(a, on_retry, |p| app().panes()[n(p)].tab().browser.reload_now());
 
-    a.on_head(|p, id| {
+    on!(a, on_head, |p, id| {
         touch(p);
         let t = app().tab();
         let down = {
@@ -111,24 +124,24 @@ fn panes(a: &ui::Act) {
         };
         t.sort_by(&id, down);
     });
-    a.on_head_menu(|p, id, x, y| {
+    on!(a, on_head_menu, |p, id, x, y| {
         touch(p);
         act::head_menu(&id, (x, y));
     });
-    a.on_head_width(|p, id, w, end| app().panes()[n(p)].widen(&id, w, end));
-    a.on_head_moved(|p, id, x| app().panes()[n(p)].move_column(&id, x));
-    a.on_pane_size(|p, w, h| app().panes()[n(p)].resized(w, h));
+    on!(a, on_head_width, |p, id, w, end| app().panes()[n(p)].widen(&id, w, end));
+    on!(a, on_head_moved, |p, id, x| app().panes()[n(p)].move_column(&id, x));
+    on!(a, on_pane_size, |p, w, h| app().panes()[n(p)].resized(w, h));
 
-    a.on_press(|p, row, ctrl, shift| {
+    on!(a, on_press, |p, row, ctrl, shift| {
         touch(p);
         app().tab().pressed(usize::try_from(row).ok(), ctrl, shift);
     });
-    a.on_release(|p, row, ctrl, shift| app().panes()[n(p)].tab().released(n(row), ctrl, shift));
-    a.on_open(|p, row| {
+    on!(a, on_release, |p, row, ctrl, shift| app().panes()[n(p)].tab().released(n(row), ctrl, shift));
+    on!(a, on_open, |p, row| {
         touch(p);
         files::open_row(n(row));
     });
-    a.on_menu(|p, row, x, y| {
+    on!(a, on_menu, |p, row, x, y| {
         touch(p);
         let t = app().tab();
         let file = usize::try_from(row).ok().filter(|r| t.entry(*r).is_some_and(|e| !e.is_parent_row()));
@@ -138,19 +151,19 @@ fn panes(a: &ui::Act) {
         }
         act::context_menu(file.is_some(), (x, y));
     });
-    a.on_side_row(|p, after, i, twice| {
+    on!(a, on_side_row, |p, after, i, twice| {
         touch(p);
         if !twice {
             app().tab().open_beside(after, n(i));
         }
     });
-    a.on_drag(|p, row, x, y, shift| files::dragged(n(p), row, x, y, shift));
-    a.on_drop(files::dropped);
-    a.on_back(|p| {
+    on!(a, on_drag, |p, row, x, y, shift| files::dragged(n(p), row, x, y, shift));
+    on!(a, on_drop, |x, y, shift| files::dropped(x, y, shift));
+    on!(a, on_back, |p| {
         touch(p);
         app().tab().browser.back();
     });
-    a.on_forward(|p| {
+    on!(a, on_forward, |p| {
         touch(p);
         app().tab().browser.forward();
     });
@@ -178,17 +191,17 @@ fn typed_path(here: &Location, text: &str) -> Option<Location> {
 // ---- toolbar, sidebar, panel -------------------------------------------------------------------------
 
 fn around(a: &ui::Act) {
-    a.on_tool(|id, x, y| bars::tool_pressed(&id, x, y));
-    a.on_narrow(|text| app().tab().filter(&text));
-    a.on_search(|text| bars::search(&text));
-    a.on_search_leave(|| app().focus());
-    a.on_bar_menu(|on, x, y| bars::bar_menu(&on, x, y));
-    a.on_status_menu(|x, y| app().menus.open(vec![act::item("show-status-bar")], (x, y), 0.0, 0.0));
-    a.on_tools_rest(|from, x, y| bars::rest_menu(n(from), x, y));
-    a.on_window_drag(top::drag);
-    a.on_window_zoom(top::zoom);
-    a.on_window_button(top::button);
-    a.on_crumbs(|p, x, y| {
+    on!(a, on_tool, |id, x, y| bars::tool_pressed(&id, x, y));
+    on!(a, on_narrow, |text| app().tab().filter(&text));
+    on!(a, on_search, |text| bars::search(&text));
+    on!(a, on_search_leave, || app().focus());
+    on!(a, on_bar_menu, |on, x, y| bars::bar_menu(&on, x, y));
+    on!(a, on_status_menu, |x, y| app().menus.open(vec![act::item("show-status-bar")], (x, y), 0.0, 0.0));
+    on!(a, on_tools_rest, |from, x, y| bars::rest_menu(n(from), x, y));
+    on!(a, on_window_drag, || top::drag());
+    on!(a, on_window_zoom, || top::zoom());
+    on!(a, on_window_button, |n| top::button(n));
+    on!(a, on_crumbs, |p, x, y| {
         touch(p);
         let t = app().tab();
         // The nearest first.
@@ -198,28 +211,28 @@ fn around(a: &ui::Act) {
         });
         app().menus.open(up.collect(), (x, y), 0.0, 0.0);
     });
-    a.on_place(|i, new_tab| {
+    on!(a, on_place, |i, new_tab| {
         app().bars.place(n(i), new_tab);
         app().focus();
     });
-    a.on_place_menu(|i, x, y| app().bars.place_menu(n(i), (x, y)));
-    a.on_sidebar_width(|by, begin| app().sidebar_width(by, begin));
-    a.on_split(|by, begin| app().split(by, begin));
-    a.on_split_reset(|| app().split_reset());
-    a.on_panel_height(|by, begin| app().panel_height(by, begin));
-    a.on_panel(|i| app().bottom.select(n(i)));
-    a.on_panel_close(|i| app().bottom.close_output(n(i)));
-    a.on_panel_button(|id, x, y| app().bottom.button(&id, (x, y)));
-    a.on_job(|i, id, x, y| app().bottom.job(n(i), &id, (x, y)));
+    on!(a, on_place_menu, |i, x, y| app().bars.place_menu(n(i), (x, y)));
+    on!(a, on_sidebar_width, |by, begin| app().sidebar_width(by, begin));
+    on!(a, on_split, |by, begin| app().split(by, begin));
+    on!(a, on_split_reset, || app().split_reset());
+    on!(a, on_panel_height, |by, begin| app().panel_height(by, begin));
+    on!(a, on_panel, |i| app().bottom.select(n(i)));
+    on!(a, on_panel_close, |i| app().bottom.close_output(n(i)));
+    on!(a, on_panel_button, |id, x, y| app().bottom.button(&id, (x, y)));
+    on!(a, on_job, |i, id, x, y| app().bottom.job(n(i), &id, (x, y)));
 }
 
 fn menus(a: &ui::Act) {
-    a.on_menu_title(bars::title);
-    a.on_menu_hover(|level, i, x, y| app().menus.hover(n(level), n(i), (x, y)));
-    a.on_menu_pick(|level, i| app().menus.pick(n(level), n(i)));
-    a.on_menu_button(|level, i, what| app().menus.press(n(level), n(i), &what));
-    a.on_menu_close(|| app().menus.close());
-    a.on_menu_place(|level, x, y, w| app().menus.placed(n(level), x, y, w));
+    on!(a, on_menu_title, |n, x, y, again| bars::title(n, x, y, again));
+    on!(a, on_menu_hover, |level, i, x, y| app().menus.hover(n(level), n(i), (x, y)));
+    on!(a, on_menu_pick, |level, i| app().menus.pick(n(level), n(i)));
+    on!(a, on_menu_button, |level, i, what| app().menus.press(n(level), n(i), &what));
+    on!(a, on_menu_close, || app().menus.close());
+    on!(a, on_menu_place, |level, x, y, w| app().menus.placed(n(level), x, y, w));
 }
 
 // ---- windows ---------------------------------------------------------------------------------------------
@@ -233,15 +246,15 @@ fn top(f: impl FnOnce(&Rc<Open>, Rc<dyn Sheet>)) {
 }
 
 fn sheets(a: &ui::Act) {
-    a.on_row(|sheet, id, value| {
+    on!(a, on_row, |sheet, id, value| {
         if let Some(o) = app().sheets.with_id(&sheet) {
             o.sheet.clone().set(&id, &value);
             app().change(SHEETS);
         }
     });
-    a.on_row_typed(|id, value| top(|_, s| s.typed(&id, &value)));
-    a.on_row_default(|id| top(|_, s| s.reset(&id)));
-    a.on_row_choose(|id, x, y, w| {
+    on!(a, on_row_typed, |id, value| top(|_, s| s.typed(&id, &value)));
+    on!(a, on_row_default, |id| top(|_, s| s.reset(&id)));
+    on!(a, on_row_choose, |id, x, y, w| {
         top(|o, s| {
             let (all, now) = o.choices_of(&id);
             let dots = all.iter().all(|(v, _)| v.starts_with('#'));
@@ -258,38 +271,48 @@ fn sheets(a: &ui::Act) {
             app().menus.open(all.into_iter().map(item).collect(), (x, y), 34.0, w);
         });
     });
-    a.on_row_button(|id, button, x, y| {
+    on!(a, on_row_button, |id, button, x, y| {
         top(|o, s| {
             if button == "keys" {
                 let on = o.recording.borrow().as_deref() == Some(id.as_str());
                 o.recording.replace((!on).then(|| id.to_string()));
+                // Away from the field that has the keyboard, so that going back there is noticed.
+                app().focus();
             } else {
                 s.press(&id, &button, (x, y));
             }
         });
     });
 
-    a.on_row_moved(|row, to, behind| top(|_, s| s.moved(&row, &to, behind)));
-    a.on_side(|i| top(|_, s| s.side(n(i))));
-    a.on_side_open(|i| top(|_, s| s.side_open(n(i))));
-    a.on_side_find(|text| top(|_, s| s.side_find(&text)));
-    a.on_side_menu(|i, x, y| top(|_, s| app().menus.open(s.side_menu(n(i)), (x, y), 0.0, 0.0)));
+    on!(a, on_row_moved, |row, to, behind| top(|_, s| s.moved(&row, &to, behind)));
+    on!(a, on_side, |i| top(|_, s| s.side(n(i))));
+    on!(a, on_side_open, |i| top(|_, s| s.side_open(n(i))));
+    on!(a, on_side_find, |text| top(|_, s| s.side_find(&text)));
+    on!(a, on_side_menu, |i, x, y| top(|_, s| app().menus.open(s.side_menu(n(i)), (x, y), 0.0, 0.0)));
 
-    a.on_find(|text| top(|_, s| s.find(&text)));
-    a.on_line(|i, ctrl, shift| top(|o, _| o.pressed(n(i), ctrl, shift)));
-    a.on_line_open(|i| top(|o, s| open_line(o, s, n(i))));
-    a.on_line_check(|i| {
+    // Who goes into a field does not want to give a shortcut any more.
+    on!(a, on_field, || {
+        if let Some(o) = app().sheets.top()
+            && o.recording.take().is_some()
+        {
+            app().change(SHEETS);
+        }
+    });
+    on!(a, on_find, |text| top(|_, s| s.find(&text)));
+    on!(a, on_line, |i, ctrl, shift| top(|o, _| o.pressed(n(i), ctrl, shift)));
+    on!(a, on_line_open, |i| top(|o, s| open_line(o, s, n(i))));
+    on!(a, on_line_check, |i| {
         top(|o, s| {
             // A click on the box of one that is selected is for all of them.
             let all = o.chosen();
             if all.contains(&n(i)) { s.check(&all) } else { s.check(&[n(i)]) }
         });
     });
-    a.on_line_menu(|i, x, y| top(|o, _| app().menus.open(o.menu(i), (x, y), 0.0, 0.0)));
+    on!(a, on_line_menu, |i, x, y| top(|o, _| app().menus.open(o.menu(i), (x, y), 0.0, 0.0)));
 
-    a.on_button(|id, x, y| top(|_, s| s.button(&id, (x, y))));
-    a.on_close(|| app().sheets.close_top());
-    a.on_enter(|| top(enter));
+    on!(a, on_button, |id, x, y| top(|_, s| s.button(&id, (x, y))));
+    on!(a, on_close, || app().sheets.close_top());
+    on!(a, on_enter, || top(enter));
 }
 
 fn open_line(o: &Rc<Open>, s: Rc<dyn Sheet>, i: usize) {

@@ -575,6 +575,11 @@ impl Draft {
         self.old.as_deref()
     }
 
+    /// There is something in it to make another one of.
+    pub fn can_be_copied(&self) -> bool {
+        self.old.is_some() || !self.get("host").trim().is_empty()
+    }
+
     /// It can be deleted here.
     pub fn saved(&self) -> bool {
         self.old.is_some() && self.before.contains_key(SAVED)

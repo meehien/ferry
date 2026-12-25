@@ -17,6 +17,7 @@ use crate::sheets::{self, tool};
 
 /// Do an action by its name.
 pub fn run(id: &str) {
+    crate::heard::note(|| format!("run {id}"));
     let a = app();
     let t = a.tab();
     if commands::from_toolbar(id).is_some() {
@@ -176,7 +177,7 @@ pub fn run(id: &str) {
         "shortcuts" => sheets::small::shortcuts(),
         "about" => sheets::small::about(),
         "quit" => sheets::small::quit(),
-        _ => {}
+        _ => crate::heard::note(|| format!("unknown {id}")),
     }
 }
 

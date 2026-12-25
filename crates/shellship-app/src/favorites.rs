@@ -121,7 +121,7 @@ fn fill_popover(list: &gtk::ListBox) {
 fn popover() -> gtk::Popover {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     let footer = |icon: &str, label: &str, action: &str| {
-        let b = gtk::Button::builder().action_name(action).css_classes(["flat", "shellship-favfoot"]).build();
+        let b = gtk::Button::builder().action_name(action).css_classes(["flat"]).build();
         b.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
         b
     };

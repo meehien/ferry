@@ -150,7 +150,10 @@ component FormRow inherits Rectangle {
                         background: r.colour;
                         accessible-role: button;
                         accessible-label: "Choose " + r.title;
-                        Press { enabled: r.enabled; tip: "Choose a Color"; clicked => { Act.row-choose(r.id, parent.absolute-position.x, parent.absolute-position.y + parent.height + 2px, 200px); } }
+                        accessible-enabled: r.enabled;
+                        accessible-action-default => { self.choose(); }
+                        function choose() { Act.row-choose(r.id, self.absolute-position.x, self.absolute-position.y + self.height + 2px, 200px); }
+                        Press { enabled: r.enabled; tip: "Choose a Color"; clicked => { parent.choose(); } }
                     }
                 }
                 if r.kind == "colour": VerticalLayout { alignment: center; Field { value: r.value; hint: "#rrggbb"; enabled: r.enabled; mono: true; label: r.title; commit(t) => { Act.row(sheet, r.id, t); } } }
@@ -296,6 +299,7 @@ component LineRow inherits Rectangle {
     background: l.selected ? C.accent : l.header ? C.window : mod(n, 2) == 1 ? C.zebra : transparent;
     accessible-role: list-item;
     accessible-label: l.cells[0];
+    accessible-enabled: !l.header;
     accessible-item-selected: l.selected;
     accessible-item-index: n;
     accessible-action-default => { Act.line-open(n); }
@@ -404,7 +408,7 @@ export component SheetView inherits Rectangle {
     border-color: C.border;
     drop-shadow-blur: 28px;
     drop-shadow-offset-y: 6px;
-    drop-shadow-color: #00000080;
+    drop-shadow-color: C.shadow;
     accessible-role: groupbox;
     accessible-label: s.title;
     TouchArea { }
@@ -512,7 +516,7 @@ export component SheetView inherits Rectangle {
                     padding-top: M.unit;
                     padding-bottom: M.unit;
                     spacing: 2.5 * M.unit;
-                    if s.icon != "": VerticalLayout { alignment: start; Picture { name: s.icon; size: 32px; tone: s.icon == "warning" ? #e5a50a : C.accent-text; } }
+                    if s.icon != "": VerticalLayout { alignment: start; Picture { name: s.icon; size: 32px; tone: s.icon == "warning" ? C.warning : C.accent-text; } }
                     Label { text: s.text; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: top; font-family: s.mono ? M.mono : ""; }
                 }
                 if s.find: VerticalLayout {

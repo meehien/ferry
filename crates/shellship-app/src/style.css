@@ -320,8 +320,8 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 .shellship-tb-chip:hover { background-color: var(--shellship-tint); }
 .shellship-tb-chip label { font-size: 0.78em; color: var(--shellship-secondary); }
 .shellship-tb-chip .shellship-tb-remove {
-    min-width: 16px;
-    min-height: 16px;
+    min-width: 20px;
+    min-height: 20px;
     padding: 0;
     border-radius: 99px;
     background-color: var(--shellship-chip);

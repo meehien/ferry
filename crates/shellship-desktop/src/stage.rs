@@ -95,7 +95,8 @@ fn turn() -> bool {
     some
 }
 
-/// Turn until nothing has happened for a while. Folders are read on other threads.
+/// Turn until nothing is left to do. While the program waits for another thread or a time that comes soon, nothing has to
+/// happen for a while.
 pub fn settle() {
     const QUIET: Duration = Duration::from_millis(60);
     let end = Instant::now() + Duration::from_secs(10);
@@ -104,6 +105,10 @@ pub fn settle() {
         if turn() {
             last = Instant::now();
         } else {
+            let soon = LOOP.with(|l| l.timers.borrow().iter().any(|t| t.0 < Instant::now() + QUIET));
+            if shellship_model::rt::waited() == 0 && !soon && !*LOOP.with(|l| l.bell.clone()).rung.lock().unwrap() {
+                break;
+            }
             let bell = LOOP.with(|l| l.bell.clone());
             let rung = bell.rung.lock().unwrap();
             let _ = bell.heard.wait_timeout_while(rung, Duration::from_millis(10), |r| !*r).unwrap();
@@ -133,6 +138,23 @@ impl Drop for Stage {
     }
 }
 
+/// Remove a folder, whatever was done to its modes.
+fn remove(folder: &Path) {
+    #[cfg(unix)]
+    if let Ok(all) = std::fs::read_dir(folder).or_else(|_| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::read_dir(folder)
+    }) {
+        for e in all.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            remove(&e.path());
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 fn files(home: &Path) -> std::io::Result<()> {
     for d in ["Documents/Reports", "Documents/Letters", "Downloads", "Pictures/Holiday", "Projects/website/css", "Projects/website/images", "Music", ".ssh"] {
         std::fs::create_dir_all(home.join(d))?;
@@ -160,7 +182,7 @@ fn files(home: &Path) -> std::io::Result<()> {
         home.join(".ssh/config"),
         "Host web\n  HostName web.example.org\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n\nHost database\n  HostName 192.0.2.17\n  User admin\n  Port 2222\n  ProxyJump web\n\nHost archive-of-the-department\n  HostName archive.example.org\n",
     )?;
-    for (name, passphrase) in [("id_ed25519", ""), ("office", "secret")] {
+    for (name, passphrase) in [("id_ed25519", ""), ("office", "secret")].into_iter().filter(|(n, _)| !home.join(".ssh").join(n).exists()) {
         let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", passphrase, "-C", "me@computer", "-f"]).arg(home.join(".ssh").join(name)).stdin(std::process::Stdio::null()).status();
     }
     std::fs::write(home.join(".ssh/known_hosts"), "")?;
@@ -171,7 +193,7 @@ fn own_settings(home: &Path) {
     let fields = |f: &[(&str, &str)]| f.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
     settings::update(Change::Commands, |s| {
         s.commands = vec![
-            fields(&[("id", "a1"), ("name", "Count the Lines"), ("command", "wc -l {files}"), ("output", "panel"), ("shortcut", "Ctrl+Alt+L")]),
+            fields(&[("id", "a1"), ("name", "Count the Lines"), ("command", "wc -l {files}"), ("output", "true"), ("shortcut", "Ctrl+Alt+L")]),
             fields(&[("id", "a2"), ("name", "Restart the Web Server"), ("command", "sudo systemctl restart nginx"), ("place", "server")]),
         ];
         s.editors = vec![fields(&[("id", "b1"), ("files", "*.html, *.css"), ("command", "code --wait {file}")])];
@@ -243,12 +265,13 @@ impl Stage {
         self.window.request_redraw();
         // Drawing can change sizes, and those the rest.
         for _ in 0..8 {
-            if !self.window.draw_if_needed(|r| {
+            let drawn = self.window.draw_if_needed(|r| {
                 r.render(&mut pixels, size.width as usize);
-            }) {
+            });
+            settle();
+            if !drawn {
                 break;
             }
-            settle();
         }
         (size.width, size.height, pixels)
     }
@@ -269,6 +292,70 @@ pub fn clear() {
     a.menus.close();
     a.end_toast(None);
     settle();
+}
+
+/// The window as it was, for tests that change it.
+pub struct Before {
+    settings: settings::Settings,
+    tabs: [(Vec<String>, u32); 2],
+    active: usize,
+    flags: [bool; 6],
+}
+
+impl Before {
+    #[must_use]
+    pub fn take() -> Before {
+        let a = app();
+        Before { settings: settings::get(), tabs: a.panes().map(|p| p.stored()), active: a.active(), flags: Self::flags(&a) }
+    }
+
+    fn flags(a: &App) -> [bool; 6] {
+        [a.sidebar.get(), a.mac(), a.bottom.is_shown(0), a.bottom.is_shown(1), a.sync_browsing.get(), a.marking()]
+    }
+
+    pub fn restore(&self, stage: &Stage) {
+        use Change::{Browsing, Commands, Editing, Favorites, Keys, Layout, Theme, Toolbar, Transfers, Views};
+        shellship_model::jobs::goes_on();
+        clear();
+        for f in ["Documents", "Projects"] {
+            remove(&stage.home.join(f));
+        }
+        files(&stage.home).expect("the files of the stage");
+        let a = app();
+        settings::update(Change::Session, |s| s.clone_from(&self.settings));
+        for change in [Theme, Toolbar, Favorites, Transfers, Editing, Browsing, Views, Layout, Commands, Keys] {
+            settings::update(change, |_| {});
+        }
+        // The first two are the transfers and the log.
+        while a.bottom.has_output() {
+            a.bottom.close_output(2);
+        }
+        let [sidebar, mac, jobs, log, sync, marking] = self.flags;
+        a.sidebar.set(sidebar);
+        if a.mac() != mac {
+            a.set_mac(mac);
+        }
+        for (n, on) in [(0, jobs), (1, log)] {
+            if a.bottom.is_shown(n) && !on {
+                a.bottom.toggle(n);
+            }
+        }
+        for (n, on) in [(0, jobs), (1, log)] {
+            if on && !a.bottom.is_shown(n) {
+                a.bottom.toggle(n);
+            }
+        }
+        a.sync_browsing.set(sync);
+        a.set_marking(marking);
+        for (pane, (tabs, at)) in a.panes().iter().zip(&self.tabs) {
+            pane.restore(tabs, *at as usize);
+            pane.tab().filtering.set(false);
+            pane.tab().editing.set(false);
+        }
+        a.activate(self.active);
+        a.render_all();
+        settle();
+    }
 }
 
 /// The window of the keys, once it has read them.
@@ -444,6 +531,13 @@ pub fn scenes() -> Vec<Scene> {
         pick("Import…");
     }));
     add("sync", run("sync"));
+    add("sync-with-differences", Box::new(|a| {
+        act::run("sync");
+        settle();
+        if let Some(o) = a.sheets.top() {
+            o.sheet.clone().button("go", (0.0, 0.0));
+        }
+    }));
     add("saved", run("saved"));
     add("workspaces", run("workspaces"));
     add("shortcuts", run("shortcuts"));
@@ -535,6 +629,36 @@ pub fn scenes() -> Vec<Scene> {
         setting("list-text", "150");
     }));
     add("light", Box::new(|_| setting("theme", "light")));
+    add("folder-that-cannot-be-read", Box::new(|a| a.tab().browser.navigate(Location::Local("/nothing/is/here".into()))));
+    add("output-of-a-command", Box::new(|a| {
+        a.tab().browser.navigate(Location::home().join("Documents"));
+        settle();
+        select(&["notes.md"]);
+        crate::files::command("a1");
+        settle();
+        a.change(crate::app::JOBS);
+    }));
+    // Its file has gone.
+    let failed = |list: bool| {
+        Box::new(move |a: &App| {
+            for n in 0..3 {
+                if a.bottom.is_shown(n) {
+                    a.bottom.toggle(n);
+                }
+            }
+            let Location::Local(here) = a.tab().loc() else { return };
+            select(&["script.sh"]);
+            let _ = std::fs::remove_file(here.join("script.sh"));
+            act::run("copy-to-other");
+            settle();
+            if list {
+                a.bottom.open(0);
+            }
+            a.change(crate::app::JOBS);
+        }) as Box<dyn Fn(&App)>
+    };
+    add("transfer-that-failed", failed(false));
+    add("list-with-a-transfer-that-failed", failed(true));
     all
 }
 

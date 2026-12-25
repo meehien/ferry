@@ -64,3 +64,5 @@ embed-resource = "3"
 
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
+# Reads ui/ in tests/interface.rs; the build has it anyway.
+i-slint-compiler = "=1.19.1"

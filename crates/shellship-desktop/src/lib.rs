@@ -7,6 +7,7 @@ pub mod act;
 pub mod app;
 pub mod bars;
 pub mod files;
+pub mod heard;
 pub mod host;
 pub mod icons;
 pub mod list;

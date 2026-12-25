@@ -21,6 +21,14 @@ clap = { version = "4", features = ["derive"] }
 lto = "thin"
 codegen-units = 1
 
+# For the tests (scripts/check.sh): built in a third of the time, and arithmetic that overflows is a fault.
+[profile.tests]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+opt-level = 1
+overflow-checks = true
+
 # With a change for large windows on Windows, see src/backends/win32.rs there.
 [patch.crates-io]
 softbuffer = { path = "vendor/softbuffer" }

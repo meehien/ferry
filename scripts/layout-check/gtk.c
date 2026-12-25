@@ -10,7 +10,7 @@ static FILE *out;
 static GHashTable *said;
 static const char *title = "";
 
-typedef struct { int left, right; char *name; GType type; GtkWidget *parent; } Edge;
+typedef struct { gboolean small; int left, right; char *name; GType type; GtkWidget *parent; } Edge;
 static GArray *edges;
 
 static void say(const char *what, const char *detail) {
@@ -121,7 +121,8 @@ static void look(GtkWidget *w, GtkWidget *window) {
     // Nothing to see, or its place is not calculated yet.
     if (!gtk_widget_get_mapped(w) || gtk_widget_get_opacity(w) == 0 || gtk_widget_get_width(w) <= 0 || gtk_widget_get_height(w) <= 0) return;
     gboolean in_list = within(w, "GtkListItemBase") || within(w, "GtkListItemWidget") || within(w, "GtkColumnViewCellWidget") || within(w, "GtkListBase");
-    if (GTK_IS_LABEL(w) && !in_list && pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(w))) && !within(w, "AdwTab")) {
+    // A path is as long as it is, and its end says what it is.
+    if (GTK_IS_LABEL(w) && *gtk_label_get_text(GTK_LABEL(w)) != '/' && !in_list && pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(w))) && !within(w, "AdwTab")) {
         char *n = name(w);
         say("text is cut", n);
         g_free(n);
@@ -138,7 +139,7 @@ static void look(GtkWidget *w, GtkWidget *window) {
             say("small to click", d);
             g_free(d);
         }
-        Edge e = {(int)r.origin.x, (int)(r.origin.x + r.size.width), n, G_OBJECT_TYPE(w), gtk_widget_get_parent(w)};
+        Edge e = {picture_of(w) != NULL, (int)r.origin.x, (int)(r.origin.x + r.size.width), n, G_OBJECT_TYPE(w), gtk_widget_get_parent(w)};
         if (ABS(own.size.width - r.size.width) < 0.5) g_array_append_val(edges, e);
         else g_free(n);
     }
@@ -179,7 +180,8 @@ static void check(GtkWidget *w, const char *t, gboolean with_edges) {
             // Choices in a row that are centred, such as the themes and the accents, are no column.
             if ((a->type == GTK_TYPE_TOGGLE_BUTTON || b->type == GTK_TYPE_TOGGLE_BUTTON) && a->parent != b->parent) continue;
             // Columns: controls of one kind start at the same place, all end there.
-            if (a->type == b->type && near_to(a->left, b->left) && a->right != b->right) say("left edges differ", d = g_strdup_printf("%s %d / %s %d", a->name, a->left, b->name, b->left));
+            // A small button of a line and a button below the lines are only near by chance.
+            if (a->type == b->type && a->small == b->small && near_to(a->left, b->left) && a->right != b->right) say("left edges differ", d = g_strdup_printf("%s %d / %s %d", a->name, a->left, b->name, b->left));
             g_clear_pointer(&d, g_free);
             if (a->type != GTK_TYPE_CHECK_BUTTON && b->type != GTK_TYPE_CHECK_BUTTON && near_to(a->right, b->right) && a->left != b->left) say("right edges differ", d = g_strdup_printf("%s %d / %s %d", a->name, a->right, b->name, b->right));
             g_free(d);
@@ -216,6 +218,214 @@ static gboolean tick(gpointer data) {
     return TRUE;
 }
 
+/* ---- everything is pressed --------------------------------------------------------------------------------
+   With $PRESS_ACTIONS, a file with the names of all actions, one in each line (scripts/press-everything.sh): does each of
+   them, and presses everything in the main window and in each window that opens. What there is comes from the windows, so
+   that nothing new is forgotten. $PRESS_RESET is a program that brings the files back before each action. */
+
+static GPtrArray *targets; // "" is the main window itself
+static guint at_target;
+static GHashTable *pressed, *kinds;
+static int waits, opened, phase;
+static gboolean is_open, looked, more;
+
+static void line(const char *what, const char *detail) {
+    fprintf(out, "%s\t%s\t%s\n", title && *title ? title : "ShellShip", what, detail);
+    fflush(out);
+}
+
+/* The dialogs of the system for files are not ours: with this library they are only asked for, and nobody answers. */
+#define NO_FILE_DIALOG(name) void name(GtkFileDialog *d, GtkWindow *w, GCancellable *c, GAsyncReadyCallback f, gpointer data) { (void)d, (void)w, (void)c, (void)f, (void)data; if (out) line("press", "asks for a file"); }
+NO_FILE_DIALOG(gtk_file_dialog_open)
+NO_FILE_DIALOG(gtk_file_dialog_open_multiple)
+NO_FILE_DIALOG(gtk_file_dialog_save)
+NO_FILE_DIALOG(gtk_file_dialog_select_folder)
+
+static GtkWidget *main_window(void) {
+    GListModel *all = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(all); i++) {
+        g_autoptr(GtkWidget) w = g_list_model_get_item(all, i);
+        if (ADW_IS_APPLICATION_WINDOW(w)) return w;
+    }
+    return NULL;
+}
+
+static GtkWidget *popover_in(GtkWidget *w) {
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *deeper = popover_in(c);
+        if (deeper) return deeper;
+        if (GTK_IS_POPOVER(c) && gtk_widget_get_mapped(c)) return c;
+    }
+    return NULL;
+}
+
+/* What lies on top: a menu, a window inside the window, or another window. */
+static GtkWidget *on_top(GtkWidget *window) {
+    GListModel *all = gtk_window_get_toplevels();
+    GtkWidget *found = NULL;
+    for (guint i = 0; i < g_list_model_get_n_items(all); i++) {
+        g_autoptr(GtkWidget) w = g_list_model_get_item(all, i);
+        if (w != window && gtk_widget_get_mapped(w)) found = w;
+    }
+    if (!found) found = (GtkWidget *)adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window));
+    GtkWidget *menu = popover_in(found ? found : window);
+    return menu ? menu : found;
+}
+
+static void close_one(GtkWidget *w) {
+    if (GTK_IS_POPOVER(w)) {
+        gtk_popover_popdown(GTK_POPOVER(w));
+        gtk_widget_set_visible(w, FALSE);
+    } else if (ADW_IS_DIALOG(w)) adw_dialog_force_close(ADW_DIALOG(w));
+    else gtk_window_destroy(GTK_WINDOW(w));
+}
+
+static void close_all(GtkWidget *window) {
+    GtkWidget *w;
+    for (int n = 0; n < 20 && (w = on_top(window)); n++) close_one(w);
+}
+
+static gboolean can_press(GtkWidget *w) {
+    if (within(gtk_widget_get_parent(w), "GtkSpinButton") || within(w, "GtkScrollbar") || within(w, "GtkWindowControls")) return FALSE;
+    return GTK_IS_BUTTON(w) || GTK_IS_SWITCH(w) || GTK_IS_DROP_DOWN(w) || GTK_IS_CHECK_BUTTON(w) || GTK_IS_SPIN_BUTTON(w) || is(w, "GtkModelButton") || GTK_IS_TEXT(w) || (GTK_IS_LIST_BOX_ROW(w) && gtk_list_box_row_get_activatable(GTK_LIST_BOX_ROW(w)));
+}
+
+static const char *title_of(GtkWidget *w) {
+    const char *t = NULL;
+    for (; w && !t; w = gtk_widget_get_parent(w)) {
+        if (ADW_IS_DIALOG(w)) t = adw_dialog_get_title(ADW_DIALOG(w));
+        else if (GTK_IS_WINDOW(w)) t = gtk_window_get_title(GTK_WINDOW(w));
+    }
+    return t ? t : "";
+}
+
+/* The first one that was not pressed yet. Of many alike in one place, as the icons to choose from, 25 are enough. */
+static GtkWidget *next_in(GtkWidget *w, const char *scope, char **key) {
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!gtk_widget_get_mapped(c) || gtk_widget_get_opacity(c) == 0 || GTK_IS_POPOVER(c)) continue;
+        if (can_press(c) && gtk_widget_is_sensitive(c)) {
+            char *n = name(c), *k = g_strdup_printf("%s: %s", scope, n);
+            char *kind = g_strdup_printf("%s: %s in %s", scope, G_OBJECT_TYPE_NAME(c), G_OBJECT_TYPE_NAME(gtk_widget_get_parent(c)));
+            int so_many = GPOINTER_TO_INT(g_hash_table_lookup(kinds, kind));
+            g_free(n);
+            if (!g_hash_table_contains(pressed, k) && so_many < 25) {
+                g_hash_table_insert(kinds, kind, GINT_TO_POINTER(so_many + 1));
+                *key = k;
+                return c;
+            }
+            g_free(k), g_free(kind);
+        }
+        GtkWidget *found = next_in(c, scope, key);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* A button that nothing listens to does nothing. */
+static gboolean does_something(GtkWidget *w) {
+    if (!GTK_IS_BUTTON(w) || GTK_IS_TOGGLE_BUTTON(w) || is(w, "GtkModelButton")) return TRUE;
+    if (gtk_actionable_get_action_name(GTK_ACTIONABLE(w))) return TRUE;
+    for (GtkWidget *p = gtk_widget_get_parent(w); p; p = gtk_widget_get_parent(p))
+        if (GTK_IS_MENU_BUTTON(p) || GTK_IS_DROP_DOWN(p)) return TRUE;
+    return g_signal_has_handler_pending(w, g_signal_lookup("clicked", GTK_TYPE_BUTTON), 0, TRUE);
+}
+
+static void press(GtkWidget *w) {
+    if (!does_something(w)) line("a button that does nothing", name(w));
+    if (GTK_IS_TEXT(w)) {
+        if (gtk_editable_get_editable(GTK_EDITABLE(w))) gtk_editable_set_text(GTK_EDITABLE(w), "a");
+        g_signal_emit_by_name(w, "activate");
+    } else if (GTK_IS_SWITCH(w)) gtk_switch_set_active(GTK_SWITCH(w), !gtk_switch_get_active(GTK_SWITCH(w)));
+    else if (GTK_IS_SPIN_BUTTON(w)) gtk_spin_button_spin(GTK_SPIN_BUTTON(w), GTK_SPIN_STEP_FORWARD, 1);
+    else if (GTK_IS_DROP_DOWN(w)) {
+        GListModel *m = gtk_drop_down_get_model(GTK_DROP_DOWN(w));
+        guint n = m ? g_list_model_get_n_items(m) : 0;
+        if (n > 1) gtk_drop_down_set_selected(GTK_DROP_DOWN(w), (gtk_drop_down_get_selected(GTK_DROP_DOWN(w)) + 1) % n);
+    } else if (GTK_IS_BUTTON(w) || is(w, "GtkModelButton")) g_signal_emit_by_name(w, "clicked");
+    else gtk_widget_activate(w);
+}
+
+static gboolean next_target(GtkWidget *window) {
+    close_all(window);
+    is_open = looked = more = FALSE;
+    opened = 0;
+    if (++at_target < targets->len) return TRUE;
+    title = "all";
+    line("pressed", g_strdup_printf("%u elements and %u actions", g_hash_table_size(pressed), targets->len - 1));
+    _exit(0);
+}
+
+static gboolean step(gpointer data) {
+    (void)data;
+    GtkWidget *window = gtk_is_initialized() && g_type_from_name("AdwApplicationWindow") ? main_window() : NULL;
+    // The first second is for the folders and the first pictures.
+    static int begun;
+    if (!window || !gtk_widget_get_mapped(window) || ++begun < 25) return TRUE;
+    const char *action = g_ptr_array_index(targets, at_target);
+    if (!is_open) {
+        // Back to the files as they were, wherever the last one has gone, and all of them selected.
+        const char *reset = getenv("PRESS_RESET");
+        if (phase == 0) {
+            if (opened++ == 0 && reset) (void)!system(reset);
+            gtk_widget_activate_action(window, "win.go-home", NULL);
+            gtk_widget_activate_action(window, "win.reload", NULL);
+        }
+        if (++phase < 8) return TRUE;
+        if (phase == 8) {
+            gtk_widget_activate_action(window, "win.select-all", NULL);
+            return TRUE;
+        }
+        phase = 0;
+        is_open = TRUE, looked = more = FALSE, waits = 0;
+        title = "action";
+        if (!*action) return TRUE;
+        line("press", action);
+        char *plain = NULL;
+        GVariant *value = NULL;
+        g_action_parse_detailed_name(action, &plain, &value, NULL);
+        if (!plain || !g_action_group_has_action(G_ACTION_GROUP(window), plain)) {
+            line("an action that is not there", action);
+            return next_target(window);
+        }
+        if (g_action_group_get_action_enabled(G_ACTION_GROUP(window), plain)) g_action_group_activate_action(G_ACTION_GROUP(window), plain, value);
+        else line("disabled", action);
+        return TRUE;
+    }
+    GtkWidget *top = on_top(window);
+    if (!top && *action) {
+        // It takes a moment, and some have no window. One that was closed by a button is opened again for the others.
+        if (++waits < 5) return TRUE;
+        if (!more || opened > 60) return next_target(window);
+        is_open = FALSE;
+        return TRUE;
+    }
+    GtkWidget *scope = top ? top : window;
+    if (!looked) {
+        // Drawn, and at its place.
+        if (++waits < 5) return TRUE;
+        tick(NULL);
+        looked = TRUE;
+    }
+    char *key = NULL, *where = g_strdup_printf("%s%s", title_of(scope), GTK_IS_POPOVER(scope) ? " (menu)" : "");
+    GtkWidget *w = next_in(scope, where, &key);
+    if (w) {
+        title = where;
+        line("press", key);
+        g_hash_table_add(pressed, key);
+        more = TRUE, waits = 0;
+        press(w);
+        looked = on_top(window) == top;
+        return TRUE;
+    }
+    if (top) {
+        // All of it is done; what is below it goes on.
+        close_one(top);
+        looked = FALSE, waits = 0, more = FALSE;
+        return TRUE;
+    }
+    return next_target(window);
+}
+
 __attribute__((constructor)) static void start(void) {
     const char *file = getenv("LAYOUT_CHECK");
     char exe[256] = "";
@@ -223,5 +433,15 @@ __attribute__((constructor)) static void start(void) {
     out = fopen(file, "a");
     if (!out) return;
     said = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    g_timeout_add(250, tick, NULL);
+    char *actions = NULL;
+    if (!getenv("PRESS_ACTIONS") || !g_file_get_contents(getenv("PRESS_ACTIONS"), &actions, NULL, NULL)) {
+        g_timeout_add(250, tick, NULL);
+        return;
+    }
+    targets = g_ptr_array_new();
+    g_ptr_array_add(targets, "");
+    for (char **l = g_strsplit(g_strstrip(actions), "\n", -1); *l; l++) g_ptr_array_add(targets, *l);
+    pressed = g_hash_table_new(g_str_hash, g_str_equal);
+    kinds = g_hash_table_new(g_str_hash, g_str_equal);
+    g_timeout_add(40, step, NULL);
 }

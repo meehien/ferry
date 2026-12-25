@@ -71,4 +71,5 @@ private:
     QLabel *m_message;
     QPushButton *m_save;
     QPushButton *m_delete;
+    QPushButton *m_copy;
 };

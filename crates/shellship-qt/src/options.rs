@@ -187,14 +187,15 @@ pub unsafe extern "C" fn shellship_site_show(label: *const c_char) {
 }
 
 /// The connection shown: label (empty: a new one), title, whether it changed,
-/// whether there are changes that closing the window would lose, and whether it is a saved one.
+/// whether there are changes that closing the window would lose, whether it is a saved one, and
+/// whether it can be duplicated.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_site_state() -> *mut c_char {
     let flag = |b: bool| if b { "1" } else { "0" };
     edit(|e| {
         let unsaved = e.unsaved() > 0;
         let d = e.draft();
-        out([d.label().unwrap_or_default(), &d.title(), flag(d.changed()), flag(unsaved), flag(d.saved())].join(FIELD))
+        out([d.label().unwrap_or_default(), &d.title(), flag(d.changed()), flag(unsaved), flag(d.saved()), flag(d.can_be_copied())].join(FIELD))
     })
 }
 

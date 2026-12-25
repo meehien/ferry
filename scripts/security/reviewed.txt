@@ -97,6 +97,8 @@ crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Forget the key of 
 crates/shellship-desktop/src/sheets/settings.rs	if sure(&format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
 crates/shellship-desktop/src/sheets/small.rs	if sure(&title, &text, btn("apply", "Apply to All").danger()).await {
 crates/shellship-desktop/src/shots.rs	println!("{}", file.display());
+crates/shellship-desktop/src/stage.rs	std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+crates/shellship-desktop/src/stage.rs	let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
 crates/shellship-desktop/src/stage.rs	let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", passphrase, "-C", "me@computer", "-f"]).arg(home.join(".ssh").join(name)).stdin(std::process::Stdio::null()).status();
 crates/shellship-desktop/src/stage.rs	let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
 crates/shellship-desktop/src/stage.rs	unsafe: 1
@@ -157,7 +159,7 @@ crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
 crates/shellship-qt/src/actions.rs	unsafe: 12
 crates/shellship-qt/src/commands.rs	unsafe: 28
 crates/shellship-qt/src/exec.rs	unsafe: 2
-crates/shellship-qt/src/ffi.rs	unsafe: 72
+crates/shellship-qt/src/ffi.rs	unsafe: 68
 crates/shellship-qt/src/keys.rs	unsafe: 56
 crates/shellship-qt/src/layout.rs	unsafe: 6
 crates/shellship-qt/src/log.rs	unsafe: 18

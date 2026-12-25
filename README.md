@@ -170,7 +170,7 @@ The default direction is to the server (`--direction to-local` and `both` are th
 - Without a terminal nothing is ever asked: a login that needs a password ends with 3. `--batch` does the same in a terminal.
 
 ## Tests and benchmarks
-    cargo test -p shellship-desktop --features shots      # the windows for Windows and macOS: their layout, and clicks on them
+    scripts/check.sh [static|all]      # everything after a change, see docs/testing.md
     docker build -t shellship-dev docker/
     docker run --rm -v "$PWD:/src" -w /src shellship-dev scripts/test-integration.sh
     docker run --rm --cap-add NET_ADMIN -v "$PWD:/src" -w /src shellship-dev scripts/bench.sh [local lan wan50 wan150]

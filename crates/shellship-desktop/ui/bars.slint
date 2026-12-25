@@ -268,6 +268,12 @@ export component Sidebar inherits Rectangle {
                 }
                 if p.connected: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: C.good; } }
             }
+            if !p.header: Rectangle {
+                accessible-role: list-item;
+                accessible-label: p.title;
+                accessible-description: p.detail;
+                accessible-action-default => { Act.place(i, false); }
+            }
             ta := TouchArea {
                 enabled: !p.header;
                 pointer-event(e) => {
@@ -353,7 +359,7 @@ export component Bottom inherits Rectangle {
                         padding-right: M.unit;
                         spacing: 2px;
                         if p.closes && M.mac: VerticalLayout { alignment: center; LineButton { tip: "Close"; clicked => { Act.panel-close(i); } } }
-                        Label { text: p.title; color: i == root.current ? C.text : pt.has-hover ? C.text : C.secondary; font-weight: i == root.current ? 600 : 400; }
+                        Label { text: p.title; color: i == root.current ? C.text : pt.has-hover ? C.text : C.secondary; font-weight: i == root.current ? 600 : 400; overflow: elide; may-elide: true; min-width: min(self.preferred-width, 32px); }
                         if p.closes && !M.mac: VerticalLayout { alignment: center; LineButton { tip: "Close"; clicked => { Act.panel-close(i); } } }
                     }
                 }
@@ -375,11 +381,11 @@ export component Bottom inherits Rectangle {
                 changed tick => { self.down(); }
                 changed content-height => { self.down(); }
                 for l in lines: Rectangle {
-                    height: 20px;
-                    HorizontalLayout {
+                    height: max(20px, one.preferred-height + 4px);
+                    one := HorizontalLayout {
                         padding-left: 2 * M.unit;
                         padding-right: 2 * M.unit;
-                        Label { text: l.detail; font-family: M.mono; font-size: M.small; color: l.mark == 2 ? C.bad : C.text; }
+                        Label { wrap: word-wrap; text: l.detail; font-family: M.mono; font-size: M.small; color: l.mark == 2 ? C.bad : C.text; }
                     }
                 }
             }

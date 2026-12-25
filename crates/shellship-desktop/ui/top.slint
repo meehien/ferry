@@ -39,8 +39,8 @@ export component MacButtons inherits Rectangle {
         accessible-role: button;
         accessible-label: "Close (Esc)";
         accessible-action-default => { root.clicked(); }
-        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: ta.pressed ? #bf4943 : #ff5f57; }
-        if ta.has-hover: Picture { name: "close"; size: 10px; tone: #4d0000; }
+        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: ta.pressed ? C.mac-close-pressed : C.mac-close; }
+        if ta.has-hover: Picture { name: "close"; size: 10px; tone: C.on-mac-close; }
         ta := TouchArea { clicked => { root.clicked(); } }
     }
     for i in 2: Rectangle { x: 34px + i * 20px; width: 12px; height: 12px; border-radius: 6px; background: C.tint-strong; }

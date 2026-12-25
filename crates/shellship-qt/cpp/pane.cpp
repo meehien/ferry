@@ -1,5 +1,6 @@
 #include "pane.h"
 
+#include <QCoreApplication>
 #include <QApplication>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -119,7 +120,9 @@ void Pane::applyLook() {
     for (int i = 0; i < m_tabs->count(); ++i)
         if (QWidget *close = closeButton(i))
             close->resize(close->sizeHint());
-    m_tabs->update();
+    // And so does their place, which the bar only calculates when it lays out its tabs.
+    QEvent changed(QEvent::StyleChange);
+    QCoreApplication::sendEvent(m_tabs, &changed);
 }
 
 QWidget *Pane::closeButton(int tab) const {

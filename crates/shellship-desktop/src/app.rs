@@ -469,7 +469,6 @@ impl App {
         c.set_faint(of("--shellship-faint"));
         c.set_bar(of("--shellship-bar"));
         c.set_line(of("--shellship-line"));
-        c.set_column_line(of("--shellship-column-line"));
         c.set_other_selection(of("--shellship-inactive-selection"));
         c.set_icon(of("--shellship-icon"));
         c.set_hover(of("--shellship-hover"));

@@ -33,6 +33,7 @@ struct Window {
     error: gtk::Label,
     save: gtk::Button,
     delete: gtk::Button,
+    copy: gtk::Button,
     /// The list is being filled: its selection is not the user's.
     filling: std::cell::Cell<bool>,
 }
@@ -151,6 +152,7 @@ fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
         error: gtk::Label::builder().css_classes(["error"]).xalign(0.0).wrap(true).hexpand(true).build(),
         save,
         delete,
+        copy,
         filling: Default::default(),
     });
     layout::escape(&w.search, &w.dialog);
@@ -170,7 +172,7 @@ fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
 
     // The form, and what to do with it.
     let actions = gtk::Box::builder().spacing(layout::units(1)).margin_start(layout::units(2)).margin_end(layout::units(2)).margin_top(layout::units(1)).margin_bottom(layout::units(1)).build();
-    for b in [w.error.upcast_ref::<gtk::Widget>(), w.delete.upcast_ref(), copy.upcast_ref(), w.save.upcast_ref(), connect.upcast_ref()] {
+    for b in [w.error.upcast_ref::<gtk::Widget>(), w.delete.upcast_ref(), w.copy.upcast_ref(), w.save.upcast_ref(), connect.upcast_ref()] {
         actions.append(b);
     }
     let view = adw::ToolbarView::builder().content(&w.form).bottom_bar_style(adw::ToolbarStyle::RaisedBorder).build();
@@ -212,7 +214,7 @@ fn window(ctx: &Rc<Ctx>, editor: Editor) -> adw::Dialog {
     }))));
     w.split.add_controller(keys);
     let f = on(Window::duplicate);
-    copy.connect_clicked(move |_| f());
+    w.copy.connect_clicked(move |_| f());
     let f = on(|w| w.show(None));
     new.connect_clicked(move |_| f());
     let f = on(Window::ask_delete);
@@ -448,6 +450,7 @@ impl Window {
         self.content.set_title(&d.title());
         self.save.set_sensitive(d.changed());
         self.delete.set_sensitive(d.saved());
+        self.copy.set_sensitive(d.can_be_copied());
     }
 
     /// Keep the values of the form; None: something in it is wrong, and shown.

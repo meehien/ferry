@@ -583,6 +583,8 @@ void TabView::rebuildPathBar() {
             if (!last)
                 navigate(enc);
         });
+        // “/” alone would be a narrow one.
+        b->setMinimumWidth(b->sizeHint().height());
         m_crumbs->addWidget(b);
     }
 }

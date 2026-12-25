@@ -272,6 +272,11 @@ component SideList inherits Rectangle {
         for e[i] in rows: Rectangle {
             height: row-height;
             background: e.selected ? C.other-selection : ta.has-hover ? C.tint : transparent;
+            accessible-role: list-item;
+            accessible-label: e.name;
+            accessible-item-selected: e.selected;
+            accessible-item-index: i;
+            accessible-action-default => { Act.side-row(pane, after, i, false); }
             HorizontalLayout {
                 padding-left: 1.5 * M.unit;
                 padding-right: M.unit;
@@ -468,6 +473,11 @@ export component PaneView inherits Rectangle {
                                     height: parent.height - 6px;
                                     border-radius: M.radius;
                                     background: e.selected ? (p.active ? C.accent : C.other-selection) : gt.has-hover ? C.tint : transparent;
+                                    accessible-role: list-item;
+                                    accessible-label: e.name;
+                                    accessible-item-selected: e.selected;
+                                    accessible-item-index: i;
+                                    accessible-action-default => { Act.open(root.n, i); }
                                     border-width: e.current && p.active && !e.selected ? 1px : 0;
                                     border-color: C.accent-text;
                                     Picture { y: 6px; name: e.icon; size: 48px; tone: e.selected && p.active ? C.on-accent : C.icon; }

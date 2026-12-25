@@ -362,6 +362,10 @@ impl Bottom {
         }
     }
 
+    pub fn has_output(&self) -> bool {
+        !self.outputs.borrow().is_empty()
+    }
+
     pub fn close_output(&self, n: usize) {
         if n < 2 || n - 2 >= self.outputs.borrow().len() {
             return;

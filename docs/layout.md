@@ -50,6 +50,8 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 
     cargo test --release -p shellship-desktop --features shots --test layout
 
+[testing.md](testing.md) has the other tests and the one command for all of them.
+
 `shellship-shots` makes a picture of each of them: `cargo run --release -p shellship-desktop --features shots --bin shellship-shots -- FOLDER [scale] [width] [height] [name]`.
 
 ## The check of the GTK and Qt versions

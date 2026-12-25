@@ -244,7 +244,7 @@ impl Sheet for Window {
             rows: Row::options(&d.rows()),
             status,
             bad,
-            left: vec![sign("remove", "trash", "Delete").when(d.saved()), sign("copy", "copy", "Duplicate")],
+            left: vec![sign("remove", "trash", "Delete").when(d.saved()), sign("copy", "copy", "Duplicate").when(d.can_be_copied())],
             right: vec![btn("close", "Close"), btn("save", "Save").when(d.changed()), btn("connect", "Connect").primary()],
             ..View::default()
         }

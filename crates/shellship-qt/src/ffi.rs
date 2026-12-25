@@ -359,11 +359,6 @@ pub extern "C" fn shellship_browser_reload(id: u64) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn shellship_browser_can_go_back(id: u64) -> bool {
-    browser(id).is_some_and(|b| b.can_go_back())
-}
-
 /// Open listing entry `i`: a folder is entered (returns null); a file's
 /// encoded location is returned.
 #[unsafe(no_mangle)]
@@ -519,12 +514,6 @@ pub extern "C" fn shellship_format_time(secs: i64) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_format_mode(mode: u32, is_dir: bool, is_link: bool) -> *mut c_char {
     out(FileEntry { mode: Some(mode), is_dir, is_link, ..Default::default() }.perms())
-}
-
-/// Name order: case-insensitive, numbers by value (file2 < file10).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_natural_cmp(a: *const c_char, b: *const c_char) -> i32 {
-    shellship_model::fmt::natural(&unsafe { arg(a) }, &unsafe { arg(b) }) as i32
 }
 
 /// A switch among the settings, by its option id ("show-hidden", "folders-first").

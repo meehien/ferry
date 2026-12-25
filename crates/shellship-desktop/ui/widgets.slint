@@ -1,5 +1,6 @@
 import { C, M, Label, Picture, TipOn } from "theme.slint";
 import { Btn } from "types.slint";
+import { Act } from "act.slint";
 
 // What is pressed: takes the pointer, the keyboard (Tab, Space, Return) and shows a tooltip.
 export component Press {
@@ -136,6 +137,7 @@ export component Switch inherits Rectangle {
     accessible-role: switch;
     accessible-label: label;
     accessible-checked: on;
+    accessible-enabled: enabled;
     accessible-action-default => { if (enabled) { toggled(); } }
     Rectangle {
         height: 20px;
@@ -183,6 +185,7 @@ export component Check inherits Rectangle {
     accessible-role: checkbox;
     accessible-label: label;
     accessible-checked: on;
+    accessible-enabled: enabled;
     accessible-action-default => { if (enabled) { toggled(); } }
     lay := HorizontalLayout {
         alignment: root.text == "" ? center : start;
@@ -317,6 +320,7 @@ export component Field inherits Rectangle {
             }
             key-pressed(e) => { root.key(e) }
             changed has-focus => {
+                if (self.has-focus) { Act.field(); }
                 if (!self.has-focus) {
                     self.shift = 0;
                     if (root.dirty) { root.dirty = false; root.commit(self.text); }
@@ -339,7 +343,7 @@ export component Info inherits Rectangle {
     in property <string> text;
     width: 24px;
     height: 24px;
-    accessible-role: button;
+    accessible-role: image;
     accessible-label: "About this";
     accessible-description: text;
     Picture { name: "info"; size: 14px; tone: ta.has-hover ? C.text : C.faint; }

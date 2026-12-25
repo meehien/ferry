@@ -18,7 +18,6 @@ export global C {
     in property <color> faint: #727272;
     in property <color> bar: #262626;
     in property <color> line: #141414;
-    in property <color> column-line: #191919;
     in property <color> other-selection: #464646;
     in property <color> icon: #b0b0b0;
     in property <color> hover: #dedede0a;
@@ -31,9 +30,19 @@ export global C {
     out property <color> bad: dark ? #f0716f : #c01c28;
     out property <color> good: dark ? #6cc785 : #1a7f37;
     out property <color> danger: #c42b1c;
+    out property <color> warning: #e5a50a;
+    out property <color> toast: dark ? #454545 : #303030;
+    out property <color> on-toast: #ffffff;
+    // Over the window while another one is on top, and around what lies above the rest
+    out property <color> shade: #00000059;
+    out property <color> shadow: #00000070;
+    // The button that closes a window on macOS
+    out property <color> mac-close: #ff5f57;
+    out property <color> mac-close-pressed: #bf4943;
+    out property <color> on-mac-close: #4d0000;
 }
 
-// One unit is the space between things that belong together; groups are two apart (docs/ui-rules.md).
+// One unit is the space between things that belong together; groups are two apart (docs/layout.md).
 export global M {
     in property <length> unit: 6px;
     in property <length> font: 13px;

@@ -216,6 +216,9 @@ export component AppWindow inherits Window {
                     spacing: 2 * M.unit;
                     alignment: end;
                     if root.keeping != "": Rectangle {
+                        accessible-role: button;
+                        accessible-label: root.keeping;
+                        accessible-action-default => { Act.run("saved"); }
                         kt := Press { keys: false; tip: "Saved Syncs and Searches"; clicked => { Act.run("saved"); } }
                         HorizontalLayout {
                             padding-left: M.unit;
@@ -226,6 +229,9 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.summary != "": Rectangle {
+                        accessible-role: button;
+                        accessible-label: root.summary;
+                        accessible-action-default => { Act.run("show-transfers"); }
                         Press { keys: false; tip: "Transfers"; clicked => { Act.run("show-transfers"); } }
                         HorizontalLayout {
                             padding-left: M.unit;
@@ -245,7 +251,7 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
-            background: #00000059;
+            background: C.shade;
             Grip { on: root.blend; reach: root.title-height; }
             Rectangle {
                 y: root.title-height;
@@ -266,15 +272,15 @@ export component AppWindow inherits Window {
             y: root.height - self.height - 40px;
             width: min(root.width - 40px, tl.preferred-width);
             height: tl.preferred-height;
-            background: C.dark ? #454545 : #303030;
+            background: C.toast;
             border-radius: 8px;
             drop-shadow-blur: 14px;
-            drop-shadow-color: #00000070;
+            drop-shadow-color: C.shadow;
             tl := HorizontalLayout {
                 padding: 1.5 * M.unit;
                 padding-left: 2.5 * M.unit;
                 padding-right: 2.5 * M.unit;
-                Label { text: root.toast; color: white; wrap: word-wrap; accessible-live-region: polite; }
+                Label { text: root.toast; color: C.on-toast; wrap: word-wrap; accessible-live-region: polite; }
             }
             TouchArea { clicked => { Act.toast(); } }
         }
@@ -311,7 +317,7 @@ export component AppWindow inherits Window {
             border-color: C.border;
             border-radius: 5px;
             drop-shadow-blur: 8px;
-            drop-shadow-color: #00000060;
+            drop-shadow-color: C.shadow;
             one := Text { visible: false; text: Tip.text; font-size: M.small; }
             tip := Label { x: 9px; y: 5px; width: parent.width - 18px; text: Tip.text; font-size: M.small; wrap: word-wrap; height: self.preferred-height; }
         }

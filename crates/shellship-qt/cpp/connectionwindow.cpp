@@ -193,7 +193,7 @@ QWidget *ConnectionWindow::formSide() {
     l->addWidget(m_message);
 
     m_delete = ui::button("edit-delete", tr("Delete"), side);
-    auto *copy = ui::button("edit-copy", tr("Duplicate"), side);
+    m_copy = ui::button("edit-copy", tr("Duplicate"), side);
     auto *buttons = ui::closing(this);
     QPushButton *go = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
     go->setIcon(QIcon::fromTheme(QStringLiteral("network-connect")));
@@ -201,9 +201,9 @@ QWidget *ConnectionWindow::formSide() {
     m_save = buttons->addButton(tr("Save"), QDialogButtonBox::ApplyRole);
     m_save->setIcon(QIcon::fromTheme(QStringLiteral("document-save")));
     m_save->setAutoDefault(false);
-    l->addLayout(ui::bottom({m_delete, copy}, buttons));
+    l->addLayout(ui::bottom({m_delete, m_copy}, buttons));
     connect(m_delete, &QPushButton::clicked, this, &ConnectionWindow::remove);
-    connect(copy, &QPushButton::clicked, this, &ConnectionWindow::duplicate);
+    connect(m_copy, &QPushButton::clicked, this, &ConnectionWindow::duplicate);
     connect(m_save, &QPushButton::clicked, this, &ConnectionWindow::save);
     connect(go, &QPushButton::clicked, this, &ConnectionWindow::connectNow);
     return side;
@@ -335,6 +335,7 @@ void ConnectionWindow::showState() {
     m_title->setText(s.value(1));
     m_save->setEnabled(s.value(2) == QLatin1String("1"));
     m_delete->setEnabled(s.value(4) == QLatin1String("1"));
+    m_copy->setEnabled(s.value(5) == QLatin1String("1"));
 }
 
 void ConnectionWindow::showSite(const QString &label) {

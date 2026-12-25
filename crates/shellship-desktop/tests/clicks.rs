@@ -507,7 +507,9 @@ fn hover_texts(s: &Stage) {
         heard(&Event::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x.into(), y.into()) });
         stage::point(&s.window, x, y);
     };
-    let comes = || (0..20).any(|_| {
+    // The time that the pointer rests is what counts here.
+    let comes = || (0..120).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
         stage::settle();
         tip().get_shown()
     });

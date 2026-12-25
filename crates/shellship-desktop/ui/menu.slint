@@ -95,7 +95,7 @@ export component MenuPanel inherits Rectangle {
     border-radius: 7px;
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 4px;
-    drop-shadow-color: #00000070;
+    drop-shadow-color: C.shadow;
     // Submenus open beside it.
     init => { Act.menu-place(root.level, root.x, root.y, root.width); }
     changed x => { Act.menu-place(root.level, root.x, root.y, root.width); }
