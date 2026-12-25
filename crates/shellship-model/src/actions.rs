@@ -400,22 +400,20 @@ pub fn tab_menu() -> Vec<Entry> {
 #[must_use]
 pub fn new_tab_menu(remote: bool) -> Vec<Entry> {
     let mut m = vec![named("new-tab", if remote { "Duplicate Connection" } else { "Duplicate Tab" }), act("connect")];
-    if !sites::pinned().is_empty() {
-        m.extend([Entry::Line, Entry::Own("pinned-connections")]);
+    if !sites::top().is_empty() {
+        m.extend([Entry::Line, Entry::Own("new-tab-connections")]);
     }
     m
 }
 
-/// The connections of a menu: "top-connections", "pinned-connections", or "connections" for all of them below the names
+/// The connections of a menu: "top-connections", "new-tab-connections", or "connections" for all of them below the names
 /// of their groups.
 #[must_use]
 pub fn connections(which: &str) -> Vec<Entry> {
     let one = |s: sites::Site| Entry::Site(Box::new(s));
-    if which == "top-connections" {
+    // The "+" has the same ones as the menu, but opens them in a new tab.
+    if matches!(which, "top-connections" | "new-tab-connections") {
         return sites::top().into_iter().map(one).collect();
-    }
-    if which == "pinned-connections" {
-        return sites::pinned().into_iter().map(one).collect();
     }
     let (mut m, mut group) = (Vec::new(), String::new());
     // Those without a group come first.
@@ -654,8 +652,8 @@ mod tests {
             crate::sites::visited("a");
             crate::sites::pin(&crate::vfs::Server::new("b"), true);
             assert_eq!(button(), "manage-connections connect - b* a - connections");
-            assert_eq!(text(new_tab_menu(true)), "new-tab connect - pinned-connections");
-            assert_eq!(text(connections("pinned-connections")), "b*");
+            assert_eq!(text(new_tab_menu(true)), "new-tab connect - new-tab-connections");
+            assert_eq!(text(connections("new-tab-connections")), "b* a");
             assert_eq!(text(connections("connections")), "c [Work] a [Work / Web] b* [~/.ssh/config] alias");
         });
         crate::sites::tests::alone("", |_| {

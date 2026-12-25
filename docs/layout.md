@@ -35,10 +35,18 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 - An empty list says so in a few words.
 - Questions and warnings say what is going to happen.
 
+## Where things are
+
+`crates/shellship-model/src/arrange.rs` says where the parts of the window are, for all front ends. Each of them asks there and only draws the parts with its own widgets. The checks below measure the result.
+
+- ☰ is at the end of the toolbar, also while there is a menu bar. The title bar has it when the toolbar is hidden.
+- The icon of the program is as large as the icons beside it, or as the text in the menu bar.
+- "+" is beside the last tab. When the tabs need all the room, it is at the end of the row.
+
 ## When there is no room
 
 - A text of more than one line goes on in the next one. Only what is in a column, a list or a title is shortened.
-- The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end. ☰ is the last one, before the buttons of the window.
+- The toolbar shows only icons when its texts do not fit, and what is left goes into a menu at its end. ☰ is always the last one, before the buttons of the window.
 - What closes a window, a tab or a panel is where the system has it: on the left on macOS (the windows inside the main one have its round buttons too), and on the right on Windows and Linux.
 - A tab is as high and as round as the other buttons, with the line of the pane in use inside it. The tabs of a pane share its whole width in the flat theme. In the other themes each is as wide as its name. A switch in the settings changes that for any theme (`theme::wide_tabs`).
 - The path loses its first folders. They are in a menu in front of it.

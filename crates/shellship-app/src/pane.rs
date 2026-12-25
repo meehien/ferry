@@ -14,6 +14,7 @@ use crate::fmt;
 use crate::settings::{self, Change};
 use crate::vfs::{self, FileEntry, Location, Server};
 use shellship_model::actions::{self, Facts};
+use shellship_model::arrange;
 use shellship_model::history::{Narrow, TypeAhead};
 use shellship_model::sizes::Sizes;
 use shellship_model::tablook::{self, Look as TabLook};
@@ -303,7 +304,8 @@ impl Pane {
         };
         width();
         settings::listen(move |change| change != Change::Theme || width());
-        root.append(&bar);
+        let row = gtk::Overlay::builder().child(&bar).build();
+        root.append(&row);
         root.append(&view);
         root.append(&status);
         crate::menus::on_status_bar(&status);
@@ -327,7 +329,16 @@ impl Pane {
             b.set_popover(Some(&popover));
         });
         crate::layout::quiet(&add);
-        bar.set_end_action_widget(Some(&add));
+        // Its place at the end of the row is kept free of tabs, and it is beside the last one while there is more room.
+        let kept = gtk::Box::builder().width_request(PLUS + GAP).build();
+        bar.set_end_action_widget(Some(&kept));
+        add.set_widget_name("new-tab");
+        row.add_overlay(&add);
+        row.connect_get_child_position(|row, add| {
+            let (_, height, ..) = add.measure(gtk::Orientation::Vertical, -1);
+            let place = arrange::new_tab(row.child().and_then(|bar| last_tab_end(&bar, row.upcast_ref())), GAP, row.width() - GAP, PLUS, GAP);
+            Some(gdk::Rectangle::new(place, (row.height() - height) / 2, PLUS, height))
+        });
         // Double-click on the bar's empty space: the same menu, at the pointer.
         let dbl = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
         dbl.connect_pressed(move |g, n, x, y| {
@@ -1933,7 +1944,7 @@ impl Tab {
             if look.rgb().is_some() {
                 child.add_css_class(&format!("tab-{}", look.colour));
             }
-            if let Some(bar) = child.ancestor(adw::TabView::static_type()).and_then(|v| v.prev_sibling()).and_downcast::<adw::TabBar>() {
+            if let Some(bar) = child.ancestor(adw::TabView::static_type()).and_then(|v| v.prev_sibling()).and_then(|row| row.first_child()).and_downcast::<adw::TabBar>() {
                 colour_tabs(bar.upcast_ref());
             }
         }
@@ -2572,6 +2583,18 @@ fn left_align_titles(bar: &adw::TabBar) {
         }
     }
     walk(bar.upcast_ref());
+}
+
+/// The width of the "+" beside the tabs, and its distance from them (style.css).
+const PLUS: i32 = 28;
+const GAP: i32 = 3;
+
+/// The right edge of the last tab in `row`.
+fn last_tab_end(w: &gtk::Widget, row: &gtk::Widget) -> Option<i32> {
+    if w.type_().name() == "AdwTab" {
+        return w.compute_bounds(row).filter(|b| w.is_mapped() && b.width() > 0.0).map(|b| (b.x() + b.width()).round() as i32);
+    }
+    std::iter::successors(w.first_child(), |c| c.next_sibling()).filter_map(|c| last_tab_end(&c, row)).max()
 }
 
 /// Each tab gets the class for the colour of its page.

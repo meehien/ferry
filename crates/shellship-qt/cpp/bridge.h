@@ -402,6 +402,10 @@ void shellship_save_window(int32_t width, int32_t height, bool maximized, const 
 // end, heading (title), site (label, title, pinned), own (name) and line.
 enum { SHELLSHIP_MENU_FILES = 1, SHELLSHIP_MENU_FOLDERS = 2, SHELLSHIP_MENU_LINK = 4, SHELLSHIP_MENU_ARCHIVE = 8, SHELLSHIP_MENU_REMOTE = 16 };
 bool shellship_wide_tabs(void); // of the theme
+// Where things are, for all front ends (arrange.rs).
+bool shellship_menu_button_in_toolbar(bool toolbar, bool menu_bar);
+int32_t shellship_program_icon(bool beside_tools, int32_t tool, int32_t text);
+int32_t shellship_new_tab_place(int32_t tabs, int32_t start, int32_t end, int32_t width, int32_t gap); // tabs < 0: none
 char *shellship_tip(const char *text, const char *id); // "text (Ctrl+R)"
 char *shellship_hidden_items(uint32_t n);
 char *shellship_action(const char *id);

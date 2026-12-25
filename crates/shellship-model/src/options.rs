@@ -214,7 +214,7 @@ pub static OPTIONS: LazyLock<Vec<Opt>> = LazyLock::new(|| {
     ]
 });
 
-/// The menus are in the menu bar or at the end of the toolbar, so one of the two is always there. macOS has them at
+/// The menus are in the menu bar and at the end of the toolbar, so one of the two is always there. macOS has them at
 /// the top of the screen.
 pub fn show_bars(s: &mut Settings, tools: Option<bool>, menus: Option<bool>) {
     let t = &mut s.toolbar;

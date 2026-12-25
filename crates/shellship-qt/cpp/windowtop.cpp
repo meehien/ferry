@@ -16,6 +16,7 @@
 #include <QToolButton>
 #include <QWindow>
 
+#include "bridge.h"
 #include "layout.h"
 #include "toolbar.h"
 
@@ -93,9 +94,11 @@ QString sides(bool left) {
 bool isLarge(const QWidget *w) { return w->windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen); }
 } // namespace
 
-QWidget *programIcon(QWidget *parent) {
+QWidget *programIcon(QWidget *parent, bool besideTools) {
     auto *l = new QLabel(parent);
-    l->setPixmap(parent->window()->windowIcon().pixmap(16));
+    l->setObjectName(QStringLiteral("program-icon"));
+    const int size = shellship_program_icon(besideTools, ui::icon(), ui::line());
+    l->setPixmap(parent->window()->windowIcon().pixmap(QSize(size, size), parent->devicePixelRatio()));
     l->setContentsMargins(ui::unit(), 0, ui::unit() / 2, 0);
     // The window is moved by it, as by the rest of the bar.
     l->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -185,7 +188,7 @@ QWidget *WindowTop::buttons(bool left, QWidget *parent) {
         row->addWidget(b, 0, Qt::AlignVCenter);
     }
     if (left)
-        row->addWidget(programIcon(box), 0, Qt::AlignVCenter);
+        row->addWidget(programIcon(box, parent != m_menu), 0, Qt::AlignVCenter);
     m_made << box;
     return box;
 }

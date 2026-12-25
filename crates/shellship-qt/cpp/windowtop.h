@@ -16,7 +16,7 @@ class QToolButton;
 class QWidget;
 
 // ShellShip's icon, at the left end of the bar on top.
-QWidget *programIcon(QWidget *parent);
+QWidget *programIcon(QWidget *parent, bool besideTools);
 
 class WindowTop : public QObject {
     Q_OBJECT

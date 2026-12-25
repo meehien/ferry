@@ -77,8 +77,11 @@ private:
     void showDrop(bool on);
     void updateStatus();
 
+    // "+" goes beside the last tab.
+    void placeAdd();
+
     QTabBar *m_tabs;
-    QToolButton *m_add;
+    QToolButton *m_add = nullptr;
     QStackedWidget *m_stack;
     QLabel *m_status;
     bool m_active = false;

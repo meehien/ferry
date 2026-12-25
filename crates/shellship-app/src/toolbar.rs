@@ -12,6 +12,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use shellship_model::actions::tip;
+use shellship_model::arrange::{self, MenuButton};
 use shellship_model::toolbar::{self, Item, Kind, MenuLine, Payload, apply_drop};
 
 use crate::icons;
@@ -220,10 +221,9 @@ fn bars(layout: &ToolbarLayout) -> Bars {
     let menus = layout.gtk_menu_bar.then(menu_bar);
     let on_top = layout.visible && layout.position == "top";
     let mut b = Bars { top: vec![title.clone().upcast()], elsewhere: None, items: None };
-    let more = |here: bool| (here && menus.is_none()).then(main_menu);
     if layout.blend && on_top && menus.is_none() {
         // One bar for all.
-        title.pack_start(&program_icon(&title));
+        title.pack_start(&program_icon(&title, true));
         title.pack_start(&zone_box(Zone::Start, layout, gtk::Orientation::Horizontal));
         title.pack_end(&main_menu());
         title.pack_end(&zone_box(Zone::End, layout, gtk::Orientation::Horizontal));
@@ -235,10 +235,9 @@ fn bars(layout: &ToolbarLayout) -> Bars {
         return b;
     }
     title.add_css_class("shellship-slim");
-    // The menus are in the title bar, or below it with the toolbar.
-    let in_tools = !layout.blend && layout.visible;
+    let more = arrange::menu_button(layout.visible, menus.is_some());
     if let Some(m) = &menus {
-        let icon = program_icon(&title);
+        let icon = program_icon(&title, false);
         if layout.blend {
             title.pack_start(&icon);
             title.pack_start(m);
@@ -248,13 +247,14 @@ fn bars(layout: &ToolbarLayout) -> Bars {
             line.append(m);
             b.top.push(gtk::WindowHandle::builder().child(&line).css_classes(["shellship-tools"]).build().upcast());
         }
-    } else if let Some(m) = more(!in_tools) {
-        title.pack_end(&m);
+    }
+    if more == MenuButton::Title {
+        title.pack_end(&main_menu());
     }
     if !layout.visible {
         return b;
     }
-    let bar = tools(layout, more(in_tools));
+    let bar = tools(layout, (more == MenuButton::Toolbar).then(main_menu));
     if on_top {
         b.top.push(gtk::WindowHandle::builder().child(&bar).build().upcast());
         b.items = Some(bar);
@@ -350,17 +350,18 @@ fn main_menu() -> gtk::MenuButton {
     let b = menu_button(shellship_model::actions::main_menu());
     b.set_child(Some(&icons::icon("menu")));
     b.set_tooltip_text(Some("Menu"));
+    b.set_widget_name("menu-button");
     b.set_primary(true);
     b
 }
 
 /// For the left end of the bar with the menus. The title bar then goes without the one that some desktops put there.
-fn program_icon(title: &adw::HeaderBar) -> gtk::Image {
+fn program_icon(title: &adw::HeaderBar, beside_tools: bool) -> gtk::Image {
     if let Some(l) = gtk::Settings::default().and_then(|s| s.gtk_decoration_layout()) {
         let sides: Vec<String> = l.split(':').map(|side| side.split(',').filter(|b| *b != "icon").collect::<Vec<_>>().join(",")).collect();
         title.set_decoration_layout(Some(&sides.join(":")));
     }
-    gtk::Image::builder().icon_name("io.github.meehien.ShellShip").pixel_size(16).margin_start(layout::units(1)).margin_end(layout::units(1)).build()
+    gtk::Image::builder().icon_name("io.github.meehien.ShellShip").pixel_size(arrange::program_icon(beside_tools, icons::SIZE * 4 / 3, 16)).name("program-icon").margin_start(layout::units(1)).margin_end(layout::units(1)).build()
 }
 
 fn menu_bar() -> gtk::PopoverMenuBar {

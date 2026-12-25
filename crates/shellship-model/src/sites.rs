@@ -392,12 +392,7 @@ fn split() -> (Vec<Site>, Vec<Site>) {
     (pinned, others)
 }
 
-#[must_use]
-pub fn pinned() -> Vec<Site> {
-    split().0
-}
-
-/// Those of the menu itself: the pinned ones by name, then the most used ones while there is room.
+/// Those of the menu itself, and of the "+" beside the tabs: the pinned ones by name, then the most used ones while there is room.
 #[must_use]
 pub fn top() -> Vec<Site> {
     let (mut pinned, others) = split();

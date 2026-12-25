@@ -117,6 +117,48 @@ static void button(GtkWidget *w) {
     g_free(n);
 }
 
+static GtkWidget *named(GtkWidget *w, const char *id) {
+    if (!g_strcmp0(gtk_widget_get_name(w), id)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = named(c, id);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* The right edge of the last tab, or -1. */
+static float last_tab(GtkWidget *w, GtkWidget *row) {
+    graphene_rect_t r;
+    if (is(w, "AdwTab")) return gtk_widget_get_mapped(w) && gtk_widget_compute_bounds(w, row, &r) && r.size.width > 0 ? r.origin.x + r.size.width : -1;
+    float last = -1;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) last = MAX(last, last_tab(c, row));
+    return last;
+}
+
+/* "+" is beside the last tab, unless the tabs need more room than there is. */
+static void new_tab(GtkWidget *bar) {
+    GtkWidget *row = gtk_widget_get_parent(bar), *add = named(row, "new-tab"), *end = adw_tab_bar_get_end_action_widget(ADW_TAB_BAR(bar));
+    graphene_rect_t r, e;
+    float last = last_tab(bar, row);
+    say("measured", "new tab");
+    if (!add || !gtk_widget_get_mapped(add) || !gtk_widget_compute_bounds(add, row, &r)) { say("no button for a new tab", ""); return; }
+    if (last < 0 || !end || !gtk_widget_compute_bounds(end, row, &e) || last > e.origin.x) return;
+    if (r.origin.x < last || r.origin.x - last > 12) {
+        char *d = g_strdup_printf("%.0f after it", r.origin.x - last);
+        say("+ is not beside the last tab", d);
+        g_free(d);
+    }
+}
+
+/* The window has â°, and nothing of the toolbar is after it. */
+static void top(GtkWidget *window) {
+    GtkWidget *more = named(window, "menu-button");
+    say("measured", "toolbar");
+    if (!more || !gtk_widget_get_mapped(more)) say("no menu button", "");
+    for (GtkWidget *c = more ? gtk_widget_get_next_sibling(more) : NULL; c; c = gtk_widget_get_next_sibling(c))
+        if (gtk_widget_get_mapped(c) && !is(c, "GtkWindowControls")) say("something after the menu button", G_OBJECT_TYPE_NAME(c));
+}
+
 static void look(GtkWidget *w, GtkWidget *window) {
     // Nothing to see, or its place is not calculated yet.
     if (!gtk_widget_get_mapped(w) || gtk_widget_get_opacity(w) == 0 || gtk_widget_get_width(w) <= 0 || gtk_widget_get_height(w) <= 0) return;
@@ -127,6 +169,7 @@ static void look(GtkWidget *w, GtkWidget *window) {
         say("text is cut", n);
         g_free(n);
     }
+    if (is(w, "AdwTabBar")) new_tab(w);
     if (GTK_IS_BUTTON(w) && !within(w, "GtkSpinButton") && !within(w, "GtkScrollbar")) button(w);
     graphene_rect_t r;
     if (control(w) && !in_list && !GTK_IS_TEXT(w) && !within(w, "AdwHeaderBar") && !within(w, "AdwTabBar") && gtk_widget_compute_bounds(w, window, &r)) {
@@ -211,6 +254,7 @@ static gboolean tick(gpointer data) {
             AdwDialog *d = ADW_IS_APPLICATION_WINDOW(w) ? adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(w)) : NULL;
             if (d) check(GTK_WIDGET(d), adw_dialog_get_title(d), TRUE);
             else check(w, gtk_window_get_title(GTK_WINDOW(w)), !ADW_IS_APPLICATION_WINDOW(w));
+            if (!d && ADW_IS_APPLICATION_WINDOW(w)) top(w);
             popovers(w);
         }
         g_object_unref(w);

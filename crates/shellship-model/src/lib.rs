@@ -11,6 +11,7 @@ pub mod about;
 pub mod actions;
 pub mod afterwards;
 pub mod archives;
+pub mod arrange;
 pub mod askpass;
 pub mod browser;
 pub mod checksums;

@@ -161,8 +161,8 @@ paned.shellship-main > separator { min-width: 1px; background-color: var(--shell
 .shellship-pane tabbar tab image { -gtk-icon-size: 14px; }
 .shellship-pane tabbar .start-action, .shellship-pane tabbar .end-action { padding: 0; }
 .shellship-pane tabbar tab:selected { background-color: var(--shellship-tab-selected); }
-.shellship-pane tabbar .shellship-tab-add > button { min-width: 28px; min-height: 28px; padding: 0; margin: 0; border-radius: 5px; background-color: var(--shellship-hover); }
-.shellship-pane tabbar .shellship-tab-add image { -gtk-icon-size: 14px; }
+.shellship-pane .shellship-tab-add > button { min-width: 28px; min-height: 28px; padding: 0; margin: 0; border-radius: 5px; background-color: var(--shellship-hover); }
+.shellship-pane .shellship-tab-add image { -gtk-icon-size: 14px; }
 /* The line in the tab says which pane is used. */
 .shellship-pane.active tabbar tab:selected { background-image: linear-gradient(var(--accent-bg-color), var(--accent-bg-color)); background-size: calc(100% - 12px) 2px; background-position: center 2px; background-repeat: no-repeat; }
 .shellship-pane:not(.active) columnview > listview > row:selected { background-color: var(--shellship-inactive-selection); color: var(--shellship-inactive-selection-fg); }

@@ -181,6 +181,23 @@ pub fn uneven(layer: &ElementHandle) -> Vec<String> {
             }
         }
     }
+    // As in the other versions (shellship_model::arrange): "+" is beside the last tab, and nothing of the toolbar after ☰.
+    for pane in below(layer, "PaneView") {
+        let tabs = below(&pane, "TabHead").iter().filter(|t| is_seen(t)).map(|t| Area::of(t).x + Area::of(t).w).fold(0.0, f32::max);
+        match buttons(&pane).iter().find(|b| named(b) == "New Tab").map(Area::of) {
+            None => out.push("no button for a new tab".into()),
+            Some(b) if tabs > 0.0 && !(0.0..=12.0).contains(&(b.x - tabs)) => out.push(format!("+ is not beside the last tab but {} after it", b.x - tabs)),
+            _ => {}
+        }
+    }
+    for bar in below(layer, "Toolbar").iter().chain(&below(layer, "SideTools")).filter(|b| is_seen(b)) {
+        let all = buttons(bar);
+        let far = |b: &ElementHandle| if Area::of(bar).w > Area::of(bar).h { Area::of(b).x } else { Area::of(b).y };
+        match all.iter().find(|b| named(b) == "Menu") {
+            None => out.push("no menu button at the end of the toolbar".into()),
+            Some(m) => out.extend(all.iter().filter(|b| far(b) > far(m)).map(|b| format!("“{}” is after the menu button", named(b)))),
+        }
+    }
     for line in LINES.iter().flat_map(|k| below(layer, k)).filter(is_seen) {
         let at = Area::of(&line);
         // The line itself can be a button, and so can what lies under all of it.

@@ -115,6 +115,8 @@ private:
             say("larger than the screen", QStringLiteral("%1 x %2").arg(w->width()).arg(w->height()));
         m_edges.clear();
         inside(w);
+        if (auto *main = qobject_cast<QMainWindow *>(w))
+            top(main);
         if (!qobject_cast<QMainWindow *>(w) && !qobject_cast<QMenu *>(w))
             edges();
     }
@@ -138,6 +140,26 @@ private:
                 say("buttons side by side", of);
     }
 
+    // ☰ is at the end of the toolbar, and the program's icon as large as those beside it.
+    void top(QMainWindow *w) {
+        auto *tools = w->findChild<QToolBar *>(QStringLiteral("main-toolbar"));
+        if (!tools || !tools->isVisible())
+            return;
+        auto *more = tools->findChild<QToolButton *>(QStringLiteral("menu-button"));
+        say("measured", QStringLiteral("toolbar"));
+        if (!more || !more->isVisible())
+            say("no menu button at the end of the toolbar", QString());
+        for (QToolButton *b : tools->findChildren<QToolButton *>()) {
+            if (!more || !b->isVisible() || !b->property("tbItem").isValid())
+                continue;
+            const QPoint at = b->mapTo(tools, QPoint()), end = more->mapTo(tools, QPoint());
+            if (tools->orientation() == Qt::Horizontal ? at.x() > end.x() : at.y() > end.y())
+                say("a button after the menu button", name(b));
+        }
+        if (auto *icon = tools->findChild<QLabel *>(QStringLiteral("program-icon")); icon && icon->isVisible() && qAbs(icon->pixmap().deviceIndependentSize().height() - tools->iconSize().height()) > 1)
+            say("the icon of the program has another size than the others", QStringLiteral("%1 and %2").arg(icon->pixmap().deviceIndependentSize().height()).arg(tools->iconSize().height()));
+    }
+
     void lines(QWidget *w) {
         if (auto *bar = qobject_cast<QTabBar *>(w); bar && bar->property("used").isValid()) {
             for (int i = 0; i < bar->count(); ++i) {
@@ -147,6 +169,14 @@ private:
                 if (b && b->isVisible())
                     line(shape, {b->geometry()}, QStringLiteral("tab ") + bar->tabText(i));
             }
+            // "+" is beside the last tab, unless the tabs need more room than there is.
+            auto *add = bar->parentWidget()->findChild<QToolButton *>(QStringLiteral("new-tab"));
+            const int tabs = bar->count() ? bar->x() + bar->tabRect(bar->count() - 1).right() + 1 : bar->x();
+            say("measured", QStringLiteral("new tab"));
+            if (!add || !add->isVisible())
+                say("no button for a new tab", bar->tabText(0));
+            else if (tabs <= bar->geometry().right() + 1 && (add->x() < tabs || add->x() - tabs > 12))
+                say("+ is not beside the last tab", QStringLiteral("%1 after it").arg(add->x() - tabs));
         } else if (auto *menu = qobject_cast<QMenu *>(w); menu && menu->inherits("ButtonMenu")) {
             for (QAction *a : menu->actions()) {
                 QList<QRect> places; // the line itself is the first one
@@ -178,7 +208,8 @@ private:
                 say("outside of its place", name(c) + QStringLiteral(" in ") + name(w));
             for (int j = i + 1; !loose && j < parts.size(); ++j) {
                 const QRect both = c->geometry().intersected(parts[j]->geometry());
-                if (both.width() > 1 && both.height() > 1)
+                // "+" is on the free part of the tab bar, see lines().
+                if (both.width() > 1 && both.height() > 1 && parts[j]->objectName() != QLatin1String("new-tab"))
                     say("overlap", name(c) + QStringLiteral(" and ") + name(parts[j]));
             }
             if (control(c) && !qobject_cast<QToolBar *>(w)) {

@@ -148,7 +148,7 @@ export component Toolbar inherits Rectangle {
         HorizontalLayout {
             horizontal-stretch: 1;
             preferred-width: 0;
-            if signed: Rectangle { width: 28px; Picture { x: 4px; name: "shellship"; } }
+            if signed: Rectangle { width: 28px; Picture { x: 4px; name: "shellship"; size: M.tool; } }
             for t[i] in first: Slot { t: t; shown: i < root.fit; under: root.under; pictures: root.pictures; compact: root.compact; grips: root.blend; }
             // What a flexible space does not take
             Rectangle { horizontal-stretch: 0.001; }

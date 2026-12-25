@@ -540,7 +540,7 @@ void MainWindow::buildToolbar() {
     connect(m_allConnections, &ButtonMenu::changed, this, &MainWindow::showTopConnections);
     m_connections = new ButtonMenu(this);
     fillMenu(m_connections, "connections-button");
-    // The ☰ menu, as Dolphin's while its menu bar is hidden.
+    // The ☰ menu, as Dolphin's.
     m_appMenu = new QMenu(this);
     fillMenu(m_appMenu, "main");
 
@@ -558,7 +558,7 @@ void MainWindow::buildMenuBar() {
 }
 
 // The toolbar from the settings: left zone, centre zone (centred), right
-// zone, then ☰ while the menu bar is hidden. Rebuilt whenever they change.
+// zone, then ☰. Rebuilt whenever they change.
 void MainWindow::rebuildToolbar() {
     const ToolLayout l = ToolLayout::load();
     m_toolbar->clear();
@@ -723,9 +723,9 @@ void MainWindow::rebuildToolbar() {
     }
     if (!l.zones[1].isEmpty() && l.zones[2].isEmpty())
         m_toolbar->addWidget(spacer(true));
-    // ☰, only while the menu bar is hidden: one of the two always holds every menu.
-    if (!m_menuBarAction->isChecked()) {
+    if (shellship_menu_button_in_toolbar(true, m_menuBarAction->isChecked())) {
         m_menuButton = new QToolButton(m_toolbar);
+        m_menuButton->setObjectName(QStringLiteral("menu-button"));
         m_menuButton->setIcon(look::tool("menu"));
         m_menuButton->setToolTip(tr("Menu"));
         m_menuButton->setPopupMode(QToolButton::InstantPopup);
@@ -746,7 +746,7 @@ void MainWindow::dressTop() {
     else if (!blend && m_top)
         delete std::exchange(m_top, nullptr);
     if (!m_top && !m_icon) {
-        m_icon = programIcon(this);
+        m_icon = programIcon(this, false);
         menuBar()->setCornerWidget(m_icon, Qt::TopLeftCorner);
         m_icon->show();
     }
@@ -1524,7 +1524,7 @@ void MainWindow::fillNewTabMenu(QMenu *menu) {
     menu->clear();
     TabView *view = activeTab();
     fillMenu(menu, "new-tab", view && view->remote() ? SHELLSHIP_MENU_REMOTE : 0);
-    for (const QString &row : take(shellship_menu("pinned-connections", 0)).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+    for (const QString &row : take(shellship_menu("new-tab-connections", 0)).split(QChar(0x1e), Qt::SkipEmptyParts)) {
         const QStringList f = row.split(QChar(0x1f));
         QAction *a = menu->addAction(look::named(f.value(4)), plain(f.value(2)));
         connect(a, &QAction::triggered, this, [this, label = f.value(1)] { m_active->openTab(take(shellship_site_location(utf8(label).constData()))); });

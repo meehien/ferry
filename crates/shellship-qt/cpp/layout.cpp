@@ -81,6 +81,8 @@ int chars(int count) { return metrics().horizontalAdvance(QLatin1Char('0')) * co
 
 int icon() { return metrics().lineSpacing() * 5 / 4; }
 
+int line() { return metrics().lineSpacing(); }
+
 QRect atEnd(const QRect &line, int size, int before) {
     const int gap = (line.height() - size) / 2;
     // The highlights of two are as far from each other as their lines would be.

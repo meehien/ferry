@@ -15,14 +15,14 @@ use crate::vfs::Location;
 /// The places: the pinned and the most used ones, and all of them.
 pub const TOP: &str = "connections-top";
 pub const ALL: &str = "connections-all";
-/// The pinned ones, each opens a new tab.
-pub const PINNED: &str = "connections-pinned";
+/// The same as in the first, but each opens a new tab.
+pub const NEW_TAB: &str = "connections-new-tab";
 
 /// Fill the places of a menu, and of the menus in it.
 pub fn fill(menu: &impl IsA<gtk::Widget>) {
     let w = menu.as_ref();
     if let Some(m) = w.downcast_ref::<gtk::PopoverMenu>() {
-        for (place, which) in [(TOP, "top-connections"), (ALL, "connections"), (PINNED, "pinned-connections")] {
+        for (place, which) in [(TOP, "top-connections"), (ALL, "connections"), (NEW_TAB, "new-tab-connections")] {
             // Each menu only knows its own places.
             if m.menu_model().is_some_and(|m| has(&m, place)) {
                 m.add_child(&list(which), place);
@@ -106,7 +106,7 @@ fn show(b: &gtk::Box, which: &str, shown: &mut Shown) {
                 group = self::group(b, Some(t));
             }
             Entry::Site(s) => {
-                let (line, pin) = site(s, which == "pinned-connections");
+                let (line, pin) = site(s, which == "new-tab-connections");
                 set_pin(&line, &pin, s.pinned);
                 if which == "connections" && b.first_child().is_none() {
                     group = self::group(b, None);

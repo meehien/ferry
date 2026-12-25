@@ -170,7 +170,7 @@ pub fn edit_favorite(id: &str) {
 #[must_use]
 pub fn new_tab_menu() -> Vec<Item> {
     let mut all = act::entries(actions::new_tab_menu(app().tab().loc().server().is_some()));
-    all.extend(shellship_model::sites::pinned().into_iter().map(|s| Item::new(s.title, move || app().go(home_of(&s.server), true)).picture(&s.sign.icon, tint(&s.sign))));
+    all.extend(shellship_model::sites::top().into_iter().map(|s| Item::new(s.title, move || app().go(home_of(&s.server), true)).picture(&s.sign.icon, tint(&s.sign))));
     all
 }
 
@@ -216,7 +216,7 @@ impl Bars {
         ui.set_tools_under(l.style == ToolbarStyle::TextUnderIcons);
         ui.set_tools_pictures(l.style != ToolbarStyle::TextOnly);
         // One of the two always has every menu. The menu bar of macOS is at the top of the screen, often far away.
-        ui.set_tools_more(!l.menu_bar || app().mac());
+        ui.set_tools_more(true);
         let all = toolbar::items();
         ui.set_tools_start(reuse(Some(&ui.get_tools_start()), zone(Zone::Start, &all)));
         ui.set_tools_center(reuse(Some(&ui.get_tools_center()), zone(Zone::Center, &all)));

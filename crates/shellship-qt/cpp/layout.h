@@ -24,6 +24,8 @@ int unit();
 int chars(int count);
 // The usual icon size of buttons in a list of things.
 int icon();
+// The height of a text, for a picture beside it.
+int line();
 
 // The place of a button in a line (a tab, an entry of a menu): in the middle of its height, and as far from the end as from
 // the top and the bottom. `before`: how many of them come after it.

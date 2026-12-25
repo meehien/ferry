@@ -21,6 +21,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <functional>
+
 #include "bridge.h"
 #include "layout.h"
 #include "look.h"
@@ -34,6 +36,18 @@ struct {
     QPointer<Pane> pane;
     QPointer<TabView> view;
 } dragged;
+
+// Says when its tabs have other places.
+class Tabs : public QTabBar {
+public:
+    Tabs(QWidget *parent, std::function<void()> moved) : QTabBar(parent), m_moved(std::move(moved)) {}
+
+protected:
+    void tabLayoutChange() override { m_moved(); }
+
+private:
+    std::function<void()> m_moved;
+};
 } // namespace
 
 Pane::Pane(QWidget *parent) : QWidget(parent) {
@@ -46,7 +60,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(ui::unit() / 3, ui::unit() / 3, ui::unit() / 3, 0);
     rowLayout->setSpacing(ui::unit() / 3);
-    m_tabs = new QTabBar(row);
+    m_tabs = new Tabs(row, [this] { placeAdd(); });
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
@@ -57,6 +71,7 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     m_tabs->installEventFilter(this);
     rowLayout->addWidget(m_tabs, 1);
     m_add = new QToolButton(row);
+    m_add->setObjectName(QStringLiteral("new-tab"));
     m_add->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
     m_add->setToolTip(tr("New Tab"));
     m_add->setAutoRaise(true);
@@ -67,7 +82,6 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
         emit newTabMenuOpens(menu);
     });
     m_add->setMenu(menu);
-    rowLayout->addWidget(m_add);
     layout->addWidget(row);
     row->installEventFilter(this);
 
@@ -111,6 +125,22 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     });
 }
 
+void Pane::placeAdd() {
+    if (!m_add)
+        return;
+    QWidget *row = m_add->parentWidget();
+    const int gap = ui::unit() / 3, last = m_tabs->count() - 1;
+    const QSize size = m_add->sizeHint();
+    // Its place at the end of the row is kept free of tabs.
+    const QMargins room(gap, gap, 2 * gap + size.width(), 0);
+    if (row->layout()->contentsMargins() != room)
+        row->layout()->setContentsMargins(room);
+    row->setMinimumHeight(size.height() + gap);
+    const int tabs = last < 0 ? -1 : m_tabs->x() + m_tabs->tabRect(last).right() + 1;
+    m_add->setGeometry(shellship_new_tab_place(tabs, gap, row->width() - gap, size.width(), gap), m_tabs->y() + (m_tabs->height() - size.height()) / 2, size.width(), size.height());
+    m_add->raise();
+}
+
 void Pane::applyLook() {
     m_tabs->setExpanding(shellship_wide_tabs());
     ShellShipStyle::setTabColours(shellship_tab_colour_style());
@@ -123,6 +153,7 @@ void Pane::applyLook() {
     // And so does their place, which the bar only calculates when it lays out its tabs.
     QEvent changed(QEvent::StyleChange);
     QCoreApplication::sendEvent(m_tabs, &changed);
+    placeAdd();
 }
 
 QWidget *Pane::closeButton(int tab) const {
@@ -330,6 +361,12 @@ QStringList Pane::storedTabs() const {
 bool Pane::eventFilter(QObject *watched, QEvent *event) {
     // The tabs, what is beside them and the status bar: a click there makes this the
     // active pane, and the files get the keys.
+    if (m_add && (watched == m_tabs || watched == m_add->parentWidget())) {
+        // The row and the tabs get their places one after the other: "+" comes last.
+        const auto type = event->type();
+        if (type == QEvent::Resize || type == QEvent::LayoutRequest || type == QEvent::Show || type == QEvent::StyleChange || type == QEvent::FontChange)
+            QTimer::singleShot(0, this, &Pane::placeAdd);
+    }
     if (event->type() == QEvent::MouseButtonPress)
         emit activated(this);
     else if (event->type() == QEvent::MouseButtonRelease && current())

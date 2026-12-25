@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::ffi::c_char;
 use std::path::Path;
 
+use shellship_model::arrange;
 use shellship_model::options::{self, FrontEnd, Row, Shape};
 use shellship_model::settings;
 use shellship_model::sites::{self, Editor};
@@ -103,6 +104,24 @@ thread_local! {
 
 fn edit<T>(f: impl FnOnce(&mut Editor) -> T) -> T {
     EDITOR.with(|e| f(&mut e.borrow_mut()))
+}
+
+/// Whether ☰ is at the end of the toolbar.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_menu_button_in_toolbar(toolbar: bool, menu_bar: bool) -> bool {
+    arrange::menu_button(toolbar, menu_bar) == arrange::MenuButton::Toolbar
+}
+
+/// The size of the program's icon, see `arrange`.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_program_icon(beside_tools: bool, tool: i32, text: i32) -> i32 {
+    arrange::program_icon(beside_tools, tool, text)
+}
+
+/// The left edge of "+". `tabs`: where the last tab ends, or negative without one.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_new_tab_place(tabs: i32, start: i32, end: i32, width: i32, gap: i32) -> i32 {
+    arrange::new_tab((tabs >= 0).then_some(tabs), start, end, width, gap)
 }
 
 /// The tabs of this theme share the whole width of their pane.
