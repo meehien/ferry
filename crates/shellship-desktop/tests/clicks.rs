@@ -235,12 +235,16 @@ fn everything_is_pressed_where_it_is() {
     let _ = s.draw();
     assert_eq!(settings::peek(|s| s.toolbar.end[1..4].join(" ")), "connections separator terminal");
     assert!((right() - x).abs() < 1.0 && button("Connections").absolute_position().x < x, "the end stays where it is");
+    // With any font there is something free in a wide window.
+    s.size(1600.0, 800.0, 1.0);
+    let _ = s.draw();
     let left = button("Refresh").absolute_position().x;
     menu_of(&s, "Back");
     on(&s, "Add to Toolbar");
     on(&s, "Flexible Space");
     let _ = s.draw();
     assert!(button("Refresh").absolute_position().x > left + 60.0, "it is flexible");
+    s.size(1280.0, 800.0, 1.0);
     settings::update(settings::Change::Toolbar, |s| s.toolbar = settings::ToolbarLayout::default());
 
     // The search field takes text, and Return searches.
