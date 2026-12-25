@@ -685,6 +685,17 @@ impl Draft {
     /// Keep the values for its server. `list`: show it among the connections
     /// from now on. Others stay as they were: listed or not.
     pub fn save(&mut self, list: bool) -> Result<Saved, Problem> {
+        // What the menus and tabs changed meanwhile (a pin, a color) stays, unless it was changed here as well.
+        if let Some(now) = self.old.as_ref().and_then(|old| settings::peek(|s| s.servers.get(old).cloned())) {
+            for f in FIELDS.iter().filter(|f| !matches!(f.id, "host" | "user" | "port")) {
+                if self.values.get(f.id) == self.before.get(f.id) {
+                    match now.get(f.id) {
+                        Some(v) => self.values.insert(f.id.into(), v.clone()),
+                        None => self.values.remove(f.id),
+                    };
+                }
+            }
+        }
         let server = self.server()?;
         let label = server.label();
         let mut new = Values::new();
@@ -1024,6 +1035,27 @@ pub(crate) mod tests {
             pin(&Server::new("web"), false);
             assert!(settings::peek(|s| !s.servers.contains_key("web")));
             assert!(Draft::load(Some("box")).duplicate().get(PINNED).is_empty());
+        });
+    }
+
+    /// The menus and the tabs change a connection while the window has it open, with something typed in it.
+    #[test]
+    fn a_save_keeps_what_was_changed_elsewhere() {
+        alone("", |_| {
+            draft(&[("host", "box"), ("colour", "red"), ("note", "old")]).save(true).unwrap();
+            let mut open = Draft::load(Some("box"));
+            open.set("note", "new");
+            pin(&Server::new("box"), true);
+            set_sign("box", &Sign { icon: "nas".into(), colour: String::new() });
+            open.save(true).unwrap();
+            let now = |id: &str| value("box", id);
+            assert_eq!((now(PINNED), now("icon"), now("colour"), now("note")), ("true".into(), "nas".into(), String::new(), "new".into()));
+            // The other way round, and with another address.
+            let mut open = Draft::load(Some("box"));
+            open.set("host", "box2");
+            pin(&Server::new("box"), false);
+            open.save(true).unwrap();
+            assert!(value("box2", PINNED).is_empty() && value("box2", "icon") == "nas" && value("box2", "note") == "new");
         });
     }
 
