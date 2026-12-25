@@ -676,9 +676,10 @@ impl Tab {
 
         let pathbar = gtk::Box::builder().spacing(layout::half()).css_classes(["pathbar"]).build();
         let stack = gtk::Stack::builder().vexpand(true).transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
-        // The three views share one selection model: list, icons, columns.
-        let grid = gtk::GridView::builder().model(&selection).factory(&icon_factory(&name_cells)).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["shellship-grid"]).build();
-        let current_column = gtk::ListView::builder().model(&selection).factory(&name_factory(Some(&name_cells))).css_classes(["shellship-column"]).width_request(layout::chars(32)).build();
+        // The three views share one selection model: list, icons, columns. Only the one that is shown has it (fill_view),
+        // because GTK makes about 200 rows for each view with a model, also for those that nobody sees.
+        let grid = gtk::GridView::builder().factory(&icon_factory(&name_cells)).max_columns(24).min_columns(2).enable_rubberband(true).css_classes(["shellship-grid"]).build();
+        let current_column = gtk::ListView::builder().factory(&name_factory(Some(&name_cells))).css_classes(["shellship-column"]).width_request(layout::chars(32)).build();
         let preview_store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let columns = gtk::Box::builder().css_classes(["shellship-columns"]).build();
         let views = gtk::Stack::builder().build();
@@ -943,8 +944,7 @@ impl Tab {
             let Some(t) = weak.upgrade() else { return false };
             if change == Change::Theme && *shown.borrow() != crate::theme::folder_icon() {
                 *shown.borrow_mut() = crate::theme::folder_icon();
-                t.cv.set_model(None::<&gtk::SelectionModel>);
-                t.cv.set_model(Some(&t.selection));
+                t.fill_view(true);
             }
             if change == Change::Browsing {
                 // New date and size texts in every view.
@@ -954,8 +954,7 @@ impl Tab {
                     t.reload();
                 }
                 t.regroup();
-                t.cv.set_model(None::<&gtk::SelectionModel>);
-                t.cv.set_model(Some(&t.selection));
+                t.fill_view(true);
                 if t.views.visible_child_name().as_deref() == Some("columns") {
                     t.render_columns();
                 }
@@ -1249,15 +1248,15 @@ impl Tab {
         }
         self.stack.set_visible_child_name("list");
         self.update_empty();
-        if let Some(i) = first {
-            self.cv.scroll_to(i, None, gtk::ListScrollFlags::FOCUS, None);
-        } else if self.selection.n_items() > 0 {
-            self.cv.scroll_to(0, None, gtk::ListScrollFlags::NONE, None);
-        }
-        self.watch();
         if self.views.visible_child_name().as_deref() == Some("columns") {
             self.render_columns();
         }
+        if let Some(i) = first {
+            self.scroll_to(i, gtk::ListScrollFlags::FOCUS);
+        } else if self.selection.n_items() > 0 {
+            self.scroll_to(0, gtk::ListScrollFlags::NONE);
+        }
+        self.watch();
         // Remember the folder for Quick Open.
         crate::favorites::remember_recent(&self.loc.borrow());
         self.update_status();
@@ -1708,22 +1707,7 @@ impl Tab {
         // The keyboard goes on from the title.
         let at = (0..self.selection.n_items()).find(|&i| self.header_at(i).is_some_and(|x| x.place == h.place));
         if let Some(i) = at {
-            // scroll_to() moves the focus only inside a list that has it.
-            let mode = self.look.view.borrow().mode.clone();
-            match mode.as_str() {
-                "icons" => {
-                    self.grid.grab_focus();
-                    self.grid.scroll_to(i, gtk::ListScrollFlags::FOCUS, None);
-                }
-                "columns" => {
-                    self.current_column.grab_focus();
-                    self.current_column.scroll_to(i, gtk::ListScrollFlags::FOCUS, None);
-                }
-                _ => {
-                    self.cv.grab_focus();
-                    self.cv.scroll_to(i, None, gtk::ListScrollFlags::FOCUS, None);
-                }
-            }
+            self.keyboard_to(i);
         }
     }
 
@@ -1820,16 +1804,33 @@ impl Tab {
         self.list().grab_focus();
     }
 
-    /// Focus on an entry, which becomes the only selected one.
-    fn focus_on(&self, i: u32) {
-        let how = gtk::ListScrollFlags::FOCUS;
+    /// The keyboard goes to an entry of the view that is shown. The selection stays.
+    fn keyboard_to(&self, i: u32) {
+        // scroll_to() moves the focus only inside a list that has it.
         self.focus();
-        self.selection.select_item(i, true);
+        self.scroll_to(i, gtk::ListScrollFlags::FOCUS);
+    }
+
+    /// Bring an entry into sight in the view that is shown.
+    fn scroll_to(&self, i: u32, how: gtk::ListScrollFlags) {
         match self.look.view.borrow().mode.as_str() {
             "icons" => self.grid.scroll_to(i, how, None),
             "columns" => self.current_column.scroll_to(i, how, None),
             _ => self.cv.scroll_to(i, None, how, None),
         }
+    }
+
+    /// The keyboard goes to the first selected file, else to the view.
+    fn keyboard_to_selected(&self) {
+        let bits = self.selection.selection();
+        if bits.is_empty() { self.focus() } else { self.keyboard_to(bits.nth(0)) }
+    }
+
+    /// Focus on an entry, which becomes the only selected one.
+    fn focus_on(&self, i: u32) {
+        self.focus();
+        self.selection.select_item(i, true);
+        self.keyboard_to(i);
     }
 
     fn focus_first(&self) {
@@ -2321,6 +2322,11 @@ fn name_factory(cells: Option<&Cells>) -> gtk::SignalListItemFactory {
     f
 }
 
+/// The keyboard is somewhere in this widget.
+fn has_keyboard(w: &impl IsA<gtk::Widget>) -> bool {
+    w.root().and_then(|r| r.focus()).is_some_and(|f| f == *w.upcast_ref::<gtk::Widget>() || f.is_ancestor(w))
+}
+
 fn sorted(mut v: Vec<FileEntry>, view: &View) -> Vec<FileEntry> {
     v.retain(|e| view.show_hidden || !e.is_hidden());
     v.sort_by(|a, b| shellship_model::history::folder_order(a.is_dir, b.is_dir, view.folders_first).then_with(|| fmt::natural(&a.name, &b.name)));
@@ -2330,9 +2336,38 @@ fn sorted(mut v: Vec<FileEntry>, view: &View) -> Vec<FileEntry> {
 impl Tab {
     /// "list", "icons" or "columns".
     fn set_view(self: &Rc<Self>, mode: &str) {
+        let used = has_keyboard(&self.views);
         self.views.set_visible_child_name(mode);
+        self.fill_view(false);
         if mode == "columns" {
             self.render_columns();
+        }
+        if used {
+            self.keyboard_to_selected();
+        }
+    }
+
+    /// Only the view that is shown has the files. `again`: its rows are made anew.
+    fn fill_view(&self, again: bool) {
+        let shown = self.views.visible_child_name();
+        let has = |name: &str| shown.as_deref() == Some(name);
+        let (none, files) = (None::<&gtk::MultiSelection>, Some(&self.selection));
+        // Empty first, so that there are never the rows of two.
+        if again || !has("list") {
+            self.cv.set_model(none);
+        }
+        if again || !has("icons") {
+            self.grid.set_model(none);
+        }
+        if again || !has("columns") {
+            self.current_column.set_model(none);
+        }
+        // Setting the same model again would make the rows anew.
+        match shown.as_deref() {
+            Some("icons") if self.grid.model().is_none() => self.grid.set_model(files),
+            Some("columns") if self.current_column.model().is_none() => self.current_column.set_model(files),
+            Some("list") if self.cv.model().is_none() => self.cv.set_model(files),
+            _ => {}
         }
     }
 
@@ -2390,6 +2425,8 @@ impl Tab {
 
     /// Parent folders (up to three) as columns, then the current folder, then the selected subfolder.
     fn render_columns(self: &Rc<Self>) {
+        // The current column leaves the window for a moment and loses the keyboard.
+        let used = has_keyboard(&self.columns);
         while let Some(c) = self.columns.first_child() {
             self.columns.remove(&c);
         }
@@ -2461,6 +2498,9 @@ impl Tab {
         });
         preview.set_hexpand(true);
         self.columns.append(&preview);
+        if used {
+            self.keyboard_to_selected();
+        }
         self.update_preview_column();
         // Scroll so the nearest parent column starts at the left edge (or as far
         // as the width allows), keeping the current folder and its preview in view.
