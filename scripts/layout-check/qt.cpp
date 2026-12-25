@@ -23,6 +23,10 @@
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTabBar>
+#include <QTextStream>
+#include <QRegularExpression>
+#include <QListWidget>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QTimer>
@@ -69,6 +73,74 @@ public:
             return true;
         const auto parts = w->findChildren<QWidget *>();
         return std::any_of(parts.begin(), parts.end(), [](const QWidget *p) { return p->inherits("KFileWidget"); });
+    }
+
+    // ---- the reference: see gtk.c ----
+
+    // Times, and the places of the test.
+    static QString plainText(QString t) {
+        static const QRegularExpression digits(QStringLiteral("[0-9]+"));
+        return t.replace(qEnvironmentVariable("HOME"), QStringLiteral("~")).replace(digits, QStringLiteral("0")).replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+    }
+
+    static void writeDown(QTextStream &out, QWidget *w, QWidget *in) {
+        for (QObject *o : w->children()) {
+            auto *c = qobject_cast<QWidget *>(o);
+            if (!c || !c->isVisible() || c->isWindow() || c->size().isEmpty())
+                continue;
+            QString text, value;
+            bool known = control(c);
+            if (auto *l = qobject_cast<QLabel *>(c)) {
+                text = l->text().isEmpty() && !l->pixmap().isNull() ? QStringLiteral("(picture)") : l->text();
+                known = !text.isEmpty();
+            } else if (auto *b = qobject_cast<QAbstractButton *>(c)) {
+                text = b->text().isEmpty() ? b->toolTip() : b->text();
+                if (b->isCheckable())
+                    value = b->isChecked() ? QStringLiteral(" on") : QStringLiteral(" off");
+            } else if (auto *e = qobject_cast<QLineEdit *>(c)) {
+                text = e->text().isEmpty() ? QStringLiteral("(") + e->placeholderText() + QLatin1Char(')') : e->text();
+            } else if (auto *k = qobject_cast<QComboBox *>(c)) {
+                text = k->currentText() + QStringLiteral(" of %1").arg(k->count());
+            } else if (auto *s = qobject_cast<QAbstractSpinBox *>(c)) {
+                text = s->text();
+            }
+            const QRect r(c->mapTo(in, QPoint()), c->size());
+            const auto entry = [&](const QRect &p, const char *kind, const QString &t) { out << QStringLiteral("%1 %2 %3 %4 ").arg(p.x(), 4).arg(p.y(), 4).arg(p.width(), 4).arg(p.height(), 4) << kind << value << (c->isEnabled() ? "" : " disabled") << ' ' << plainText(t) << '\n'; };
+            if (known)
+                entry(r, c->metaObject()->className(), text);
+            if (auto *view = qobject_cast<QAbstractItemView *>(c); view && view->model() && !qobject_cast<QHeaderView *>(c)) {
+                const QPoint at = view->viewport()->mapTo(in, QPoint());
+                const auto *m = view->model();
+                for (int row = 0; row < qMin(m->rowCount(view->rootIndex()), 60); ++row)
+                    for (int column = 0; column < m->columnCount(view->rootIndex()); ++column) {
+                        const QModelIndex i = m->index(row, column, view->rootIndex());
+                        const QRect p = view->visualRect(i);
+                        if (!p.isEmpty() && view->viewport()->rect().intersects(p))
+                            entry(p.translated(at), "cell", i.data().toString());
+                    }
+            }
+            if (auto *h = qobject_cast<QHeaderView *>(c); h && h->model())
+                for (int i = 0; i < h->count(); ++i)
+                    if (!h->isSectionHidden(i))
+                        entry(QRect(r.x() + h->sectionViewportPosition(i), r.y(), h->sectionSize(i), r.height()), "title", h->model()->headerData(i, h->orientation()).toString());
+            if (!known || qobject_cast<QTabBar *>(c))
+                writeDown(out, c, in);
+            if (auto *bar = qobject_cast<QTabBar *>(c))
+                for (int i = 0; i < bar->count(); ++i)
+                    entry(bar->tabRect(i).translated(r.topLeft()), "tab", bar->tabText(i));
+        }
+        if (auto *menu = qobject_cast<QMenu *>(w))
+            for (QAction *a : menu->actions())
+                out << QStringLiteral("%1 %2 entry%3%4 ").arg(menu->actionGeometry(a).y(), 4).arg(menu->actionGeometry(a).height(), 4).arg(a->isEnabled() ? QString() : QStringLiteral(" disabled"), a->isCheckable() ? a->isChecked() ? QStringLiteral(" on") : QStringLiteral(" off") : QString()) << (a->isSeparator() ? QStringLiteral("----") : plainText(a->text())) << '\n';
+    }
+
+    static void refer(const QString &action, QWidget *w) {
+        static QFile file(qEnvironmentVariable("REFERENCE"));
+        if (!file.isOpen() && !file.open(QIODevice::WriteOnly))
+            qFatal("REFERENCE can't be written");
+        QTextStream out(&file);
+        out << "\n== " << (action.isEmpty() ? QStringLiteral("main window") : action) << ": " << plainText(w->windowTitle()) << ' ' << w->width() << " x " << w->height() << '\n';
+        writeDown(out, w, w);
     }
 
     void look() {
@@ -407,6 +479,15 @@ private:
         }
     }
 
+    // The next page of a window that has several.
+    bool nextPage(QWidget *w) {
+        auto *list = w->findChild<QListWidget *>(QStringLiteral("settings-pages"));
+        if (!list || list->currentRow() + 1 >= list->count())
+            return false;
+        list->setCurrentRow(list->currentRow() + 1);
+        return true;
+    }
+
     void nextTarget() {
         for (int n = 0; n < 20 && onTop(); ++n)
             closeOne(onTop());
@@ -475,6 +556,14 @@ private:
                 return;
             m_check->look();
             m_looked = true;
+            if (qEnvironmentVariableIsSet("REFERENCE")) {
+                Check::refer(action, scope);
+                if (!top || !nextPage(top))
+                    return nextTarget();
+                m_looked = false;
+                m_waits = 0;
+                return;
+            }
         }
         const QString where = scope->windowTitle().isEmpty() ? QLatin1String(scope->metaObject()->className()) : scope->windowTitle();
         QString key;

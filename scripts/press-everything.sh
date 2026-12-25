@@ -11,7 +11,8 @@ nobody=(setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs)
 kind=$1 program=$(readlink -f "$2") here=$(cd "$(dirname "$0")" && pwd)
 # The folder that this is started in can be one that nobody may not read.
 cd /
-T=$(mktemp -d /tmp/shellship-press.XXXXXX) || exit 1
+# The reference has the same name of the folder each time, because its width is written down.
+if [ -n "${REFERENCE:-}" ]; then T=/tmp/shellship-reference; mkdir -m 755 "$T" || exit 1; else T=$(mktemp -d /tmp/shellship-press.XXXXXX) || exit 1; fi
 X=
 clean_up() {
     if [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$T/report" "$T/log" "$KEEP/" 2>/dev/null; fi
@@ -48,6 +49,7 @@ else
     g++ -std=c++20 -shared -fPIC -O1 -o "$T/check.so" "$here/layout-check/qt.cpp" $(pkg-config --cflags --libs Qt6Widgets) || exit 1
 fi
 printf '[Settings]\ngtk-font-name=Noto Sans 10\n' > "$T/config/gtk-4.0/settings.ini"
+[ -z "${REFERENCE:-}" ] || echo gtk-enable-animations=false >> "$T/config/gtk-4.0/settings.ini"
 # As on Plasma, for which the Qt version is made.
 { cat /usr/share/color-schemes/BreezeDark.colors; printf '\n[General]\nColorScheme=BreezeDark\nfont=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n\n[Icons]\nTheme=breeze-dark\n\n[KDE]\nwidgetStyle=Breeze\n'; } > "$T/config/kdeglobals" 2> /dev/null
 touch "$T/began" "$T/report"
@@ -61,6 +63,7 @@ settings=(HOME="$T/home" PATH="$T/bin" DISPLAY=":$display" XDG_RUNTIME_DIR="$T/r
     XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" LANG=C.UTF-8 SHELLSHIP_SETTINGS="$T/settings.ini"
     LAYOUT_CHECK="$T/report" PRESS_ACTIONS="$T/actions" PRESS_RESET="$T/reset" LD_PRELOAD="$T/check.so"
     GSK_RENDERER=cairo GSETTINGS_BACKEND=memory G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb)
+[ -z "${REFERENCE:-}" ] || settings+=(REFERENCE="$T/reference")
 [ "$kind" = gtk ] || settings+=(XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KDE_FULL_SESSION=true)
 start=("$program")
 [ -z "${DEBUG:-}" ] || start=("$(command -v gdb)" -q -batch -ex run -ex 'bt 40' "$program")
@@ -78,6 +81,7 @@ fi
 outside=$(find / -xdev -newer "$T/began" -uid 65534 ! -path "$T*" ! -path '/proc/*' ! -path '/tmp/.X*' ! -path '/tmp/shellship-65534*' 2> /dev/null)
 [ -z "$outside" ] || bad="$bad
 changed outside of its folder: $outside"
+[ -z "${REFERENCE:-}" ] || cp "$T/reference" "$REFERENCE" || exit 1
 if [ -z "$bad" ]; then
     echo "PASS  $kind: $(grep -P '^all\tpressed' "$T/report" | cut -f3)"
 else

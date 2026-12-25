@@ -399,6 +399,80 @@ static gboolean next_target(GtkWidget *window) {
     _exit(0);
 }
 
+/* ---- the reference ----------------------------------------------------------------------------------------
+   With $REFERENCE, a file: each action opens its window, nothing is pressed, and all that is in the window is written down
+   with its place. scripts/reference.sh compares it with the one in the repo, so that nothing changes without being seen. */
+
+static FILE *reference;
+
+/* Times, and the places of the test. */
+static void plain_text(const char *t) {
+    const char *home = getenv("HOME");
+    for (; *t; t++) {
+        if (home && g_str_has_prefix(t, home)) { fputs("~", reference); t += strlen(home) - 1; }
+        else if (*t == '\n') fputs("\\n", reference);
+        else if (g_ascii_isdigit(*t)) { fputc('0', reference); while (g_ascii_isdigit(t[1])) t++; }
+        else fputc(*t, reference);
+    }
+}
+
+static void write_down(GtkWidget *w, GtkWidget *in) {
+    if (!gtk_widget_get_mapped(w) || gtk_widget_get_opacity(w) == 0 || GTK_IS_NATIVE(w) && w != in) return;
+    graphene_rect_t r;
+    const char *text = NULL;
+    char value[64] = "";
+    gboolean leaf = FALSE;
+    if (GTK_IS_LABEL(w)) text = gtk_label_get_text(GTK_LABEL(w));
+    else if (GTK_IS_IMAGE(w)) text = gtk_image_get_icon_name(GTK_IMAGE(w));
+    else if (control(w) && !GTK_IS_TEXT(w)) {
+        text = gtk_widget_get_tooltip_text(w);
+        if (GTK_IS_EDITABLE(w)) text = gtk_editable_get_text(GTK_EDITABLE(w)), leaf = TRUE;
+        if (GTK_IS_SWITCH(w)) g_snprintf(value, sizeof value, gtk_switch_get_active(GTK_SWITCH(w)) ? " on" : " off"), leaf = TRUE;
+        if (GTK_IS_CHECK_BUTTON(w)) g_snprintf(value, sizeof value, gtk_check_button_get_active(GTK_CHECK_BUTTON(w)) ? " on" : " off");
+        if (GTK_IS_TOGGLE_BUTTON(w)) g_snprintf(value, sizeof value, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)) ? " on" : " off");
+    }
+    if ((text || (control(w) && !GTK_IS_TEXT(w))) && gtk_widget_compute_bounds(w, in, &r) && r.size.width > 0) {
+        fprintf(reference, "%4.0f %4.0f %4.0f %4.0f %s%s%s ", r.origin.x, r.origin.y, r.size.width, r.size.height, G_OBJECT_TYPE_NAME(w), value, gtk_widget_is_sensitive(w) ? "" : " disabled");
+        plain_text(text ? text : "");
+        fputc('\n', reference);
+    }
+    for (GtkWidget *c = leaf ? NULL : gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) write_down(c, in);
+}
+
+static void refer(const char *action, GtkWidget *w) {
+    fprintf(reference, "\n== %s: ", *action ? action : "main window");
+    plain_text(title_of(w));
+    fprintf(reference, " %d x %d\n", gtk_widget_get_width(w), gtk_widget_get_height(w));
+    write_down(w, w);
+    fflush(reference);
+}
+
+/* The next page of a window that has several. */
+static gboolean next_page(GtkWidget *w) {
+    static GtkWidget *of;
+    static guint at;
+    GtkWidget *stack = NULL, *list = NULL;
+    GQueue all = G_QUEUE_INIT;
+    g_queue_push_tail(&all, w);
+    for (GtkWidget *c; (c = g_queue_pop_head(&all));) {
+        if (ADW_IS_VIEW_STACK(c) && gtk_widget_get_mapped(c)) { stack = c; break; }
+        if (GTK_IS_LIST_BOX(c) && gtk_widget_has_css_class(c, "navigation-sidebar") && !strcmp(title_of(w), "Settings")) { list = c; break; }
+        for (GtkWidget *i = gtk_widget_get_first_child(c); i; i = gtk_widget_get_next_sibling(i)) g_queue_push_tail(&all, i);
+    }
+    g_queue_clear(&all);
+    if (list) {
+        GtkListBoxRow *now = gtk_list_box_get_selected_row(GTK_LIST_BOX(list)), *next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), now ? gtk_list_box_row_get_index(now) + 1 : 0);
+        if (next) gtk_list_box_select_row(GTK_LIST_BOX(list), next);
+        return next != NULL;
+    }
+    if (!stack) return FALSE;
+    if (of != stack) of = stack, at = 0;
+    g_autoptr(GtkSelectionModel) pages = adw_view_stack_get_pages(ADW_VIEW_STACK(stack));
+    if (++at >= g_list_model_get_n_items(G_LIST_MODEL(pages))) return of = NULL, FALSE;
+    gtk_selection_model_select_item(pages, at, TRUE);
+    return TRUE;
+}
+
 static gboolean step(gpointer data) {
     (void)data;
     GtkWidget *window = gtk_is_initialized() && g_type_from_name("AdwApplicationWindow") ? main_window() : NULL;
@@ -449,6 +523,12 @@ static gboolean step(gpointer data) {
         if (++waits < 5) return TRUE;
         tick(NULL);
         looked = TRUE;
+        if (reference) {
+            refer(action, scope);
+            if (top && next_page(top)) looked = FALSE, waits = 0;
+            else return next_target(window);
+            return TRUE;
+        }
     }
     char *key = NULL, *where = g_strdup_printf("%s%s", title_of(scope), GTK_IS_POPOVER(scope) ? " (menu)" : "");
     GtkWidget *w = next_in(scope, where, &key);
@@ -482,6 +562,7 @@ __attribute__((constructor)) static void start(void) {
         g_timeout_add(250, tick, NULL);
         return;
     }
+    if (getenv("REFERENCE")) reference = fopen(getenv("REFERENCE"), "w");
     targets = g_ptr_array_new();
     g_ptr_array_add(targets, "");
     for (char **l = g_strsplit(g_strstrip(actions), "\n", -1); *l; l++) g_ptr_array_add(targets, *l);

@@ -226,7 +226,7 @@ pub fn open(width: f32, height: f32, scale: f32) -> Stage {
 
 /// The same with a buffer that keeps the last picture, as on Windows, where only what has changed is drawn.
 pub fn open_with(width: f32, height: f32, scale: f32, buffer: RepaintBufferType) -> Stage {
-    let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::env::var("SHELLSHIP_STAGE").unwrap_or_else(|_| std::process::id().to_string())));
     let _ = std::fs::remove_dir_all(&home);
     files(&home).expect("the files of the stage");
     for (name, folder) in [("HOME", ""), ("USERPROFILE", ""), ("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CACHE_HOME", ".cache"), ("SHELLSHIP_SETTINGS", "settings.ini")] {
