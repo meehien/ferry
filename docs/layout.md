@@ -46,7 +46,7 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 
 ## The check of the Slint version
 
-`crates/shellship-desktop/tests/layout.rs` shows every window, menu and page of the settings at four sizes, without a display. It fails when a text is cut, when texts or buttons lie over each other or outside of their place, when a button is smaller than 24 pixels, and when one breaks the rule above. A new window needs a line in `scenes()` in `src/stage.rs`.
+`crates/shellship-desktop/tests/layout.rs` shows every window, menu and page of the settings at eight sizes and scales of the screen, without a display. It fails when a text is cut, when texts or buttons lie over each other or outside of their place, when a button is smaller than 24 pixels, and when one breaks the rule above. A new window needs a line in `scenes()` in `src/stage.rs`.
 
     cargo test --release -p shellship-desktop --features shots --test layout
 

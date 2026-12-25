@@ -35,3 +35,5 @@ softbuffer = { path = "vendor/softbuffer" }
 # With the letters of a font that are made for the size of the text, and their distance, see src/shape/ there.
 parley = { path = "vendor/parley" }
 parley_engine = { path = "vendor/parley_engine" }
+# The operating system draws the letters on Windows and macOS, see fonts/native.rs there.
+i-slint-renderer-software = { path = "vendor/slint-renderer-software" }

@@ -3265,8 +3265,6 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-software"
 version = "1.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ec483856c0dc16a6ad3d9048162231db2e018a389625967ce975ad8025d9b33"
 dependencies = [
  "bytemuck",
  "clru",
@@ -3276,8 +3274,12 @@ dependencies = [
  "i-slint-core",
  "lyon_path",
  "num-traits",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
  "skrifa 0.44.0",
  "swash",
+ "windows 0.62.2",
  "zeno",
 ]
 
@@ -6418,6 +6420,7 @@ dependencies = [
  "i-slint-backend-testing",
  "i-slint-backend-winit",
  "i-slint-compiler",
+ "i-slint-renderer-software",
  "keyring-core",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

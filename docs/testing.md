@@ -28,7 +28,8 @@ The Slint files are read with the parser of Slint, so that the test sees the sam
 These tests start the interface of Windows and macOS without a display (`src/stage.rs`).
 
 - `everything.rs` presses everything there is. It goes through all scenes with a wide and a narrow window, finds each button, field, switch, tab and row by itself, and presses it. The press has to reach the program and it also has to change the picture, because a button without an effect is a fault as well. The same test does every action of `actions.rs`, looks at the layout of what opens, and types every shortcut. At the end each callback of the interface has to have been used by somebody.
-- `layout.rs` looks at all scenes at four sizes, with the rules that are in [layout.md](layout.md).
+- `layout.rs` looks at all scenes at eight sizes, on screens with a scale from 100 to 200 %, with the rules that are in [layout.md](layout.md). A window that goes to a screen with another scale has to look as one that was opened there.
+- `letters.rs` checks that Windows and macOS draw the letters themselves. It runs only on these systems.
 - `clicks.rs` checks what comes of the pointer and the keys, e.g. where a file or a tab is after it was dragged.
 
 Something new is found without a line in a test if it is in a scene or behind an action. A window that opens in another way needs a line in `scenes()` of `src/stage.rs`, and if this is forgotten the new callback is reported as one that nothing has used.

@@ -101,10 +101,6 @@ pub(crate) fn shape_text<'a, B: Brush>(
     // ShellShip: a font can have other letters for small texts than for titles (the axis opsz), and it is up to the
     // program to choose them. As CSS says for `font-optical-sizing: auto`, they are those for the size of the text, before
     // the scale of the screen.
-    //
-    // macOS draws all texts with thicker strokes than the font has. Its font has an axis for this, which leaves the width
-    // of a text as it is. With this value the letters have as much ink as those of the Finder.
-    const GRADE: Option<f32> = if cfg!(target_os = "macos") { Some(590.) } else { None };
     let scale = layout.data.scale;
     let style_variations: &'_ Vec<SmallVec<[FontVariation; 4]>> = &styles
         .iter()
@@ -112,8 +108,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
             let given = rcx.variations(style.font_variations).unwrap_or(&[]);
             let optical = FontVariation::new(Tag::new(b"opsz"), style.font_size / scale);
             let own = given.iter().any(|v| v.tag == optical.tag);
-            let grade = GRADE.map(|g| FontVariation::new(Tag::new(b"GRAD"), g));
-            (!own).then_some(optical).into_iter().chain(grade).chain(given.iter().copied()).collect()
+            (!own).then_some(optical).into_iter().chain(given.iter().copied()).collect()
         })
         .collect();
 
