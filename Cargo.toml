@@ -32,3 +32,6 @@ overflow-checks = true
 # With a change for large windows on Windows, see src/backends/win32.rs there.
 [patch.crates-io]
 softbuffer = { path = "vendor/softbuffer" }
+# With the letters of a font that are made for the size of the text, and their distance, see src/shape/ there.
+parley = { path = "vendor/parley" }
+parley_engine = { path = "vendor/parley_engine" }
