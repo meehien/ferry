@@ -120,36 +120,30 @@ pub(crate) fn now_secs() -> i64 {
 
 /// Case-insensitive order with numbers compared by value: file2 < file10.
 pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let number = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let (mut x, mut y) = (a, b);
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (x.chars().next(), y.chars().next()) {
             (None, None) => return a.cmp(b),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut n = String::new();
-                while let Some(c) = x.peek().filter(|c| c.is_ascii_digit()) {
-                    n.push(*c);
-                    x.next();
-                }
-                let mut m = String::new();
-                while let Some(d) = y.peek().filter(|d| d.is_ascii_digit()) {
-                    m.push(*d);
-                    y.next();
-                }
-                let (n2, m2) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                let o = n2.len().cmp(&m2.len()).then_with(|| n2.cmp(m2));
+                let ((n, x2), (m, y2)) = (x.split_at(number(x)), y.split_at(number(y)));
+                let (n, m) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
+                let o = n.len().cmp(&m.len()).then_with(|| n.cmp(m));
                 if o != Ordering::Equal {
                     return o;
                 }
+                (x, y) = (x2, y2);
             }
             (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
+                if c != d {
+                    let o = c.to_lowercase().cmp(d.to_lowercase());
+                    if o != Ordering::Equal {
+                        return o;
+                    }
                 }
-                x.next();
-                y.next();
+                (x, y) = (&x[c.len_utf8()..], &y[d.len_utf8()..]);
             }
         }
     }

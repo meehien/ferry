@@ -174,13 +174,10 @@ fn by_column(column: &str, a: &FileEntry, b: &FileEntry) -> Ordering {
         "modified" => a.mtime.cmp(&b.mtime),
         "created" => a.created.cmp(&b.created),
         "accessed" => a.accessed.cmp(&b.accessed),
-        "kind" => kind_of(a).cmp(&kind_of(b)),
-        "extension" => extension(a).cmp(&extension(b)),
         "tags" => a.tags.cmp(&b.tags),
         "permissions" | "octal" => a.mode.cmp(&b.mode),
         "owner" => a.owner.cmp(&b.owner),
         "group" => a.group.cmp(&b.group),
-        "owner-group" => owner_group(a).cmp(&owner_group(b)),
         _ => Ordering::Equal,
     }
 }
@@ -192,10 +189,13 @@ fn arrange(loc: &Location, entries: &[FileEntry], view: &View, narrow: &Narrow, 
     let headers = groups.headers(loc, seen.iter().map(|i| &entries[*i]));
     let closed: HashSet<u32> = headers.iter().filter(|h| !h.open).map(|h| h.place).collect();
     let mut order: Vec<(u32, usize)> = seen.into_iter().map(|i| (if view.group == Group::None { 0 } else { groups.place(&entries[i]) }, i)).filter(|(p, _)| !closed.contains(p) || headers.is_empty()).collect();
+    // These are made of the entry, once and not for each comparison.
+    let made: Vec<String> = if ["kind", "extension", "owner-group"].contains(&view.sort.as_str()) { entries.iter().map(|e| cell(e, &view.sort)).collect() } else { Vec::new() };
     order.sort_by(|(pa, a), (pb, b)| {
+        let texts = made.get(*a).cmp(&made.get(*b));
         let (a, b) = (&entries[*a], &entries[*b]);
         let names = || fmt::natural(&a.name, &b.name);
-        let by = by_column(&view.sort, a, b).then_with(names);
+        let by = texts.then_with(|| by_column(&view.sort, a, b)).then_with(names);
         pa.cmp(pb).then_with(|| history::folder_order(a.is_dir, b.is_dir, view.folders_first)).then(if view.descending { by.reverse() } else { by })
     });
     let mut out = Vec::with_capacity(order.len() + headers.len() + 1);

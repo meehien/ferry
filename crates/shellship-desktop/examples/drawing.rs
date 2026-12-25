@@ -75,6 +75,9 @@ fn main() {
         b.s.window.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
     };
     b.many("the arrow key", 200, &|b, n| key(b, if n % 60 < 30 { Key::DownArrow } else { Key::UpArrow }));
+    b.many("another order by name", 20, &|_, n| app().tab().sort_by("name", n % 2 == 0));
+    b.many("another order by kind", 20, &|_, n| app().tab().sort_by("kind", n % 2 == 0));
+    app().tab().sort_by("name", false);
     let position = slint::LogicalPosition::new(w * 0.3, h * 0.5);
     b.many("scrolling", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: if n % 200 < 100 { -30.0 } else { 30.0 } }));
     b.many("the pointer over the files", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(w * 0.3, h * 0.3 + (n * 3 % 300) as f32) }));
