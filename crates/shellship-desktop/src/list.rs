@@ -468,7 +468,12 @@ impl Tab {
         }
         let entries = self.browser.entries();
         let rows = self.rows.borrow();
-        rows.iter().filter_map(|r| if let Shown::Entry(i) = r { entries.get(*i) } else { None }).filter(|e| selected.contains(&e.name)).cloned().collect()
+        let entry = |r: &Shown| if let Shown::Entry(i) = r { entries.get(*i).filter(|e| selected.contains(&e.name)) } else { None };
+        // Mostly it is one file, and the keyboard is there. This is asked for after each key.
+        if let (1, Some(e)) = (selected.len(), rows.get(self.current.get()).and_then(entry)) {
+            return vec![e.clone()];
+        }
+        rows.iter().filter_map(entry).take(selected.len()).cloned().collect()
     }
 
     #[must_use]

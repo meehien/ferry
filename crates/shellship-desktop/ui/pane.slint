@@ -145,7 +145,7 @@ component FileRow inherits Rectangle {
     in property <length> icon-size;
     in property <length> name-width;
     property <color> fg: e.selected && active ? C.on-accent : e.dim ? C.secondary : C.text;
-    background: e.header ? C.window : e.selected ? (active ? C.accent : C.other-selection) : zebra && mod(n, 2) == 1 ? C.zebra : C.list;
+    background: e.header ? C.window : e.selected ? (active ? C.accent : C.other-selection) : zebra && mod(n, 2) == 1 ? C.zebra : transparent;
     accessible-role: list-item;
     accessible-label: e.name;
     accessible-item-selected: e.selected;
