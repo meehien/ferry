@@ -157,7 +157,7 @@ default-features = false
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
 version = "0.3.2"
-features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"]
+features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFPreferences", "CFString"]
 optional = true
 default-features = false
 

@@ -6,7 +6,8 @@ use core::ffi::c_void;
 use core::ptr::{NonNull, null, null_mut};
 
 use objc2_core_foundation::{
-    CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, kCFAllocatorNull,
+    CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint,
+    CFPreferencesGetAppIntegerValue, kCFAllocatorNull, kCFPreferencesCurrentApplication,
 };
 use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
 use objc2_core_text::{
@@ -21,6 +22,21 @@ use super::{Drawn, Request};
 /// Core Graphics knows two kinds of texts, see `Face::draw`.
 pub fn brightness(step: u8) -> u8 {
     (step as u32 * 2 >= super::BRIGHTNESS_STEPS) as u8
+}
+
+/// The setting AppleFontSmoothing: 0 is without thicker strokes. AppKit follows it for its own texts only. As there, a
+/// change needs a new start of the program.
+fn smoothing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let mut found = 0;
+        // SAFETY: the name is a string, and `found` lives until the call returns.
+        let value = unsafe {
+            let name = CFString::from_static_str("AppleFontSmoothing");
+            CFPreferencesGetAppIntegerValue(&name, kCFPreferencesCurrentApplication, &mut found)
+        };
+        found == 0 || value != 0
+    })
 }
 
 pub struct Face(CFRetained<CTFont>);
@@ -118,7 +134,7 @@ impl Face {
             let context = Some(&*context);
             // With this the strokes get as thick as in the programs of Apple.
             CGContext::set_allows_font_smoothing(context, true);
-            CGContext::set_should_smooth_fonts(context, true);
+            CGContext::set_should_smooth_fonts(context, smoothing());
             CGContext::set_allows_font_subpixel_positioning(context, true);
             CGContext::set_should_subpixel_position_fonts(context, true);
             // The layout has chosen the position within the pixel.
