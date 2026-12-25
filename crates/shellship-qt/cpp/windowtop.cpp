@@ -112,8 +112,11 @@ WindowTop::WindowTop(QMainWindow *window) : QObject(window), m_window(window) {
 }
 
 WindowTop::~WindowTop() {
+    // The window shows itself again below, and there are no edges any more then.
+    m_window->removeEventFilter(this);
     clear();
     qDeleteAll(m_edges);
+    m_edges.clear();
     delete m_own;
     frame(true);
 }
