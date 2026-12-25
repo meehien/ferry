@@ -276,21 +276,25 @@ mod tests {
 
     #[test]
     fn each_item_has_its_picture_and_action() {
-        for i in items() {
-            assert!(crate::icons::path(i.icon).is_some(), "{}", i.id);
-            assert_eq!(matches!(i.kind, Kind::Action | Kind::Toggle | Kind::Search), !i.action.is_empty(), "{}", i.id);
-            assert!(i.action.is_empty() || crate::actions::ACTIONS.iter().any(|a| a.id == i.action), "{}", i.action);
-        }
-        let l = ToolbarLayout::default();
-        assert!(Zone::ALL.iter().flat_map(|z| l.zone(*z)).all(|id| items().iter().any(|i| i.id == *id)));
+        crate::sites::tests::alone("", |_| {
+            for i in items() {
+                assert!(crate::icons::path(i.icon).is_some(), "{}", i.id);
+                assert_eq!(matches!(i.kind, Kind::Action | Kind::Toggle | Kind::Search), !i.action.is_empty(), "{}", i.id);
+                assert!(i.action.is_empty() || crate::actions::ACTIONS.iter().any(|a| a.id == i.action), "{}", i.action);
+            }
+            let l = ToolbarLayout::default();
+            assert!(Zone::ALL.iter().flat_map(|z| l.zone(*z)).all(|id| items().iter().any(|i| i.id == *id)));
+        });
     }
 
     #[test]
     fn a_style_is_for_all() {
-        let mut l = ToolbarLayout::default();
-        l.labels.insert("sync".into(), true);
-        l.set_style(crate::settings::ToolbarStyle::IconsOnly);
-        assert!(items().iter().all(|i| !l.shows_label(&i.id, i.main)));
+        crate::sites::tests::alone("", |_| {
+            let mut l = ToolbarLayout::default();
+            l.labels.insert("sync".into(), true);
+            l.set_style(crate::settings::ToolbarStyle::IconsOnly);
+            assert!(items().iter().all(|i| !l.shows_label(&i.id, i.main)));
+        });
     }
 
     #[test]

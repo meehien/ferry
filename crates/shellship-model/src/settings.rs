@@ -585,6 +585,9 @@ fn split_list(s: &str) -> Vec<String> {
 
 impl Settings {
     fn load() -> Settings {
+        // Without it a test would read the user's settings, or those of a test beside it.
+        #[cfg(test)]
+        assert!(TEST_ENV.try_lock().is_err(), "a test that reads the settings has to hold TEST_ENV");
         KeyFile::load(path()).map_or_else(|_| Settings::default(), |kf| Settings::read(&kf))
     }
 
