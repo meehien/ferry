@@ -394,12 +394,13 @@ fn chunk_for_write(s: &Session, o: &Options) -> u32 {
     o.chunk.unwrap_or(u32::MAX).min(s.max_write()).max(4096)
 }
 
-/// Requests in flight per channel: more than a connection's window holds, and
-/// little enough that a slow connection does not keep the last blocks long.
-const MAX_IN_FLIGHT: u64 = 8 << 20;
+/// Bytes in flight per channel: what the receiver takes before it has to say that there is room again. More only waits in
+/// memory here, which makes a fast copy slower. The window of ours is [`WINDOW`](crate::native::WINDOW), and OpenSSH's is 2 MiB.
+const MAX_DOWN: u64 = crate::native::WINDOW as u64;
+const MAX_UP: u64 = 2 << 20;
 
-fn window_for(chunk: u64, o: &Options) -> usize {
-    o.requests.min((MAX_IN_FLIGHT / chunk) as usize).max(1)
+fn window_for(chunk: u64, most: u64, o: &Options) -> usize {
+    o.requests.min((most / chunk) as usize).max(1)
 }
 
 /// Further connections log in for files from this size on.
@@ -773,7 +774,7 @@ async fn read_blocks(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks,
 
 #[allow(clippy::too_many_arguments)]
 async fn read_on(s: &Session, h: &Handle, file: &Arc<File>, blocks: &Blocks, o: &Options, progress: &Progress, inflight: &mut VecDeque<(u64, u64, Instant, Pending)>) -> Result<()> {
-    let mut pace = Pace::new(window_for(blocks.chunk, o));
+    let mut pace = Pace::new(window_for(blocks.chunk, MAX_DOWN, o));
     loop {
         progress.gate().await?;
         while inflight.len() < pace.now
@@ -1212,16 +1213,13 @@ async fn write_blocks(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: 
 
 #[allow(clippy::too_many_arguments)]
 async fn write_on(s: &Session, h: &Handle, file: &File, blocks: &Blocks, o: &Options, progress: &Progress, inflight: &mut VecDeque<Sent>) -> Result<()> {
-    let mut pace = Pace::new(window_for(blocks.chunk, o));
-    let mut buf = vec![0u8; blocks.chunk as usize];
+    let mut pace = Pace::new(window_for(blocks.chunk, MAX_UP, o));
     loop {
         progress.gate().await?;
         while inflight.len() < pace.now
             && let Some((at, len)) = blocks.take()
         {
-            let data = &mut buf[..len as usize];
-            file.read_exact_at(data, at)?;
-            match s.send_write(h, at, data) {
+            match s.send_write_from(h, at, len as usize, |data| file.read_exact_at(data, at)) {
                 Ok(p) => inflight.push_back(Sent::Block(at, len, Instant::now(), p)),
                 Err(e) => {
                     blocks.give_back([(at, len)].into_iter());
@@ -1506,7 +1504,7 @@ pub(crate) fn tally(stats: &mut TreeStats, r: Result<u64>, pool: &Pool) -> Resul
 async fn get_one(pool: &Pool, s: &Session, remote: &str, local: &Path, attrs: &Attrs, o: &Options, progress: &Arc<Progress>) -> Result<u64> {
     progress.gate().await?;
     let size = attrs.size.unwrap_or(0);
-    let small = s.shell().is_none().then(|| chunk_for_read(s, o) as u64).filter(|chunk| size < parts::MIN_SIZE && size <= chunk * window_for(*chunk, o) as u64);
+    let small = s.shell().is_none().then(|| chunk_for_read(s, o) as u64).filter(|chunk| size < parts::MIN_SIZE && size <= chunk * window_for(*chunk, MAX_DOWN, o) as u64);
     // The same for a shell: scp can't go on in the middle of a file.
     let ranges = size >= parts::MIN_SIZE && s.shell().is_some_and(|sh| sh.has_ranges());
     let opened = match small {
@@ -1812,16 +1810,14 @@ async fn put_one(pool: &Pool, s: &Session, local: &Path, remote: &str, old: Opti
 #[allow(clippy::too_many_arguments)]
 async fn write_small(pool: &Pool, s: &Session, h: Handle, path: &str, file: File, size: u64, o: &Options, progress: &Arc<Progress>) -> Result<()> {
     let chunk = chunk_for_write(s, o) as u64;
-    if size > chunk * window_for(chunk, o) as u64 {
+    if size > chunk * window_for(chunk, MAX_UP, o) as u64 {
         return write_file(pool, (vec![s.clone()], h), path, &Arc::new(file), size, None, o, progress).await;
     }
     let mut writes = Vec::new();
-    let mut buf = vec![0u8; chunk as usize];
     let mut off = 0;
     while off < size {
         let len = chunk.min(size - off) as usize;
-        file.read_exact_at(&mut buf[..len], off)?;
-        writes.push((len as u64, s.send_write(&h, off, &buf[..len])?));
+        writes.push((len as u64, s.send_write_from(&h, off, len, |data| file.read_exact_at(data, off))?));
         off += len as u64;
     }
     let close = s.send_close(&h)?;

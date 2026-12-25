@@ -23,6 +23,9 @@ use crate::ssh::{Master, Negotiated, Protocol};
 
 type Reply = Result<Response, Arc<anyhow::Error>>;
 
+/// Bytes of a message before its content: length, type and number.
+const MESSAGE: usize = 9;
+
 struct Shared {
     pending: Mutex<HashMap<u32, oneshot::Sender<Reply>>>,
     /// Set when the channel died; later requests fail with this.
@@ -133,17 +136,22 @@ pub struct Handle(pub Bytes);
 impl Sftp {
     /// Encode and queue a request; returns immediately.
     fn send(&self, typ: u8, body: impl FnOnce(&mut BytesMut)) -> Result<Pending> {
+        let mut b = BytesMut::with_capacity(64);
+        b.put_bytes(0, MESSAGE);
+        body(&mut b);
+        self.send_message(typ, b)
+    }
+
+    /// A message whose first bytes ([`MESSAGE`]) are free: for its length, type and number.
+    fn send_message(&self, typ: u8, mut b: BytesMut) -> Result<Pending> {
         if let Some(e) = self.shared.dead.lock().unwrap().as_ref() {
             return Err(SessionEnded(format!("SFTP channel closed: {e:#}")).into());
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut b = BytesMut::with_capacity(64);
-        b.put_u32(0); // length, filled below
-        b.put_u8(typ);
-        b.put_u32(id);
-        body(&mut b);
         let len = (b.len() - 4) as u32;
         b[..4].copy_from_slice(&len.to_be_bytes());
+        b[4] = typ;
+        b[5..MESSAGE].copy_from_slice(&id.to_be_bytes());
         log(Level::Debug, &self.shared.server, || request_text(typ, id, &b[9..]));
         let (tx, rx) = oneshot::channel();
         self.shared.pending.lock().unwrap().insert(id, tx);
@@ -401,13 +409,20 @@ impl Session {
         })
     }
 
-    pub fn send_write(&self, h: &Handle, offset: u64, data: &[u8]) -> Result<Pending> {
-        self.send(SSH_FXP_WRITE, |b| {
-            b.reserve(h.0.len() + data.len() + 16);
-            put_string(b, &h.0);
-            b.put_u64(offset);
-            put_string(b, data);
-        })
+    /// Write data that is read when the message is made, straight into it.
+    pub fn send_write_from(&self, h: &Handle, offset: u64, len: usize, read: impl FnOnce(&mut [u8]) -> std::io::Result<()>) -> Result<Pending> {
+        let mut data = BytesMut::with_capacity(MESSAGE + h.0.len() + 16 + len);
+        data.put_bytes(0, MESSAGE);
+        put_string(&mut data, &h.0);
+        data.put_u64(offset);
+        data.put_u32(len as u32);
+        let from = data.len();
+        data.put_bytes(0, len);
+        read(&mut data[from..])?;
+        match &self.link {
+            Link::Sftp(s) => s.send_message(SSH_FXP_WRITE, data),
+            Link::Shell(_) => bail!("this server has no SFTP"),
+        }
     }
 
     pub fn send_close(&self, h: &Handle) -> Result<Pending> {

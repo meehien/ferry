@@ -42,7 +42,7 @@ const MAX_JUMPS: usize = 8;
 /// A channel's window. The server collects up to this much before it sends, so
 /// a larger one makes it work in bursts: with 16 MiB a 2.5 Gbit/s network was
 /// less than half used.
-const WINDOW: u32 = 4 << 20;
+pub(crate) const WINDOW: u32 = 4 << 20;
 /// Spare connections kept for the next stream of file data.
 const MAX_IDLE: usize = 4;
 
