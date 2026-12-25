@@ -1,0 +1,7 @@
+#!/bin/bash
+# main only gets what has passed scripts/check.sh all. In a clone: git config core.hooksPath scripts/hooks
+while read -r _ sha to _; do
+    if [ "$to" = refs/heads/main ] && [ "$sha" != 0000000000000000000000000000000000000000 ]; then
+        "$(git rev-parse --show-toplevel)/scripts/checked.sh" need linux -- "$sha" || exit 1
+    fi
+done

@@ -141,6 +141,9 @@ public:
         QTextStream out(&file);
         out << "\n== " << (action.isEmpty() ? QStringLiteral("main window") : action) << ": " << plainText(w->windowTitle()) << ' ' << w->width() << " x " << w->height() << '\n';
         writeDown(out, w, w);
+        static int pictures = 0;
+        if (const QString to = qEnvironmentVariable("PICTURES"); !to.isEmpty())
+            (void)!system(QStringLiteral("/usr/bin/magick import -window root '%1/%2-%3.png'").arg(to).arg(++pictures, 3, 10, QLatin1Char('0')).arg(action.isEmpty() ? QStringLiteral("main-window") : action).toUtf8().constData());
     }
 
     void look() {

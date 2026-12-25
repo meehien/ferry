@@ -445,6 +445,11 @@ static void refer(const char *action, GtkWidget *w) {
     fprintf(reference, " %d x %d\n", gtk_widget_get_width(w), gtk_widget_get_height(w));
     write_down(w, w);
     fflush(reference);
+    static int pictures;
+    if (getenv("PICTURES")) {
+        g_autofree char *c = g_strdup_printf("/usr/bin/magick import -window root '%s/%03d-%s.png'", getenv("PICTURES"), ++pictures, *action ? action : "main-window");
+        (void)!system(c);
+    }
 }
 
 /* The next page of a window that has several. */

@@ -64,6 +64,7 @@ settings=(HOME="$T/home" PATH="$T/bin" DISPLAY=":$display" XDG_RUNTIME_DIR="$T/r
     LAYOUT_CHECK="$T/report" PRESS_ACTIONS="$T/actions" PRESS_RESET="$T/reset" LD_PRELOAD="$T/check.so"
     GSK_RENDERER=cairo GSETTINGS_BACKEND=memory G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb)
 [ -z "${REFERENCE:-}" ] || settings+=(REFERENCE="$T/reference")
+[ -z "${PICTURES:-}" ] || { mkdir -p "$T/pictures"; chown 65534 "$T/pictures"; settings+=(PICTURES="$T/pictures"); }
 [ "$kind" = gtk ] || settings+=(XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KDE_FULL_SESSION=true)
 start=("$program")
 [ -z "${DEBUG:-}" ] || start=("$(command -v gdb)" -q -batch -ex run -ex 'bt 40' "$program")
@@ -82,6 +83,7 @@ outside=$(find / -xdev -newer "$T/began" -uid 65534 ! -path "$T*" ! -path '/proc
 [ -z "$outside" ] || bad="$bad
 changed outside of its folder: $outside"
 [ -z "${REFERENCE:-}" ] || cp "$T/reference" "$REFERENCE" || exit 1
+[ -z "${PICTURES:-}" ] || { mkdir -p "$PICTURES" && cp "$T"/pictures/*.png "$PICTURES/"; }
 if [ -z "$bad" ]; then
     echo "PASS  $kind: $(grep -P '^all\tpressed' "$T/report" | cut -f3)"
 else
