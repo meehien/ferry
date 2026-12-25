@@ -136,7 +136,7 @@ pub struct Master {
     /// The highest slot that was tried.
     last_slot: Arc<AtomicUsize>,
     /// The user has set how the connection is kept alive, and how long a server has to answer.
-    given: Arc<OnceLock<(bool, bool)>>,
+    given: Arc<OnceLock<(bool, bool, bool)>>,
 }
 
 impl Master {
@@ -241,15 +241,20 @@ impl Master {
         }
         // A network that goes away says nothing. Without these a download would wait for ever. An option goes before
         // the user's own config, so that is asked first.
-        let (alive, timeout) = *self.given.get_or_init(|| crate::native::config::resolve(&self.target).map_or((false, false), |c| {
+        let (alive, timeout, qos) = *self.given.get_or_init(|| crate::native::config::resolve(&self.target).map_or((false, false, false), |c| {
             // With a jump host or a proxy command the time runs while the user answers its questions.
-            (c.alive_given, c.timeout_given || !matches!(c.proxy, Proxy::None))
+            (c.alive_given, c.timeout_given || !matches!(c.proxy, Proxy::None), c.qos_given)
         }));
         if !timeout {
             args.extend::<[String; 2]>(["-o".into(), format!("ConnectTimeout={CONNECT_TIMEOUT}")]);
         }
         if !alive {
             args.extend::<[String; 4]>(["-o".into(), format!("ServerAliveInterval={ALIVE_INTERVAL}"), "-o".into(), format!("ServerAliveCountMax={ALIVE_MAX}")]);
+        }
+        // Up to OpenSSH 10.0 files are marked as CS1, which Wi-Fi sends after everything else. "none" for the second value
+        // would leave the first one, because ssh has already set it for the login.
+        if !qos {
+            args.extend::<[String; 2]>(["-o".into(), "IPQoS=ef cs0".into()]);
         }
         args.extend::<[String; 12]>([
             "-o".into(), "ForwardX11=no".into(),
@@ -455,7 +460,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_silent_network_is_noticed() {
+    fn own_settings_come_before_the_defaults() {
         let named = |options: &[&str], name: &str| {
             let target = Target { options: options.iter().map(|o| o.to_string()).collect(), engine: Engine::OpenSsh, ..Target::new("shellship-test.invalid") };
             Master::new(target).unwrap().ssh_args().into_iter().filter(|a| a.starts_with(name)).collect::<Vec<_>>()
@@ -464,6 +469,9 @@ mod tests {
         assert_eq!(args(&[]), ["ServerAliveInterval=20", "ServerAliveCountMax=3"]);
         assert_eq!(args(&["ServerAliveInterval=300"]), ["ServerAliveInterval=300"]);
         assert_eq!(args(&["ServerAliveInterval=0"]), ["ServerAliveInterval=0"]);
+        let qos = |o: &[&str]| named(o, "IPQoS");
+        assert_eq!(qos(&[]), ["IPQoS=ef cs0"]);
+        assert_eq!(qos(&["IPQoS=cs1"]), ["IPQoS=cs1"]);
         // The first one counts.
         assert_eq!(limit(&[]), ["ConnectTimeout=30"]);
         assert_eq!(limit(&["ConnectTimeout=7"]), ["ConnectTimeout=7"]);

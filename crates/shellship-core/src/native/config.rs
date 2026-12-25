@@ -48,6 +48,7 @@ pub struct HostConfig {
     pub alive_interval: Duration,
     /// The user set it.
     pub alive_given: bool,
+    pub qos_given: bool,
     pub alive_max: usize,
     pub batch: bool,
 
@@ -420,6 +421,7 @@ impl Parser {
             // Without one, a dead connection would never be noticed.
             alive_interval: Duration::from_secs(seconds("serveraliveinterval").unwrap_or(crate::ssh::ALIVE_INTERVAL)),
             alive_given: self.get("serveraliveinterval").is_some(),
+            qos_given: self.get("ipqos").is_some(),
             alive_max: self.get("serveralivecountmax").and_then(|n| n.parse().ok()).unwrap_or(crate::ssh::ALIVE_MAX),
             batch: self.yes("batchmode", false),
             identity_files,
