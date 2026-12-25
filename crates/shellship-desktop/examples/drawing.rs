@@ -2,8 +2,10 @@
 //! `drawing [WIDTH HEIGHT SCALE]`. Of each: the work before the drawing, the drawing, and how many pictures it took.
 use std::time::Instant;
 
-use shellship_desktop::app::app;
-use shellship_desktop::{act, bars, stage};
+use shellship_desktop::screen::window;
+use shellship_ui::inside::app::app;
+use shellship_desktop::stage;
+use shellship_ui::inside::{act, bars};
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowAdapter, WindowEvent};
 use slint::platform::software_renderer::RepaintBufferType;
@@ -15,7 +17,7 @@ struct Bench {
 
 impl Bench {
     fn draw(&mut self) -> bool {
-        app().ready();
+        window().ready();
         let size = WindowAdapter::size(&*self.s.window);
         self.pixels.resize((size.width * size.height) as usize, slint::Rgb8Pixel::default());
         self.s.window.draw_if_needed(|r| {
@@ -60,7 +62,7 @@ fn main() {
     println!("{w} x {h}, scale {scale}");
     let mut b = Bench { s, pixels: Vec::new() };
     let a = app();
-    b.one(&|_| a.ui.window().request_redraw());
+    b.one(&|_| window().ui.window().request_redraw());
     // A long list in both panes.
     let many = b.s.home.join("many");
     std::fs::create_dir_all(&many).unwrap();
@@ -82,13 +84,13 @@ fn main() {
     b.many("scrolling", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: if n % 200 < 100 { -30.0 } else { 30.0 } }));
     b.many("the pointer over the files", 200, &|b, n| b.s.window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(w * 0.3, h * 0.3 + (n * 3 % 300) as f32) }));
     b.many("everything anew", 20, &|b, _| b.s.window.request_redraw());
-    b.many("a menu opens or closes", 40, &|_, n| if n % 2 == 0 { bars::title(2, 90.0, 30.0, true) } else { app().menus.close() });
-    b.many("the menu of connections", 40, &|_, n| if n % 2 == 0 { bars::tool_pressed("connections", 700.0, 60.0) } else { app().menus.close() });
-    bars::title(0, 40.0, 30.0, true);
+    b.many("a menu opens or closes", 40, &|_, n| if n % 2 == 0 { window().menus.title(2, 90.0, 30.0, true) } else { window().menus.close() });
+    b.many("the menu of connections", 40, &|_, n| if n % 2 == 0 { bars::tool_pressed("connections", 700.0, 60.0) } else { window().menus.close() });
+    window().menus.title(0, 40.0, 30.0, true);
     b.one(&|_| {});
-    b.many("from menu to menu", 40, &|_, n| bars::title((n % 7) as i32, 40.0 + 40.0 * (n % 7) as f32, 30.0, false));
-    b.many("over a menu", 40, &|_, n| app().menus.hover(0, n % 5, (60.0, 40.0 + 24.0 * (n % 5) as f32)));
-    app().menus.close();
+    b.many("from menu to menu", 40, &|_, n| window().menus.title((n % 7) as i32, 40.0 + 40.0 * (n % 7) as f32, 30.0, false));
+    b.many("over a menu", 40, &|_, n| window().menus.hover(0, n % 5, (60.0, 40.0 + 24.0 * (n % 5) as f32)));
+    window().menus.close();
     b.one(&|_| {});
     b.many("a window inside opens or closes", 20, &|_, n| if n % 2 == 0 { act::run("preferences") } else if let Some(o) = app().sheets.top() { app().sheets.close(&o) });
     b.many("another size of the window", 60, &|b, n| {

@@ -14,11 +14,10 @@ use shellship_model::tablook::Look;
 use shellship_model::vfs::{self, FileEntry, Location};
 use shellship_model::views::{self, Group, Groups, Header, View};
 use shellship_model::{fmt, tags};
-use slint::{Color, ModelRc, SharedString};
 
 use crate::app::{PANES, app};
-use crate::models::{Lazy, colour, keep, texts};
-use crate::ui;
+use crate::draw::{Colour, Entry};
+use crate::rows::Rows;
 
 /// A row: an entry of the folder, or one that the list adds.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,9 +64,7 @@ pub struct Tab {
     ahead: RefCell<TypeAhead>,
     before: Beside,
     after: Beside,
-    pub lines: Rc<Lazy<ui::Entry>>,
-    /// What the rows have in their columns, for those that were shown: a new model would draw its row again.
-    cells: RefCell<HashMap<usize, (ModelRc<SharedString>, ModelRc<Color>)>>,
+    pub lines: Rc<Rows<Entry>>,
     /// The columns that are shown now, in order.
     pub columns: RefCell<Vec<String>>,
     pub name_width: Cell<f32>,
@@ -79,13 +76,13 @@ pub struct Tab {
 pub const TAGS: [(&str, u32); 7] = [("red", 0xf0565b), ("orange", 0xf28c28), ("yellow", 0xe8c33a), ("green", 0x3cc76b), ("blue", 0x4d8ff7), ("purple", 0xa66ee0), ("grey", 0x8e8e93)];
 
 #[must_use]
-pub fn tag_colour(id: &str) -> Color {
-    let rgb = TAGS.iter().find(|t| t.0 == id).map_or(0x8e8e93, |t| t.1);
-    Color::from_argb_encoded(0xff00_0000 | rgb)
+pub fn tag_colour(id: &str) -> Colour {
+    let [_, r, g, b] = TAGS.iter().find(|t| t.0 == id).map_or(0x8e8e93, |t| t.1).to_be_bytes();
+    Colour { r, g, b, a: 255 }
 }
 
-fn mark_colour(m: Mark) -> Color {
-    colour(match m {
+fn mark_colour(m: Mark) -> Option<Colour> {
+    Colour::parse(match m {
         Mark::Only => "#57ab5a",
         Mark::Newer => "#539bf5",
         Mark::Older => "#e0823d",
@@ -241,8 +238,7 @@ impl Tab {
                 ahead: RefCell::default(),
                 before: Beside::default(),
                 after: Beside::default(),
-                lines: Lazy::new(move |n| w.upgrade()?.row(n)),
-                cells: RefCell::default(),
+                lines: Rows::new(move |n| w.upgrade()?.row(n)),
                 columns: RefCell::default(),
                 name_width: Cell::new(0.0),
                 scroll: Cell::new(false),
@@ -413,40 +409,31 @@ impl Tab {
         }
     }
 
-    fn row(&self, n: usize) -> Option<ui::Entry> {
+    fn row(&self, n: usize) -> Option<Entry> {
         let rows = self.rows.borrow();
         let current = n == self.current.get();
         let columns = self.columns.borrow();
         Some(match rows.get(n)? {
-            Shown::Header(h) => ui::Entry { name: h.text().into(), icon: if h.open { "down" } else { "right" }.into(), header: true, open: h.open, current, cells: texts::<&str>(&[]), ..Default::default() },
-            Shown::Up => ui::Entry { name: "..".into(), icon: "folder-up".into(), current, selected: false, tip: "Enclosing Folder".into(), ..Default::default() },
+            Shown::Header(h) => Entry { name: h.text(), icon: if h.open { "down" } else { "right" }.into(), header: true, open: h.open, current, ..Entry::blank() },
+            Shown::Up => Entry { name: "..".into(), icon: "folder-up".into(), current, tip: "Enclosing Folder".into(), ..Entry::blank() },
             Shown::Entry(i) => {
                 let entries = self.browser.entries();
                 let e = entries.get(*i)?;
                 let mark = self.marks.borrow().get(&e.name).copied();
-                let long = e.name.chars().count() as f32 * 7.0 + 44.0 > self.name_width.get();
+                let long = e.name.chars().count() as f32 * app().screen().metrics().character + 44.0 > self.name_width.get();
                 let tip = match mark {
                     Some(m) => format!("{}\n{}", e.name, m.text()),
                     None if long => e.name.clone(),
                     None => String::new(),
                 };
-                let mut all = self.cells.borrow_mut();
-                // More than there are on a screen: the others have been scrolled away.
-                if all.len() > 400 {
-                    all.clear();
-                }
-                let old = all.get(&n);
-                let cells = keep(old.map(|o| &o.0), columns.iter().map(|c| cell(e, c).into()).collect());
-                let tags = keep(old.map(|o| &o.1), e.tags.iter().map(|t| tag_colour(t)).collect());
-                all.insert(n, (cells.clone(), tags.clone()));
-                ui::Entry {
-                    name: e.name.as_str().into(),
+                Entry {
+                    name: e.name.clone(),
                     icon: icon_of(e).into(),
-                    cells,
-                    tags,
+                    cells: columns.iter().map(|c| cell(e, c)).collect(),
+                    tags: e.tags.iter().map(|t| tag_colour(t)).collect(),
                     sign: mark.map_or("", Mark::sign).into(),
-                    sign_colour: mark.map(mark_colour).unwrap_or_default(),
-                    tip: tip.into(),
+                    sign_colour: mark.and_then(mark_colour),
+                    tip,
                     header: false,
                     open: false,
                     selected: self.selected.borrow().contains(&e.name),
@@ -618,7 +605,7 @@ impl Tab {
     /// A letter was typed: go to the name.
     pub fn typed(&self, c: char) {
         let names: Vec<String> = (0..self.count()).map(|r| self.name_at(r).unwrap_or_default()).collect();
-        let now = Some(self.current.get()).filter(|_| !self.selected.borrow().is_empty());
+        let now = (!self.selected.borrow().is_empty()).then(|| self.current.get());
         let hit = self.ahead.borrow_mut().typed(c, &names, now);
         if let Some(r) = hit {
             self.go_to(r, false);
@@ -697,13 +684,13 @@ impl Tab {
     }
 
     #[must_use]
-    pub fn beside(&self, after: bool) -> Vec<ui::Entry> {
+    pub fn beside(&self, after: bool) -> Vec<Entry> {
         if self.view.borrow().mode != "columns" {
             return Vec::new();
         }
         let here = self.loc().name();
         let side = if after { &self.after } else { &self.before };
-        side.rows.borrow().iter().map(|e| ui::Entry { name: e.name.as_str().into(), icon: icon_of(e).into(), selected: !after && e.name == here, ..Default::default() }).collect()
+        side.rows.borrow().iter().map(|e| Entry { name: e.name.clone(), icon: icon_of(e).into(), selected: !after && e.name == here, ..Entry::blank() }).collect()
     }
 
     pub fn open_beside(&self, after: bool, n: usize) {
@@ -762,7 +749,7 @@ impl Tab {
         }
         match self.hidden() {
             0 => "Empty folder".into(),
-            n => format!("Empty folder\n{}", crate::menus::keys(&shellship_model::actions::hidden_items(n as u32))),
+            n => format!("Empty folder\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
         }
     }
 }

@@ -13,33 +13,29 @@ use shellship_model::settings::{self, Change};
 use shellship_model::tablook::Look;
 use shellship_model::theme;
 use shellship_model::vfs::{Location, Server};
-use slint::winit_030::{WinitWindowAccessor, winit};
-use slint::ComponentHandle;
 
 use crate::bars::{Bars, Bottom};
+use crate::draw::{self, Colour};
 use crate::host::Printed;
 use crate::list::Tab;
-use crate::menus::Menus;
-use crate::models::{colour, reuse};
 use crate::pane::Pane;
+use crate::screen::Screen;
 use crate::sheet::Stack;
-use crate::ui;
+use crate::system::system;
 
 pub const PANES: u32 = 1;
 pub const TOOLS: u32 = 2;
 pub const SIDE: u32 = 4;
 pub const JOBS: u32 = 8;
 pub const SHEETS: u32 = 16;
-pub const MENUS: u32 = 32;
-pub const THEME: u32 = 64;
-pub const LAYOUT: u32 = 128;
-const ALL: u32 = 255;
+pub const THEME: u32 = 32;
+pub const LAYOUT: u32 = 64;
+const ALL: u32 = 127;
 
 pub struct App {
-    pub ui: ui::AppWindow,
-    pub menus: Menus,
-    /// The menu of the bar that is open, or -1.
-    pub bar_menu: Cell<i32>,
+    screen: Rc<dyn Screen>,
+    /// What the screen has.
+    drawn: Drawn,
     pub sheets: Stack,
     panes: RefCell<[Rc<Pane>; 2]>,
     active: Cell<usize>,
@@ -54,11 +50,46 @@ pub struct App {
     pub bars: Bars,
     pub bottom: Bottom,
     toast: RefCell<(u64, String)>,
+    dragged: RefCell<Option<draw::Drag>>,
     /// Files are over a pane that takes them.
     pub over: Cell<Option<usize>>,
     dirty: Cell<u32>,
     due: Cell<bool>,
-    focus: Cell<i32>,
+    /// The lists have to get the keyboard.
+    focus: Cell<bool>,
+}
+
+/// What was drawn last. A part that is still the same is not drawn again.
+#[derive(Default)]
+struct Drawn {
+    theme: Was<draw::Theme>,
+    layout: Was<draw::Layout>,
+    panes: [Was<(Rc<draw::Pane>, draw::Spot)>; 2],
+    tools: Was<draw::Bars>,
+    places: Was<Vec<draw::Place>>,
+    bottom: Was<draw::Bottom>,
+    summary: Was<draw::Summary>,
+    caption: Was<String>,
+    toast: Was<String>,
+    drag: Was<Option<draw::Drag>>,
+}
+
+struct Was<T>(RefCell<Option<T>>);
+
+impl<T> Default for Was<T> {
+    fn default() -> Was<T> {
+        Was(RefCell::new(None))
+    }
+}
+
+impl<T: PartialEq + Clone> Was<T> {
+    /// Draw it if it is another one. Nothing here is borrowed meanwhile, because a toolkit can answer at once.
+    fn show(&self, new: T, draw: impl FnOnce(&T)) {
+        if self.0.borrow().as_ref() != Some(&new) {
+            self.0.replace(Some(new.clone()));
+            draw(&new);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -77,14 +108,18 @@ pub fn app() -> Rc<App> {
     APP.with(|a| a.borrow().clone()).expect("the window")
 }
 
+/// Whether it exists yet.
+pub(crate) fn is_there() -> bool {
+    APP.with(|a| a.borrow().is_some())
+}
+
 impl App {
-    /// Make the window. Its panes come with [`App::open`].
-    pub fn start(ui: ui::AppWindow) -> Rc<App> {
+    /// Its panes come with [`App::open`].
+    pub(crate) fn start(screen: Rc<dyn Screen>) -> Rc<App> {
         let sizes = Sizes { sidebar: 210.0, share: 0.5, bottom: 200.0 };
         let app = Rc::new(App {
-            ui,
-            menus: Menus::default(),
-            bar_menu: Cell::new(-1),
+            screen,
+            drawn: Drawn::default(),
             sheets: Stack::default(),
             panes: RefCell::default(),
             active: Cell::new(0),
@@ -97,15 +132,18 @@ impl App {
             bars: Bars::default(),
             bottom: Bottom::new(),
             toast: RefCell::default(),
+            dragged: RefCell::default(),
             over: Cell::new(None),
             dirty: Cell::new(0),
             due: Cell::new(false),
-            focus: Cell::new(0),
+            focus: Cell::new(false),
         });
-        app.set_mac(cfg!(target_os = "macos"));
-        app.ui.set_menus(app.menus.model());
         APP.with(|a| a.replace(Some(app.clone())));
         app
+    }
+
+    pub fn screen(&self) -> &dyn Screen {
+        &*self.screen
     }
 
     /// The tabs of the last time, or `open` in the first pane, and home where there are none.
@@ -258,8 +296,8 @@ impl App {
         if begin {
             return self.began.set(self.sizes.get());
         }
-        let side = settings::peek(|s| s.panes == "side");
-        let all = if side { self.ui.get_area_width() } else { self.ui.get_area_height() };
+        let (_, _, width, height) = self.screen.area();
+        let all = if draw::Panes::now() == draw::Panes::Side { width } else { height };
         let to = self.began.get().share * all + by;
         let share = if (to - all / 2.0).abs() < 28.0 { 0.5 } else { (to / all).clamp(0.15, 0.85) };
         self.sizes.set(Sizes { share, ..self.sizes.get() });
@@ -280,27 +318,20 @@ impl App {
         if begin {
             return self.began.set(self.sizes.get());
         }
-        let most = (self.room().1 * 0.6).max(120.0);
+        let most = (self.screen.room().1 * 0.6).max(120.0);
         self.sizes.set(Sizes { bottom: (self.began.get().bottom - by).clamp(100.0, most), ..self.sizes.get() });
         self.change(LAYOUT);
     }
 
-    /// Bars and buttons as macOS has them.
-    pub fn set_mac(&self, on: bool) {
-        self.ui.set_mac(on);
-        self.ui.global::<ui::M>().set_mac(on);
+    /// The part of the first pane.
+    pub fn share(&self) -> f32 {
+        self.sizes.get().share
     }
 
-    /// The menus are where macOS has them.
-    pub fn mac(&self) -> bool {
-        self.ui.get_mac()
-    }
-
-    /// The size of the window.
-    pub fn room(&self) -> (f32, f32) {
-        let w = self.ui.window();
-        let s = w.size().to_logical(w.scale_factor());
-        (s.width, s.height)
+    /// What is dragged is at this place now.
+    pub fn drag(&self, d: Option<draw::Drag>) {
+        self.dragged.replace(d);
+        self.change(LAYOUT);
     }
 
     pub fn toast(&self, text: &str) {
@@ -322,7 +353,7 @@ impl App {
 
     /// The lists get the keyboard.
     pub fn focus(&self) {
-        self.focus.set(self.focus.get() + 1);
+        self.focus.set(true);
         self.change(LAYOUT);
     }
 
@@ -363,16 +394,7 @@ impl App {
     pub fn change(&self, parts: u32) {
         self.dirty.set(self.dirty.get() | parts);
         if !self.due.replace(true) {
-            slint::Timer::single_shot(Duration::ZERO, || {
-                if let Some(a) = APP.with(|a| a.borrow().clone()) {
-                    a.render();
-                    // Slint waits with a picture until a refresh of the screen after the last one. This one is asked for
-                    // directly, because the window draws only what has changed and is done long before.
-                    if cfg!(windows) {
-                        a.ui.window().with_winit_window(winit::window::Window::request_redraw);
-                    }
-                }
-            });
+            self.screen.redraw();
         }
     }
 
@@ -385,10 +407,11 @@ impl App {
     }
 
     /// The lists are drawn for the size that the window has now. To measure how long that takes.
+    #[cfg(feature = "shots")]
     #[must_use]
     pub fn is_settled(&self) -> bool {
         let lists: f32 = self.panes().iter().map(|p| p.width()).sum();
-        !self.due.get() && (lists - self.room().0).abs() < 12.0
+        !self.due.get() && (lists - self.screen.room().0).abs() < 12.0
     }
 
     /// Tell the interface all that has changed.
@@ -396,107 +419,69 @@ impl App {
         self.due.set(false);
         let parts = self.dirty.replace(0);
         let has = |p: u32| parts & p != 0;
-        let ui = &self.ui;
+        let (screen, drawn) = (self.screen(), &self.drawn);
         if has(THEME) {
-            self.colours();
+            drawn.theme.show(theme(), |t| screen.theme(t));
         }
-        if has(LAYOUT) {
+        if has(PANES | LAYOUT) {
             let s = self.sizes.get();
-            ui.set_sidebar(self.sidebar.get());
-            ui.set_sidebar_width(s.sidebar);
-            ui.set_share(s.share);
-            ui.set_bottom(self.bottom.shown.get());
-            ui.set_bottom_height(s.bottom);
-            ui.set_panes(settings::peek(|s| s.panes.as_str().into()));
-            ui.set_toast(self.toast.borrow().1.as_str().into());
-            ui.set_focus_tick(self.focus.get());
+            let l = draw::Layout {
+                sidebar: self.sidebar.get(),
+                sidebar_width: s.sidebar,
+                panes: draw::Panes::now(),
+                active: self.active.get(),
+                share: s.share,
+                bottom: self.bottom.shown.get(),
+                bottom_height: s.bottom,
+            };
+            drawn.layout.show(l, |l| screen.layout(l));
+            let toast = self.toast.borrow().1.clone();
+            drawn.toast.show(toast, |t| screen.toast(t));
+            let drag = self.dragged.borrow().clone();
+            drawn.drag.show(drag, |d| screen.drag(d.as_ref()));
         }
         if has(PANES | LAYOUT) && self.panes.borrow().iter().all(|p| !p.tabs.borrow().is_empty()) {
-            let [a, b] = self.panes();
-            let (n, over) = (self.active.get(), self.over.get());
-            ui.set_pane0(a.show(n == 0, over == Some(0)));
-            ui.set_pane1(b.show(n == 1, over == Some(1)));
-            ui.set_spot0(a.spot());
-            ui.set_spot1(b.spot());
-            ui.set_active(n as i32);
-            let loc = self.tab().loc();
-            ui.set_caption(format!("{} — ShellShip", loc.display()).into());
+            let (active, over) = (self.active.get(), self.over.get());
+            for (n, p) in self.panes().iter().enumerate() {
+                let new = (p.show(n == active, over == Some(n)), p.spot());
+                drawn.panes[n].show(new, |(p, s)| screen.pane(n, p, s));
+            }
+            drawn.caption.show(format!("{} — ShellShip", self.tab().loc().display()), |c| screen.caption(c));
+        }
+        if self.focus.take() {
+            screen.focus();
         }
         if has(TOOLS | PANES) {
-            self.bars.show_tools(ui);
+            drawn.tools.show(self.bars.tools(), |b| screen.tools(b));
         }
         if has(SIDE) && self.sidebar.get() {
-            self.bars.show_places(ui);
+            drawn.places.show(self.bars.places(), |p| screen.places(p));
         }
         if has(JOBS) {
-            self.bottom.show(ui);
+            let (summary, bottom) = self.bottom.show();
+            drawn.summary.show(summary, |s| screen.summary(s));
+            if let Some(b) = bottom {
+                drawn.bottom.show(b, |b| screen.bottom(b));
+            }
         }
         if has(SHEETS) {
-            let (w, h) = self.room();
-            ui.set_sheets(reuse(Some(&ui.get_sheets()), self.sheets.show((w, h - ui.get_title_height()))));
-        }
-        if has(MENUS) {
-            ui.set_menu_open(self.bar_menu.get());
-            self.menus.show();
+            let (w, h) = screen.room();
+            screen.sheets(&self.sheets.show((w, h - screen.metrics().title)));
         }
     }
 
     /// Everything, now: for pictures and tests.
+    #[cfg(feature = "shots")]
     pub fn render_all(&self) {
         self.change(ALL);
         self.render();
-    }
-
-    fn colours(&self) {
-        let s = settings::get();
-        let dark = theme::palette(&s).0;
-        let all: std::collections::HashMap<&str, String> = theme::variables(&s).into_iter().collect();
-        let c = self.ui.global::<ui::C>();
-        let of = |name: &str| colour(all.get(name).map_or("", String::as_str));
-        c.set_window(of("--window-bg-color"));
-        c.set_text(of("--window-fg-color"));
-        c.set_list(of("--view-bg-color"));
-        c.set_toolbar(of("--headerbar-bg-color"));
-        c.set_sidebar(of("--sidebar-bg-color"));
-        c.set_popover(of("--popover-bg-color"));
-        c.set_card(of("--card-bg-color"));
-        c.set_accent(of("--accent-bg-color"));
-        c.set_accent_text(of("--accent-color"));
-        c.set_on_accent(of("--accent-fg-color"));
-        c.set_border(of("--border-color"));
-        c.set_zebra(of("--shellship-zebra"));
-        c.set_secondary(of("--shellship-secondary"));
-        c.set_faint(of("--shellship-faint"));
-        c.set_bar(of("--shellship-bar"));
-        c.set_line(of("--shellship-line"));
-        c.set_other_selection(of("--shellship-inactive-selection"));
-        c.set_icon(of("--shellship-icon"));
-        c.set_hover(of("--shellship-hover"));
-        c.set_tint(of("--shellship-tint"));
-        c.set_tint_strong(of("--shellship-tint-strong"));
-        c.set_tab(of("--shellship-tab-selected"));
-        c.set_panel(of("--shellship-panel"));
-        c.set_trough(of("--shellship-trough"));
-        c.set_folder(colour(&theme::palette(&s).1["folder"].hex()));
-        self.ui.set_dark(dark);
-        let m = self.ui.global::<ui::M>();
-        let (font, small) = crate::system::text_sizes();
-        m.set_font(font);
-        m.set_small(small);
-        m.set_list(s.list_text as f32 / 100.0);
-        m.set_mono(crate::system::MONO.into());
-        m.set_wide_tabs(theme::wide_tabs(&s));
-        let style = shellship_model::tablook::style();
-        m.set_tab_bar(style.bar);
-        m.set_tab_tint(style.tint);
     }
 
     // ---- the end ----------------------------------------------------------------------------------
 
     /// Keep the window and its tabs for the next time, and end what runs.
     pub fn quit(&self) {
-        let w = self.ui.window();
-        let (big, room) = (w.is_maximized(), self.room());
+        let (big, room) = (self.screen.is_maximized(), self.screen.room());
         let session = self.panes().iter().map(|p| p.stored()).collect();
         let active = self.active.get() as u32;
         settings::update(Change::Session, |s| {
@@ -513,3 +498,46 @@ impl App {
     }
 }
 
+fn theme() -> draw::Theme {
+    let s = settings::get();
+    let (dark, palette) = theme::palette(&s);
+    let all: std::collections::HashMap<&str, String> = theme::variables(&s).into_iter().collect();
+    let of = |name: &str| all.get(name).and_then(|c| Colour::parse(c));
+    let (font, small) = system().text_sizes();
+    let style = shellship_model::tablook::style();
+    draw::Theme {
+        dark,
+        window: of("--window-bg-color"),
+        text: of("--window-fg-color"),
+        list: of("--view-bg-color"),
+        toolbar: of("--headerbar-bg-color"),
+        sidebar: of("--sidebar-bg-color"),
+        popover: of("--popover-bg-color"),
+        card: of("--card-bg-color"),
+        accent: of("--accent-bg-color"),
+        accent_text: of("--accent-color"),
+        on_accent: of("--accent-fg-color"),
+        border: of("--border-color"),
+        zebra: of("--shellship-zebra"),
+        secondary: of("--shellship-secondary"),
+        faint: of("--shellship-faint"),
+        bar: of("--shellship-bar"),
+        line: of("--shellship-line"),
+        other_selection: of("--shellship-inactive-selection"),
+        icon: of("--shellship-icon"),
+        hover: of("--shellship-hover"),
+        tint: of("--shellship-tint"),
+        tint_strong: of("--shellship-tint-strong"),
+        tab: of("--shellship-tab-selected"),
+        panel: of("--shellship-panel"),
+        trough: of("--shellship-trough"),
+        folder: Colour::parse(&palette["folder"].hex()),
+        font,
+        small,
+        list_text: s.list_text as f32 / 100.0,
+        mono: system().mono().into(),
+        wide_tabs: theme::wide_tabs(&s),
+        tab_bar: style.bar,
+        tab_tint: style.tint,
+    }
+}

@@ -1,0 +1,531 @@
+//! The window: what shellship-ui says is drawn by the interface in `ui/`. Each value becomes a struct of
+//! `ui/types.slint` in one place here, and the models of the one before are used again (`models.rs`), so that only what
+//! has changed is drawn.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use shellship_ui::draw::{self, BtnKind, Fold, Mark, PaneState, Panes, RowKind, Sort, ToolKind, ToolsAt, ViewMode};
+use shellship_ui::menu::MenuRequest;
+use shellship_ui::{Metrics, Screen};
+use slint::winit_030::{WinitWindowAccessor, winit, winit::window::UserAttentionType};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString};
+
+use crate::menus::Menus;
+use crate::models::{List, keep, reuse};
+use crate::ui;
+
+pub struct Window {
+    pub ui: ui::AppWindow,
+    pub menus: Menus,
+    /// The file that is shown as a picture, already read.
+    picture: RefCell<Option<(PathBuf, Image)>>,
+    /// Something is drawn when this event is over.
+    due: Cell<bool>,
+}
+
+thread_local! {
+    static WINDOW: RefCell<Option<Rc<Window>>> = const { RefCell::new(None) };
+}
+
+/// It exists from the start of the program to its end.
+pub fn window() -> Rc<Window> {
+    WINDOW.with_borrow(Clone::clone).expect("the window")
+}
+
+impl Window {
+    pub fn start(ui: ui::AppWindow) -> Rc<Window> {
+        let w = Rc::new(Window { ui, menus: Menus::default(), picture: RefCell::default(), due: Cell::new(false) });
+        w.set_mac(cfg!(target_os = "macos"));
+        w.ui.set_menus(w.menus.model());
+        WINDOW.set(Some(w.clone()));
+        w
+    }
+
+    /// Bars and buttons as macOS has them.
+    pub fn set_mac(&self, on: bool) {
+        self.ui.set_mac(on);
+        self.ui.global::<ui::M>().set_mac(on);
+    }
+
+    /// Before a picture is drawn: what has changed belongs in it, because the next one comes a refresh of the screen
+    /// later. No timers run here, as they do things that can wait until it is drawn.
+    pub fn ready(&self) {
+        if self.due.get() {
+            shellship_ui::ready();
+            self.menus.show(&self.ui);
+        }
+    }
+
+    fn draw(&self) {
+        self.due.set(false);
+        shellship_ui::render();
+        self.menus.show(&self.ui);
+        // Slint waits with a picture until a refresh of the screen after the last one. This one is asked for
+        // directly, because the window draws only what has changed and is done long before.
+        if cfg!(windows) {
+            self.ui.window().with_winit_window(winit::window::Window::request_redraw);
+        }
+    }
+
+    /// A file as a picture. It is read once.
+    fn image(&self, file: &Path) -> Option<Image> {
+        let mut last = self.picture.borrow_mut();
+        if last.as_ref().is_none_or(|(f, _)| f != file) {
+            *last = Image::load_from_path(file).ok().map(|i| (file.to_path_buf(), i));
+        }
+        last.as_ref().map(|(_, i)| i.clone())
+    }
+}
+
+impl Screen for Window {
+    fn layout(&self, l: &draw::Layout) {
+        let ui = &self.ui;
+        ui.set_sidebar(l.sidebar);
+        ui.set_sidebar_width(l.sidebar_width);
+        ui.set_share(l.share);
+        ui.set_bottom(l.bottom);
+        ui.set_bottom_height(l.bottom_height);
+        ui.set_panes(match l.panes { Panes::Side => "side", Panes::Stacked => "stacked", Panes::One => "one" }.into());
+        ui.set_active(l.active as i32);
+    }
+
+    fn pane(&self, n: usize, p: &draw::Pane, s: &draw::Spot) {
+        let ui = &self.ui;
+        let s = ui::Spot { status: s.status.as_str().into(), scroll_tick: s.scroll_tick, scroll_row: s.scroll_row, top_tick: s.top_tick };
+        if n == 0 {
+            ui.set_pane0(pane(&ui.get_pane0(), p));
+            ui.set_spot0(s);
+        } else {
+            ui.set_pane1(pane(&ui.get_pane1(), p));
+            ui.set_spot1(s);
+        }
+    }
+
+    fn tools(&self, b: &draw::Bars) {
+        let ui = &self.ui;
+        ui.global::<ui::Act>().set_narrowed(b.narrowed.as_str().into());
+        ui.set_blend(b.blend);
+        ui.set_tools_at(match b.tools_at { ToolsAt::Top => "top", ToolsAt::Bottom => "bottom", ToolsAt::Left => "left", ToolsAt::Right => "right" }.into());
+        ui.set_menu_bar(b.menu_bar);
+        ui.set_menu_titles(keep(Some(&ui.get_menu_titles()), b.menu_titles.iter().map(Into::into).collect()));
+        ui.set_tools(b.tools);
+        ui.set_tools_under(b.tools_under);
+        ui.set_tools_pictures(b.tools_pictures);
+        ui.set_tools_more(b.tools_more);
+        let zone = |old: ModelRc<ui::Tool>, all: &[draw::Tool]| reuse(Some(&old), all.iter().map(tool).collect());
+        ui.set_tools_start(zone(ui.get_tools_start(), &b.tools_start));
+        ui.set_tools_center(zone(ui.get_tools_center(), &b.tools_center));
+        ui.set_tools_end(zone(ui.get_tools_end(), &b.tools_end));
+    }
+
+    fn places(&self, all: &[draw::Place]) {
+        self.ui.set_places(reuse(Some(&self.ui.get_places()), all.iter().map(place).collect()));
+    }
+
+    fn bottom(&self, b: &draw::Bottom) {
+        let ui = &self.ui;
+        ui.set_panels(reuse(Some(&ui.get_panels()), b.panels.iter().map(|p| ui::Panel { title: p.title.as_str().into(), closes: p.closes }).collect()));
+        ui.set_panel(b.panel as i32);
+        ui.set_panel_buttons(buttons(Some(&ui.get_panel_buttons()), &b.panel_buttons));
+        let old = ui.get_jobs();
+        ui.set_jobs(reuse(Some(&old), b.jobs.iter().enumerate().map(|(n, j)| job(old.row_data(n).as_ref(), j)).collect()));
+        ui.set_panel_empty(b.panel_empty.as_str().into());
+        ui.set_log(List::of(&ui.get_log(), &b.log, line));
+        ui.set_log_tick(b.log_tick);
+    }
+
+    fn summary(&self, s: &draw::Summary) {
+        let ui = &self.ui;
+        ui.set_summary(s.summary.as_str().into());
+        ui.set_summary_part(s.summary_part.unwrap_or(-1.0));
+        ui.set_keeping(s.keeping.as_str().into());
+        ui.set_keeping_bad(s.keeping_bad);
+    }
+
+    fn sheets(&self, all: &[Rc<draw::Sheet>]) {
+        let old = self.ui.get_sheets();
+        let new = all.iter().map(|s| sheet(old.iter().find(|o| o.id == s.id.as_str()).unwrap_or_default(), s, s.picture.as_deref().and_then(|p| self.image(p)))).collect();
+        self.ui.set_sheets(reuse(Some(&old), new));
+        if all.iter().all(|s| s.picture.is_none()) {
+            self.picture.take();
+        }
+    }
+
+    fn theme(&self, t: &draw::Theme) {
+        let c = self.ui.global::<ui::C>();
+        c.set_window(colour(t.window));
+        c.set_text(colour(t.text));
+        c.set_list(colour(t.list));
+        c.set_toolbar(colour(t.toolbar));
+        c.set_sidebar(colour(t.sidebar));
+        c.set_popover(colour(t.popover));
+        c.set_card(colour(t.card));
+        c.set_accent(colour(t.accent));
+        c.set_accent_text(colour(t.accent_text));
+        c.set_on_accent(colour(t.on_accent));
+        c.set_border(colour(t.border));
+        c.set_zebra(colour(t.zebra));
+        c.set_secondary(colour(t.secondary));
+        c.set_faint(colour(t.faint));
+        c.set_bar(colour(t.bar));
+        c.set_line(colour(t.line));
+        c.set_other_selection(colour(t.other_selection));
+        c.set_icon(colour(t.icon));
+        c.set_hover(colour(t.hover));
+        c.set_tint(colour(t.tint));
+        c.set_tint_strong(colour(t.tint_strong));
+        c.set_tab(colour(t.tab));
+        c.set_panel(colour(t.panel));
+        c.set_trough(colour(t.trough));
+        c.set_folder(colour(t.folder));
+        self.ui.set_dark(t.dark);
+        let m = self.ui.global::<ui::M>();
+        m.set_font(t.font);
+        m.set_small(t.small);
+        m.set_list(t.list_text);
+        m.set_mono(t.mono.as_str().into());
+        m.set_wide_tabs(t.wide_tabs);
+        m.set_tab_bar(t.tab_bar);
+        m.set_tab_tint(t.tab_tint);
+    }
+
+    fn caption(&self, text: &str) {
+        self.ui.set_caption(text.into());
+    }
+    fn toast(&self, text: &str) {
+        self.ui.set_toast(text.into());
+    }
+    fn focus(&self) {
+        self.ui.set_focus_tick(self.ui.get_focus_tick().wrapping_add(1));
+    }
+
+    fn drag(&self, d: Option<&draw::Drag>) {
+        let ui = &self.ui;
+        if let Some(d) = d {
+            ui.set_drag_text(d.drag_text.as_str().into());
+            ui.set_drag_x(d.drag_x);
+            ui.set_drag_y(d.drag_y);
+        }
+        ui.set_dragging(d.is_some());
+    }
+
+    fn menu(&self, m: MenuRequest) {
+        self.menus.open(m);
+    }
+    fn close_menus(&self) {
+        self.menus.close();
+    }
+    fn open_menu_bar(&self) {
+        self.menus.enter_bar();
+    }
+
+    fn redraw(&self) {
+        if !self.due.replace(true) {
+            slint::Timer::single_shot(Duration::ZERO, || window().draw());
+        }
+    }
+
+    fn attention(&self) {
+        self.ui.window().with_winit_window(|w| {
+            if !w.has_focus() {
+                w.request_user_attention(Some(UserAttentionType::Informational));
+            }
+        });
+    }
+
+    fn quit(&self) {
+        // It fails only when the loop has ended.
+        let _ = slint::quit_event_loop();
+    }
+
+    fn metrics(&self) -> Metrics {
+        // The bar of a list lies over its right side.
+        Metrics { character: 7.0, line: 18.0, unit: 6.0, bar: 14.0, head: 24.0, tile: 116.0, title: self.ui.get_title_height() }
+    }
+    fn room(&self) -> (f32, f32) {
+        let w = self.ui.window();
+        let s = w.size().to_logical(w.scale_factor());
+        (s.width, s.height)
+    }
+    fn area(&self) -> (f32, f32, f32, f32) {
+        let ui = &self.ui;
+        (ui.get_area_x(), ui.get_area_y(), ui.get_area_width(), ui.get_area_height())
+    }
+    fn is_maximized(&self) -> bool {
+        self.ui.window().is_maximized()
+    }
+    fn is_mac(&self) -> bool {
+        self.ui.get_mac()
+    }
+    fn can_draw(&self, file: &Path) -> bool {
+        // It may be another one than the last time.
+        self.picture.take();
+        self.image(file).is_some()
+    }
+}
+
+// ---- each value as the interface has it ----------------------------------------------------------------
+
+/// None is transparent.
+pub fn colour(c: Option<draw::Colour>) -> Color {
+    c.map(|c| Color::from_argb_u8(c.a, c.r, c.g, c.b)).unwrap_or_default()
+}
+
+fn buttons(old: Option<&ModelRc<ui::Btn>>, all: &[draw::Btn]) -> ModelRc<ui::Btn> {
+    let one = |b: &draw::Btn| ui::Btn {
+        id: b.id.as_str().into(),
+        label: b.label.as_str().into(),
+        icon: b.icon.as_str().into(),
+        enabled: b.enabled,
+        kind: match b.kind { BtnKind::Plain => "", BtnKind::Primary => "primary", BtnKind::Danger => "danger" }.into(),
+        tip: b.tip.as_str().into(),
+        on: b.on,
+    };
+    reuse(old, all.iter().map(one).collect())
+}
+
+fn columns(old: &ModelRc<ui::Column>, all: &[draw::Column]) -> ModelRc<ui::Column> {
+    let one = |c: &draw::Column| ui::Column {
+        id: c.id.as_str().into(),
+        title: c.title.as_str().into(),
+        width: c.width,
+        right: c.right,
+        mono: c.mono,
+        tags: c.tags,
+        sort: match c.sort { Sort::None => 0, Sort::Up => 1, Sort::Down => 2 },
+    };
+    reuse(Some(old), all.iter().map(one).collect())
+}
+
+fn entry(e: &draw::Entry, old: Option<&ui::Entry>) -> ui::Entry {
+    ui::Entry {
+        name: e.name.as_str().into(),
+        icon: e.icon.as_str().into(),
+        cells: keep(old.map(|o| &o.cells), e.cells.iter().map(Into::into).collect()),
+        tags: keep(old.map(|o| &o.tags), e.tags.iter().map(|c| colour(Some(*c))).collect()),
+        sign: e.sign.as_str().into(),
+        sign_colour: colour(e.sign_colour),
+        tip: e.tip.as_str().into(),
+        header: e.header,
+        open: e.open,
+        selected: e.selected,
+        current: e.current,
+        dim: e.dim,
+    }
+}
+
+fn pane(old: &ui::Pane, p: &draw::Pane) -> ui::Pane {
+    let tab = |t: &draw::Tab| ui::Tab {
+        title: t.title.as_str().into(),
+        icon: t.icon.as_str().into(),
+        tip: t.tip.as_str().into(),
+        pinned: t.pinned,
+        coloured: t.colour.is_some(),
+        colour: colour(t.colour),
+        on: t.on,
+        off: t.off,
+    };
+    let crumb = |c: &draw::Crumb| ui::Crumb { text: c.text.as_str().into(), tip: c.tip.as_str().into(), last: c.last };
+    let beside = |old: &ModelRc<ui::Entry>, all: &[draw::Entry]| reuse(Some(old), all.iter().enumerate().map(|(n, e)| entry(e, old.row_data(n).as_ref())).collect());
+    ui::Pane {
+        tabs: reuse(Some(&old.tabs), p.tabs.iter().map(tab).collect()),
+        crumbs: reuse(Some(&old.crumbs), p.crumbs.iter().map(crumb).collect()),
+        columns: columns(&old.columns, &p.columns),
+        rows: List::of(&old.rows, &p.rows, entry),
+        active: p.active,
+        mode: match p.mode { ViewMode::List => "list", ViewMode::Icons => "icons", ViewMode::Columns => "columns" }.into(),
+        row_height: p.row_height,
+        icon_size: p.icon_size,
+        zebra: p.zebra,
+        status_bar: p.status_bar,
+        name_width: p.name_width,
+        state: match p.state { PaneState::List => "", PaneState::Loading => "loading", PaneState::Message => "message" }.into(),
+        message: p.message.as_str().into(),
+        retry: p.retry,
+        empty: p.empty.as_str().into(),
+        editing: p.editing,
+        path: p.path.as_str().into(),
+        filtering: p.filtering,
+        filter: p.filter.as_str().into(),
+        before: beside(&old.before, &p.before),
+        after: beside(&old.after, &p.after),
+        drop: p.drop,
+    }
+}
+
+fn line(l: &draw::Line, old: Option<&ui::Line>) -> ui::Line {
+    ui::Line {
+        cells: keep(old.map(|o| &o.cells), l.cells.iter().map(Into::into).collect()),
+        detail: l.detail.as_str().into(),
+        icon: l.icon.as_str().into(),
+        colour: colour(l.colour),
+        coloured: l.colour.is_some(),
+        mark: match l.mark { Mark::Usual => 0, Mark::Dim => 1, Mark::Problem => 2 },
+        check: match l.check { None => 0, Some(false) => 1, Some(true) => 2 },
+        tip: l.tip.as_str().into(),
+        selected: l.selected,
+        current: l.current,
+        header: l.header,
+    }
+}
+
+fn row(old: Option<&ui::Row>, r: &draw::Row) -> ui::Row {
+    let kind = match r.kind {
+        RowKind::Heading => "heading",
+        RowKind::Line => "line",
+        RowKind::Switch => "switch",
+        RowKind::Choice => "choice",
+        RowKind::Combo => "combo",
+        RowKind::Number => "number",
+        RowKind::Text => "text",
+        RowKind::Password => "password",
+        RowKind::File => "file",
+        RowKind::Colour => "colour",
+        RowKind::Icon => "icon",
+        RowKind::Keys => "keys",
+        RowKind::Example => "example",
+        RowKind::Secret => "secret",
+        RowKind::Code => "code",
+        RowKind::Tick => "tick",
+        RowKind::Value => "value",
+        RowKind::Buttons => "buttons",
+        RowKind::Item => "item",
+        RowKind::Cells => "cells",
+        RowKind::Signs => "signs",
+        RowKind::Note => "note",
+    };
+    // Another field has models of its own.
+    let old = old.filter(|o| o.id == r.id.as_str() && o.kind == kind);
+    let cell = |c: &draw::Cell| ui::Cell { label: c.label.as_str().into(), on: c.on, part: c.part, tip: c.tip.as_str().into() };
+    ui::Row {
+        id: r.id.as_str().into(),
+        kind: kind.into(),
+        title: r.title.as_str().into(),
+        help: r.help.as_str().into(),
+        value: r.value.as_str().into(),
+        hint: r.hint.as_str().into(),
+        detail: r.detail.as_str().into(),
+        icon: r.icon.as_str().into(),
+        choices: reuse(old.map(|o| &o.choices), r.choices.iter().map(Into::into).collect()),
+        choice: r.choice.as_str().into(),
+        on: r.on,
+        enabled: r.enabled,
+        changed: r.changed,
+        bad: r.bad,
+        unit: r.unit.as_str().into(),
+        colour: colour(r.colour),
+        cells: reuse(old.map(|o| &o.cells), r.cells.iter().map(cell).collect()),
+        buttons: buttons(old.map(|o| &o.buttons), &r.buttons),
+        part: r.part as i32,
+        among: r.among.as_str().into(),
+    }
+}
+
+fn side(s: &draw::Side) -> ui::Side {
+    ui::Side {
+        title: s.title.as_str().into(),
+        detail: s.detail.as_str().into(),
+        icon: s.icon.as_str().into(),
+        header: s.header,
+        colour: colour(s.colour),
+        coloured: s.colour.is_some(),
+        on: s.on,
+        sign: s.sign.as_str().into(),
+        tip: s.tip.as_str().into(),
+        depth: s.depth,
+        fold: match s.fold { Fold::None => 0, Fold::Closed => 1, Fold::Open => 2 },
+        pinned: s.pinned,
+    }
+}
+
+fn sheet(old: ui::Sheet, s: &draw::Sheet, picture: Option<Image>) -> ui::Sheet {
+    let find = |f: &Option<draw::Find>| f.as_ref().map_or_else(Default::default, |f| (true, SharedString::from(&f.hint), SharedString::from(&f.text)));
+    let (side_find, side_hint, side_search) = find(&s.side_find);
+    let (has_find, find_hint, find_text) = find(&s.find);
+    ui::Sheet {
+        id: s.id.as_str().into(),
+        title: s.title.as_str().into(),
+        width: s.width,
+        height: s.height,
+        info: s.info.as_str().into(),
+        has_side: s.side.is_some(),
+        side: reuse(Some(&old.side), s.side.iter().flatten().map(side).collect()),
+        side_width: s.side_width,
+        side_tree: s.side_tree,
+        side_search,
+        side_buttons: buttons(Some(&old.side_buttons), &s.side_buttons),
+        side_find,
+        side_hint,
+        heading: s.heading.as_str().into(),
+        rows: reuse(Some(&old.rows), s.rows.iter().enumerate().map(|(n, r)| row(old.rows.row_data(n).as_ref(), r)).collect()),
+        halves: s.halves,
+        find: has_find,
+        find_hint,
+        find_text,
+        columns: columns(&old.columns, &s.columns),
+        lines: List::of(&old.lines, &s.lines, line),
+        line_height: s.line_height,
+        table: s.table,
+        heads: s.heads,
+        resets: s.resets,
+        has_text: s.text.is_some(),
+        text: s.text.as_deref().unwrap_or_default().into(),
+        mono: s.mono,
+        icon: s.icon.as_str().into(),
+        has_picture: picture.is_some(),
+        picture: picture.unwrap_or_default(),
+        status: s.status.as_str().into(),
+        bad: s.bad,
+        busy: s.busy,
+        left: buttons(Some(&old.left), &s.left),
+        right: buttons(Some(&old.right), &s.right),
+        scroll_tick: s.scroll_tick,
+        scroll_line: s.scroll_line,
+        focus_tick: s.focus_tick,
+        focus: s.focus.as_str().into(),
+    }
+}
+
+fn tool(t: &draw::Tool) -> ui::Tool {
+    ui::Tool {
+        id: t.id.as_str().into(),
+        label: t.label.as_str().into(),
+        icon: t.icon.as_str().into(),
+        tip: t.tip.as_str().into(),
+        shown: t.shown,
+        on: t.on,
+        enabled: t.enabled,
+        kind: match t.kind { ToolKind::Button => "", ToolKind::Search => "search", ToolKind::Separator => "separator", ToolKind::Space => "space", ToolKind::Flexible => "flexible" }.into(),
+        place: t.place.as_str().into(),
+    }
+}
+
+fn place(p: &draw::Place) -> ui::Place {
+    ui::Place {
+        title: p.title.as_str().into(),
+        detail: p.detail.as_str().into(),
+        icon: p.icon.as_str().into(),
+        header: p.header,
+        colour: colour(p.colour.or(p.tint)),
+        coloured: p.colour.is_some(),
+        tinted: p.tint.is_some(),
+        on: p.on,
+        connected: p.connected,
+    }
+}
+
+fn job(old: Option<&ui::Job>, j: &draw::Job) -> ui::Job {
+    ui::Job {
+        title: j.title.as_str().into(),
+        icon: j.icon.as_str().into(),
+        status: j.status.as_str().into(),
+        fraction: j.fraction,
+        busy: j.busy,
+        bar: j.bar,
+        bad: j.bad,
+        buttons: buttons(old.map(|o| &o.buttons), &j.buttons),
+    }
+}

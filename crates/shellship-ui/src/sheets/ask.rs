@@ -7,7 +7,8 @@ use std::rc::Rc;
 use tokio::sync::oneshot;
 
 use crate::app::{SHEETS, app};
-use crate::sheet::{At, Btn, Row, Sheet, View, btn};
+use crate::draw::BtnKind;
+use crate::sheet::{At, Btn, Row, RowKind, Sheet, View, btn};
 
 /// What is wrong with the text, if that is to be said, and whether it will do.
 pub type Check = Box<dyn Fn(&str) -> (Option<String>, bool)>;
@@ -65,18 +66,18 @@ impl Sheet for Question {
             if let Some(c) = &f.check {
                 (problem, good) = c(&f.value);
             }
-            let mut r = Row::new(if f.secret { "secret" } else { "line" }, "text", &q.title).value(f.value.as_str());
+            let mut r = Row::new(if f.secret { RowKind::Secret } else { RowKind::Line }, "text", &q.title).value(f.value.as_str());
             r.bad = problem.is_some();
             r.part = f.part;
             rows.push(r);
         }
         if !q.code.is_empty() {
-            rows.push(Row::new("code", "code", &q.title).value(q.code.as_str()));
+            rows.push(Row::new(RowKind::Code, "code", &q.title).value(q.code.as_str()));
         }
         if let Some((label, on)) = &q.tick {
-            rows.push(Row::new("tick", "tick", label).on(*on));
+            rows.push(Row::new(RowKind::Tick, "tick", label).on(*on));
         }
-        let strong = |b: &Btn| b.kind == "primary" || b.kind == "danger";
+        let strong = |b: &Btn| matches!(b.kind, BtnKind::Primary | BtnKind::Danger);
         View {
             title: q.title.clone(),
             text: Some(q.text.clone()).filter(|t| !t.is_empty()),
@@ -147,6 +148,7 @@ pub async fn sure(title: &str, text: &str, yes: Btn) -> bool {
 }
 
 /// A text to be read, with the way out.
+#[cfg(feature = "shots")]
 pub fn say(title: &str, text: &str) {
     let q = Ask::new(title, text, vec![btn("ok", "OK").primary()]);
     shellship_model::exec::spawn_local(async move {

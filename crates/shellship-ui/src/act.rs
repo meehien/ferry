@@ -14,7 +14,7 @@ use shellship_model::{options, sites, tags};
 
 use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
-use crate::menus::Item;
+use crate::menu::{GroupStyle, Item, in_groups};
 use crate::sheets::{self, tool};
 
 /// Do an action by its name.
@@ -184,7 +184,7 @@ pub fn run(id: &str) {
 }
 
 fn with_keys(id: &str) -> String {
-    actions::keys(id).first().map(|k| format!(" ({} brings the bar back)", crate::menus::keys(k))).unwrap_or_default()
+    actions::keys(id).first().map(|k| format!(" ({} brings the bar back)", crate::menu::keys(k))).unwrap_or_default()
 }
 
 fn on_server(f: impl FnOnce(shellship_model::vfs::Server)) {
@@ -249,7 +249,7 @@ fn named(id: &'static str, label: &str) -> Item {
 /// macOS always shows the menus.
 #[must_use]
 pub fn is_here(id: &str) -> bool {
-    !app().mac() || id != "show-menu-bar"
+    !app().screen().is_mac() || id != "show-menu-bar"
 }
 
 /// A menu of shellship-model.
@@ -263,7 +263,7 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
                 Entry::Heading(title) => Item::heading(title),
                 Entry::Site(s) => site(*s),
-                Entry::Own(own @ "connections") => Item::sub("All Connections", move || crate::menus::in_groups(entries(actions::connections(own)), sites::group_style())),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || in_groups(entries(actions::connections(own)), GroupStyle::now())),
                 Entry::Own("commands") => Item::sub("Commands", own_commands),
                 Entry::Own("tags") => Item::sub("Tags", tag_menu),
                 Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),
@@ -360,7 +360,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
     } else {
         let mut m = entries(actions::folder_menu());
         // A way back while a bar is hidden.
-        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.mac(), s.toolbar.visible));
+        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.screen().is_mac(), s.toolbar.visible));
         if !bar || !tools {
             m.push(Item::line());
         }
@@ -372,7 +372,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
         }
         m
     };
-    a.menus.open(menu, at, 0.0, 0.0);
+    crate::menu::open(menu, at, 0.0, 0.0);
 }
 
 /// Of the title of a column: which there are, and in which order.
@@ -399,7 +399,7 @@ pub fn head_menu(id: &str, at: (f32, f32)) {
     }
     let (loc, side) = (t.loc(), usize::from(!Rc::ptr_eq(&t, &app().panes()[0].tab())));
     m.push(Item::new("Reset Columns", move || views::reset_columns(Some(&loc), Some(side))));
-    app().menus.open(m, at, 0.0, 0.0);
+    crate::menu::open(m, at, 0.0, 0.0);
 }
 
 /// The action or command that has these keys.

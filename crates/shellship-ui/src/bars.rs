@@ -1,11 +1,11 @@
-//! What is around the panes: the menu bar, the toolbar, the sidebar, and the
-//! panel at the bottom with the transfers, the log and what commands print.
+//! What is around the panes: the toolbar, the sidebar, and the panel at the
+//! bottom with the transfers, the log and what commands print.
 
 use std::cell::{Cell, RefCell};
 
 use std::rc::Rc;
 
-use shellship_model::actions::{self, Entry};
+use shellship_model::actions;
 use shellship_model::afterwards::{self, Then};
 use shellship_model::conn::{self, Status};
 use shellship_model::favorite::Favorite;
@@ -16,77 +16,47 @@ use shellship_model::signs::{self, Sign};
 use shellship_model::vfs::{Location, Server};
 use shellship_model::toolbar::{self, Kind as Shape, MenuLine};
 use shellship_model::{places, tags};
-use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::act;
 use crate::app::{JOBS, LAYOUT, SIDE, TOOLS, app};
+use crate::draw::{self, Btn, Colour, Line, Mark, Place, Tool, ToolKind, ToolsAt};
 use crate::host::Printed;
-use crate::menus::Item;
-use crate::models::{keep, Lazy, reuse};
-use crate::sheet::{Btn, sign};
-use crate::ui;
-
-// ---- the menu bar ------------------------------------------------------------------------------
-
-#[must_use]
-pub fn menu_titles() -> Vec<&'static str> {
-    actions::menu_bar().iter().filter_map(|e| if let Entry::Sub(t, _) = e { Some(*t) } else { None }).collect()
-}
-
-/// Open a menu of the bar. A click on the open one closes it.
-pub fn title(n: i32, x: f32, y: f32, click: bool) {
-    let a = app();
-    if a.menus.is_open() && a.bar_menu.get() == n {
-        if click {
-            a.menus.close();
-        }
-        return;
-    }
-    if let Some(Entry::Sub(_, inside)) = actions::menu_bar().into_iter().filter(|e| matches!(e, Entry::Sub(..))).nth(n as usize) {
-        a.bar_menu.set(n);
-        a.menus.open_live(move || act::entries(inside.clone()), (x, y), 0.0);
-    }
-}
-
-/// With the arrow keys to the next menu of the bar. The interface answers with its place.
-pub fn beside(step: i32) {
-    let a = app();
-    let count = menu_titles().len() as i32;
-    let n = (a.bar_menu.get() + step).rem_euclid(count);
-    a.menus.close();
-    a.bar_menu.set(n);
-}
+use crate::look;
+use crate::menu::{self, Item, keys};
+use crate::rows::Rows;
+use crate::sheet::{btn, sign};
+use crate::system::system;
 
 // ---- the toolbar -------------------------------------------------------------------------------
 
-fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
+fn tool(id: &str, label: &str, icon: &str, tip: &str) -> Tool {
     let (enabled, on) = act::state(id);
-    ui::Tool { id: id.into(), label: label.into(), icon: icon.into(), tip: tip.into(), shown: false, on: on == Some(true), enabled, kind: "".into(), place: "".into() }
+    Tool { id: id.into(), label: label.into(), icon: icon.into(), tip: tip.into(), on: on == Some(true), enabled, ..Tool::blank() }
 }
 
-fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<ui::Tool> {
+fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<Tool> {
     let l = settings::peek(|s| s.toolbar.clone());
     let mut out = Vec::new();
     for (n, p) in l.zone(z).iter().enumerate().filter_map(|(n, id)| Some((n, all.iter().find(|p| p.id == *id)?))) {
-        let with_keys = |label: &str, id: &str| crate::menus::keys(&actions::tip(label, id));
+        let with_keys = |label: &str, id: &str| keys(&actions::tip(label, id));
         let text = l.shows_label(&p.id, p.main);
         let from = out.len();
         match p.kind {
-            Shape::Action | Shape::Toggle => out.push(ui::Tool { shown: text, ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
-            Shape::Favorites => out.push(ui::Tool { shown: text, ..tool("favorites", &p.label, p.icon, &p.tip) }),
-            Shape::Connections => out.push(ui::Tool { shown: text, ..tool("connections", &p.label, p.icon, &p.tip) }),
+            Shape::Action | Shape::Toggle => out.push(Tool { shown: text, ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
+            Shape::Favorites => out.push(Tool { shown: text, ..tool("favorites", &p.label, p.icon, &p.tip) }),
+            Shape::Connections => out.push(Tool { shown: text, ..tool("connections", &p.label, p.icon, &p.tip) }),
             Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
                 tool(&action, label, &format!("view-{id}"), &with_keys(label, &action))
             })),
-            Shape::Search => out.push(ui::Tool { kind: "search".into(), ..tool(&p.action, &p.label, p.icon, &crate::menus::keys(&p.tip)) }),
-            Shape::Separator => out.push(ui::Tool { kind: "separator".into(), ..ui::Tool::default() }),
-            Shape::Space => out.push(ui::Tool { kind: "space".into(), ..ui::Tool::default() }),
-            Shape::Flexible => out.push(ui::Tool { kind: "flexible".into(), ..ui::Tool::default() }),
+            Shape::Search => out.push(Tool { kind: ToolKind::Search, ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
+            Shape::Separator => out.push(Tool { kind: ToolKind::Separator, ..Tool::blank() }),
+            Shape::Space => out.push(Tool { kind: ToolKind::Space, ..Tool::blank() }),
+            Shape::Flexible => out.push(Tool { kind: ToolKind::Flexible, ..Tool::blank() }),
         }
         // For the menu of the right button.
-        out[from..].iter_mut().for_each(|t| t.place = format!("{}:{n}", z.id()).into());
+        out[from..].iter_mut().for_each(|t| t.place = format!("{}:{n}", z.id()));
     }
     out
 }
@@ -119,27 +89,27 @@ pub fn bar_menu(place: &str, x: f32, y: f32) {
             .collect()
     }
     let at = toolbar::parse_place(place);
-    app().menus.open(items(at, toolbar::menu(at)), (x, y), 0.0, 0.0);
+    menu::open(items(at, toolbar::menu(at)), (x, y), 0.0, 0.0);
 }
 
 /// The buttons that have no room, from number `from`.
 pub fn rest_menu(from: usize, x: f32, y: f32) {
     let all = toolbar::items();
-    let rest = [Zone::Start, Zone::Center, Zone::End].into_iter().flat_map(|z| zone(z, &all)).skip(from).filter(|t| !["space", "flexible"].contains(&t.kind.as_str()));
-    let items = rest.map(|t| match t.kind.as_str() {
-        "separator" => Item::line(),
-        _ => Item::new(t.label.as_str(), move || tool_pressed(&t.id, x, y)).on(t.on).when(t.enabled),
+    let rest = [Zone::Start, Zone::Center, Zone::End].into_iter().flat_map(|z| zone(z, &all)).skip(from);
+    let items = rest.filter_map(|t| match t.kind {
+        ToolKind::Space | ToolKind::Flexible => None,
+        ToolKind::Separator => Some(Item::line()),
+        ToolKind::Button | ToolKind::Search => Some(Item::new(t.label.as_str(), move || tool_pressed(&t.id, x, y)).on(t.on).when(t.enabled)),
     });
-    app().menus.open(items.collect(), (x, y), 0.0, 0.0);
+    menu::open(items.collect(), (x, y), 0.0, 0.0);
 }
 
 /// A button of the toolbar was pressed; the place is below it.
 pub fn tool_pressed(id: &str, x: f32, y: f32) {
-    let a = app();
     match id {
-        "menu" => a.menus.open_live(|| act::entries(actions::main_menu()), (x, y), 30.0),
-        "connections" => a.menus.open_live(|| act::entries(actions::connections_button()), (x, y), 30.0),
-        "favorites" => a.menus.open_live(favorites, (x, y), 30.0),
+        "menu" => menu::open_live(|| act::entries(actions::main_menu()), (x, y), 30.0),
+        "connections" => menu::open_live(|| act::entries(actions::connections_button()), (x, y), 30.0),
+        "favorites" => menu::open_live(favorites, (x, y), 30.0),
         _ => act::run(id),
     }
 }
@@ -175,13 +145,13 @@ pub fn new_tab_menu() -> Vec<Item> {
 }
 
 /// The colour of a connection's icon.
-pub(crate) fn tint(sign: &Sign) -> Option<slint::Color> {
-    sign.rgb().map(crate::models::colour)
+pub(crate) fn tint(sign: &Sign) -> Option<Colour> {
+    sign.rgb().and_then(Colour::parse)
 }
 
 /// The icon of a favorite, and its colour.
-fn picture(p: &places::Place) -> (String, Option<slint::Color>) {
-    (if p.sign.icon.is_empty() { crate::icons::of(p.icon).into() } else { p.sign.icon.clone() }, tint(&p.sign))
+fn picture(p: &places::Place) -> (String, Option<Colour>) {
+    (if p.sign.icon.is_empty() { look::of(p.icon).into() } else { p.sign.icon.clone() }, tint(&p.sign))
 }
 
 pub(crate) fn home_of(s: &Server) -> Location {
@@ -205,35 +175,38 @@ pub struct Bars {
 }
 
 impl Bars {
-    pub fn show_tools(&self, ui: &ui::AppWindow) {
+    #[must_use]
+    pub fn tools(&self) -> draw::Bars {
         let l = settings::peek(|s| s.toolbar.clone());
-        ui.global::<ui::Act>().set_narrowed(app().tab().narrow.borrow().text.as_str().into());
-        ui.set_blend(l.blend);
-        ui.set_tools_at(l.position.as_str().into());
-        ui.set_menu_bar(l.menu_bar && !app().mac());
-        ui.set_menu_titles(keep(Some(&ui.get_menu_titles()), menu_titles().iter().map(|t| (*t).into()).collect()));
-        ui.set_tools(l.visible);
-        ui.set_tools_under(l.style == ToolbarStyle::TextUnderIcons);
-        ui.set_tools_pictures(l.style != ToolbarStyle::TextOnly);
-        // One of the two always has every menu. The menu bar of macOS is at the top of the screen, often far away.
-        ui.set_tools_more(true);
         let all = toolbar::items();
-        ui.set_tools_start(reuse(Some(&ui.get_tools_start()), zone(Zone::Start, &all)));
-        ui.set_tools_center(reuse(Some(&ui.get_tools_center()), zone(Zone::Center, &all)));
-        ui.set_tools_end(reuse(Some(&ui.get_tools_end()), zone(Zone::End, &all)));
+        draw::Bars {
+            blend: l.blend,
+            menu_bar: l.menu_bar && !app().screen().is_mac(),
+            menu_titles: menu::bar().into_iter().map(|(t, _)| t.to_string()).collect(),
+            tools: l.visible,
+            tools_at: ToolsAt::of(l.position.as_str()),
+            tools_start: zone(Zone::Start, &all),
+            tools_center: zone(Zone::Center, &all),
+            tools_end: zone(Zone::End, &all),
+            tools_under: l.style == ToolbarStyle::TextUnderIcons,
+            tools_pictures: l.style != ToolbarStyle::TextOnly,
+            // One of the two always has every menu. The menu bar of macOS is at the top of the screen, often far away.
+            tools_more: true,
+            narrowed: app().tab().narrow.borrow().text.clone(),
+        }
     }
 
-    pub fn show_places(&self, ui: &ui::AppWindow) {
+    pub fn places(&self) -> Vec<Place> {
         let (mut spots, mut rows) = (Vec::new(), Vec::new());
-        let title = |spots: &mut Vec<Spot>, rows: &mut Vec<ui::Place>, text: &str| {
+        let title = |spots: &mut Vec<Spot>, rows: &mut Vec<Place>, text: &str| {
             spots.push(Spot::Title);
-            rows.push(ui::Place { title: text.into(), header: true, ..Default::default() });
+            rows.push(Place { title: text.into(), header: true, ..Place::blank() });
         };
         let here = app().tab();
         title(&mut spots, &mut rows, "Places");
         for p in places::places() {
-            let (id, (icon, colour)) = (p.id(), picture(&p));
-            rows.push(ui::Place { title: p.name.into(), detail: p.detail.into(), icon: icon.into(), tinted: colour.is_some(), colour: colour.unwrap_or_default(), ..Default::default() });
+            let (id, (icon, tint)) = (p.id(), picture(&p));
+            rows.push(Place { title: p.name, detail: p.detail, icon, tint, ..Place::blank() });
             spots.push(Spot::Place(id, p.shellship));
         }
         let servers = places::servers();
@@ -242,23 +215,23 @@ impl Bars {
         }
         for s in servers {
             let sign = signs::of_server(&s);
-            let colour = tint(&sign);
-            rows.push(ui::Place { title: shellship_model::sites::title(&s).into(), detail: s.label().into(), icon: sign.icon.into(), tinted: colour.is_some(), colour: colour.unwrap_or_default(), connected: conn::status(&s) == Status::Online, ..Default::default() });
+            let tint = tint(&sign);
+            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, connected: conn::status(&s) == Status::Online, ..Place::blank() });
             spots.push(Spot::Server(s));
         }
         title(&mut spots, &mut rows, "Devices");
-        for (path, name) in crate::system::devices() {
-            rows.push(ui::Place { title: name.into(), detail: path.display().to_string().into(), icon: "drive".into(), ..Default::default() });
+        for (path, name) in system().devices() {
+            rows.push(Place { title: name, detail: path.display().to_string(), icon: "drive".into(), ..Place::blank() });
             spots.push(Spot::Place(Location::Local(path).encode(), false));
         }
         title(&mut spots, &mut rows, "Tags");
         let now = here.narrow.borrow().tag.clone();
         for (id, label) in tags::COLOURS {
-            rows.push(ui::Place { title: (*label).into(), coloured: true, colour: crate::list::tag_colour(id), on: now.as_deref() == Some(id), ..Default::default() });
+            rows.push(Place { title: (*label).into(), colour: Some(crate::list::tag_colour(id)), on: now.as_deref() == Some(id), ..Place::blank() });
             spots.push(Spot::Tag(id));
         }
         self.spots.replace(spots);
-        ui.set_places(reuse(Some(&ui.get_places()), rows));
+        rows
     }
 
     pub fn place(&self, n: usize, new_tab: bool) {
@@ -301,7 +274,7 @@ impl Bars {
             }
             _ => return,
         };
-        app().menus.open(menu, at, 0.0, 0.0);
+        menu::open(menu, at, 0.0, 0.0);
     }
 }
 
@@ -315,7 +288,7 @@ pub struct Bottom {
     outputs: RefCell<Vec<Rc<Printed>>>,
     shown_jobs: RefCell<Vec<Rc<Job>>>,
     text: Rc<RefCell<Vec<(String, bool)>>>,
-    lines: Rc<Lazy<ui::Line>>,
+    lines: Rc<Rows<Line>>,
     /// The last line of the log that is in `text`.
     last: Cell<u64>,
     tick: Cell<i32>,
@@ -325,7 +298,7 @@ impl Bottom {
     pub(crate) fn new() -> Bottom {
         let text: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
         let t = text.clone();
-        let lines = Lazy::new(move |n| t.borrow().get(n).map(|(s, bad)| ui::Line { detail: s.as_str().into(), mark: if *bad { 2 } else { 0 }, ..Default::default() }));
+        let lines = Rows::new(move |n| t.borrow().get(n).map(|(s, bad)| Line { detail: s.clone(), mark: if *bad { Mark::Problem } else { Mark::Usual }, ..Line::blank() }));
         Bottom { shown: Cell::new(false), at: Cell::new(0), kind: Cell::new(Kind::Transfers), outputs: RefCell::default(), shown_jobs: RefCell::default(), text, lines, last: Cell::new(0), tick: Cell::new(0) }
     }
 
@@ -362,6 +335,7 @@ impl Bottom {
         }
     }
 
+    #[cfg(feature = "shots")]
     pub fn has_output(&self) -> bool {
         !self.outputs.borrow().is_empty()
     }
@@ -428,7 +402,7 @@ impl Bottom {
                     afterwards::choose(*t);
                     app().change(JOBS);
                 }).radio(*t == now)).collect();
-                app().menus.open(all, at, 32.0, 0.0);
+                menu::open(all, at, 32.0, 0.0);
             }
             "pause" => {
                 if jobs::jobs().iter().any(|j| *j.state.borrow() == State::Running) { jobs::pause_all() } else { jobs::resume_all() }
@@ -485,53 +459,55 @@ impl Bottom {
                 if !limits.is_empty() {
                     menu.push(Item::sub("Speed Limit", move || limits.clone()));
                 }
-                app().menus.open(menu, at, 32.0, 0.0);
+                menu::open(menu, at, 32.0, 0.0);
             }
             _ => {}
         }
         app().change(JOBS);
     }
 
-    pub fn show(&self, ui: &ui::AppWindow) {
+    /// The line at the bottom of the window, and the panel while it is open.
+    pub fn show(&self) -> (draw::Summary, Option<draw::Bottom>) {
         let all = jobs::shown();
-        self.summary(ui, &all);
+        let summary = summary(&all);
         if !self.shown.get() {
-            return;
+            return (summary, None);
         }
         let mut panels = vec![panel("Transfers", false), panel("Log", false)];
         panels.extend(self.outputs.borrow().iter().map(|o| panel(&o.title, true)));
-        ui.set_panels(reuse(Some(&ui.get_panels()), panels));
-        ui.set_panel(self.at.get() as i32);
-        ui.set_panel_buttons(reuse(Some(&ui.get_panel_buttons()), self.buttons(&all)));
-        let old = ui.get_jobs();
-        let rows = all.iter().enumerate().map(|(n, j)| job(j, old.row_data(n).as_ref())).collect();
-        ui.set_jobs(reuse(Some(&old), rows));
         let none = match self.at.get() {
             0 if all.is_empty() => "No transfers",
             1 if self.text.borrow().is_empty() => self.kind.get().empty(),
             _ => "",
         };
-        ui.set_panel_empty(none.into());
-        ui.set_log(ModelRc::from(self.lines.clone() as Rc<dyn Model<Data = ui::Line>>));
-        ui.set_log_tick(self.tick.get());
+        let bottom = draw::Bottom {
+            panels,
+            panel: self.at.get(),
+            panel_buttons: self.buttons(&all),
+            jobs: all.iter().map(job).collect(),
+            log: self.lines.clone(),
+            panel_empty: none.into(),
+            log_tick: self.tick.get(),
+        };
         self.shown_jobs.replace(all);
+        (summary, Some(bottom))
     }
 
     fn buttons(&self, all: &[Rc<Job>]) -> Vec<Btn> {
-        let text = |id: &str, label: &str, icon: &str| crate::sheet::btn(id, label).icon(icon);
+        let text = |id: &str, label: &str, icon: &str| btn(id, label).icon(icon);
         match self.at.get() {
             0 => {
                 let is = |s: State| all.iter().any(|j| *j.state.borrow() == s);
                 let resume = !is(State::Running) && is(State::Paused);
                 let then = afterwards::next();
                 vec![
-                    crate::sheet::btn("then", &format!("When all are done: {}", then.label())),
+                    btn("then", &format!("When all are done: {}", then.label())),
                     text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(is(State::Running) || is(State::Paused) || is(State::Queued)),
                     text("clear", "Clear Finished", "check").when(all.iter().any(|j| j.state.borrow().finished())),
                 ]
             }
             1 => {
-                let kinds = Kind::ALL.iter().enumerate().map(|(i, (k, label))| Btn { on: *k == self.kind.get(), ..crate::sheet::btn(&format!("kind{i}"), label) });
+                let kinds = Kind::ALL.iter().enumerate().map(|(i, (k, label))| Btn { on: *k == self.kind.get(), ..btn(&format!("kind{i}"), label) });
                 let some = !self.text.borrow().is_empty();
                 kinds.chain([sign("log-copy", "copy", "Copy All").when(some), sign("log-save", "save", "Save…").when(some), sign("log-clear", "trash", "Clear").when(some)]).collect()
             }
@@ -545,32 +521,25 @@ impl Bottom {
             }
         }
     }
-
-    /// The line at the bottom of the window.
-    fn summary(&self, ui: &ui::AppWindow, all: &[Rc<Job>]) {
-        let (text, bad) = shellship_model::keeping::summary();
-        ui.set_keeping(text.into());
-        ui.set_keeping_bad(bad);
-        let is = |f: fn(&State) -> bool| all.iter().filter(|j| f(&j.state.borrow())).count();
-        let (busy, paused) = (is(|s| matches!(s, State::Running | State::Queued)), is(|s| *s == State::Paused));
-        let failed = is(|s| matches!(s, State::Failed(_)));
-        let part = all.iter().find(|j| *j.state.borrow() == State::Running).and_then(jobs_part);
-        let words = [(busy, if busy == 1 { "transfer" } else { "transfers" }), (paused, "paused"), (failed, "failed")];
-        let text: Vec<String> = words.iter().filter(|w| w.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
-        ui.set_summary(text.join(", ").into());
-        ui.set_summary_part(part.map_or(-1.0, |p| p as f32));
-    }
 }
 
-fn jobs_part(j: &Rc<Job>) -> Option<f64> {
-    jobs::fraction(j)
+/// The line at the bottom of the window.
+fn summary(all: &[Rc<Job>]) -> draw::Summary {
+    let (keeping, keeping_bad) = shellship_model::keeping::summary();
+    let is = |f: fn(&State) -> bool| all.iter().filter(|j| f(&j.state.borrow())).count();
+    let (busy, paused) = (is(|s| matches!(s, State::Running | State::Queued)), is(|s| *s == State::Paused));
+    let failed = is(|s| matches!(s, State::Failed(_)));
+    let part = all.iter().find(|j| *j.state.borrow() == State::Running).and_then(|j| jobs::fraction(j));
+    let words = [(busy, if busy == 1 { "transfer" } else { "transfers" }), (paused, "paused"), (failed, "failed")];
+    let text: Vec<String> = words.iter().filter(|w| w.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
+    draw::Summary { summary: text.join(", "), summary_part: part.map(|p| p as f32), keeping, keeping_bad }
 }
 
-fn panel(title: &str, closes: bool) -> ui::Panel {
-    ui::Panel { title: title.into(), closes }
+fn panel(title: &str, closes: bool) -> draw::Panel {
+    draw::Panel { title: title.into(), closes }
 }
 
-fn job(j: &Rc<Job>, old: Option<&ui::Job>) -> ui::Job {
+fn job(j: &Rc<Job>) -> draw::Job {
     let state = j.state.borrow().clone();
     let waits = j.waits();
     let mut b = Vec::new();
@@ -605,21 +574,21 @@ fn job(j: &Rc<Job>, old: Option<&ui::Job>) -> ui::Job {
     }
     let part = jobs::fraction(j);
     let route = j.route();
-    ui::Job {
-        title: format!("{}{}{}{route}", j.verb(), j.title(), if route.is_empty() { "" } else { "  " }).into(),
+    draw::Job {
+        title: format!("{}{}{}{route}", j.verb(), j.title(), if route.is_empty() { "" } else { "  " }),
         icon: match &state {
             State::Done => "check",
             State::Failed(_) => "warning",
             State::Stopped => "stop",
-            _ => crate::icons::of(j.icon()),
+            _ => look::of(j.icon()),
         }
         .into(),
-        status: jobs::status(j).into(),
+        status: jobs::status(j),
         fraction: part.unwrap_or(0.0) as f32,
         busy: part.is_none() && state == State::Running,
         bar: matches!(state, State::Running | State::Paused) && !waits,
         bad: matches!(state, State::Failed(_)),
-        buttons: reuse(old.map(|o| &o.buttons), b),
+        buttons: b,
     }
 }
 

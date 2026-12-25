@@ -2,6 +2,7 @@
 //! folder's view, workspaces, shortcuts, a favorite, errors and others.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use shellship_model::copying;
@@ -14,11 +15,11 @@ use shellship_model::serverinfo;
 use shellship_model::settings::{self, Change, Workspace};
 use shellship_model::vfs::Server;
 use shellship_model::views;
-use slint::Image;
 
 use crate::app::{PANES, SHEETS, SIDE, app};
-use crate::menus::Item;
-use crate::sheet::{At, Line, Row, Sheet, View, btn, col, sign};
+use crate::menu::Item;
+use crate::system::system;
+use crate::sheet::{At, Line, Row, RowKind, Sheet, View, btn, col, sign};
 use crate::sheets::ask::{Ask, Field, ask, sure};
 
 fn redraw() {
@@ -75,7 +76,7 @@ impl Sheet for QuickOpen {
     }
     fn line(&self, n: usize) -> Line {
         let all = self.found.borrow();
-        all.get(n).map(|c| Line { cells: vec![c.title.clone()], detail: c.detail.clone(), icon: crate::icons::of(&c.icon), ..Line::default() }).unwrap_or_default()
+        all.get(n).map(|c| Line { cells: vec![c.title.clone()], detail: c.detail.clone(), icon: crate::look::of(&c.icon).into(), ..Line::blank() }).unwrap_or_else(Line::blank)
     }
     fn find(self: Rc<Self>, text: &str) {
         self.fill(text);
@@ -131,8 +132,8 @@ impl Sheet for QuickSelect {
         View {
             title: "Select by Pattern".into(),
             rows: vec![
-                Row::new("line", "pattern", "Pattern").hint("*.php *.js, README*").value(p.as_str()),
-                Row::new("choice", "how", "What happens").choices(HOW.map(|(v, l)| (v.into(), l.into())).to_vec()).value(self.how.borrow().as_str()),
+                Row::new(RowKind::Line, "pattern", "Pattern").hint("*.php *.js, README*").value(p.as_str()),
+                Row::new(RowKind::Choice, "how", "What happens").choices(HOW.map(|(v, l)| (v.into(), l.into())).to_vec()).value(self.how.borrow().as_str()),
             ],
             status: format!("{n} match{}", if n == 1 { "" } else { "es" }),
             right: vec![btn("close", "Cancel"), btn("select", "Select").primary().when(!p.trim().is_empty())],
@@ -237,11 +238,11 @@ impl Sheet for Workspaces {
         }
     }
     fn line(&self, n: usize) -> Line {
-        let Some(w) = all_workspaces().into_iter().nth(n) else { return Line::default() };
+        let Some(w) = all_workspaces().into_iter().nth(n) else { return Line::blank() };
         let tabs = w.panes.iter().flat_map(|(t, _)| t);
         let count = tabs.clone().count();
         let some: Vec<String> = tabs.filter_map(|t| shellship_model::tablook::location(t)).map(|l| l.display()).take(4).collect();
-        Line { cells: vec![w.name], detail: format!("{count} tab{}: {}", if count == 1 { "" } else { "s" }, some.join(", ")), icon: "view-columns", ..Line::default() }
+        Line { cells: vec![w.name], detail: format!("{count} tab{}: {}", if count == 1 { "" } else { "s" }, some.join(", ")), icon: "view-columns".into(), ..Line::blank() }
     }
     fn selected(self: Rc<Self>, lines: &[usize]) {
         self.0.set(lines.first().copied());
@@ -304,7 +305,7 @@ fn facts(title: String, size: &'static str) -> Facts {
 }
 
 fn section(title: &str) -> Line {
-    Line { cells: vec![title.into(), String::new()], header: true, ..Line::default() }
+    Line { cells: vec![title.into(), String::new()], header: true, ..Line::blank() }
 }
 
 impl Sheet for Facts {
@@ -326,7 +327,7 @@ impl Sheet for Facts {
         }
     }
     fn line(&self, n: usize) -> Line {
-        self.lines.borrow().get(n).cloned().unwrap_or_default()
+        self.lines.borrow().get(n).cloned().unwrap_or_else(Line::blank)
     }
     fn menu(self: Rc<Self>, lines: &[usize]) -> Vec<Item> {
         let Some(text) = lines.first().and_then(|n| self.line(*n).cells.get(1).cloned()) else { return Vec::new() };
@@ -361,7 +362,7 @@ pub fn server(server: &Server) {
                         last = r.section;
                         f.lines.borrow_mut().push(section(last));
                     }
-                    f.lines.borrow_mut().push(Line { cells: vec![r.title.into(), r.value.clone()], tip: r.value.clone(), ..Line::default() });
+                    f.lines.borrow_mut().push(Line { cells: vec![r.title.into(), r.value.clone()], tip: r.value.clone(), ..Line::blank() });
                 }
                 f.text.replace(serverinfo::as_text(&rows));
             }
@@ -379,7 +380,7 @@ pub fn shortcuts() {
     f.button = Some(("Change…", || super::settings::open("shortcuts")));
     for (title, all) in shellship_model::actions::shortcuts() {
         f.lines.borrow_mut().push(section(title));
-        f.lines.borrow_mut().extend(all.into_iter().map(|(label, keys)| Line { cells: vec![label, crate::menus::keys(&keys)], ..Line::default() }));
+        f.lines.borrow_mut().extend(all.into_iter().map(|(label, keys)| Line { cells: vec![label, crate::menu::keys(&keys)], ..Line::blank() }));
     }
     super::show(Rc::new(f), "");
 }
@@ -392,7 +393,7 @@ struct Page {
     text: Option<String>,
     mono: bool,
     icon: &'static str,
-    picture: Option<Image>,
+    picture: Option<PathBuf>,
     status: String,
     copy: bool,
 }
@@ -446,7 +447,7 @@ pub fn preview() {
         };
         let mut p = Page { title: e.name.clone(), size: "preview", text: None, mono: true, icon: "", picture: None, status: format!("{} · {}", dir.display(), fmt::human_size(e.size)), copy: false };
         if reader::is_image(&e.name) {
-            p.picture = Image::load_from_path(&file).ok();
+            p.picture = Some(file.clone()).filter(|f| app().screen().can_draw(f));
         }
         if p.picture.is_none()
             && let Some((mut text, cut)) = reader::text_of(&file)
@@ -476,7 +477,7 @@ impl Sheet for About {
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         if id == "home"
-            && let Err(e) = crate::system::open(std::path::Path::new(shellship_model::about::HOME))
+            && let Err(e) = system().open(Path::new(shellship_model::about::HOME))
         {
             return app().toast(&format!("Can't open the page: {e}"));
         }
@@ -538,6 +539,6 @@ pub fn quit() {
             return;
         }
         app().quit();
-        let _ = slint::quit_event_loop();
+        app().screen().quit();
     });
 }

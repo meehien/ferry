@@ -10,7 +10,8 @@ use shellship_model::options::Shape;
 use shellship_model::tool::{Mark, News, Tell, Tool};
 
 use crate::app::{JOBS, SHEETS, app};
-use crate::menus::Item;
+use crate::draw;
+use crate::menu::Item;
 use crate::sheet::{At, Line, Open, Row, Sheet, View, btn, col};
 use crate::sheets::ask::{Ask, Field, ask};
 
@@ -136,11 +137,11 @@ impl Sheet for Window {
     fn line(&self, n: usize) -> Line {
         let l = self.tool.line(n);
         let mark = match l.mark {
-            Mark::None => 0,
-            Mark::Dim => 1,
-            Mark::Problem => 2,
+            Mark::None => draw::Mark::Usual,
+            Mark::Dim => draw::Mark::Dim,
+            Mark::Problem => draw::Mark::Problem,
         };
-        Line { cells: l.cells, mark, tip: l.hint, check: if self.tool.checks() { l.check } else { None }, ..Line::default() }
+        Line { cells: l.cells, mark, tip: l.hint, check: if self.tool.checks() { l.check } else { None }, ..Line::blank() }
     }
 
     fn many(&self) -> bool {

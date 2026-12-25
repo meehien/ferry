@@ -1,16 +1,15 @@
-//! What shellship-model asks of a front end: its loop, the trash, the passwords'
-//! store, questions, and the windows of commands.
+//! What shellship-model asks of a front end: the trash, the passwords' store,
+//! questions, and the windows of commands.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
 
 use shellship_model::askpass::Prompts;
 use shellship_model::commands::{CommandUi, Output};
 use shellship_model::edit::{Changed, EditUi};
-use shellship_model::exec::{self, Executor};
+use shellship_model::exec;
 use shellship_model::platform::{App as Program, Platform};
 use shellship_model::rt;
 use shellship_model::secrets::{LocalFuture, Owner, SecretStore};
@@ -19,56 +18,16 @@ use shellship_model::vfs::Location;
 use crate::app::app;
 use crate::sheet::btn;
 use crate::sheets::ask::{Ask, Field, ask};
-use crate::system;
+use crate::system::system;
 
-/// Slint's loop.
-pub struct Loop;
-
-impl Executor for Loop {
-    fn spawn_local(&self, f: exec::LocalFuture) {
-        // It fails only when the loop has ended.
-        let _ = slint::spawn_local(f);
-    }
-    fn after(&self, d: Duration, f: Box<dyn FnOnce()>) {
-        slint::Timer::single_shot(d, f);
-    }
-    fn every(&self, d: Duration, f: Box<dyn FnMut() -> bool>) {
-        every(d, f);
-    }
-}
-
-pub(crate) fn every(d: Duration, mut f: Box<dyn FnMut() -> bool>) {
-    slint::Timer::single_shot(d, move || {
-        if f() {
-            every(d, f);
-        }
-    });
-}
-
-pub fn install(e: impl Executor + 'static) {
-    exec::install(e);
-    shellship_model::platform::install(Desk);
-}
-
-/// Something has ended while the user is in another program: the taskbar or the Dock says so.
-pub fn attention() {
-    use slint::ComponentHandle;
-    use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
-    app().ui.window().with_winit_window(|w| {
-        if !w.has_focus() {
-            w.request_user_attention(Some(UserAttentionType::Informational));
-        }
-    });
-}
-
-struct Desk;
+pub struct Desk;
 
 impl Platform for Desk {
     fn trash(&self, path: &Path) -> Result<(), String> {
-        system::trash(path)
+        system().trash(path)
     }
     fn programs(&self, names: &[String]) -> Option<Vec<Program>> {
-        Some(system::programs(names))
+        system().programs(names)
     }
 }
 
@@ -77,10 +36,10 @@ pub struct Store;
 
 impl SecretStore for Store {
     fn lookup(&self, owner: Owner) -> LocalFuture<Option<String>> {
-        Box::pin(async move { rt::blocking(move || system::secret(&account(&owner))).await })
+        Box::pin(async move { rt::blocking(move || system().secret(&account(&owner))).await })
     }
     fn store(&self, owner: Owner, secret: String) -> LocalFuture<Result<(), String>> {
-        Box::pin(async move { rt::blocking(move || system::keep_secret(&account(&owner), &secret)).await })
+        Box::pin(async move { rt::blocking(move || system().keep_secret(&account(&owner), &secret)).await })
     }
 }
 
@@ -129,7 +88,7 @@ impl Prompts for Questions {
             let mut q = Ask::new(&title, prompt.trim().trim_end_matches(':').trim(), vec![btn("cancel", "Cancel"), btn("ok", if store { "Unlock" } else { "Connect" }).primary()]);
             q.field = Some(Field { secret: true, ..Field::default() });
             if can_remember {
-                let place = system::STORE;
+                let place = system().store();
                 q.tick = Some((if for_key { format!("Remember for this key in {place}") } else { format!("Remember in {place}") }, false));
             }
             ask(q).await.filter(|a| a.button == "ok").map(|a| (a.text, a.on))
@@ -187,7 +146,7 @@ impl EditUi for Hands {
     }
 
     fn open_default(&self, path: &Path) {
-        if let Err(e) = system::open(path) {
+        if let Err(e) = system().open(path) {
             app().toast(&format!("Can't open the file: {e}"));
         }
     }

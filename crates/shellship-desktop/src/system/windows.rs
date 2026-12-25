@@ -5,7 +5,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use shellship_model::platform::App;
+use shellship_ui::system::{Program, drives};
 use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Window;
@@ -248,7 +248,7 @@ fn in_zoom(x: f32, y: f32, width: f32, height: f32, scale: f32, large: bool) -> 
 fn hover(on: bool) {
     thread_local! { static NOW: Cell<bool> = const { Cell::new(false) }; }
     if NOW.replace(on) != on {
-        let _ = slint::invoke_from_event_loop(move || crate::app::app().ui.set_zoom_hover(on));
+        let _ = slint::invoke_from_event_loop(move || crate::screen::window().ui.set_zoom_hover(on));
     }
 }
 
@@ -359,8 +359,8 @@ fn name(program: &str, key: &str) -> String {
 }
 
 /// The programs that are registered for these kinds of files, and then the others that open files.
-pub fn programs(names: &[String]) -> Vec<App> {
-    let mut all: Vec<App> = Vec::new();
+pub fn programs(names: &[String]) -> Vec<Program> {
+    let mut all: Vec<Program> = Vec::new();
     let mut seen = HashSet::new();
     let mut add = |key: &str, fits: bool| {
         if Key::open(HKEY_CLASSES_ROOT, key).is_none_or(|k| k.names(false).iter().any(|n| n.eq_ignore_ascii_case("NoOpenWith"))) {
@@ -368,7 +368,7 @@ pub fn programs(names: &[String]) -> Vec<App> {
         }
         if let Some((id, line)) = store_app(key) {
             if seen.insert(id.to_lowercase()) {
-                all.push(App { name: name(id.split(['_', '!']).next().unwrap_or_default(), key), line, fits });
+                all.push(Program { name: name(id.split(['_', '!']).next().unwrap_or_default(), key), line, fits });
             }
             return;
         }
@@ -377,7 +377,7 @@ pub fn programs(names: &[String]) -> Vec<App> {
             && let Some(program) = exe(&l)
             && seen.insert(program.to_lowercase())
         {
-            all.push(App { name: name(&program, key), line: l, fits });
+            all.push(Program { name: name(&program, key), line: l, fits });
         }
     };
     let ends: HashSet<String> = names.iter().filter_map(|n| Path::new(n).extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))).collect();
@@ -468,7 +468,7 @@ pub fn drag(window: &impl slint::winit_030::winit::raw_window_handle::HasWindowH
 
 /// The drives, with their names.
 pub fn devices() -> Vec<(PathBuf, String)> {
-    shellship_core::os::drives().into_iter().map(|(p, name)| {
+    drives().into_iter().map(|(p, name)| {
         let letter = p.display().to_string().trim_end_matches('\\').to_string();
         let title = if name.is_empty() { letter } else { format!("{name} ({letter})") };
         (p, title)

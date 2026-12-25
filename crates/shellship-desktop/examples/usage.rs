@@ -13,7 +13,7 @@ mod mac {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use shellship_desktop::app::app;
+    use shellship_desktop::screen::window;
     use slint::platform::{Key, WindowEvent};
     use slint::{ComponentHandle, LogicalPosition};
 
@@ -34,7 +34,7 @@ mod mac {
     }
 
     fn event(e: WindowEvent) {
-        slint::invoke_from_event_loop(move || app().ui.window().dispatch_event(e)).unwrap();
+        slint::invoke_from_event_loop(move || window().ui.window().dispatch_event(e)).unwrap();
     }
 
     fn key(k: Key) {
@@ -49,7 +49,7 @@ mod mac {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
             if let [w, h] = size[..] {
-                slint::invoke_from_event_loop(move || app().ui.window().set_size(slint::LogicalSize::new(w, h))).unwrap();
+                slint::invoke_from_event_loop(move || window().ui.window().set_size(slint::LogicalSize::new(w, h))).unwrap();
             }
             std::thread::sleep(Duration::from_secs(2));
             let at = |x: f32, y: f32| LogicalPosition::new(x, y);
@@ -60,7 +60,7 @@ mod mac {
                 ("scrolling", 16, Box::new(move |n| event(WindowEvent::PointerScrolled { position: at(200.0, 400.0), delta_x: 0.0, delta_y: if n % 200 < 100 { -30.0 } else { 30.0 } }))),
                 ("the arrow key", 50, Box::new(|n| key(if n % 60 < 30 { Key::DownArrow } else { Key::UpArrow }))),
                 ("a menu opens and closes", 250, Box::new(|n| {
-                    slint::invoke_from_event_loop(move || if n % 2 == 0 { shellship_desktop::act::context_menu(false, (300.0, 200.0)) } else { app().menus.close() }).unwrap();
+                    slint::invoke_from_event_loop(move || if n % 2 == 0 { shellship_ui::inside::act::context_menu(false, (300.0, 200.0)) } else { window().menus.close() }).unwrap();
                 })),
             ];
             println!("start: memory {}", memory());
@@ -77,6 +77,6 @@ mod mac {
             }
             std::process::exit(0);
         });
-        shellship_desktop::start::program(vec![shellship_model::vfs::Location::Local(folder)]).unwrap();
+        shellship_desktop::start::program([folder.into()]).unwrap();
     }
 }

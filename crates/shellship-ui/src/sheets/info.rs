@@ -10,8 +10,8 @@ use shellship_model::properties::{self, COLUMNS, Form, MODE_HELP, ROWS, Sheet as
 use shellship_model::vfs::{FileEntry, Location};
 
 use crate::app::{SHEETS, app};
-use crate::sheet::{At, Row, Sheet, View, btn};
-use crate::ui;
+use crate::sheet::{At, Row, RowKind, Sheet, View, btn};
+use crate::draw::Cell as Tick;
 
 struct Window {
     title: String,
@@ -98,21 +98,23 @@ impl Window {
     }
 }
 
+fn tick(label: &str, on: bool, part: bool, tip: &str) -> Tick {
+    Tick { label: label.into(), on, part, tip: tip.into() }
+}
+
 /// The boxes of the permissions, with the heads of their columns.
 fn grid(v: &properties::View) -> Vec<Row> {
-    let mut head = Row::new("cells", "head", "");
-    head.cells = COLUMNS.iter().map(|c| ui::Cell { label: (*c).into(), ..Default::default() }).chain([ui::Cell::default()]).collect();
+    let mut head = Row::new(RowKind::Cells, "head", "");
+    head.cells = COLUMNS.iter().map(|c| tick(c, false, false, "")).chain([tick("", false, false, "")]).collect();
     let mut rows = vec![head];
     for (who, bits, special, meaning) in ROWS {
-        let mut r = Row::new("cells", who, who);
+        let mut r = Row::new(RowKind::Cells, who, who);
         r.cells = bits
             .iter()
             .enumerate()
-            .map(|(i, bit)| ui::Cell {
-                label: if i == 3 { special } else { COLUMNS[i] }.into(),
-                on: v.cells[*bit] == properties::Cell::On,
-                part: v.cells[*bit] == properties::Cell::Mixed,
-                tip: if i == 3 { meaning } else { "" }.into(),
+            .map(|(i, bit)| {
+                let (label, tip) = if i == 3 { (special, meaning) } else { (COLUMNS[i], "") };
+                tick(label, v.cells[*bit] == properties::Cell::On, v.cells[*bit] == properties::Cell::Mixed, tip)
             })
             .collect();
         rows.push(r);
@@ -126,8 +128,8 @@ impl Sheet for Window {
     }
 
     fn view(&self) -> View {
-        let mut rows: Vec<Row> = self.facts.iter().map(|(title, v)| Row::new("value", "", title).value(v.as_str())).collect();
-        rows.push(Row::new("value", "", "Size").value(self.size.borrow().as_str()));
+        let mut rows: Vec<Row> = self.facts.iter().map(|(title, v)| Row::new(RowKind::Value, "", title).value(v.as_str())).collect();
+        rows.push(Row::new(RowKind::Value, "", "Size").value(self.size.borrow().as_str()));
         let mut right = vec![btn("close", "Close")];
         let (mut status, mut bad) = (String::new(), false);
         match &*self.found.borrow() {
@@ -140,18 +142,18 @@ impl Sheet for Window {
                 let names = |all: Vec<String>| all.into_iter().map(|n| (n.clone(), n)).collect::<Vec<_>>();
                 rows.push(Row::heading("Owner"));
                 for (id, title, value, hint, all) in [("user", "User", &f.user, now(&p.user), p.users()), ("group", "Group", &f.group, now(&p.group), p.groups())] {
-                    rows.push(Row::new(if all.is_empty() { "text" } else { "combo" }, id, title).value(value.as_str()).hint(&hint).choices(names(all)));
+                    rows.push(Row::new(if all.is_empty() { RowKind::Text } else { RowKind::Combo }, id, title).value(value.as_str()).hint(&hint).choices(names(all)));
                 }
                 rows.push(Row::heading("Permissions"));
                 rows.extend(grid(&v));
-                rows.push(Row::new("example", "", "Result").value(v.preview.as_str()));
-                rows.push(Row::new("text", "mode", "Change").value(f.mode.as_str()).hint("No change").help(MODE_HELP));
+                rows.push(Row::new(RowKind::Example, "", "Result").value(v.preview.as_str()));
+                rows.push(Row::new(RowKind::Text, "mode", "Change").value(f.mode.as_str()).hint("No change").help(MODE_HELP));
                 if p.has_folder() {
-                    rows.push(Row::new("switch", "enclosed", "Apply to enclosed items").on(f.enclosed));
+                    rows.push(Row::new(RowKind::Switch, "enclosed", "Apply to enclosed items").on(f.enclosed));
                     if f.enclosed {
                         let hint = |h: &str| if h.is_empty() { "No change".to_string() } else { h.to_string() };
-                        rows.push(Row::new("text", "files", "Files inside").value(f.files.as_str()).hint(&hint(&v.files_hint)));
-                        rows.push(Row::new("text", "folders", "Folders inside").value(f.folders.as_str()).hint(&hint(&v.folders_hint)));
+                        rows.push(Row::new(RowKind::Text, "files", "Files inside").value(f.files.as_str()).hint(&hint(&v.files_hint)));
+                        rows.push(Row::new(RowKind::Text, "folders", "Folders inside").value(f.folders.as_str()).hint(&hint(&v.folders_hint)));
                     }
                 }
                 (status, bad) = match (&v.problem, v.warning) {

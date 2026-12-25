@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shellship-core", "crates/shellship-model", "crates/shellship-cli", "crates/shellship-app", "crates/shellship-qt", "crates/shellship-desktop"]
+members = ["crates/shellship-core", "crates/shellship-model", "crates/shellship-ui", "crates/shellship-cli", "crates/shellship-app", "crates/shellship-qt", "crates/shellship-desktop"]
 exclude = ["vendor"]
 
 [workspace.package]

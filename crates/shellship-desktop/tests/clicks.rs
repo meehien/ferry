@@ -1,7 +1,8 @@
 //! The pointer does what it should: buttons, menus, fields and lists are pressed where they are drawn.
 #![cfg(feature = "shots")]
 
-use shellship_desktop::app::app;
+use shellship_desktop::screen::window;
+use shellship_ui::inside::app::app;
 use shellship_desktop::stage::{self, Stage};
 use shellship_model::settings::{self, Zone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
@@ -36,7 +37,7 @@ fn drag(s: &Stage, from: (f32, f32), to: (f32, f32)) {
 /// The last one is on top.
 fn button(label: &str) -> ElementHandle {
     let found = |e: &ElementHandle| e.accessible_label().is_some_and(|l| l == label) && e.size().width > 1.0 && e.computed_opacity() > 0.01;
-    let all = app().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+    let all = window().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
     all.into_iter().rfind(found).unwrap_or_else(|| panic!("no button “{label}”"))
 }
 
@@ -75,9 +76,9 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!(title(), "Connections");
     stage::clear();
     // On macOS the system shows the menus.
-    if !a.mac() {
+    if !window().ui.get_mac() {
         on(&s, "Tools");
-        assert!(a.menus.is_open(), "a menu of the bar");
+        assert!(window().menus.is_open(), "a menu of the bar");
         on(&s, "Settings…");
         assert!(a.sheets.top().is_some(), "an entry of a menu");
         stage::clear();
@@ -101,7 +102,7 @@ fn everything_is_pressed_where_it_is() {
             (b.absolute_position().x + b.size().width / 2.0, b.absolute_position().y + b.size().height / 2.0)
         };
         let marked = || {
-            let shown = a.menus.model();
+            let shown = window().menus.model();
             (0..shown.row_count()).filter_map(|n| shown.row_data(n)).map(|m| m.entries.iter().zip(m.current.iter()).find(|(_, on)| *on).map(|(e, _)| e.label.to_string())).collect::<Vec<_>>()
         };
         let (tools, inside) = (middle("Tools"), middle("Saved Syncs and Searches…"));
@@ -127,12 +128,12 @@ fn everything_is_pressed_where_it_is() {
         stage::settle();
         let _ = s.draw();
     }
-    shellship_desktop::act::run("preferences");
+    shellship_ui::inside::act::run("preferences");
     stage::settle();
     // By its title it goes with the pointer, and not out of reach.
     let place = |s: &Stage| {
         let _ = s.draw();
-        let w = ElementHandle::find_by_element_type_name(&app().ui, "SheetView").last().expect("a window");
+        let w = ElementHandle::find_by_element_type_name(&window().ui, "SheetView").last().expect("a window");
         (w.absolute_position().x, w.absolute_position().y, w.size().width)
     };
     let (x, y, _) = place(&s);
@@ -141,11 +142,11 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!((now.0, now.1), (x - 60.0, y + 40.0), "a window inside the window");
     drag(&s, (x + 140.0, y + 54.0), (-3000.0, -3000.0));
     let (x, y, w) = place(&s);
-    assert!(x + w > 60.0 && y >= a.ui.get_title_height(), "{x} {y} {w}");
+    assert!(x + w > 60.0 && y >= window().ui.get_title_height(), "{x} {y} {w}");
     stage::clear();
     // The right button on the status bar hides it.
     let _ = s.draw();
-    let bar = ElementHandle::find_by_element_id(&a.ui, "PaneView::status-line").next().expect("a status bar");
+    let bar = ElementHandle::find_by_element_id(&window().ui, "PaneView::status-line").next().expect("a status bar");
     let position = LogicalPosition::new(bar.absolute_position().x + bar.size().width / 2.0, bar.absolute_position().y + bar.size().height / 2.0);
     stage::point(&s.window, position.x, position.y);
     s.window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
@@ -154,17 +155,17 @@ fn everything_is_pressed_where_it_is() {
     on(&s, "Show Status Bar");
     let shown = || shellship_model::settings::peek(|s| s.status_bar);
     assert!(!shown());
-    shellship_desktop::act::run("show-status-bar");
+    shellship_ui::inside::act::run("show-status-bar");
     assert!(shown());
     stage::settle();
     let _ = s.draw();
     // The second row of the list
-    let area = (a.ui.get_area_x(), a.ui.get_area_y());
+    let area = (window().ui.get_area_x(), window().ui.get_area_y());
     press(&s, area.0 + 60.0, area.1 + 130.0);
     assert_eq!(a.tab().chosen().len(), 1, "a row of a list");
     // Beside the tabs and on the status bar a click makes the pane the active one.
-    for (x, active) in [(area.0 + a.ui.get_area_width() * 0.95, 1), (area.0 + a.ui.get_area_width() * 0.45, 0)] {
-        for y in [area.1 + 15.0, area.1 + a.ui.get_area_height() - 10.0] {
+    for (x, active) in [(area.0 + window().ui.get_area_width() * 0.95, 1), (area.0 + window().ui.get_area_width() * 0.45, 0)] {
+        for y in [area.1 + 15.0, area.1 + window().ui.get_area_height() - 10.0] {
             a.activate(1 - active);
             stage::settle();
             let _ = s.draw();
@@ -174,26 +175,26 @@ fn everything_is_pressed_where_it_is() {
         }
     }
     // A tab goes to the other pane, where it is let go. It is held in the middle: macOS has the close button at the left.
-    let own = a.mac();
+    let own = window().ui.get_mac();
     let [l, r] = a.panes();
     for (mac, theme) in [(!own, "flat"), (own, "shellship-dark")] {
         // The tabs of this theme fill the whole bar.
         settings::update(settings::Change::Theme, |s| s.theme = theme.into());
-        a.set_mac(mac);
+        window().set_mac(mac);
         let extra = l.open(a.tab().loc());
         stage::settle();
         let _ = s.draw();
-        let count = |p: &shellship_desktop::pane::Pane| p.tabs.borrow().len();
+        let count = |p: &shellship_ui::inside::pane::Pane| p.tabs.borrow().len();
         let (left, right) = (count(&l), count(&r));
         let head = |n: usize| {
-            let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Tab).find_all();
+            let all = window().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Tab).find_all();
             let e = all.into_iter().filter(|e| e.size().width > 1.0).nth(n).expect("a tab");
             (e.absolute_position().x + e.size().width / 2.0, e.absolute_position().y + 15.0)
         };
         let from = head(l.at.get());
         drag(&s, from, (from.0 + 5.0, from.1 + 200.0));
         assert_eq!((count(&l), count(&r)), (left, right), "let go over its own pane");
-        drag(&s, from, (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
+        drag(&s, from, (area.0 + window().ui.get_area_width() * 0.75, area.1 + 200.0));
         assert_eq!((count(&l), count(&r)), (left - 1, right + 1), "to the other pane");
         assert!(std::rc::Rc::ptr_eq(&a.tab(), &extra) && a.active() == 1, "it is in front there");
         // The only one stays as well.
@@ -202,7 +203,7 @@ fn everything_is_pressed_where_it_is() {
         }
         stage::settle();
         let _ = s.draw();
-        drag(&s, head(0), (area.0 + a.ui.get_area_width() * 0.75, area.1 + 200.0));
+        drag(&s, head(0), (area.0 + window().ui.get_area_width() * 0.75, area.1 + 200.0));
         assert_eq!((count(&l), count(&r)), (1, right + 2), "a pane keeps one");
     }
     stage::clear();
@@ -251,7 +252,7 @@ fn everything_is_pressed_where_it_is() {
 
     // The search field takes text, and Return searches.
     let _ = s.draw();
-    let field = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::TextInput).find_all();
+    let field = window().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::TextInput).find_all();
     let field = field.into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "Search")).expect("the search field");
     press(&s, field.absolute_position().x + 60.0, field.absolute_position().y + 12.0);
     assert!(a.sheets.top().is_none(), "a click only puts the cursor there");
@@ -279,18 +280,18 @@ fn everything_is_pressed_where_it_is() {
     let folders = || shellship_model::places::places().len();
     let before = folders();
     on(&s, "Favorites");
-    a.menus.key("Down");
+    window().menus.key("Down");
     stage::settle();
     let _ = s.draw();
     let first = shellship_model::places::places()[0].name.clone();
     on(&s, &format!("Remove “{first}”"));
-    assert!(a.menus.is_open() && folders() == before - 1);
-    a.menus.close();
+    assert!(window().menus.is_open() && folders() == before - 1);
+    window().menus.close();
     stage::settle();
     let _ = s.draw();
     // The menu of connections has all of them in one list, and the pin of one brings it to the front. Both menus stay.
     let shown = |level: usize| {
-        let entries = a.menus.model().row_data(level).expect("a menu").entries;
+        let entries = window().menus.model().row_data(level).expect("a menu").entries;
         entries.iter().filter(|e| !e.line).map(|e| e.label.to_string()).collect::<Vec<_>>()
     };
     let point_at = |label: &str| {
@@ -311,8 +312,8 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!(shown(0), [&first[..], &["Backup", "Raspberry Pi", "web", "All Connections"]].concat());
     on(&s, "Unpin “Backup”");
     let _ = s.draw();
-    assert!(a.menus.model().row_count() == 2 && shown(0).len() == 5);
-    a.menus.close();
+    assert!(window().menus.model().row_count() == 2 && shown(0).len() == 5);
+    window().menus.close();
     stage::settle();
     // A favorite can be a pair: it has a folder for each pane, and a name.
     let at = |p: &str| shellship_model::vfs::Location::Local(s.home.join(p));
@@ -337,7 +338,7 @@ fn everything_is_pressed_where_it_is() {
     let _ = s.draw();
     // An item of the toolbar is dragged from one part to another.
     let row = |label: &str| {
-        let all = ElementHandle::find_by_element_type_name(&app().ui, "FormRow").filter(|e| e.accessible_label().is_some_and(|l| l == label)).collect::<Vec<_>>();
+        let all = ElementHandle::find_by_element_type_name(&window().ui, "FormRow").filter(|e| e.accessible_label().is_some_and(|l| l == label)).collect::<Vec<_>>();
         let e = all.last().unwrap_or_else(|| panic!("no row “{label}”"));
         (e.absolute_position().x, e.absolute_position().y, e.size().height)
     };
@@ -347,12 +348,12 @@ fn everything_is_pressed_where_it_is() {
             *s.toolbar.zone_mut(z) = all.into_iter().map(String::from).collect();
         }
     });
-    shellship_desktop::sheets::settings::open("toolbar");
+    shellship_ui::inside::sheets::settings::open("toolbar");
     stage::settle();
     let _ = s.draw();
     let scroll = |to: &str| {
         // Down to the items
-        let e = ElementHandle::find_by_element_type_name(&app().ui, "SheetView").last().expect("a window");
+        let e = ElementHandle::find_by_element_type_name(&window().ui, "SheetView").last().expect("a window");
         let position = LogicalPosition::new(e.absolute_position().x + e.size().width * 0.6, e.absolute_position().y + e.size().height * 0.6);
         s.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -2000.0 });
         let _ = s.draw();
@@ -374,11 +375,11 @@ fn everything_is_pressed_where_it_is() {
 
     // A group of connections is closed with a click, and opened with another one.
     let line = |label: &str| {
-        let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::ListItem).find_all();
+        let all = window().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::ListItem).find_all();
         let e = all.into_iter().rfind(|e| e.accessible_label().is_some_and(|l| l == label) && e.size().width > 1.0)?;
         Some((e.absolute_position().x + 40.0, e.absolute_position().y + e.size().height / 2.0))
     };
-    shellship_desktop::act::run("manage-connections");
+    shellship_ui::inside::act::run("manage-connections");
     stage::settle();
     let _ = s.draw();
     assert!(line("Staging").is_some() && line("Backup").is_some());
@@ -394,16 +395,16 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!(a.sheets.top().map(|o| o.sheet.view().heading), Some("Staging".into()));
     // Its key is one of the menu.
     let (x, y, high) = scroll("SSH key");
-    let all = a.ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+    let all = window().ui.root_element().query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
     let choose = all.into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "Choose…") && e.absolute_position().x > x && (y..y + high).contains(&e.absolute_position().y)).expect("its button");
     press(&s, choose.absolute_position().x + 20.0, choose.absolute_position().y + 10.0);
     let _ = s.draw();
-    assert!(a.menus.is_open());
+    assert!(window().menus.is_open());
     assert!(button("From a File…").size().width > 1.0);
     stage::clear();
 
     // A connection gets an icon, and goes back to the usual one.
-    shellship_desktop::sheets::connection::open(Some("web"));
+    shellship_ui::inside::sheets::connection::open(Some("web"));
     stage::settle();
     let icon = || shellship_model::sites::value("web", "icon");
     for (choice, saved) in [("nas", "nas"), ("", "")] {
@@ -424,7 +425,7 @@ fn everything_is_pressed_where_it_is() {
 
     // A key with a passphrase is imported for a connection; a wrong passphrase asks again.
     let keys = stage::keys();
-    a.menus.open(keys.menu(1), (400.0, 300.0), 0.0, 0.0);
+    shellship_ui::inside::menu::open(keys.menu(Some(1)), (400.0, 300.0), 0.0, 0.0);
     stage::pick("Import…");
     let answer = |pass: &str| {
         let o = a.sheets.top().expect("a question");
@@ -476,8 +477,8 @@ fn double_clicks_on_the_title(s: &Stage) {
     settings::update(settings::Change::Toolbar, |s| s.toolbar.blend = true);
     stage::settle();
     let _ = s.draw();
-    let large = || app().ui.window().is_maximized();
-    let (x, y) = (700.0, app().ui.get_title_height() / 2.0);
+    let large = || window().ui.window().is_maximized();
+    let (x, y) = (700.0, window().ui.get_title_height() / 2.0);
     assert!(y > 10.0 && !large());
     let click = || {
         let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
@@ -505,8 +506,8 @@ fn hover_texts(s: &Stage) {
     use shellship_desktop::start::heard;
     use slint::winit_030::winit::dpi::PhysicalPosition;
     use slint::winit_030::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent as Event};
-    let a = app();
-    let tip = || a.ui.global::<shellship_desktop::ui::Tip>();
+    let w = window();
+    let tip = || w.ui.global::<shellship_desktop::ui::Tip>();
     let b = button("New Tab");
     let (x, y) = (b.absolute_position().x + b.size().width / 2.0, b.absolute_position().y + b.size().height / 2.0);
     let move_to = |x: f32, y: f32| {
@@ -561,7 +562,7 @@ fn edges() {
     let _ = s.draw();
     // Where each title begins, and where the last one ends.
     let heads = |pane: usize| -> Vec<(String, f32, f32)> {
-        let head = common::below(&app().ui.root_element(), "Heads").remove(pane);
+        let head = common::below(&window().ui.root_element(), "Heads").remove(pane);
         let all = head.query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
         all.iter().map(|b| (b.accessible_label().unwrap().to_string(), b.absolute_position().x, b.size().width)).collect()
     };

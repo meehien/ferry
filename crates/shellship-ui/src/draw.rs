@@ -1,0 +1,398 @@
+//! What a window shows, as values. This crate makes them and a version of the program draws them. All can read them and
+//! nothing outside can make one: every struct is `non_exhaustive` and has no public constructor, so that a version cannot
+//! show an entry of its own. The enums are complete: a new kind is an error in each version that does not draw it.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+pub use crate::rows::{Changed, Rows};
+
+/// Red, green, blue, and how much it covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Colour {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Colour {
+    /// "#rrggbb", or "rgb(r g b / a%)", as the theme gives colours that let through.
+    pub(crate) fn parse(s: &str) -> Option<Colour> {
+        if let Some(c) = shellship_model::theme::Rgb::parse(s) {
+            let v = |v: f32| (v * 255.0).round() as u8;
+            return Some(Colour { r: v(c.0), g: v(c.1), b: v(c.2), a: 255 });
+        }
+        let (rgb, alpha) = s.strip_prefix("rgb(")?.strip_suffix(')')?.split_once('/')?;
+        let mut c = rgb.split_whitespace().map(|v| v.parse::<u8>());
+        let alpha: f32 = alpha.trim().strip_suffix('%')?.parse().ok()?;
+        Some(Colour { r: c.next()?.ok()?, g: c.next()?.ok()?, b: c.next()?.ok()?, a: (alpha * 2.55).round() as u8 })
+    }
+}
+
+/// Every struct here: all fields can be read, and only this crate can make one.
+macro_rules! drawn {
+    ($($(#[$doc:meta])* $name:ident { $($(#[$field_doc:meta])* $field:ident: $kind:ty),* $(,)? })*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Debug, PartialEq)]
+        #[non_exhaustive]
+        pub struct $name { $($(#[$field_doc])* pub $field: $kind),* }
+    )*};
+}
+
+// ---- buttons ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BtnKind {
+    Plain,
+    /// Return presses it.
+    Primary,
+    /// The same, and something is lost.
+    Danger,
+}
+
+drawn! {
+    Btn { id: String, label: String, icon: String, enabled: bool, kind: BtnKind, tip: String, on: bool }
+}
+
+// ---- panes -----------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    None,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    List,
+    Icons,
+    Columns,
+}
+
+impl ViewMode {
+    pub(crate) fn of(mode: &str) -> ViewMode {
+        match mode {
+            "icons" => ViewMode::Icons,
+            "columns" => ViewMode::Columns,
+            _ => ViewMode::List,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneState {
+    List,
+    Loading,
+    /// `Pane::message` says why there is no list.
+    Message,
+}
+
+drawn! {
+    /// `off`: its server is not connected.
+    Tab { title: String, icon: String, tip: String, pinned: bool, colour: Option<Colour>, on: bool, off: bool }
+    Crumb { text: String, tip: String, last: bool }
+    /// `width` 0: what the others leave.
+    Column { id: String, title: String, width: f32, right: bool, mono: bool, tags: bool, sort: Sort }
+    /// A file or a folder. A cell for each column.
+    Entry {
+        name: String, icon: String, cells: Vec<String>, tags: Vec<Colour>, sign: String, sign_colour: Option<Colour>, tip: String,
+        header: bool, open: bool, selected: bool, current: bool, dim: bool,
+    }
+    Pane {
+        tabs: Vec<Tab>, crumbs: Vec<Crumb>, columns: Vec<Column>, rows: Rc<Rows<Entry>>,
+        active: bool,
+        mode: ViewMode,
+        row_height: f32, icon_size: f32, zebra: bool, status_bar: bool, name_width: f32,
+        state: PaneState, message: String, retry: bool,
+        /// Said in the middle of a list without files.
+        empty: String,
+        editing: bool, path: String,
+        filtering: bool, filter: String,
+        /// The folders at both sides in the view of columns.
+        before: Vec<Entry>, after: Vec<Entry>,
+        /// Files are over it that it takes.
+        drop: bool,
+    }
+    /// What changes in a pane with each key.
+    Spot {
+        status: String,
+        /// Changes when `scroll_row` has to come into view.
+        scroll_tick: i32, scroll_row: i32,
+        /// Changes when the list has to be at its top.
+        top_tick: i32,
+    }
+}
+
+// ---- windows ("sheets") inside the window -------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Heading,
+    Line,
+    Switch,
+    /// `choices`, and nothing else.
+    Choice,
+    /// `choices`, or what is typed.
+    Combo,
+    Number,
+    Text,
+    Password,
+    File,
+    Colour,
+    Icon,
+    Keys,
+    Example,
+    /// A text that is hidden until it is asked for.
+    Secret,
+    Code,
+    Tick,
+    Value,
+    Buttons,
+    Item,
+    /// Boxes to tick beside a title.
+    Cells,
+    /// Pictures to choose from.
+    Signs,
+    Note,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Usual,
+    Dim,
+    Problem,
+}
+
+/// In a tree: what is below a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    None,
+    Closed,
+    Open,
+}
+
+drawn! {
+    Cell { label: String, on: bool, part: bool, tip: String }
+    /// A row of a form.
+    Row {
+        id: String, kind: RowKind, title: String, help: String, value: String, hint: String, detail: String, icon: String,
+        choices: Vec<String>, choice: String, on: bool, enabled: bool, changed: bool, bad: bool,
+        unit: String, colour: Option<Colour>, cells: Vec<Cell>, buttons: Vec<Btn>,
+        /// So many bytes of a name are selected at first (0: all of it).
+        part: usize,
+        /// It is moved among the rows with the same word.
+        among: String,
+    }
+    /// A line of a table or of the log.
+    Line {
+        cells: Vec<String>, detail: String, icon: String, colour: Option<Colour>,
+        mark: Mark,
+        /// None: it has no box.
+        check: Option<bool>,
+        tip: String, selected: bool, current: bool, header: bool,
+    }
+    Side {
+        title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, on: bool, sign: String, tip: String,
+        depth: i32, fold: Fold, pinned: bool,
+    }
+    /// A field for a search: what it says when it is empty, and its text.
+    Find { hint: String, text: String }
+    Sheet {
+        id: String, title: String, width: f32, height: f32, info: String,
+        side: Option<Vec<Side>>, side_width: f32, side_tree: bool, side_find: Option<Find>, side_buttons: Vec<Btn>,
+        heading: String, rows: Vec<Row>, halves: bool,
+        find: Option<Find>,
+        columns: Vec<Column>, lines: Rc<Rows<Line>>, line_height: f32, table: bool,
+        /// Columns with titles
+        heads: bool,
+        /// Rows with a default to go back to
+        resets: bool,
+        text: Option<String>, mono: bool, icon: String,
+        /// A file that is shown as a picture. [`Screen::can_draw`](crate::Screen::can_draw) has said yes to it.
+        picture: Option<PathBuf>,
+        status: String, bad: bool, busy: bool,
+        left: Vec<Btn>, right: Vec<Btn>,
+        scroll_tick: i32, scroll_line: i32,
+        /// Changes when the field `focus` has to get the keyboard: a row, "find" or "side".
+        focus_tick: i32, focus: String,
+    }
+}
+
+// ---- the rest of the window -----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKind {
+    Button,
+    Search,
+    Separator,
+    Space,
+    /// Room that grows.
+    Flexible,
+}
+
+/// Where the toolbar is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolsAt {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl ToolsAt {
+    pub(crate) fn of(s: &str) -> ToolsAt {
+        match s {
+            "bottom" => ToolsAt::Bottom,
+            "left" => ToolsAt::Left,
+            "right" => ToolsAt::Right,
+            _ => ToolsAt::Top,
+        }
+    }
+}
+
+/// How the two panes stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panes {
+    Side,
+    Stacked,
+    One,
+}
+
+impl Panes {
+    pub(crate) fn now() -> Panes {
+        shellship_model::settings::peek(|s| match s.panes.as_str() {
+            "stacked" => Panes::Stacked,
+            "one" => Panes::One,
+            _ => Panes::Side,
+        })
+    }
+}
+
+drawn! {
+    Tool { id: String, label: String, icon: String, tip: String, shown: bool, on: bool, enabled: bool, kind: ToolKind, place: String }
+    /// The menu bar and the toolbar.
+    Bars {
+        /// The bar is where the title of the window would be.
+        blend: bool,
+        menu_bar: bool, menu_titles: Vec<String>,
+        tools: bool, tools_at: ToolsAt,
+        tools_start: Vec<Tool>, tools_center: Vec<Tool>, tools_end: Vec<Tool>,
+        /// Texts are below the pictures, and pictures are shown at all.
+        tools_under: bool, tools_pictures: bool,
+        /// The button with every menu.
+        tools_more: bool,
+        /// The text of the search field: what the list in front is narrowed to.
+        narrowed: String,
+    }
+    /// A line of the sidebar. `tint`: of its picture, `colour`: of the spot in its place.
+    Place { title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, tint: Option<Colour>, on: bool, connected: bool }
+    /// A transfer. `bar`: `fraction` of it is done; `busy`: nobody knows how much.
+    Job { title: String, icon: String, status: String, fraction: f32, busy: bool, bar: bool, bad: bool, buttons: Vec<Btn> }
+    Panel { title: String, closes: bool }
+    /// The panel at the bottom.
+    Bottom {
+        panels: Vec<Panel>, panel: usize, panel_buttons: Vec<Btn>,
+        jobs: Vec<Job>, log: Rc<Rows<Line>>, panel_empty: String,
+        /// Changes when the end of the log has to come into view.
+        log_tick: i32,
+    }
+    /// The line at the bottom of the window.
+    Summary {
+        summary: String, summary_part: Option<f32>, keeping: String, keeping_bad: bool,
+    }
+    Layout {
+        sidebar: bool, sidebar_width: f32,
+        panes: Panes, active: usize,
+        /// Of the first pane
+        share: f32,
+        bottom: bool, bottom_height: f32,
+    }
+    /// What is dragged, beside the pointer.
+    Drag { drag_text: String, drag_x: f32, drag_y: f32 }
+    /// The colours and sizes of everything.
+    Theme {
+        dark: bool,
+        window: Option<Colour>, text: Option<Colour>, list: Option<Colour>, toolbar: Option<Colour>, sidebar: Option<Colour>,
+        popover: Option<Colour>, card: Option<Colour>, accent: Option<Colour>, accent_text: Option<Colour>, on_accent: Option<Colour>,
+        border: Option<Colour>, zebra: Option<Colour>, secondary: Option<Colour>, faint: Option<Colour>, bar: Option<Colour>,
+        line: Option<Colour>, other_selection: Option<Colour>, icon: Option<Colour>, hover: Option<Colour>, tint: Option<Colour>,
+        tint_strong: Option<Colour>, tab: Option<Colour>, panel: Option<Colour>, trough: Option<Colour>, folder: Option<Colour>,
+        font: f32, small: f32,
+        /// Of the text in the lists: so many times the font
+        list_text: f32,
+        mono: String,
+        wide_tabs: bool, tab_bar: bool, tab_tint: bool,
+    }
+}
+
+// ---- how one begins -------------------------------------------------------------------------------------
+
+impl Btn {
+    pub(crate) fn blank() -> Btn {
+        Btn { id: String::new(), label: String::new(), icon: String::new(), enabled: true, kind: BtnKind::Plain, tip: String::new(), on: false }
+    }
+}
+
+impl Column {
+    pub(crate) fn blank() -> Column {
+        Column { id: String::new(), title: String::new(), width: 0.0, right: false, mono: false, tags: false, sort: Sort::None }
+    }
+}
+
+impl Entry {
+    pub(crate) fn blank() -> Entry {
+        Entry {
+            name: String::new(),
+            icon: String::new(),
+            cells: Vec::new(),
+            tags: Vec::new(),
+            sign: String::new(),
+            sign_colour: None,
+            tip: String::new(),
+            header: false,
+            open: false,
+            selected: false,
+            current: false,
+            dim: false,
+        }
+    }
+}
+
+impl Line {
+    pub(crate) fn blank() -> Line {
+        Line { cells: Vec::new(), detail: String::new(), icon: String::new(), colour: None, mark: Mark::Usual, check: None, tip: String::new(), selected: false, current: false, header: false }
+    }
+}
+
+impl Side {
+    pub(crate) fn blank() -> Side {
+        Side { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, on: false, sign: String::new(), tip: String::new(), depth: 0, fold: Fold::None, pinned: false }
+    }
+}
+
+impl Tool {
+    pub(crate) fn blank() -> Tool {
+        Tool { id: String::new(), label: String::new(), icon: String::new(), tip: String::new(), shown: false, on: false, enabled: false, kind: ToolKind::Button, place: String::new() }
+    }
+}
+
+impl Place {
+    pub(crate) fn blank() -> Place {
+        Place { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, tint: None, on: false, connected: false }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours() {
+        assert_eq!(Colour::parse("#102030"), Some(Colour { r: 16, g: 32, b: 48, a: 255 }));
+        assert_eq!(Colour::parse("rgb(222 222 222 / 10%)"), Some(Colour { r: 222, g: 222, b: 222, a: 26 }));
+        assert_eq!(Colour::parse(""), None);
+    }
+}

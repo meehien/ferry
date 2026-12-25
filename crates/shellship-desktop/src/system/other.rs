@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use shellship_model::platform::App;
+use shellship_ui::system::Program;
 
 pub const STORE: &str = "the keyring";
 pub const MONO: &str = "Noto Sans Mono";
@@ -34,8 +34,8 @@ pub fn dark() -> bool {
     true
 }
 
-pub fn programs(names: &[String]) -> Vec<App> {
-    let app = |name: &str, fits| App { name: name.into(), line: format!("{} {{file}}", name.to_lowercase()), fits };
+pub fn programs(names: &[String]) -> Vec<Program> {
+    let app = |name: &str, fits| Program { name: name.into(), line: format!("{} {{file}}", name.to_lowercase()), fits };
     vec![app("Notepad", !names.is_empty()), app("Paint", false)]
 }
 

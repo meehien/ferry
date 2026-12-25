@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use shellship_desktop::app::app;
+use shellship_desktop::screen::window;
 use shellship_desktop::stage;
 
 mod common;
@@ -81,7 +81,7 @@ fn every_window_is_as_it_was() {
         let _ = s.draw();
         writeln!(now, "\n== {name}").unwrap();
         let first = main.is_empty();
-        layers(&app().ui).iter().for_each(|l| write_down(&mut now, l, &mut main, first));
+        layers(&window().ui).iter().for_each(|l| write_down(&mut now, l, &mut main, first));
     });
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference.txt");
     if std::env::var_os("ACCEPT").is_some() {

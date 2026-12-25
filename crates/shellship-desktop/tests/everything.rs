@@ -8,10 +8,11 @@ use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
-use shellship_desktop::app::app;
+use shellship_desktop::screen::window as the_window;
+use shellship_ui::inside::app::app;
 use shellship_desktop::stage::{self, Before, Stage};
 use shellship_desktop::ui::Dbg;
-use shellship_desktop::{act, heard};
+use shellship_ui::inside::{act, heard};
 use shellship_model::actions::{self, ACTIONS};
 use shellship_model::options::FrontEnd;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -62,9 +63,9 @@ fn elements(s: &Stage) -> Vec<Element> {
     let used = [AccessibleRole::Button, AccessibleRole::Checkbox, AccessibleRole::Switch, AccessibleRole::Combobox, AccessibleRole::TextInput, AccessibleRole::ListItem, AccessibleRole::Tab];
     let mut all = Vec::new();
     // Below a menu or a window inside the window nothing can be reached; without one, everything can.
-    let parts: Vec<(String, Area)> = layers(&app().ui).iter().map(|l| (l.type_name().unwrap_or_default().to_string(), Area::of(l))).collect();
-    let below = !app().menus.is_open() && app().sheets.is_empty();
-    let on_top = if below { vec![app().ui.root_element()] } else { layers(&app().ui) };
+    let parts: Vec<(String, Area)> = layers(&the_window().ui).iter().map(|l| (l.type_name().unwrap_or_default().to_string(), Area::of(l))).collect();
+    let below = !the_window().menus.is_open() && app().sheets.is_empty();
+    let on_top = if below { vec![the_window().ui.root_element()] } else { layers(&the_window().ui) };
     for l in on_top {
         let own = Area::of(&l).both(window);
         let views: Vec<(Area, Vec<Area>)> = ["ListView", "ScrollView", "Flickable"].iter().flat_map(|k| common::below(&l, k)).map(|v| (Area::of(&v), v.query_descendants().find_all().iter().map(Area::of).collect())).collect();
@@ -205,7 +206,7 @@ fn press_all(s: &Stage, mine: impl Fn(usize, &str) -> bool) {
             let _ = heard();
             let value = e.element.accessible_value();
             // The pointer changes what it is over, and opens a menu inside a menu.
-            if !app().menus.is_open() {
+            if !the_window().menus.is_open() {
                 stage::point(&s.window, e.at.x + e.at.w / 2.0, e.at.y + e.at.h / 2.0);
                 stage::settle();
             }
@@ -232,7 +233,7 @@ fn press_all(s: &Stage, mine: impl Fn(usize, &str) -> bool) {
             if let Some(e) = find() {
                 press(s, e.at, PointerEventButton::Right);
                 let _ = heard();
-                app().menus.close();
+                the_window().menus.close();
             }
             println!("TOOK {:.2} {scene}: {key}", begin.elapsed().as_secs_f32());
         }
@@ -248,8 +249,8 @@ fn gestures(s: &Stage) {
     let a = app();
     let before = Before::take();
     let middle = |e: &ElementHandle| (e.absolute_position().x + e.size().width / 2.0, e.absolute_position().y + e.size().height / 2.0);
-    let of = |kind: &str| ElementHandle::find_by_element_type_name(&app().ui, kind).filter(|e| Area::of(e).is_seen()).collect::<Vec<_>>();
-    let with = |role: AccessibleRole| app().ui.root_element().query_descendants().match_accessible_role(role).find_all().into_iter().filter(|e| Area::of(e).is_seen()).collect::<Vec<_>>();
+    let of = |kind: &str| ElementHandle::find_by_element_type_name(&the_window().ui, kind).filter(|e| Area::of(e).is_seen()).collect::<Vec<_>>();
+    let with = |role: AccessibleRole| the_window().ui.root_element().query_descendants().match_accessible_role(role).find_all().into_iter().filter(|e| Area::of(e).is_seen()).collect::<Vec<_>>();
     let button = |label: &str| with(AccessibleRole::Button).into_iter().rfind(|e| e.accessible_label().is_some_and(|l| l == label)).unwrap_or_else(|| panic!("no button “{label}”"));
     let at = |(x, y): (f32, f32)| Area { x: x - 1.0, y: y - 1.0, w: 2.0, h: 2.0 };
     let twice = |p: (f32, f32)| {
@@ -317,7 +318,7 @@ fn gestures(s: &Stage) {
     a.render_all();
     stage::settle();
     let _ = s.draw();
-    let edges = || ElementHandle::find_by_element_type_name(&app().ui, "Divider").map(|e| middle(&e)).collect::<Vec<_>>();
+    let edges = || ElementHandle::find_by_element_type_name(&the_window().ui, "Divider").map(|e| middle(&e)).collect::<Vec<_>>();
     for n in 0..edges().len() {
         let d = edges()[n];
         drag(d, (d.0 + 10.0, d.1 + 10.0));
@@ -353,7 +354,7 @@ fn gestures(s: &Stage) {
     expect("Escape in the search", &["search-leave"]);
 
     fresh();
-    let status = ElementHandle::find_by_element_id(&a.ui, "PaneView::status-line").next().expect("a status bar");
+    let status = ElementHandle::find_by_element_id(&the_window().ui, "PaneView::status-line").next().expect("a status bar");
     press(s, at(middle(&status)), PointerEventButton::Right);
     expect("the right button on the status bar", &["status-menu"]);
     press(s, at((window.width / 2.0 + 200.0, window.height * 0.5)), PointerEventButton::Left);
@@ -363,7 +364,7 @@ fn gestures(s: &Stage) {
     a.toast("A message");
     stage::settle();
     let _ = s.draw();
-    let toast = common::below(&a.ui.root_element(), "Label").into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "A message")).expect("the message");
+    let toast = common::below(&the_window().ui.root_element(), "Label").into_iter().find(|e| e.accessible_label().is_some_and(|l| l == "A message")).expect("the message");
     press(s, at(middle(&toast)), PointerEventButton::Left);
     expect("a click on a message", &["toast"]);
 
@@ -371,16 +372,16 @@ fn gestures(s: &Stage) {
     let title = (window.width / 2.0, 12.0);
     twice(title);
     expect("a double click on the title", &["window-zoom"]);
-    a.ui.window().set_maximized(false);
+    the_window().ui.window().set_maximized(false);
     drag((title.0 + 60.0, title.1), (title.0 + 100.0, title.1 + 20.0));
     expect("the title that is dragged", &["window-drag"]);
 
     // Windows inside the window
     fresh();
-    shellship_desktop::sheets::connection::open(None);
+    shellship_ui::inside::sheets::connection::open(None);
     stage::settle();
     let _ = s.draw();
-    let rows = || layers(&app().ui)[0].query_descendants().match_accessible_role(AccessibleRole::ListItem).find_all();
+    let rows = || layers(&the_window().ui)[0].query_descendants().match_accessible_role(AccessibleRole::ListItem).find_all();
     assert!(rows().len() > 1, "“{}” has no connections", self::title());
     twice(middle(&rows()[1]));
     expect("a double click on a connection", &["side", "side-open"]);
@@ -401,21 +402,21 @@ fn gestures(s: &Stage) {
     expect("a double click on a line", &["line", "line-open"]);
     // Somebody who goes into a field does not want to give a shortcut any more.
     fresh();
-    shellship_desktop::sheets::settings::open("shortcuts");
+    shellship_ui::inside::sheets::settings::open("shortcuts");
     stage::settle();
     let _ = s.draw();
-    press(s, Area::of(&button(&shellship_desktop::menus::keys("Ctrl+R"))), PointerEventButton::Left);
+    press(s, Area::of(&button(&shellship_ui::menu::keys("Ctrl+R"))), PointerEventButton::Left);
     assert!(app().sheets.top().is_some_and(|o| o.recording.borrow().is_some()), "it waits for the keys");
-    let search = Area::of(&layers(&a.ui)[0].query_descendants().match_accessible_role(AccessibleRole::TextInput).find_all()[0]);
+    let search = Area::of(&layers(&the_window().ui)[0].query_descendants().match_accessible_role(AccessibleRole::TextInput).find_all()[0]);
     let _ = heard();
     press(s, search, PointerEventButton::Left);
     type_one(s, "a".into());
     expect("a letter in a field after the button of a shortcut", &["side-find"]);
     fresh();
-    shellship_desktop::sheets::settings::open("toolbar");
+    shellship_ui::inside::sheets::settings::open("toolbar");
     stage::settle();
     let _ = s.draw();
-    let sheet = Area::of(&layers(&a.ui)[0]);
+    let sheet = Area::of(&layers(&the_window().ui)[0]);
     s.window.dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(sheet.x + sheet.w * 0.6, sheet.y + sheet.h * 0.6), delta_x: 0.0, delta_y: -2000.0 });
     let _ = s.draw();
     let item = |label: &str| Area::of(of("FormRow").iter().rfind(|e| e.accessible_label().is_some_and(|l| l == label)).unwrap_or_else(|| panic!("no row “{label}”")));
@@ -468,7 +469,7 @@ fn do_all(s: &Stage, part: usize) {
         for (w, h) in [(1280.0, 800.0), (720.0, 440.0)] {
             s.size(w, h, 1.0);
             let _ = s.draw();
-            for l in layers(&app().ui) {
+            for l in layers(&the_window().ui) {
                 for f in faults(&l, Area { x: 0.0, y: 0.0, w, h }).into_iter().chain(uneven(&l)) {
                     println!("FAULT the action “{}” at {w}x{h}: {f}", a.id);
                 }
@@ -546,7 +547,7 @@ fn a_part() {
         std::env::set_var("PATH", &bin);
     }
     let s = stage::open(1280.0, 800.0, 1.0);
-    app().ui.global::<Dbg>().set_on(true);
+    the_window().ui.global::<Dbg>().set_on(true);
     match part.as_str() {
         "keys" => type_all(&s),
         "gestures" => gestures(&s),

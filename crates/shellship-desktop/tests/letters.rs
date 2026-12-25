@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 
 use i_slint_renderer_software::{GLYPHS_DRAWN_BY_SYSTEM, GLYPHS_REFUSED_BY_SYSTEM};
-use shellship_desktop::app::app;
+use shellship_ui::inside::app::app;
 use shellship_desktop::stage;
 
 #[test]

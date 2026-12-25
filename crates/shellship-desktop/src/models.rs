@@ -1,9 +1,12 @@
 //! Models that are changed in place, so that what the user is in the middle of (a field, a scrolled list) stays.
 
-use std::cell::{Cell, RefCell};
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use slint::{Color, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
+use shellship_ui::draw::{Changed, Rows};
+use slint::{Model, ModelNotify, ModelRc, ModelTracker, VecModel};
 
 /// Make `model` equal to `new`.
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
@@ -44,79 +47,65 @@ pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
-pub fn texts<S: AsRef<str>>(v: &[S]) -> ModelRc<SharedString> {
-    model(v.iter().map(|s| s.as_ref().into()).collect())
-}
+/// So many rows are kept for their models. A list can be long.
+const KEPT: usize = 400;
 
-/// "#rrggbb"; anything else is transparent.
-#[must_use]
-pub fn colour(s: &str) -> Color {
-    match shellship_model::theme::Rgb::parse(s) {
-        Some(c) => Color::from_rgb_f32(c.0, c.1, c.2),
-        None => css(s).unwrap_or_default(),
-    }
-}
-
-/// "rgb(r g b / a%)", as the theme gives colours that let through.
-fn css(s: &str) -> Option<Color> {
-    let inside = s.strip_prefix("rgb(")?.strip_suffix(')')?;
-    let (rgb, alpha) = inside.split_once('/')?;
-    let mut c = rgb.split_whitespace().map(|v| v.parse::<u8>());
-    let alpha: f32 = alpha.trim().strip_suffix('%')?.parse().ok()?;
-    Some(Color::from_argb_u8((alpha * 2.55).round() as u8, c.next()?.ok()?, c.next()?.ok()?, c.next()?.ok()?))
-}
-
-type Read<T> = Rc<dyn Fn(usize) -> Option<T>>;
-
-/// Rows that are made when they are shown: lists can be long.
-pub struct Lazy<T> {
-    count: Cell<usize>,
-    read: RefCell<Read<T>>,
+/// A long list: each row is made when it is shown.
+pub struct List<T, U> {
+    rows: Rc<Rows<T>>,
+    /// A row of the interface, from the one before in its place: what is in both is not drawn again.
+    make: fn(&T, Option<&U>) -> U,
+    made: RefCell<BTreeMap<usize, U>>,
     notify: ModelNotify,
 }
 
-impl<T: 'static> Lazy<T> {
-    pub fn new(read: impl Fn(usize) -> Option<T> + 'static) -> Rc<Lazy<T>> {
-        Rc::new(Lazy { count: Cell::new(0), read: RefCell::new(Rc::new(read)), notify: ModelNotify::default() })
-    }
-
-    /// There are other rows now.
-    pub fn reset(&self, count: usize) {
-        self.count.set(count);
-        self.notify.reset();
-    }
-
-    /// The rows may differ, and there can be more or fewer at the end.
-    pub fn refresh(&self, count: usize) {
-        let old = self.count.replace(count);
-        if count > old {
-            self.notify.row_added(old, count - old);
-        } else if count < old {
-            self.notify.row_removed(count, old - count);
+impl<T: Clone + PartialEq + 'static, U: Clone + 'static> List<T, U> {
+    /// The model of these rows, which is `old` if that shows them already.
+    pub fn of(old: &ModelRc<U>, rows: &Rc<Rows<T>>, make: fn(&T, Option<&U>) -> U) -> ModelRc<U> {
+        if old.as_any().downcast_ref::<List<T, U>>().is_some_and(|l| Rc::ptr_eq(&l.rows, rows)) {
+            return old.clone();
         }
-        for i in 0..count.min(old) {
-            self.notify.row_changed(i);
-        }
-    }
-
-    pub fn changed(&self, row: usize) {
-        if row < self.count.get() {
-            self.notify.row_changed(row);
-        }
+        let list = Rc::new(List { rows: rows.clone(), make, made: RefCell::default(), notify: ModelNotify::default() });
+        let weak = Rc::downgrade(&list);
+        rows.watch(move |c| {
+            let Some(l) = weak.upgrade() else { return };
+            match c {
+                Changed::Reset => l.notify.reset(),
+                Changed::Rows { at, removed, added } => {
+                    if removed > 0 {
+                        l.notify.row_removed(at, removed);
+                    }
+                    if added > 0 {
+                        l.notify.row_added(at, added);
+                    }
+                }
+                Changed::Row(n) => l.notify.row_changed(n),
+            }
+        });
+        ModelRc::from(list as Rc<dyn Model<Data = U>>)
     }
 }
 
-impl<T: 'static> Model for Lazy<T> {
-    type Data = T;
+impl<T: Clone + PartialEq + 'static, U: Clone + 'static> Model for List<T, U> {
+    type Data = U;
     fn row_count(&self) -> usize {
-        self.count.get()
+        self.rows.len()
     }
-    fn row_data(&self, row: usize) -> Option<T> {
-        let read = self.read.borrow().clone();
-        if row < self.count.get() { read(row) } else { None }
+    fn row_data(&self, n: usize) -> Option<U> {
+        let row = self.rows.get(n)?;
+        let mut made = self.made.borrow_mut();
+        let new = (self.make)(&row, made.get(&n));
+        if made.len() >= KEPT && !made.contains_key(&n) {
+            made.clear();
+        }
+        made.insert(n, new.clone());
+        Some(new)
     }
     fn model_tracker(&self) -> &dyn ModelTracker {
         &self.notify
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
@@ -145,12 +134,5 @@ mod tests {
             assert!(other != first && other.iter().collect::<Vec<_>>() == new);
         }
         assert_eq!(keep(None, vec![5]).row_data(0), Some(5));
-    }
-
-    #[test]
-    fn colours() {
-        assert_eq!(colour("#102030"), Color::from_rgb_u8(16, 32, 48));
-        assert_eq!(colour("rgb(222 222 222 / 10%)"), Color::from_argb_u8(26, 222, 222, 222));
-        assert_eq!(colour("").alpha(), 0);
     }
 }

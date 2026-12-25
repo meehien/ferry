@@ -9,13 +9,11 @@ use shellship_model::settings::{self, ColumnLayout};
 use shellship_model::tablook::{self, Look};
 use shellship_model::vfs::Location;
 use shellship_model::views;
-use slint::{Model, ModelRc};
 
 use crate::app::{PANES, app};
 use crate::list::{State, Tab};
-use crate::models::{colour, reuse};
-use crate::sheet::{BAR, CHARACTER};
-use crate::ui;
+use crate::draw::{self, Colour, PaneState, Sort, ViewMode};
+use crate::system::system;
 
 #[derive(Default)]
 pub struct Pane {
@@ -28,19 +26,19 @@ pub struct Pane {
     widening: RefCell<BTreeMap<String, f32>>,
     /// The tab that was drawn last.
     drawn: Cell<usize>,
-    last: RefCell<ui::Pane>,
+    last: RefCell<Option<Rc<draw::Pane>>>,
 }
 
 /// Of the names in the lists
 fn text_size() -> f32 {
-    crate::system::text_sizes().0 * settings::peek(|s| s.list_text) as f32 / 100.0
+    system().text_sizes().0 * settings::peek(|s| s.list_text) as f32 / 100.0
 }
 
 /// The name is never narrower.
 const NAME: f32 = 16.0;
 
 fn usual_width(id: &str) -> f32 {
-    CHARACTER * match id {
+    app().screen().metrics().character * match id {
         "octal" => 8.0,
         "extension" => 10.0,
         "size" | "owner" | "group" | "tags" => 11.0,
@@ -147,6 +145,7 @@ impl Pane {
         }
     }
 
+    #[cfg(feature = "shots")]
     #[must_use]
     pub fn width(&self) -> f32 {
         self.size.get().0
@@ -156,31 +155,37 @@ impl Pane {
     #[must_use]
     pub fn page(&self) -> isize {
         let row = self.tab().view.borrow().density.height_for(text_size());
-        ((self.size.get().1 - 24.0) / row).max(2.0) as isize - 1
+        ((self.size.get().1 - app().screen().metrics().head) / row).max(2.0) as isize - 1
     }
 
     /// Icons beside each other.
     #[must_use]
     pub fn per_line(&self) -> isize {
-        (((self.size.get().0 - BAR) / 116.0).floor() as isize).max(1)
+        let m = app().screen().metrics();
+        (((self.size.get().0 - m.bar) / m.tile).floor() as isize).max(1)
     }
 
     /// The line before column `at` was dragged by so much; at the end the widths are kept.
     pub fn widen(&self, at: usize, by: f32, end: bool) {
         if end {
             views::set_widths(self.side(), self.widening.take().into_iter().map(|(id, w)| (id, w.round() as i32)));
-        } else if let [a, b] = &self.last.borrow().columns.iter().skip(at.saturating_sub(1)).take(2).collect::<Vec<_>>()[..] {
+        } else if let [a, b] = self.drawn_columns().get(at.saturating_sub(1)..=at.max(1)).unwrap_or_default() {
+            let least = (NAME * app().screen().metrics().character) as i32;
             let name = |id: &str| id == "name";
-            let of = |c: &ui::Column| if name(&c.id) { (self.tab().name_width.get() as i32, (NAME * CHARACTER) as i32) } else { (c.width.round() as i32, arrange::COLUMN_LEAST) };
+            let of = |c: &draw::Column| if name(&c.id) { (self.tab().name_width.get() as i32, least) } else { (c.width.round() as i32, arrange::COLUMN_LEAST) };
             let (left, right) = arrange::column_edge(of(a), of(b), by.round() as i32);
             let mut now = self.widening.borrow_mut();
             for (c, w) in [(a, left), (b, right)] {
                 if !name(&c.id) {
-                    now.insert(c.id.to_string(), w as f32);
+                    now.insert(c.id.clone(), w as f32);
                 }
             }
         }
         app().change(PANES);
+    }
+
+    fn drawn_columns(&self) -> Vec<draw::Column> {
+        self.last.borrow().as_ref().map(|p| p.columns.clone()).unwrap_or_default()
     }
 
     /// 0: the left or upper one.
@@ -191,13 +196,13 @@ impl Pane {
     /// The title of a column was dropped at `x` of the row of titles.
     pub fn move_column(&self, id: &str, x: f32) {
         let (mut left, mut shown, mut to) = (0.0, Vec::new(), None);
-        for (i, c) in self.last.borrow().columns.iter().enumerate() {
+        for (i, c) in self.drawn_columns().into_iter().enumerate() {
             let width = if i == 0 { self.tab().name_width.get() } else { c.width };
             if to.is_none() && x < left + width {
                 to = Some(i);
             }
             left += width;
-            shown.push(c.id.to_string());
+            shown.push(c.id);
         }
         let Some(from) = shown.iter().position(|c| c == id) else { return };
         let to = to.unwrap_or(shown.len() - 1).max(1);
@@ -208,43 +213,43 @@ impl Pane {
     }
 
     /// The columns that have room, and the width that is left for the names.
-    fn columns(&self, tab: &Tab) -> Vec<ui::Column> {
+    fn columns(&self, tab: &Tab) -> Vec<draw::Column> {
         let view = tab.view.borrow();
         let c = &view.columns;
         let remote = tab.loc().server().is_some();
         let widths = views::widths(self.side());
-        let mut left = self.size.get().0 - BAR;
+        let m = app().screen().metrics();
+        let mut left = self.size.get().0 - m.bar;
         let mut out = Vec::new();
         for id in std::iter::once("name".to_string()).chain(c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote))) {
             let now = self.widening.borrow().get(&id).copied();
             let width = now.unwrap_or_else(|| widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).max(arrange::COLUMN_LEAST as f32);
             // Those at the end give way first.
             if id != "name" {
-                if left - width < NAME * CHARACTER {
+                if left - width < NAME * m.character {
                     break;
                 }
                 left -= width;
             }
-            out.push(ui::Column {
+            out.push(draw::Column {
                 title: ColumnLayout::ALL.iter().find(|(i, _)| *i == id).map_or("", |(_, t)| t).into(),
                 right: id == "size",
                 mono: id == "permissions" || id == "octal",
                 tags: id == "tags",
-                sort: if view.sort != id { 0 } else { 1 + i32::from(view.descending) },
+                sort: if view.sort != id { Sort::None } else if view.descending { Sort::Down } else { Sort::Up },
                 width: if id == "name" { 0.0 } else { width },
-                id: id.into(),
+                id,
             });
         }
         tab.name_width.set(left.max(80.0));
         out
     }
 
-    pub fn show(&self, active: bool, drop: bool) -> ui::Pane {
-        let old = self.last.take();
+    pub fn show(&self, active: bool, drop: bool) -> Rc<draw::Pane> {
         let t = self.tab();
         let loc = t.loc();
         let columns = self.columns(&t);
-        let ids: Vec<String> = columns.iter().map(|c| c.id.to_string()).collect();
+        let ids: Vec<String> = columns.iter().map(|c| c.id.clone()).collect();
         if *t.columns.borrow() != ids {
             t.columns.replace(ids);
             t.redraw();
@@ -260,57 +265,56 @@ impl Pane {
         let tabs = all.iter().enumerate().map(|(i, t)| {
             let loc = t.loc();
             let look = t.look().at(&loc);
-            ui::Tab {
-                title: look.title(&loc).into(),
-                icon: look.picture(&loc).into(),
-                tip: loc.display().into(),
+            draw::Tab {
+                title: look.title(&loc),
+                icon: look.picture(&loc),
+                tip: loc.display(),
                 pinned: look.pinned,
-                coloured: look.rgb().is_some(),
-                colour: look.rgb().map(colour).unwrap_or_default(),
+                colour: look.rgb().and_then(Colour::parse),
                 on: i == self.at.get(),
                 off: loc.server().is_some_and(|s| shellship_model::conn::peek(s).is_none()),
             }
         });
         let crumbs = loc.crumbs();
         let last = crumbs.len().saturating_sub(1);
-        let crumbs = crumbs.into_iter().enumerate().map(|(i, (text, to))| ui::Crumb { text: text.into(), tip: to.display().into(), last: i == last });
+        let crumbs = crumbs.into_iter().enumerate().map(|(i, (text, to))| draw::Crumb { text, tip: to.display(), last: i == last });
         let (state, message) = match &*t.state.borrow() {
-            State::List => ("", String::new()),
-            State::Loading => ("loading", String::new()),
-            State::Message(m) => ("message", m.clone()),
+            State::List => (PaneState::List, String::new()),
+            State::Loading => (PaneState::Loading, String::new()),
+            State::Message(m) => (PaneState::Message, m.clone()),
         };
-        let p = ui::Pane {
-            tabs: reuse(Some(&old.tabs), tabs.collect()),
-            crumbs: reuse(Some(&old.crumbs), crumbs.collect()),
-            columns: reuse(Some(&old.columns), columns),
-            rows: ModelRc::from(t.lines.clone() as Rc<dyn Model<Data = ui::Entry>>),
+        let p = Rc::new(draw::Pane {
+            tabs: tabs.collect(),
+            crumbs: crumbs.collect(),
+            columns,
+            rows: t.lines.clone(),
             active,
-            mode: view.mode.as_str().into(),
+            mode: ViewMode::of(&view.mode),
             row_height: view.density.height_for(text_size()),
             icon_size: 16.0,
             zebra: settings::peek(|s| s.zebra),
             status_bar: settings::peek(|s| s.status_bar),
             name_width: t.name_width.get(),
-            state: state.into(),
-            message: message.into(),
+            state,
+            message,
             retry: true,
-            empty: t.empty().into(),
+            empty: t.empty(),
             editing: t.editing.get(),
-            path: loc.path_string().into(),
+            path: loc.path_string(),
             filtering: t.filtering.get(),
-            filter: t.narrow.borrow().text.as_str().into(),
-            before: reuse(Some(&old.before), t.beside(false)),
-            after: reuse(Some(&old.after), t.beside(true)),
+            filter: t.narrow.borrow().text.clone(),
+            before: t.beside(false),
+            after: t.beside(true),
             drop,
-        };
-        self.last.replace(p.clone());
+        });
+        self.last.replace(Some(p.clone()));
         p
     }
 
     /// The rest of it, which changes with each key. After [`show`](Self::show).
     #[must_use]
-    pub fn spot(&self) -> ui::Spot {
+    pub fn spot(&self) -> draw::Spot {
         let (t, (scroll_tick, top_tick)) = (self.tab(), self.ticks.get());
-        ui::Spot { status: t.status().into(), scroll_tick, scroll_row: t.current() as i32, top_tick }
+        draw::Spot { status: t.status(), scroll_tick, scroll_row: t.current() as i32, top_tick }
     }
 }

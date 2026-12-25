@@ -7,7 +7,8 @@ use std::rc::Rc;
 use shellship_model::checksums::{Kind, Sheet as Sums};
 
 use crate::app::{SHEETS, app};
-use crate::sheet::{At, Col, Line, Row, Sheet, View, btn, col, sign};
+use crate::draw::Mark;
+use crate::sheet::{At, Col, Line, Row, RowKind, Sheet, View, btn, col, sign};
 
 struct Window {
     sums: Rc<Sums>,
@@ -45,8 +46,8 @@ impl Sheet for Window {
         View {
             title: self.sums.title(),
             rows: vec![
-                Row::new("choice", "kind", "Kind").choices(kinds).value(self.sums.kind().label()),
-                Row::new("line", "expected", "Sum to compare with").hint("Paste a sum to compare with").value(self.expected.borrow().as_str()),
+                Row::new(RowKind::Choice, "kind", "Kind").choices(kinds).value(self.sums.kind().label()),
+                Row::new(RowKind::Line, "expected", "Sum to compare with").hint("Paste a sum to compare with").value(self.expected.borrow().as_str()),
             ],
             columns,
             count: self.sums.rows().len(),
@@ -60,15 +61,15 @@ impl Sheet for Window {
 
     fn line(&self, n: usize) -> Line {
         let rows = self.sums.rows();
-        let Some(r) = rows.get(n) else { return Line::default() };
+        let Some(r) = rows.get(n) else { return Line::blank() };
         let (icon, mark, tip) = match r.same() {
-            Some(true) => ("check", 0, "The same on both sides"),
-            Some(false) => ("warning", 2, "Different"),
-            None => ("shellship-file", 0, ""),
+            Some(true) => ("check", Mark::Usual, "The same on both sides"),
+            Some(false) => ("warning", Mark::Problem, "Different"),
+            None => ("shellship-file", Mark::Usual, ""),
         };
         let mut cells = vec![r.name.clone()];
         cells.extend(self.sums.places().iter().zip(&r.sums).filter(|(p, _)| p.is_some()).map(|(_, s)| s.text().to_string()));
-        Line { cells, icon, mark, tip: tip.into(), ..Line::default() }
+        Line { cells, icon: icon.into(), mark, tip: tip.into(), ..Line::blank() }
     }
 
     fn set(self: Rc<Self>, id: &str, value: &str) {
@@ -88,10 +89,10 @@ impl Sheet for Window {
         self.set(id, value);
     }
 
-    fn menu(self: Rc<Self>, lines: &[usize]) -> Vec<crate::menus::Item> {
+    fn menu(self: Rc<Self>, lines: &[usize]) -> Vec<crate::menu::Item> {
         let Some(line) = lines.first().map(|n| self.line(*n)) else { return Vec::new() };
         let sums = line.cells.into_iter().skip(1).filter(|c| !c.is_empty()).collect::<Vec<_>>().join("\n");
-        vec![crate::menus::Item::new("Copy", move || crate::files::copy_text(&sums))]
+        vec![crate::menu::Item::new("Copy", move || crate::files::copy_text(&sums))]
     }
 
     fn button(self: Rc<Self>, id: &str, _at: At) {

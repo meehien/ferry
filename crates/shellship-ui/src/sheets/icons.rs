@@ -6,7 +6,7 @@ use std::rc::Rc;
 use shellship_model::signs;
 
 use crate::app::{SHEETS, app};
-use crate::sheet::{At, Row, Sheet, View, btn, sign};
+use crate::sheet::{At, Row, RowKind, Sheet, View, btn, sign};
 
 struct Window {
     title: String,
@@ -29,8 +29,8 @@ impl Sheet for Window {
         let mut rows = Vec::new();
         for (group, all) in signs::find(&search) {
             rows.push(Row::heading(group));
-            let pictures = all.into_iter().map(|(id, label)| crate::sheet::Btn { on: id == self.now, ..sign(id, id, label) }).collect();
-            rows.push(Row { buttons: pictures, ..Row::new("signs", "icons", group) });
+            let pictures = all.into_iter().map(|(id, label)| crate::draw::Btn { on: id == self.now, ..sign(id, id, label) }).collect();
+            rows.push(Row { buttons: pictures, ..Row::new(RowKind::Signs, "icons", group) });
         }
         View {
             title: self.title.clone(),

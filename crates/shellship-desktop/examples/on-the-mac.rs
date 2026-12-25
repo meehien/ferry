@@ -15,7 +15,8 @@ mod mac {
     use std::ffi::c_void;
     use std::time::Duration;
 
-    use shellship_desktop::app::app;
+    use shellship_desktop::screen::window as shown;
+    use shellship_ui::inside::app::app;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{MainThreadMarker, class, msg_send};
@@ -80,20 +81,19 @@ mod mac {
     }
 
     fn frame(when: &str) {
-        let (w, a) = (window(), app());
-        println!("  {when}: frame {:?} zoomed {} known as large {}", w.frame(), w.isZoomed(), a.ui.window().is_maximized());
+        let w = window();
+        println!("  {when}: frame {:?} zoomed {} known as large {}", w.frame(), w.isZoomed(), shown().ui.window().is_maximized());
     }
 
     fn key(text: slint::SharedString) {
-        let a = app();
-        a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        a.ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+        shown().ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        shown().ui.window().dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     fn state(what: &str) {
         let a = app();
         let style = shellship_model::settings::peek(|s| s.toolbar.style.id());
-        println!("{what}: sheets {}, menu {}, sidebar {}, files {}, toolbar {style}", a.sheets.top().is_some(), a.menus.is_open(), a.sidebar.get(), a.tab().chosen().len());
+        println!("{what}: sheets {}, menu {}, sidebar {}, files {}, toolbar {style}", a.sheets.top().is_some(), shown().menus.is_open(), a.sidebar.get(), a.tab().chosen().len());
     }
 
     /// An entry of the menu bar, as the system uses it when it is chosen.
@@ -132,7 +132,7 @@ mod mac {
                 slint::invoke_from_event_loop(f).unwrap();
             };
             step(3000, Box::new(|| {
-                app().ui.window().on_winit_window_event(|_, e| {
+                shown().ui.window().on_winit_window_event(|_, e| {
                     if !matches!(e, slint::winit_030::winit::event::WindowEvent::RedrawRequested) {
                         println!("  winit {e:?}");
                     }
@@ -186,7 +186,7 @@ mod mac {
                     let k = if name == "Return" { Key::Return } else { Key::Escape };
                     step(100, Box::new(move || key(k.into())));
                 } else if let Some((w, h)) = what.strip_prefix("size:").and_then(|s| s.split_once(',')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
-                    step(100, Box::new(move || app().ui.window().set_size(slint::LogicalSize::new(w, h))));
+                    step(100, Box::new(move || shown().ui.window().set_size(slint::LogicalSize::new(w, h))));
                 } else if let Some(names) = what.strip_prefix("select:").map(String::from) {
                     step(100, Box::new(move || {
                         while let Some(o) = app().sheets.top() {
@@ -205,13 +205,13 @@ mod mac {
                     if let Some(o) = a.sheets.top() {
                         println!("  window: {}", o.sheet.view().title);
                     }
-                    println!("  message: {:?}", a.ui.get_toast());
+                    println!("  message: {:?}", shown().ui.get_toast());
                 }));
                 let to = folder.join(format!("step-{:02}.png", n + 1)).display().to_string();
                 step(50, Box::new(move || picture(&to)));
             }
             step(100, Box::new(|| std::process::exit(0)));
         });
-        shellship_desktop::start::program(std::env::var("SHELLSHIP_OPEN").into_iter().map(|d| shellship_model::vfs::Location::Local(d.into())).collect()).unwrap();
+        shellship_desktop::start::program(std::env::var_os("SHELLSHIP_OPEN")).unwrap();
     }
 }

@@ -3,23 +3,23 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use shellship_model::options::{self, Shape};
-use slint::{Image, Model, ModelRc, SharedString};
 
 use crate::app::{SHEETS, app};
-use crate::menus::Item;
-use crate::models::{Lazy, colour, reuse, texts};
-use crate::ui;
+use crate::draw::{self, BtnKind, Colour, Column};
+use crate::menu::Item;
+use crate::rows::Rows;
 
-pub use crate::ui::{Btn, Side};
+pub use crate::draw::{Btn, Cell as Tick, Line, RowKind, Side};
 
-/// One row of a form. `kind` is what ui/sheet.slint draws.
-#[derive(Clone, Debug, Default)]
+/// One row of a form.
+#[derive(Clone, Debug)]
 pub struct Row {
     pub id: String,
-    pub kind: &'static str,
+    pub kind: RowKind,
     pub title: String,
     pub help: String,
     pub value: String,
@@ -33,7 +33,7 @@ pub struct Row {
     pub changed: bool,
     pub bad: bool,
     pub unit: String,
-    pub cells: Vec<ui::Cell>,
+    pub cells: Vec<Tick>,
     pub buttons: Vec<Btn>,
     /// So many bytes of the value are selected at first (0: all).
     pub part: usize,
@@ -43,12 +43,32 @@ pub struct Row {
 
 impl Row {
     #[must_use]
-    pub fn new(kind: &'static str, id: &str, title: &str) -> Row {
-        Row { id: id.into(), kind, title: title.into(), enabled: true, ..Row::default() }
+    pub fn new(kind: RowKind, id: &str, title: &str) -> Row {
+        let none = String::new;
+        Row {
+            id: id.into(),
+            kind,
+            title: title.into(),
+            help: none(),
+            value: none(),
+            hint: none(),
+            detail: none(),
+            icon: none(),
+            choices: Vec::new(),
+            on: false,
+            enabled: true,
+            changed: false,
+            bad: false,
+            unit: none(),
+            cells: Vec::new(),
+            buttons: Vec::new(),
+            part: 0,
+            among: none(),
+        }
     }
     #[must_use]
     pub fn heading(title: &str) -> Row {
-        Row::new("heading", "", title)
+        Row::new(RowKind::Heading, "", title)
     }
     #[must_use]
     pub fn value(mut self, value: impl Into<String>) -> Row {
@@ -89,31 +109,41 @@ impl Row {
     /// An option of the model.
     #[must_use]
     pub fn option(r: &options::Row) -> Row {
-        let mut row = Row { id: r.id.clone(), title: r.title.clone(), help: r.help.clone(), value: r.value.clone(), changed: r.changed, enabled: r.enabled, ..Row::default() };
+        let kind = match r.kind {
+            Shape::Switch => RowKind::Switch,
+            Shape::Choice(_) => RowKind::Choice,
+            Shape::Number { .. } => RowKind::Number,
+            Shape::Text { .. } => RowKind::Text,
+            Shape::File { .. } => RowKind::File,
+            Shape::Colour => RowKind::Colour,
+            Shape::Icon { .. } => RowKind::Icon,
+            Shape::Keys => RowKind::Keys,
+            Shape::Example => RowKind::Example,
+        };
+        let mut row = Row { help: r.help.clone(), value: r.value.clone(), changed: r.changed, enabled: r.enabled, ..Row::new(kind, &r.id, &r.title) };
         match &r.kind {
-            Shape::Switch => (row.kind, row.on) = ("switch", r.value == "true"),
-            Shape::Choice(all) => (row.kind, row.choices) = ("choice", all.clone()),
+            Shape::Switch => row.on = r.value == "true",
+            Shape::Choice(all) => row.choices = all.clone(),
             Shape::Number { unit, zero, .. } => {
-                (row.kind, row.unit) = ("number", unit.clone());
+                row.unit = unit.clone();
                 if r.value == "0" && !zero.is_empty() {
                     (row.value, row.hint, row.unit) = (String::new(), zero.clone(), String::new());
                 }
             }
             Shape::Text { hint, empty } => {
-                (row.kind, row.hint) = ("text", hint.clone());
+                row.hint = hint.clone();
                 if r.value == *empty {
                     row.value.clear();
                 }
             }
-            Shape::File { hint, .. } => (row.kind, row.hint) = ("file", hint.clone()),
-            Shape::Colour => (row.kind, row.hint) = ("colour", "#rrggbb".into()),
+            Shape::File { hint, .. } => row.hint = hint.clone(),
+            Shape::Colour => row.hint = "#rrggbb".into(),
             Shape::Icon { usual } => {
                 let own = shellship_model::signs::label(&r.value);
-                (row.kind, row.hint) = ("icon", own.unwrap_or("Default").into());
+                row.hint = own.unwrap_or("Default").into();
                 row.icon = own.map_or(usual.clone(), |_| r.value.clone());
             }
-            Shape::Keys => row.kind = "keys",
-            Shape::Example => row.kind = "example",
+            Shape::Keys | Shape::Example => {}
         }
         row
     }
@@ -149,37 +179,32 @@ pub fn step(r: &options::Row, up: bool) -> Option<String> {
 
 #[must_use]
 pub fn btn(id: &str, label: &str) -> Btn {
-    Btn { id: id.into(), label: label.into(), enabled: true, ..Btn::default() }
+    Btn { id: id.into(), label: label.into(), ..Btn::blank() }
 }
 #[must_use]
 pub fn sign(id: &str, icon: &str, tip: &str) -> Btn {
-    Btn { id: id.into(), icon: icon.into(), tip: tip.into(), enabled: true, ..Btn::default() }
+    Btn { id: id.into(), icon: icon.into(), tip: tip.into(), ..Btn::blank() }
 }
 
 impl Btn {
     #[must_use]
-    pub fn when(mut self, enabled: bool) -> Btn {
+    pub(crate) fn when(mut self, enabled: bool) -> Btn {
         self.enabled = enabled;
         self
     }
     #[must_use]
-    pub fn icon(mut self, icon: &str) -> Btn {
+    pub(crate) fn icon(mut self, icon: &str) -> Btn {
         self.icon = icon.into();
         self
     }
     #[must_use]
-    pub fn primary(mut self) -> Btn {
-        self.kind = "primary".into();
+    pub(crate) fn primary(mut self) -> Btn {
+        self.kind = BtnKind::Primary;
         self
     }
     #[must_use]
-    pub fn danger(mut self) -> Btn {
-        self.kind = "danger".into();
-        self
-    }
-    #[must_use]
-    pub fn flat(mut self) -> Btn {
-        self.kind = "flat".into();
+    pub(crate) fn danger(mut self) -> Btn {
+        self.kind = BtnKind::Danger;
         self
     }
 }
@@ -196,19 +221,6 @@ pub struct Col {
 #[must_use]
 pub fn col(title: &str, part: f32) -> Col {
     Col { title: title.into(), part, ..Col::default() }
-}
-
-/// A line of a table.
-#[derive(Clone, Debug, Default)]
-pub struct Line {
-    pub cells: Vec<String>,
-    pub detail: String,
-    pub icon: &'static str,
-    pub colour: Option<String>,
-    pub mark: i32,
-    pub check: Option<bool>,
-    pub tip: String,
-    pub header: bool,
 }
 
 /// A field for a search: what it says when it is empty, and its text.
@@ -239,7 +251,7 @@ pub struct View {
     pub text: Option<String>,
     pub mono: bool,
     pub icon: &'static str,
-    pub picture: Option<Image>,
+    pub picture: Option<PathBuf>,
     pub status: String,
     pub bad: bool,
     pub busy: bool,
@@ -255,7 +267,7 @@ pub trait Sheet {
     fn size(&self) -> &'static str;
     fn view(&self) -> View;
     fn line(&self, _n: usize) -> Line {
-        Line::default()
+        Line::blank()
     }
     /// More than one line can be selected.
     fn many(&self) -> bool {
@@ -304,9 +316,9 @@ pub struct Open {
     selected: Rc<RefCell<BTreeSet<usize>>>,
     current: Rc<Cell<usize>>,
     anchor: Cell<usize>,
-    lines: Rc<Lazy<ui::Line>>,
+    lines: Rc<Rows<Line>>,
     count: Cell<usize>,
-    last: RefCell<ui::Sheet>,
+    last: RefCell<Option<Rc<draw::Sheet>>>,
     /// The choices of the rows, as they are on the screen.
     choices: RefCell<HashMap<String, Vec<(String, String)>>>,
     /// A shortcut is being recorded for this row.
@@ -315,33 +327,14 @@ pub struct Open {
     scroll: Cell<(i32, i32)>,
 }
 
-/// Of a letter and a line of the font, for the sizes of windows.
-pub const CHARACTER: f32 = 7.0;
-const LINE: f32 = 18.0;
-const UNIT: f32 = 6.0;
-/// The bar of a list lies over its right side.
-pub const BAR: f32 = 14.0;
-
 impl Open {
     fn new(id: u64, sheet: Rc<dyn Sheet>) -> Rc<Open> {
         let (selected, current) = (Rc::new(RefCell::new(BTreeSet::new())), Rc::new(Cell::new(0)));
         let (s, sel, cur) = (Rc::downgrade(&sheet), selected.clone(), current.clone());
-        let lines = Lazy::new(move |n| {
-            let l = s.upgrade()?.line(n);
-            let on = sel.borrow().contains(&n);
-            Some(ui::Line {
-                cells: texts(&l.cells),
-                detail: l.detail.into(),
-                icon: l.icon.into(),
-                coloured: l.colour.is_some(),
-                colour: l.colour.as_deref().map(colour).unwrap_or_default(),
-                mark: l.mark,
-                check: l.check.map_or(0, |c| 1 + i32::from(c)),
-                tip: l.tip.into(),
-                selected: on,
-                current: cur.get() == n && sel.borrow().len() > 1,
-                header: l.header,
-            })
+        let lines = Rows::new(move |n| {
+            let line = s.upgrade()?.line(n);
+            let selected = sel.borrow();
+            Some(Line { selected: selected.contains(&n), current: cur.get() == n && selected.len() > 1, ..line })
         });
         Rc::new(Open { id, sheet, selected, current, anchor: Cell::new(0), lines, count: Cell::new(0), last: RefCell::default(), choices: RefCell::default(), recording: RefCell::default(), focus: RefCell::default(), scroll: Cell::default() })
     }
@@ -419,9 +412,9 @@ impl Open {
         app().change(SHEETS);
     }
 
-    /// The menu of a line that is pressed with the right button (-1: below them).
-    pub fn menu(&self, n: i32) -> Vec<Item> {
-        if let Ok(n) = usize::try_from(n)
+    /// The menu of a line that is pressed with the right button (None: below them).
+    pub fn menu(&self, n: Option<usize>) -> Vec<Item> {
+        if let Some(n) = n
             && !self.selected.borrow().contains(&n)
         {
             self.pressed(n, false, false);
@@ -430,12 +423,12 @@ impl Open {
     }
 
     pub fn has_table(&self) -> bool {
-        self.last.borrow().table
+        self.of_last(|s| s.table) == Some(true)
     }
 
     /// A search field above the lines: the arrow keys are for the lines.
     pub fn has_find(&self) -> bool {
-        self.last.borrow().find
+        self.of_last(|s| s.find.is_some()) == Some(true)
     }
 
     pub fn is_title(&self, n: usize) -> bool {
@@ -451,111 +444,104 @@ impl Open {
 
     /// The labels of a row's choices, with the present one.
     pub fn choices_of(&self, row: &str) -> (Vec<(String, String)>, String) {
-        let now = self.last.borrow().rows.iter().find(|r| r.id == row).map(|r| (r.kind.to_string(), r.choice.to_string(), r.value.to_string()));
+        let now = self.of_last(|s| s.rows.iter().find(|r| r.id == row).map(|r| if r.kind == RowKind::Choice { r.choice.clone() } else { r.value.clone() }));
         let all = self.choices.borrow().get(row).cloned().unwrap_or_default();
-        (all, now.map(|(kind, choice, value)| if kind == "choice" { choice } else { value }).unwrap_or_default())
+        (all, now.flatten().unwrap_or_default())
     }
 
     /// The button that Enter presses.
     pub fn default_button(&self) -> Option<String> {
-        self.last.borrow().right.iter().find(|b| (b.kind == "primary" || b.kind == "danger") && b.enabled).map(|b| b.id.to_string())
+        self.of_last(|s| s.right.iter().find(|b| matches!(b.kind, BtnKind::Primary | BtnKind::Danger) && b.enabled).map(|b| b.id.clone())).flatten()
     }
 
-    /// As the interface draws it.
-    fn show(&self, room: (f32, f32)) -> ui::Sheet {
+    /// As it has to be drawn.
+    fn show(&self, room: (f32, f32)) -> Rc<draw::Sheet> {
         let v = self.sheet.view();
-        let old = self.last.take();
-        let size = shellship_model::layout::window(self.sheet.size(), CHARACTER as i32, LINE as i32, (room.0 as i32, room.1 as i32));
-        let width = (size.0 as f32).min(room.0 - 4.0 * UNIT);
-        let side_width = if v.side.is_some() { (v.side_width * CHARACTER).min(width * 0.4) } else { 0.0 };
-        let inner = width - side_width - 6.0 * UNIT;
+        let m = app().screen().metrics();
+        let size = shellship_model::layout::window(self.sheet.size(), m.character as i32, m.line as i32, (room.0 as i32, room.1 as i32));
+        let width = (size.0 as f32).min(room.0 - 4.0 * m.unit);
+        let side_width = if v.side.is_some() { (v.side_width * m.character).min(width * 0.4) } else { 0.0 };
+        let inner = width - side_width - 6.0 * m.unit;
         let recording = self.recording.borrow().clone();
         self.choices.replace(v.rows.iter().filter(|r| !r.choices.is_empty()).map(|r| (r.id.clone(), r.choices.clone())).collect());
 
-        let rows = v.rows.into_iter().enumerate().map(|(i, r)| row(old.rows.row_data(i).filter(|o| o.id == r.id.as_str() && o.kind == r.kind).as_ref(), r, recording.as_deref())).collect();
         let table = !v.columns.is_empty();
-        let heads = v.columns.iter().any(|c| !c.title.is_empty());
-        let (all, there) = (v.columns.iter().map(|c| c.part).sum::<f32>().max(0.001), inner - 2.0 - BAR);
-        let columns = v.columns.iter().map(|c| ui::Column { title: c.title.as_str().into(), width: (there * c.part / all).floor(), right: c.right, mono: c.mono, ..Default::default() }).collect();
+        let (all, there) = (v.columns.iter().map(|c| c.part).sum::<f32>().max(0.001), inner - 2.0 - m.bar);
         self.selected.borrow_mut().retain(|n| *n < v.count);
         if table {
             self.lines.refresh(v.count);
         }
         self.count.set(v.count);
-        let find = |f: &Find| f.clone().map(|(hint, text)| (true, SharedString::from(hint), SharedString::from(text))).unwrap_or_default();
-        let (side_find, side_hint, side_search) = find(&v.side_find);
-        let (has_find, find_hint, find_text) = find(&v.find);
+        let find = |f: Find| f.map(|(hint, text)| draw::Find { hint, text });
         let focus = self.focus.borrow();
-        let s = ui::Sheet {
-            id: self.id.to_string().into(),
-            title: v.title.into(),
+        let s = Rc::new(draw::Sheet {
+            id: self.id.to_string(),
+            title: v.title,
             width,
             height: size.1 as f32,
-            info: v.info.into(),
-            has_side: v.side.is_some(),
-            side: reuse(Some(&old.side), v.side.unwrap_or_default()),
+            info: v.info,
+            side: v.side,
             side_width,
             side_tree: v.side_tree,
-            side_search,
-            side_buttons: reuse(Some(&old.side_buttons), v.side_buttons),
-            side_find,
-            side_hint,
-            heading: v.heading.into(),
-            rows: reuse(Some(&old.rows), rows),
+            side_find: find(v.side_find),
+            side_buttons: v.side_buttons,
+            heading: v.heading,
+            rows: v.rows.into_iter().map(|r| row(r, recording.as_deref())).collect(),
             halves: v.halves,
-            find: has_find,
-            find_hint,
-            find_text,
-            columns: reuse(Some(&old.columns), columns),
-            lines: ModelRc::from(self.lines.clone() as Rc<dyn Model<Data = ui::Line>>),
+            find: find(v.find),
+            heads: v.columns.iter().any(|c| !c.title.is_empty()),
+            columns: v.columns.into_iter().map(|c| Column { title: c.title, width: (there * c.part / all).floor(), right: c.right, mono: c.mono, ..Column::blank() }).collect(),
+            lines: self.lines.clone(),
             line_height: if v.tall { 40.0 } else { 26.0 },
             table,
-            heads,
             resets: v.resets,
-            has_text: v.text.is_some(),
-            text: v.text.unwrap_or_default().into(),
+            text: v.text,
             mono: v.mono,
             icon: v.icon.into(),
-            has_picture: v.picture.is_some(),
-            picture: v.picture.unwrap_or_default(),
-            status: v.status.into(),
+            picture: v.picture,
+            status: v.status,
             bad: v.bad,
             busy: v.busy,
-            left: reuse(Some(&old.left), v.left),
-            right: reuse(Some(&old.right), v.right),
+            left: v.left,
+            right: v.right,
             scroll_tick: self.scroll.get().0,
             scroll_line: self.scroll.get().1,
             focus_tick: focus.0,
-            focus: focus.1.as_str().into(),
-        };
-        self.last.replace(s.clone());
+            focus: focus.1.clone(),
+        });
+        self.last.replace(Some(s.clone()));
         s
+    }
+
+    /// Something of what is on the screen.
+    fn of_last<T>(&self, f: impl FnOnce(&draw::Sheet) -> T) -> Option<T> {
+        self.last.borrow().as_deref().map(f)
     }
 }
 
-fn row(old: Option<&ui::Row>, r: Row, recording: Option<&str>) -> ui::Row {
-    let choice = r.choices.iter().find(|(v, _)| *v == r.value).map_or(r.value.as_str(), |(_, l)| l.as_str()).into();
-    ui::Row {
+fn row(r: Row, recording: Option<&str>) -> draw::Row {
+    let choice = r.choices.iter().find(|(v, _)| *v == r.value).map_or(&r.value, |(_, l)| l).clone();
+    draw::Row {
         choice,
-        choices: reuse(old.map(|o| &o.choices), r.choices.iter().map(|(_, l)| l.as_str().into()).collect()),
-        on: r.on || r.kind == "keys" && recording == Some(r.id.as_str()),
-        colour: if r.kind == "colour" { colour(&r.value) } else { slint::Color::default() },
-        value: if r.kind == "keys" { crate::menus::keys(&r.value).into() } else { r.value.into() },
-        id: r.id.into(),
-        kind: r.kind.into(),
-        title: r.title.into(),
-        help: r.help.into(),
-        hint: r.hint.into(),
-        detail: r.detail.into(),
-        icon: r.icon.as_str().into(),
+        choices: r.choices.into_iter().map(|(_, l)| l).collect(),
+        on: r.on || r.kind == RowKind::Keys && recording == Some(r.id.as_str()),
+        colour: if r.kind == RowKind::Colour { Colour::parse(&r.value) } else { None },
+        value: if r.kind == RowKind::Keys { crate::menu::keys(&r.value) } else { r.value },
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        help: r.help,
+        hint: r.hint,
+        detail: r.detail,
+        icon: r.icon,
         enabled: r.enabled,
         changed: r.changed,
         bad: r.bad,
-        unit: r.unit.into(),
-        part: r.part as i32,
-        among: r.among.into(),
-        cells: reuse(old.map(|o| &o.cells), r.cells),
-        buttons: reuse(old.map(|o| &o.buttons), r.buttons),
+        unit: r.unit,
+        part: r.part,
+        among: r.among,
+        cells: r.cells,
+        buttons: r.buttons,
     }
 }
 
@@ -571,7 +557,7 @@ impl Stack {
         self.next.set(self.next.get() + 1);
         let o = Open::new(self.next.get(), sheet);
         self.open.borrow_mut().push(o.clone());
-        app().menus.close();
+        app().screen().close_menus();
         app().change(SHEETS);
         o
     }
@@ -603,7 +589,7 @@ impl Stack {
         };
         if let Some(gone) = gone {
             gone.sheet.closed();
-            app().menus.close();
+            app().screen().close_menus();
             if self.is_empty() {
                 app().focus();
             }
@@ -628,7 +614,7 @@ impl Stack {
         }
     }
 
-    pub fn show(&self, room: (f32, f32)) -> Vec<ui::Sheet> {
+    pub fn show(&self, room: (f32, f32)) -> Vec<Rc<draw::Sheet>> {
         let all = self.open.borrow().clone();
         all.iter().map(|o| o.show(room)).collect()
     }

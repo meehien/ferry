@@ -1,0 +1,18 @@
+[package]
+name = "shellship-ui"
+description = "ShellShip's application without a toolkit: what the window shows, as values, and what each thing that the user does brings about"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[features]
+# The parts by themselves, for the tests and the pictures of every window. A version of the program never has this.
+shots = []
+
+[dependencies]
+shellship-core = { path = "../shellship-core" }
+shellship-model = { path = "../shellship-model" }
+anyhow.workspace = true
+tokio.workspace = true

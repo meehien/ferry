@@ -3,7 +3,8 @@
 //! Every text is a `Label`, which says whether it fits while `Dbg.on` is set.
 #![cfg(feature = "shots")]
 
-use shellship_desktop::app::app;
+use shellship_desktop::screen::window;
+use shellship_ui::inside::app::app;
 use shellship_desktop::stage;
 use shellship_desktop::ui::Dbg;
 use i_slint_backend_testing::ElementRoot;
@@ -24,12 +25,12 @@ const SIZES: [(f32, f32, f32); 8] = [
 fn at_one_size() {
     let Some((w, h, scale)) = std::env::var("PART").ok().and_then(|p| p.parse::<usize>().ok()).map(|n| SIZES[n]) else { return };
     let stage = stage::open(1280.0, 800.0, 1.0);
-    app().ui.global::<Dbg>().set_on(true);
+    window().ui.global::<Dbg>().set_on(true);
     let mut texts = 0;
     stage::walk(&stage, |stage, name| {
         stage.size(w, h, scale);
         let _ = stage.draw();
-        let all = layers(&app().ui);
+        let all = layers(&window().ui);
         assert!(!all.is_empty(), "{name}: nothing to look at");
         for l in all {
             texts += below(&l, "Label").len();
@@ -81,8 +82,8 @@ fn on_one_screen() {
         }
         let (w, h, pixels) = stage.draw();
         // The folder of the test has another name each time, which moves the rest of the path. The time changes as well.
-        let path = Area::of(&common::below(&app().ui.root_element(), "PaneView")[0]).y;
-        let texts: Vec<_> = common::below(&app().ui.root_element(), "Label").iter().map(|e| { let a = Area::of(e); (e.accessible_label().unwrap_or_default().to_string(), a) }).collect();
+        let path = Area::of(&common::below(&window().ui.root_element(), "PaneView")[0]).y;
+        let texts: Vec<_> = common::below(&window().ui.root_element(), "Label").iter().map(|e| { let a = Area::of(e); (e.accessible_label().unwrap_or_default().to_string(), a) }).collect();
         println!("\nSCREEN {scene} {w}x{h} {} {:?}", pixels.len(), texts.iter().filter(|(t, a)| !t.contains("stage-") && !t.contains(':') && !(path + 34.0..path + 62.0).contains(&a.y)).collect::<Vec<_>>());
     }
 }

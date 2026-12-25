@@ -1,99 +1,86 @@
 //! From the start of the program to its loop.
 
 use std::cell::{Cell, RefCell};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use shellship_model::exec::Executor;
-use shellship_model::log::{self, Kind};
-use shellship_model::settings::{self, Change};
-use shellship_model::vfs::Location;
-use shellship_model::{askpass, conn, jobs, keeping, theme};
+use shellship_ui::look::{self, Change};
+use shellship_ui::system::LocalFuture;
+use shellship_ui::{Executor, Front, user};
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
 use slint::winit_030::winit::window::Theme;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle};
 
-use crate::app::{App, JOBS, THEME, app};
-use crate::{files, host, system, top, ui, wire};
+use crate::screen::{Window, window as open_window};
+use crate::{system, top, ui, wire};
 
-/// The window with its model, and nothing that runs beside it: also for pictures and tests.
-pub fn window(executor: impl Executor + 'static, open: Vec<Location>) -> Result<Rc<App>, slint::PlatformError> {
-    host::install(executor);
-    settings::peek(shellship_model::fmt::apply);
-    let ui = ui::AppWindow::new()?;
-    let a = App::start(ui);
-    wire::connect(&a.ui);
-    settings::listen(|c| {
-        app().settings_changed(c);
-        true
+/// Slint's loop.
+pub struct Loop;
+
+impl Executor for Loop {
+    fn spawn_local(&self, f: LocalFuture<()>) {
+        // It fails only when the loop has ended.
+        let _ = slint::spawn_local(f);
+    }
+    fn after(&self, d: Duration, f: Box<dyn FnOnce()>) {
+        slint::Timer::single_shot(d, f);
+    }
+    fn every(&self, d: Duration, f: Box<dyn FnMut() -> bool>) {
+        every(d, f);
+    }
+}
+
+fn every(d: Duration, mut f: Box<dyn FnMut() -> bool>) {
+    slint::Timer::single_shot(d, move || {
+        if f() {
+            every(d, f);
+        }
     });
-    a.open(open);
-    a.render();
-    Ok(a)
+}
+
+/// The window with the application in it, and nothing that runs beside it: also for pictures and tests.
+pub fn window(executor: impl Executor + 'static, open: impl IntoIterator<Item = OsString>) -> Result<Rc<Window>, slint::PlatformError> {
+    let w = Window::start(ui::AppWindow::new()?);
+    wire::connect(&w.ui);
+    shellship_ui::start(w.clone(), &system::Desktop, Front::Desktop, executor, open);
+    Ok(w)
 }
 
 /// Everything, until the window is closed.
-pub fn program(open: Vec<Location>) -> Result<(), slint::PlatformError> {
+pub fn program(open: impl IntoIterator<Item = OsString>) -> Result<(), slint::PlatformError> {
     system::start();
-    theme::set_system_dark(system::dark());
+    shellship_ui::set_dark(system::dark());
     system::backend()?;
-    let a = window(host::Loop, open)?;
-    a.ui.window().on_close_requested(|| {
-        crate::sheets::small::quit();
+    let w = window(Loop, open)?;
+    w.ui.window().on_close_requested(|| {
+        user::quit();
         CloseRequestResponse::KeepWindowShown
     });
-    a.ui.window().on_winit_window_event(|_, e| {
+    w.ui.window().on_winit_window_event(|_, e| {
         heard(e);
         EventResult::Propagate
     });
-    // The model's own parts start with the loop, which their tasks need.
-    shellship_model::exec::after(Duration::ZERO, services);
-
-    let ((w, h), big) = settings::peek(|s| (s.window_size, s.window_maximized));
-    a.ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
-    a.ui.window().set_maximized(big);
-    a.ui.show()?;
-    slint::run_event_loop()?;
-    a.ui.hide()
-}
-
-fn services() {
-    top::dress();
-    system::menus();
-    settings::listen(|c| {
-        match c {
+    // What runs beside the window starts with the loop, which its tasks need.
+    slint::Timer::single_shot(Duration::ZERO, || {
+        top::dress();
+        system::menus();
+        look::listen(|c| match c {
             // The interface says first how high its bar is.
-            Change::Toolbar => shellship_model::exec::after(Duration::ZERO, top::dress),
+            Change::Toolbar => slint::Timer::single_shot(Duration::ZERO, top::dress),
             Change::Keys => system::menus(),
-            _ => {}
-        }
-        true
-    });
-    askpass::start(host::Questions, host::Store);
-    conn::watch(|server, status| {
-        app().connection_changed(server, status);
-        true
-    });
-    jobs::listen(|| {
-        app().change(JOBS);
-        true
-    });
-    jobs::on_refresh(|folder| app().refresh(folder));
-    jobs::watch_settings();
-    log::start();
-    for (kind, _) in Kind::ALL {
-        log::follow(kind, move || {
-            app().bottom.more_log(kind);
-            true
         });
-    }
-    shellship_model::afterwards::listen(crate::sheets::ended::done);
-    if jobs::restore() > 0 {
-        app().bottom.open(0);
-    }
-    keeping::start_all();
+        shellship_ui::begin();
+    });
+
+    let ((width, height), big) = look::window();
+    w.ui.window().set_size(slint::LogicalSize::new(width as f32, height as f32));
+    w.ui.window().set_maximized(big);
+    w.ui.show()?;
+    slint::run_event_loop()?;
+    w.ui.hide()
 }
 
 thread_local! {
@@ -103,17 +90,12 @@ thread_local! {
 }
 
 /// What Slint does not pass on: files from other programs, and light or dark.
-/// What the program does with the news about its window.
 pub fn heard(e: &WindowEvent) {
     tip(e);
     match e {
-        WindowEvent::ThemeChanged(t) => {
-            theme::set_system_dark(*t == Theme::Dark);
-            app().change(THEME);
-            app().settings_changed(Change::Theme);
-        }
-        WindowEvent::RedrawRequested => app().ready(),
-        WindowEvent::Resized(_) => shellship_model::exec::after(Duration::ZERO, top::resized),
+        WindowEvent::ThemeChanged(t) => shellship_ui::set_dark(*t == Theme::Dark),
+        WindowEvent::RedrawRequested => open_window().ready(),
+        WindowEvent::Resized(_) => slint::Timer::single_shot(Duration::ZERO, top::resized),
         WindowEvent::CursorMoved { position, .. } => POINTER.set((position.x, position.y)),
         WindowEvent::DroppedFile(path) => {
             let first = DROPPED.with_borrow_mut(|d| {
@@ -130,7 +112,7 @@ pub fn heard(e: &WindowEvent) {
 
 /// The end of the hover text, whatever has become of the thing that it is about.
 fn tip(e: &WindowEvent) {
-    let a = app();
+    let a = open_window();
     let t = a.ui.global::<ui::Tip>();
     match e {
         WindowEvent::CursorMoved { position, .. } if t.get_shown() => {
@@ -148,7 +130,7 @@ fn tip(e: &WindowEvent) {
 
 fn take_dropped() {
     let files = DROPPED.take();
-    let w = app();
+    let w = open_window();
     let w = w.ui.window();
     // While files are dragged Windows tells the window nothing about the pointer.
     let inner = w.with_winit_window(|w| w.inner_position().ok()).flatten();
@@ -157,5 +139,5 @@ fn take_dropped() {
         _ => POINTER.get(),
     };
     let scale = w.scale_factor();
-    files::dropped_files(&files, x as f32 / scale, y as f32 / scale);
+    user::drop_files(&files, (x as f32 / scale, y as f32 / scale));
 }

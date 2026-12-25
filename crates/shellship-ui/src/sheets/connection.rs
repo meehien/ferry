@@ -11,7 +11,9 @@ use shellship_model::vfs::Location;
 use shellship_model::{conn, siteimport};
 
 use crate::app::{SHEETS, SIDE, app};
-use crate::menus::Item;
+use crate::menu::Item;
+use crate::system::system;
+use crate::draw::Fold;
 use crate::sheet::{At, Row, Sheet, Side, View, btn, sign};
 use crate::sheets::ask::sure;
 
@@ -191,7 +193,7 @@ impl Window {
 
     fn import(self: Rc<Self>, folder: bool) {
         spawn_local(async move {
-            let Some(file) = crate::files::choose("Import Connections", folder).await else { return };
+            let Some(file) = system().choose("Import Connections", folder, None).await else { return };
             self.said.replace(match siteimport::import(&file) {
                 Ok(text) => (text, false),
                 Err(text) => (text, true),
@@ -214,22 +216,21 @@ impl Sheet for Window {
         let mut side: Vec<Side> = sites::lines(&search)
             .into_iter()
             .map(|l| {
-                let row = Side { title: l.title.into(), depth: l.depth as i32, ..Side::default() };
-                let Some(s) = l.site else { return Side { fold: 1 + i32::from(l.open), ..row } };
+                let row = Side { title: l.title, depth: l.depth as i32, ..Side::blank() };
+                let Some(s) = l.site else { return Side { fold: if l.open { Fold::Open } else { Fold::Closed }, ..row } };
                 Side {
-                    icon: s.sign.icon.as_str().into(),
-                    coloured: s.sign.rgb().is_some(),
-                    colour: crate::bars::tint(&s.sign).unwrap_or_default(),
+                    icon: s.sign.icon.clone(),
+                    colour: crate::bars::tint(&s.sign),
                     on: shown.as_ref() == Some(&s.label),
                     sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
                     pinned: s.pinned,
-                    tip: sites::tip(&s).into(),
+                    tip: sites::tip(&s),
                     ..row
                 }
             })
             .collect();
         if side.is_empty() {
-            side.push(Side { title: if search.trim().is_empty() { "No connections yet" } else { "Nothing found" }.into(), header: true, ..Side::default() });
+            side.push(Side { title: if search.trim().is_empty() { "No connections yet" } else { "Nothing found" }.into(), header: true, ..Side::blank() });
         }
         let (status, bad) = self.said.borrow().clone();
         View {
@@ -313,7 +314,7 @@ impl Sheet for Window {
                 if shellship_model::places::home().join(".putty/sessions").is_dir() {
                     m.push(Item::new("From PuTTY’s Sessions Folder…", move || b.clone().import(true)));
                 }
-                app().menus.open(m, at, 0.0, 0.0);
+                crate::menu::open(m, at, 0.0, 0.0);
             }
             "remove" => self.remove(),
             "copy" => {

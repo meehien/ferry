@@ -4,156 +4,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use slint::{Color, Model, ModelRc, VecModel};
+use shellship_ui::Screen;
+use shellship_ui::menu::{self, GroupStyle, Item, MenuRequest, Source, What};
+use slint::{Model, ModelRc, VecModel};
 
-use crate::app::{MENUS, app};
 use crate::models::{model, reuse};
+use crate::screen::{colour, window};
 use crate::ui;
-
-#[derive(Clone)]
-pub enum What {
-    Do(Rc<dyn Fn()>),
-    Sub(Rc<dyn Fn() -> Vec<Item>>),
-    Line,
-    /// Room between two groups.
-    Gap,
-    Heading,
-}
-
-/// The place of an entry in its group, and how the group is shown (`sites::GROUP_STYLES`).
-#[derive(Clone, Copy)]
-pub struct Group {
-    pub style: &'static str,
-    pub first: bool,
-    pub last: bool,
-}
-
-/// The entries with each heading and what follows it as a group.
-#[must_use]
-pub fn in_groups(items: Vec<Item>, style: &'static str) -> Vec<Item> {
-    let mut all: Vec<Item> = Vec::new();
-    let mut named = false;
-    let ends: Vec<bool> = (0..items.len()).map(|n| items.get(n + 1).is_none_or(Item::is_heading)).collect();
-    for (n, (mut i, last)) in items.into_iter().zip(ends).enumerate() {
-        let first = n == 0 || i.is_heading();
-        named |= i.is_heading();
-        if first && n > 0 {
-            all.push(Item::with("", What::Gap));
-        }
-        // Those without a group are only a block of their own.
-        i.group = (named || style == "blocks").then_some(Group { style, first, last });
-        all.push(i);
-    }
-    all
-}
-
-#[derive(Clone)]
-pub struct Item {
-    pub label: String,
-    pub keys: String,
-    pub enabled: bool,
-    /// It is chosen or not; None: it is not for choosing.
-    pub on: Option<bool>,
-    pub radio: bool,
-    pub dot: Option<Color>,
-    /// A picture in front of it, and its colour if that is not the usual one.
-    pub picture: Option<(String, Option<Color>)>,
-    pub what: What,
-    pub edits: Option<Edits>,
-    pub pin: Option<Pin>,
-    pub group: Option<Group>,
-}
-
-/// An entry that can be pinned: whether it is, and the way to change that.
-#[derive(Clone)]
-pub struct Pin(pub bool, pub Rc<dyn Fn()>);
-
-/// The buttons of an entry that can be edited and removed.
-#[derive(Clone)]
-pub struct Edits {
-    pub edit: Rc<dyn Fn()>,
-    pub remove: Rc<dyn Fn()>,
-}
-
-impl Item {
-    pub fn new(label: impl Into<String>, f: impl Fn() + 'static) -> Item {
-        Item::with(label, What::Do(Rc::new(f)))
-    }
-    fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
-    }
-    pub fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
-        Item::with(label, What::Sub(Rc::new(f)))
-    }
-    #[must_use]
-    pub fn line() -> Item {
-        Item::with("", What::Line)
-    }
-    pub fn heading(label: impl Into<String>) -> Item {
-        Item { enabled: false, ..Item::with(label, What::Heading) }
-    }
-    #[must_use]
-    pub fn on(mut self, on: bool) -> Item {
-        self.on = Some(on);
-        self
-    }
-    #[must_use]
-    pub fn radio(mut self, on: bool) -> Item {
-        (self.on, self.radio) = (Some(on), true);
-        self
-    }
-    #[must_use]
-    pub fn when(mut self, enabled: bool) -> Item {
-        self.enabled = enabled;
-        self
-    }
-    #[must_use]
-    pub fn dot(mut self, colour: Color) -> Item {
-        self.dot = Some(colour);
-        self
-    }
-    #[must_use]
-    pub fn picture(mut self, icon: &str, colour: Option<Color>) -> Item {
-        self.picture = Some((icon.into(), colour));
-        self
-    }
-    #[must_use]
-    pub fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() + 'static) -> Item {
-        self.edits = Some(Edits { edit: Rc::new(edit), remove: Rc::new(remove) });
-        self
-    }
-    #[must_use]
-    pub fn pin(mut self, on: bool, change: impl Fn() + 'static) -> Item {
-        self.pin = Some(Pin(on, Rc::new(change)));
-        self
-    }
-    #[must_use]
-    pub fn keys(mut self, keys: &str) -> Item {
-        self.keys = self::keys(keys);
-        self
-    }
-    fn height(&self) -> f32 {
-        match self.what {
-            What::Line => LINE,
-            What::Gap => GAP,
-            _ => ROW,
-        }
-    }
-    fn is_heading(&self) -> bool {
-        matches!(self.what, What::Heading)
-    }
-    fn usable(&self) -> bool {
-        self.enabled && matches!(self.what, What::Do(_) | What::Sub(_))
-    }
-}
-
-/// Keys as this system writes them.
-#[must_use]
-pub fn keys(k: &str) -> String {
-    if cfg!(target_os = "macos") { k.replace("Ctrl+", "⌘").replace("Alt+", "⌥").replace("Shift+", "⇧").replace("Meta+", "⌃") } else { k.to_string() }
-}
-
-type Source = Rc<dyn Fn() -> Vec<Item>>;
 
 struct Level {
     /// Another one for each menu that opens.
@@ -172,9 +29,12 @@ struct Level {
     current: Option<usize>,
 }
 
-#[derive(Default)]
 pub struct Menus {
     levels: RefCell<Vec<Level>>,
+    /// The menu of the bar that is open, or -1.
+    bar: Cell<i32>,
+    /// Something else has to be shown.
+    changed: Cell<bool>,
     /// The pointer is on another entry than the one whose menu is open.
     away: slint::Timer,
     last_id: Cell<i32>,
@@ -194,9 +54,25 @@ const LINE: f32 = 9.0;
 const GAP: f32 = 6.0;
 const EDGE: f32 = 6.0;
 
+fn height(i: &Item) -> f32 {
+    match i.what {
+        What::Line => LINE,
+        What::Gap => GAP,
+        What::Do(_) | What::Sub(_) | What::Heading => ROW,
+    }
+}
+
+/// Does the way from `a` over `b` lead to the menu that is there and so high?
+fn is_ahead((x, y, width): (f32, f32, f32), height: f32, a: (f32, f32), b: (f32, f32)) -> bool {
+    let edge = if a.0 < x { x } else { x + width };
+    let part = (b.0 - a.0) / (edge - a.0);
+    // Where that line meets the edge, with a little room above and below.
+    part > 0.0 && (y - ROW..y + height + ROW).contains(&(a.1 + (b.1 - a.1) / part))
+}
+
 impl Level {
     fn above(&self, n: usize) -> f32 {
-        self.items[..n].iter().map(Item::height).sum()
+        self.items[..n].iter().map(height).sum()
     }
 
     /// Where the menu of entry `n` opens, and the other edges.
@@ -208,24 +84,60 @@ impl Level {
 
     /// Does the way from `a` over `b` lead to this menu?
     fn is_ahead(&self, a: (f32, f32), b: (f32, f32)) -> bool {
-        let (x, y, width) = self.place;
-        let height = 2.0 * EDGE + self.items.iter().map(Item::height).sum::<f32>();
-        let edge = if a.0 < x { x } else { x + width };
-        let part = (b.0 - a.0) / (edge - a.0);
-        // Where that line meets the edge, with a little room above and below.
-        part > 0.0 && (y - ROW..y + height + ROW).contains(&(a.1 + (b.1 - a.1) / part))
+        is_ahead(self.place, 2.0 * EDGE + self.above(self.items.len()), a, b)
+    }
+}
+
+impl Default for Menus {
+    fn default() -> Menus {
+        Menus {
+            levels: RefCell::default(),
+            bar: Cell::new(-1),
+            changed: Cell::new(false),
+            away: slint::Timer::default(),
+            last_id: Cell::new(0),
+            from: Cell::default(),
+            towards: Cell::new(0),
+            shown: Rc::default(),
+        }
     }
 }
 
 impl Menus {
-    /// At a place: of the pointer, or below something that begins `above` it.
-    pub fn open(&self, items: Vec<Item>, at: (f32, f32), above: f32, width: f32) {
-        self.show_first(items, None, at, above, width);
+    fn change(&self) {
+        self.changed.set(true);
+        window().redraw();
     }
 
-    /// One whose entries can change while it is open.
-    pub fn open_live(&self, source: impl Fn() -> Vec<Item> + 'static, at: (f32, f32), above: f32) {
-        self.show_first(source(), Some(Rc::new(source)), at, above, 0.0);
+    pub fn open(&self, m: MenuRequest) {
+        self.show_first((m.items)(), m.live.then_some(m.items), m.at, m.above, m.width);
+    }
+
+    /// The menu bar, from the keyboard.
+    pub fn enter_bar(&self) {
+        self.bar.set(0);
+        self.change();
+    }
+
+    /// The title of menu `n` of the bar was pressed, or the pointer goes over it while one is open.
+    pub fn title(&self, n: i32, x: f32, y: f32, click: bool) {
+        if self.is_open() && self.bar.get() == n {
+            if click {
+                self.close();
+            }
+            return;
+        }
+        if let Some((_, items)) = usize::try_from(n).ok().and_then(|n| menu::bar().into_iter().nth(n)) {
+            self.bar.set(n);
+            self.show_first(items(), Some(items), (x, y), 0.0, 0.0);
+        }
+    }
+
+    /// The interface opens the menu of the title beside this one.
+    fn beside(&self, step: i32) {
+        let n = (self.bar.get() + step).rem_euclid(menu::bar().len() as i32);
+        self.close();
+        self.bar.set(n);
     }
 
     fn show_first(&self, items: Vec<Item>, source: Option<Source>, at: (f32, f32), above: f32, width: f32) {
@@ -235,7 +147,7 @@ impl Menus {
         let current = if width > 0.0 { items.iter().position(|i| i.on == Some(true)) } else { None };
         self.away.stop();
         *self.levels.borrow_mut() = vec![Level { id: self.new_id(), items, source, old: Cell::new(false), at, other: (at.0 + width, at.1 - above), width, place: (at.0, at.1, width), current }];
-        app().change(MENUS);
+        self.change();
     }
 
     /// For the interface, once.
@@ -249,12 +161,12 @@ impl Menus {
     }
 
     pub fn close(&self) {
-        app().bar_menu.set(-1);
+        self.bar.set(-1);
         self.away.stop();
         if !self.levels.borrow().is_empty() {
             self.levels.borrow_mut().clear();
         }
-        app().change(MENUS);
+        self.change();
     }
 
     pub fn is_open(&self) -> bool {
@@ -276,7 +188,7 @@ impl Menus {
         let to = l.current.map(|n| l.beside(n));
         if let (Some((at, other)), Some(next)) = (to, all.get_mut(level + 1)) {
             (next.at, next.other) = (at, other);
-            app().change(MENUS);
+            self.change();
         }
     }
 
@@ -301,7 +213,7 @@ impl Menus {
         } else if far || !self.away.running() || self.towards.get() != n {
             // It does not rest while it moves, however slowly.
             self.towards.set(n);
-            self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || app().menus.go(level, n));
+            self.away.start(slint::TimerMode::SingleShot, ON_THE_WAY, move || window().menus.go(level, n));
         }
     }
 
@@ -316,7 +228,7 @@ impl Menus {
             all.truncate(level + 1);
         }
         self.unfold(level, false);
-        app().change(MENUS);
+        self.change();
     }
 
     /// Open the menu of the current entry beside it.
@@ -331,7 +243,7 @@ impl Menus {
         let items = next.0();
         let current = first.then(|| items.iter().position(Item::usable)).flatten();
         self.levels.borrow_mut().push(Level { id: self.new_id(), items, source: Some(next.0), old: Cell::new(false), at, other, width: 0.0, place: (at.0, at.1, 0.0), current });
-        app().change(MENUS);
+        self.change();
         true
     }
 
@@ -395,7 +307,7 @@ impl Menus {
         }
         all.truncate(open);
         drop(all);
-        app().change(MENUS);
+        self.change();
     }
 
     /// All keys are for the menu while one is open.
@@ -406,15 +318,15 @@ impl Menus {
             "Down" => self.step(level, 1),
             "Up" => self.step(level, -1),
             "Right" => {
-                if !self.unfold(level, true) && app().bar_menu.get() >= 0 {
-                    crate::bars::beside(1);
+                if !self.unfold(level, true) && self.bar.get() >= 0 {
+                    self.beside(1);
                 }
             }
             "Left" if level > 0 => {
                 self.levels.borrow_mut().pop();
-                app().change(MENUS);
+                self.change();
             }
-            "Left" if app().bar_menu.get() >= 0 => crate::bars::beside(-1),
+            "Left" if self.bar.get() >= 0 => self.beside(-1),
             "Return" | "Space" => {
                 let current = self.levels.borrow().get(level).and_then(|l| l.current);
                 if let Some(n) = current
@@ -431,7 +343,7 @@ impl Menus {
             }
             "Escape" if level > 0 => {
                 self.levels.borrow_mut().pop();
-                app().change(MENUS);
+                self.change();
             }
             "Escape" => self.close(),
             // A letter goes to the next entry that begins with it.
@@ -443,7 +355,7 @@ impl Menus {
                 let hit = (0..len).map(|i| (from + i) % len).find(|n| l.items[*n].usable() && l.items[*n].label.to_lowercase().starts_with(&k.to_lowercase()));
                 if hit.is_some() {
                     l.current = hit;
-                    app().change(MENUS);
+                    self.change();
                 }
             }
             _ => {}
@@ -456,19 +368,23 @@ impl Menus {
         let len = l.items.len() as isize;
         let from = l.current.map_or(if by > 0 { -1 } else { len }, |n| n as isize);
         l.current = (1..=len).map(|i| (from + by * i).rem_euclid(len) as usize).find(|n| l.items[*n].usable());
-        app().change(MENUS);
+        self.change();
     }
 
     /// What the interface has becomes what is open. A menu that stays keeps its panel, because to make a new one for each
     /// movement of the pointer takes longer than the time until the next one.
-    pub fn show(&self) {
+    pub fn show(&self, ui: &ui::AppWindow) {
+        if !self.changed.replace(false) {
+            return;
+        }
+        ui.set_menu_open(self.bar.get());
         let shown = &self.shown;
         let entry = |i: &Item, checkable: bool| ui::MenuEntry {
             label: i.label.as_str().into(),
             keys: i.keys.as_str().into(),
             line: matches!(i.what, What::Line | What::Gap),
             gap: matches!(i.what, What::Gap),
-            group: i.group.map_or("", |g| g.style).into(),
+            group: i.group.map_or("", |g| match g.style { GroupStyle::Shaded => "shaded", GroupStyle::Tree => "tree", GroupStyle::Blocks => "blocks" }).into(),
             first: i.group.is_some_and(|g| g.first),
             last: i.group.is_some_and(|g| g.last),
             sub: matches!(i.what, What::Sub(_)),
@@ -477,14 +393,14 @@ impl Menus {
             on: i.on == Some(true),
             radio: i.radio,
             dot: i.dot.is_some(),
-            colour: i.dot.unwrap_or_default(),
+            colour: colour(i.dot),
             heading: matches!(i.what, What::Heading),
             edits: i.edits.is_some(),
             pins: i.pin.is_some(),
             pinned: i.pin.as_ref().is_some_and(|p| p.0),
             icon: i.picture.as_ref().map_or("", |p| p.0.as_str()).into(),
             tinted: i.picture.as_ref().is_some_and(|p| p.1.is_some()),
-            tint: i.picture.as_ref().and_then(|p| p.1).unwrap_or_default(),
+            tint: colour(i.picture.as_ref().and_then(|p| p.1)),
         };
         let levels = self.levels.borrow();
         for n in (levels.len()..shown.row_count()).rev() {
@@ -546,28 +462,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn groups() {
-        let items = || vec![Item::new("a", || {}), Item::heading("Work"), Item::new("b", || {}), Item::new("c", || {}), Item::heading("Home"), Item::new("d", || {})];
-        let text = |style| {
-            let one = |i: Item| match i.what {
-                What::Gap => "-".to_string(),
-                _ => format!("{}{}", i.label, i.group.map_or("", |g| match (g.first, g.last) { (true, true) => "()", (true, _) => "(", (_, true) => ")", _ => "|" })),
-            };
-            in_groups(items(), style).into_iter().map(one).collect::<Vec<_>>().join(" ")
-        };
-        assert_eq!(text("tree"), "a - Work( b| c) - Home( d)");
-        assert_eq!(text("blocks"), "a() - Work( b| c) - Home( d)");
-        assert!(in_groups(Vec::new(), "tree").is_empty());
-    }
-
-    #[test]
     fn the_way_to_the_menu_beside() {
-        let items = vec![Item::new("a", || {}); 5];
-        let l = |x: f32| Level { id: 1, items: items.clone(), source: None, old: Cell::new(false), at: (0.0, 0.0), other: (0.0, 0.0), width: 0.0, place: (x, 100.0, 150.0), current: None };
-        let (right, left) = (l(200.0), l(-150.0));
-        assert!(right.is_ahead((100.0, 110.0), (110.0, 116.0)) && left.is_ahead((100.0, 110.0), (90.0, 116.0)));
+        // Five entries, at the right and at the left.
+        let height = 2.0 * EDGE + 5.0 * ROW;
+        let (right, left) = ((200.0, 100.0, 150.0), (-150.0, 100.0, 150.0));
+        assert!(is_ahead(right, height, (100.0, 110.0), (110.0, 116.0)) && is_ahead(left, height, (100.0, 110.0), (90.0, 116.0)));
         for to in [(100.0, 116.0), (90.0, 112.0), (101.0, 120.0), (104.0, 90.0)] {
-            assert!(!right.is_ahead((100.0, 110.0), to), "{to:?}");
+            assert!(!is_ahead(right, height, (100.0, 110.0), to), "{to:?}");
         }
     }
 }

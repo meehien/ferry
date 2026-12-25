@@ -7,8 +7,8 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use shellship_desktop::app::app;
-use shellship_model::vfs::Location;
+use shellship_desktop::screen::window;
+use shellship_ui::inside::app::app;
 use slint::platform::WindowEvent as Event;
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -85,27 +85,34 @@ fn there_and_back(n: usize, most: usize) -> f32 {
 
 thread_local! { static ME: RefCell<std::rc::Weak<Run>> = RefCell::default(); }
 
+/// How large the window is.
+fn room() -> (f32, f32) {
+    let w = window();
+    let w = w.ui.window();
+    let s = w.size().to_logical(w.scale_factor());
+    (s.width, s.height)
+}
+
 impl Run {
     fn event(&self) -> Option<Event> {
         let n = self.step.get();
-        let a = app();
-        let (w, h) = a.room();
+        let (w, h) = room();
         Some(match self.phase.get() {
             2 => {
-                if n % 2 == 0 { shellship_desktop::bars::title(2, 90.0, 30.0, true) } else { a.menus.close() }
+                if n.is_multiple_of(2) { window().menus.title(2, 90.0, 30.0, true) } else { window().menus.close() }
                 return None;
             }
             3 => {
                 let by = there_and_back(n, 20) as u32 * 8 + 8;
                 let (w, h) = self.size.get();
-                a.ui.window().set_size(slint::PhysicalSize::new(w - by, h - by));
+                window().ui.window().set_size(slint::PhysicalSize::new(w - by, h - by));
                 return None;
             }
             5 => {
                 // The pointer comes from somewhere, and the button is pressed in the middle of a refresh of the screen.
                 for i in 0..6u64 {
                     slint::Timer::single_shot(Duration::from_millis(4 * i), move || {
-                        app().ui.window().dispatch_event(Event::PointerMoved { position: LogicalPosition::new(150.0 + 12.0 * i as f32, 160.0 + 24.0 * i as f32) });
+                        window().ui.window().dispatch_event(Event::PointerMoved { position: LogicalPosition::new(150.0 + 12.0 * i as f32, 160.0 + 24.0 * i as f32) });
                     });
                 }
                 self.asked.set(None);
@@ -114,32 +121,32 @@ impl Run {
                     me.last.take();
                     me.first.take();
                     me.asked.set(Some(Instant::now()));
-                    if n % 2 == 0 { shellship_desktop::bars::title(2, 90.0, 30.0, true) } else { app().menus.close() }
+                    if n.is_multiple_of(2) { window().menus.title(2, 90.0, 30.0, true) } else { window().menus.close() }
                 });
                 return None;
             }
             4 => {
                 let by = there_and_back(n, 20) as u32 * 8 + 8;
                 let (w, h) = self.size.get();
-                a.ui.window().with_winit_window(|win| edge(win, w - by, h - by));
+                window().ui.window().with_winit_window(|win| edge(win, w - by, h - by));
                 return None;
             }
-            0 => Event::PointerMoved { position: LogicalPosition::new(a.menus.place().0 + 40.0, 60.0 + 24.0 * there_and_back(n, 14)) },
+            0 => Event::PointerMoved { position: LogicalPosition::new(window().menus.place().0 + 40.0, 60.0 + 24.0 * there_and_back(n, 14)) },
             _ => Event::PointerScrolled { position: LogicalPosition::new(w / 4.0, h / 2.0), delta_x: 0.0, delta_y: if n < STEPS / 2 { -30.0 } else { 30.0 } },
         })
     }
 
     fn begin(self: &Rc<Self>) {
         match self.phase.get() {
-            0 => shellship_desktop::bars::tool_pressed("menu", app().room().0 - 300.0, 40.0),
-            1 => app().menus.close(),
+            0 => shellship_ui::inside::bars::tool_pressed("menu", room().0 - 300.0, 40.0),
+            1 => window().menus.close(),
             2 => {}
             4 => {}
             5 => {}
             6 => return self.drag(),
             3 => {
-                app().menus.close();
-                let s = app().ui.window().size();
+                window().menus.close();
+                let s = window().ui.window().size();
                 self.size.set((s.width, s.height));
             }
             _ => {
@@ -160,7 +167,7 @@ impl Run {
 
     /// One size after the other, each as soon as the last one is drawn, as with a mouse that sends many movements.
     fn drag(self: &Rc<Self>) {
-        app().menus.close();
+        window().menus.close();
         self.step.set(0);
         let me = self.clone();
         slint::Timer::single_shot(Duration::from_millis(500), move || {
@@ -177,7 +184,7 @@ impl Run {
         let (w, h) = self.size.get();
         let by = there_and_back(n, 40) as u32 * 8 + 8;
         self.wanted.set((w - by, h - by));
-        app().ui.window().with_winit_window(|win| edge(win, w - by, h - by));
+        window().ui.window().with_winit_window(|win| edge(win, w - by, h - by));
     }
 
     fn next(self: &Rc<Self>) {
@@ -193,7 +200,7 @@ impl Run {
         }
         self.asked.set(Some(Instant::now()));
         if let Some(e) = self.event() {
-            app().ui.window().dispatch_event(e);
+            window().ui.window().dispatch_event(e);
         }
         self.step.set(self.step.get() + 1);
         slint::Timer::single_shot(EVERY, move || me.next());
@@ -201,7 +208,7 @@ impl Run {
 
     fn drawn(self: &Rc<Self>, began: Instant) {
         if let Some(since) = self.dragged.get() {
-            let s = app().ui.window().size();
+            let s = window().ui.window().size();
             if (s.width, s.height) != self.wanted.get() {
                 return;
             }
@@ -277,13 +284,13 @@ fn main() {
         .with_winit_window_attributes_hook(|a| a.with_active(false))
         .select()
         .expect("the renderer");
-    let a = shellship_desktop::start::window(shellship_desktop::host::Loop, vec![Location::Local(folder)]).expect("the window");
+    let w = shellship_desktop::start::window(shellship_desktop::start::Loop, [folder.into()]).expect("the window");
     let run = Rc::new(Run { text: RefCell::new(format!("{renderer}\n")), file, ..Run::default() });
     ME.with(|m| *m.borrow_mut() = Rc::downgrade(&run));
     let r = run.clone();
     let trace = std::env::var_os("SPEED_TRACE").is_some();
     let start = Instant::now();
-    a.ui.window().on_winit_window_event(move |_, e| {
+    w.ui.window().on_winit_window_event(move |_, e| {
         if trace && r.phase.get() >= 3 && r.step.get() < 4 {
             println!("{:9.2} phase {} step {} {e:?}", ms(start.elapsed()), r.phase.get(), r.step.get());
         }
@@ -299,16 +306,16 @@ fn main() {
         }
         EventResult::Propagate
     });
-    a.ui.window().set_size(size);
-    a.ui.show().unwrap();
+    w.ui.window().set_size(size);
+    w.ui.show().unwrap();
     slint::Timer::single_shot(Duration::ZERO, shellship_desktop::top::dress);
     if std::env::var_os("SPEED_ACCESS").is_some() {
         slint::Timer::single_shot(Duration::from_millis(700), || {
-            app().ui.window().with_winit_window(look_at);
+            window().ui.window().with_winit_window(look_at);
         });
     }
     slint::Timer::single_shot(Duration::from_millis(1500), move || run.begin());
     slint::run_event_loop().unwrap();
-    let s = a.ui.window().size();
-    println!("{} x {}, scale {}", s.width, s.height, a.ui.window().scale_factor());
+    let s = w.ui.window().size();
+    println!("{} x {}, scale {}", s.width, s.height, w.ui.window().scale_factor());
 }

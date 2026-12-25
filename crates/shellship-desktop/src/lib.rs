@@ -1,21 +1,11 @@
-//! ShellShip's front end for Windows and macOS. `ui/` draws the window, `shellship-model`
-//! knows everything about files, servers and settings, and this crate is between
-//! the two: [`app`] has the state of the window, [`wire`] takes what the user
-//! does, and each window inside the window is a [`sheet::Sheet`].
+//! ShellShip for Windows and macOS. `ui/` draws the window and `shellship-ui` is the application; this crate is between
+//! the two: [`screen`] hands over what is drawn, [`wire`] what the user does, and [`system`] is what each system does in
+//! its own way.
 
-pub mod act;
-pub mod app;
-pub mod bars;
-pub mod files;
-pub mod heard;
-pub mod host;
 pub mod icons;
-pub mod list;
 pub mod menus;
 pub mod models;
-pub mod pane;
-pub mod sheet;
-pub mod sheets;
+pub mod screen;
 #[cfg(feature = "shots")]
 pub mod stage;
 pub mod start;

@@ -14,7 +14,7 @@ use crate::sheet::{At, Sheet, View, btn};
 pub fn done(ended: &Ended) {
     if !ended.text.is_empty() {
         app().toast(&ended.text);
-        crate::host::attention();
+        app().screen().attention();
     }
     if ended.then == Then::Disconnect {
         conn::online().iter().for_each(|s| app().disconnect(s));

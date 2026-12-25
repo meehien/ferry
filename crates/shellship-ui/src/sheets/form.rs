@@ -15,14 +15,17 @@ pub type Values = BTreeMap<&'static str, String>;
 /// What is wrong ("": nothing that is to be said), if something is.
 pub type Check = Box<dyn Fn(&Values) -> Option<String>>;
 
+pub type MakeRows = Box<dyn Fn(&Values) -> Vec<Row>>;
+pub type Follow = Box<dyn Fn(&str, &mut Values)>;
+
 pub struct Fields {
     pub title: String,
     pub text: String,
     /// The rows for these values, which they get themselves.
-    pub rows: Box<dyn Fn(&Values) -> Vec<Row>>,
+    pub rows: MakeRows,
     pub check: Check,
     /// Further changes after one of these.
-    pub changed: Box<dyn Fn(&str, &mut Values)>,
+    pub changed: Follow,
     pub button: String,
 }
 

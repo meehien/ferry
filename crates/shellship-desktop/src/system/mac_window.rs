@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 
-use shellship_model::actions::{self, Entry};
+use shellship_ui::draw::Colour;
+use shellship_ui::menu::{self, GroupStyle, Item, Source, What};
+use shellship_ui::user;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::encode::{Encode, Encoding};
@@ -22,9 +24,7 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 use slint::winit_030::winit::window::Window;
 use slint::{ComponentHandle, LogicalPosition};
 
-use crate::act;
-use crate::app::app;
-use crate::menus::{Item, What};
+use crate::screen::window as screen;
 use crate::top::Bar;
 
 // ---- the menu bar ------------------------------------------------------------------------------
@@ -57,7 +57,7 @@ define_class!(
 
         #[unsafe(method(validateMenuItem:))]
         fn validate(&self, _item: &NSMenuItem) -> bool {
-            !self.ivars().alone || app().sheets.is_empty()
+            !self.ivars().alone || menu::is_free()
         }
     }
 
@@ -85,7 +85,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "ShellShipMenu"]
-    #[ivars = Rc<dyn Fn() -> Vec<Item>>]
+    #[ivars = Source]
     struct Filler;
 
     unsafe impl NSObjectProtocol for Filler {}
@@ -137,7 +137,7 @@ fn own(label: &str, keys: &str, run: Rc<dyn Fn()>, alone: bool, mtm: MainThreadM
     i
 }
 
-fn folder(label: &str, fill: Rc<dyn Fn() -> Vec<Item>>, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+fn folder(label: &str, fill: Source, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     let i = plain(label, None, "", mtm);
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(label));
     let f = Filler::alloc(mtm).set_ivars(fill);
@@ -158,7 +158,7 @@ fn entry(i: &Item, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
         What::Do(_) => plain(&i.label, None, &i.keys, mtm),
     };
     e.setState(if i.on == Some(true) { NSControlStateValueOn } else { NSControlStateValueOff });
-    if i.group.is_some_and(|g| g.style == "tree") {
+    if i.group.is_some_and(|g| g.style == GroupStyle::Tree) {
         e.setIndentationLevel(1);
     }
     if let Some(c) = i.dot {
@@ -177,17 +177,17 @@ fn heading(label: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
 
 /// The colour of a tag.
 #[allow(deprecated)]
-fn dot(c: slint::Color, _mtm: MainThreadMarker) -> Retained<NSImage> {
+fn dot(c: Colour, _mtm: MainThreadMarker) -> Retained<NSImage> {
     let part = |v: u8| f64::from(v) / 255.0;
     let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(12.0, 12.0));
     image.lockFocus();
-    NSColor::colorWithSRGBRed_green_blue_alpha(part(c.red()), part(c.green()), part(c.blue()), 1.0).setFill();
+    NSColor::colorWithSRGBRed_green_blue_alpha(part(c.r), part(c.g), part(c.b), 1.0).setFill();
     NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(1.0, 1.0), NSSize::new(10.0, 10.0))).fill();
     image.unlockFocus();
     image
 }
 
-/// "⌘⇧N" (`menus::keys`) as macOS takes it.
+/// "⌘⇧N" (`menu::keys`) as macOS takes it.
 fn equivalent(keys: &str) -> (NSEventModifierFlags, String) {
     let mut mods = NSEventModifierFlags::empty();
     let mut rest = keys;
@@ -228,9 +228,7 @@ fn equivalent(keys: &str) -> (NSEventModifierFlags, String) {
 }
 
 /// What macOS has in the menu of the program is not in the others.
-fn elsewhere(id: &str) -> bool {
-    ["quit", "preferences", "about"].contains(&id)
-}
+const ELSEWHERE: &[&str] = &["quit", "preferences", "about"];
 
 /// The menus at the top of the screen. Again when the keys have changed.
 pub fn menus() {
@@ -246,8 +244,7 @@ pub fn menus() {
         m
     };
     let act = |label: &str, id: &'static str, alone: bool| {
-        let keys = actions::keys(id).first().map(|k| crate::menus::keys(k)).unwrap_or_default();
-        own(label, &keys, Rc::new(move || act::run(id)), alone, mtm)
+        own(label, &menu::keys_of(id), Rc::new(move || user::run(id)), alone, mtm)
     };
     let line = || NSMenuItem::separatorItem(mtm);
     let system = |label: &str, action: Sel, keys: &str| plain(label, Some(action), keys, mtm);
@@ -262,16 +259,13 @@ pub fn menus() {
         line(),
         act("Quit ShellShip", "quit", false),
     ]);
-    for (n, e) in actions::menu_bar().into_iter().enumerate() {
-        let Entry::Sub(title, inside) = e else { continue };
+    for (title, inside) in menu::bar_without(ELSEWHERE) {
         if title == "Help" {
             let windows = menu("Window", vec![system("Minimize", sel!(performMiniaturize:), "⌘M"), system("Zoom", sel!(performZoom:), ""), system("Enter Full Screen", sel!(toggleFullScreen:), "⌃⌘F")]);
             program.setWindowsMenu(Some(&windows));
         }
         // Its entries are read when it opens.
-        let inside = actions::only(inside, &|id| !elsewhere(id));
-        debug_assert!(!inside.is_empty(), "menu {n}");
-        bar.addItem(&folder(title, Rc::new(move || act::entries(inside.clone())), mtm));
+        bar.addItem(&folder(title, inside, mtm));
     }
     program.setMainMenu(Some(&bar));
     follow_quit(mtm);
@@ -282,7 +276,7 @@ fn follow_quit(mtm: MainThreadMarker) {
     thread_local! { static DOER: std::cell::OnceCell<Retained<Doer>> = const { std::cell::OnceCell::new() }; }
     DOER.with(|d| {
         d.get_or_init(|| {
-            let d = doer(Rc::new(|| act::run("quit")), false, mtm);
+            let d = doer(Rc::new(|| user::run("quit")), false, mtm);
             let code = |c: &[u8; 4]| u32::from_be_bytes(*c);
             let events = NSAppleEventManager::sharedAppleEventManager();
             let _: () = unsafe { msg_send![&*events, setEventHandler: &*d, andSelector: sel!(quit:answer:), forEventClass: code(b"aevt"), andEventID: code(b"quit")] };
@@ -358,7 +352,7 @@ fn clicks(window: &NSWindow) {
         // After this event of macOS, as the other events of the window.
         _ = slint::invoke_from_event_loop(move || {
             let e = if pressed { WindowEvent::PointerPressed { position, button } } else { WindowEvent::PointerReleased { position, button } };
-            app().ui.window().dispatch_event(e);
+            screen().ui.window().dispatch_event(e);
         });
         std::ptr::null_mut()
     });
@@ -395,14 +389,14 @@ mod tests {
 
     #[test]
     fn keys_of_menus() {
-        let of = |k: &str| equivalent(&crate::menus::keys(k));
+        let of = |k: &str| equivalent(&menu::keys(k));
         assert_eq!(of("Ctrl+Shift+N"), (NSEventModifierFlags::Command | NSEventModifierFlags::Shift, "n".into()));
         assert_eq!(of("F5"), (NSEventModifierFlags::empty(), "\u{f708}".into()));
         assert_eq!(of("Alt+F12"), (NSEventModifierFlags::Option, "\u{f70f}".into()));
         assert_eq!(of("Del").1, "\u{f728}");
         assert_eq!(of("Ctrl+>").1, ">");
         assert_eq!(of("").1, "");
-        for k in actions::ACTIONS.iter().flat_map(|a| a.keys.split_whitespace()) {
+        for k in shellship_model::actions::ACTIONS.iter().flat_map(|a| a.keys.split_whitespace()) {
             assert!(!of(k).1.is_empty(), "{k}");
         }
     }

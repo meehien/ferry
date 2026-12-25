@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
-use shellship_model::platform::App;
+use shellship_ui::system::{Program, home, shell_quote};
 
 pub use super::mac_window::{dress, menus, zoomed};
 pub use super::store::{keep_secret, secret};
@@ -21,7 +21,7 @@ pub fn text_sizes() -> (f32, f32) {
 /// window and more on the graphics card, together about 90 MB. SHELLSHIP_RENDERER=femtovg is that way, to compare them (examples/usage.rs).
 pub fn backend() -> Result<(), slint::PlatformError> {
     let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_renderer_name(std::env::var("SHELLSHIP_RENDERER").unwrap_or("software".into())).with_window_attributes_hook(|a| {
-        let ours = shellship_model::settings::peek(|s| s.toolbar.blend);
+        let ours = shellship_ui::look::blend();
         a.with_titlebar_transparent(ours).with_title_hidden(ours).with_fullsize_content_view(ours)
     });
     slint::platform::set_platform(Box::new(backend.build()?)).map_err(|e| slint::PlatformError::Other(e.to_string()))
@@ -38,7 +38,7 @@ pub fn start() {
 pub fn find_programs() {
     let now = std::env::var("PATH").unwrap_or_default();
     // SAFETY: the program has only this thread.
-    unsafe { std::env::set_var("PATH", with_folders(&now, &listed(), &shellship_model::places::home())) };
+    unsafe { std::env::set_var("PATH", with_folders(&now, &listed(), &home())) };
 }
 
 /// What macOS adds for a shell: /etc/paths and the files of /etc/paths.d.
@@ -77,15 +77,15 @@ pub fn dark() -> bool {
 }
 
 /// All applications: macOS says which open a file only to a program with its frameworks.
-pub fn programs(_names: &[String]) -> Vec<App> {
+pub fn programs(_names: &[String]) -> Vec<Program> {
     let mut dirs: Vec<PathBuf> = ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"].map(PathBuf::from).into();
-    dirs.push(shellship_model::places::home().join("Applications"));
-    let mut all: Vec<App> = Vec::new();
+    dirs.push(home().join("Applications"));
+    let mut all: Vec<Program> = Vec::new();
     for f in dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
         let path = f.path();
         if path.extension().is_some_and(|e| e == "app") {
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            all.push(App { line: format!("/usr/bin/open -a {} {{files}}", shellship_core::ssh::shell_quote(&path.to_string_lossy())), name, fits: false });
+            all.push(Program { line: format!("/usr/bin/open -a {} {{files}}", shell_quote(&path.to_string_lossy())), name, fits: false });
         }
     }
     all.sort_by_key(|a| a.name.to_lowercase());

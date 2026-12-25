@@ -1,6 +1,6 @@
 [package]
 name = "shellship-desktop"
-description = "ShellShip's front end for Windows and macOS: shellship-model behind a Slint interface that the program draws itself"
+description = "ShellShip's front end for Windows and macOS: shellship-ui drawn with Slint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,19 +23,31 @@ required-features = ["shots"]
 name = "drawing"
 required-features = ["shots"]
 
+[[example]]
+name = "on-the-mac"
+required-features = ["shots"]
+
+[[example]]
+name = "speed"
+required-features = ["shots"]
+
+[[example]]
+name = "usage"
+required-features = ["shots"]
+
 [features]
 # Pictures of every window without a display (src/shots.rs).
-shots = ["dep:png"]
+shots = ["dep:png", "dep:shellship-model", "shellship-ui/shots"]
 
 [dependencies]
-shellship-core = { path = "../shellship-core" }
-shellship-model = { path = "../shellship-model" }
-anyhow.workspace = true
-tokio.workspace = true
+# Nothing here reaches the files, the servers or the settings, except through it.
+shellship-ui = { path = "../shellship-ui" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "image-default-formats", "unstable-winit-030", "raw-window-handle-06"] }
 arboard = { version = "3.7", default-features = false }
 rfd = { version = "0.18", default-features = false }
 png = { version = "0.17", optional = true }
+# The scenes of the pictures and of the tests set up what they show.
+shellship-model = { path = "../shellship-model", optional = true }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 trash = "5.4"
@@ -63,6 +75,7 @@ slint-build = "=1.19.1"
 embed-resource = "3"
 
 [dev-dependencies]
+shellship-model = { path = "../shellship-model" }
 i-slint-backend-testing = "=1.19.1"
 # Reads ui/ in tests/interface.rs; the build has it anyway.
 i-slint-compiler = "=1.19.1"

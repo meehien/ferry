@@ -7,15 +7,17 @@ use std::rc::Rc;
 
 use shellship_model::commands::{self, List};
 use shellship_model::exec::spawn_local;
-use shellship_model::options::{self, FrontEnd};
+use shellship_model::options;
 use shellship_model::settings::{self, Change, ColumnLayout, ToolbarLayout, Zone};
 use shellship_model::theme;
 use shellship_model::toolbar::{self, Payload};
 use shellship_model::views;
 
 use crate::app::{SHEETS, app};
-use crate::menus::Item;
-use crate::sheet::{At, Btn, Row, Sheet, Side, View, btn, sign};
+use crate::front;
+use crate::menu::Item;
+use crate::system::system;
+use crate::sheet::{At, Btn, Row, RowKind, Sheet, Side, View, btn, sign};
 use crate::sheets::ask::{Ask, ask, sure};
 
 struct Window {
@@ -63,11 +65,11 @@ fn colours() -> Vec<Row> {
             last = group;
             out.push(Row::heading(&if *key == "accent" { "Colors".into() } else { format!("{group} Colors") }));
         }
-        let mut r = Row::new("colour", &format!("colour:{key}"), label).value(now[key].hex()).choices(theme::choices(key));
+        let mut r = Row::new(RowKind::Colour, &format!("colour:{key}"), label).value(now[key].hex()).choices(theme::choices(key));
         r.changed = edits.is_some_and(|e| e.contains_key(*key));
         out.push(r);
     }
-    out.push(Row::new("buttons", "colours", "").buttons(vec![btn("reset", "Reset All Colors").when(edits.is_some())]));
+    out.push(Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All Colors").when(edits.is_some())]));
     out
 }
 
@@ -84,11 +86,11 @@ fn columns() -> Vec<Row> {
             let label = ColumnLayout::ALL.iter().find(|(k, _)| k == id).map_or(id.as_str(), |(_, t)| t);
             let mut b = moves(i == 0, i + 1 == shown.len()).to_vec();
             b.push(sign("hide", "close", "Hide"));
-            out.push(Row::new("item", &format!("column:{place}:{id}"), label).buttons(b).among(format!("columns:{place}")));
+            out.push(Row::new(RowKind::Item, &format!("column:{place}:{id}"), label).buttons(b).among(format!("columns:{place}")));
         }
-        out.push(Row::new("buttons", &format!("columns:{place}"), "").among(format!("columns:{place}")).buttons(vec![btn("add", "Add Column…").when(shown.len() + 1 < ColumnLayout::of(remote).count())]));
+        out.push(Row::new(RowKind::Buttons, &format!("columns:{place}"), "").among(format!("columns:{place}")).buttons(vec![btn("add", "Add Column…").when(shown.len() + 1 < ColumnLayout::of(remote).count())]));
     }
-    out.push(Row::new("buttons", "columns", "").buttons(vec![btn("reset", "Reset Columns").when(c != ColumnLayout::default())]));
+    out.push(Row::new(RowKind::Buttons, "columns", "").buttons(vec![btn("reset", "Reset Columns").when(c != ColumnLayout::default())]));
     out
 }
 
@@ -113,13 +115,13 @@ fn tools() -> Vec<Row> {
         let ids = l.zone(zone);
         for (i, p) in ids.iter().enumerate().filter_map(|(i, id)| Some((i, all.iter().find(|p| p.id == *id)?))) {
             let b = vec![sign("more", "more", "More"), sign("hide", "close", "Remove from Toolbar")];
-            let mut r = Row::new("item", &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b).among("tools");
+            let mut r = Row::new(RowKind::Item, &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b).among("tools");
             r.icon = p.icon.into();
             out.push(r);
         }
-        out.push(Row::new("buttons", &format!("tools:{}", zone.id()), "").among("tools").buttons(vec![btn("add", "Add Item…")]));
+        out.push(Row::new(RowKind::Buttons, &format!("tools:{}", zone.id()), "").among("tools").buttons(vec![btn("add", "Add Item…")]));
     }
-    out.push(Row::new("buttons", "tools", "").buttons(vec![btn("reset", "Restore Default Items")]));
+    out.push(Row::new(RowKind::Buttons, "tools", "").buttons(vec![btn("reset", "Restore Default Items")]));
     out
 }
 
@@ -183,11 +185,11 @@ fn command_list(list: List) -> Vec<Row> {
         let mut b = vec![sign("edit", "edit", "Edit…")];
         b.extend(moves(i == 0, i + 1 == all.len()));
         b.push(sign("remove", "trash", "Delete"));
-        let mut r = Row::new("item", &format!("command:{name}:{}", e.id), &e.title).value(crate::menus::keys(&e.shortcut)).buttons(b).among(&*among);
+        let mut r = Row::new(RowKind::Item, &format!("command:{name}:{}", e.id), &e.title).value(crate::menu::keys(&e.shortcut)).buttons(b).among(&*among);
         r.detail.clone_from(&e.line);
         out.push(r);
     }
-    out.push(Row::new("buttons", &among, "").among(&*among).buttons(vec![btn("add", add)]));
+    out.push(Row::new(RowKind::Buttons, &among, "").among(&*among).buttons(vec![btn("add", add)]));
     out
 }
 
@@ -203,7 +205,7 @@ fn export() {
 
 fn import() {
     spawn_local(async move {
-        let Some(file) = crate::files::choose("Import Settings", false).await else { return };
+        let Some(file) = system().choose("Import Settings", false, None).await else { return };
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let text = "The file also sets the editor, the terminal and your own commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini.";
         if sure(&format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
@@ -216,11 +218,11 @@ fn import() {
 // ---- the window ---------------------------------------------------------------------------------------------
 
 fn page_rows(id: &str) -> Vec<Row> {
-    let mut rows = Row::options(&options::rows(id, FrontEnd::Desktop));
+    let mut rows = Row::options(&options::rows(id, front()));
     match id {
         "general" => {
             rows.push(Row::heading("All Settings"));
-            rows.push(Row::new("buttons", "all", "").buttons(vec![btn("export", "Export…"), btn("import", "Import…")]).help("With favorites and connections, without passwords and keys"));
+            rows.push(Row::new(RowKind::Buttons, "all", "").buttons(vec![btn("export", "Export…"), btn("import", "Import…")]).help("With favorites and connections, without passwords and keys"));
         }
         "appearance" => rows.extend(colours()),
         // Below the heading.
@@ -237,7 +239,7 @@ fn page_rows(id: &str) -> Vec<Row> {
 fn found(text: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut last = String::new();
-    for r in options::search(text, FrontEnd::Desktop) {
+    for r in options::search(text, front()) {
         let section = if r.section.is_empty() { options::page_title(&r.page).to_string() } else { format!("{} › {}", options::page_title(&r.page), r.section) };
         if section != last {
             rows.push(Row::heading(&section));
@@ -248,10 +250,10 @@ fn found(text: &str) -> Vec<Row> {
     let pages = options::search_pages(text);
     if !pages.is_empty() {
         rows.push(Row::heading("Pages"));
-        rows.push(Row::new("buttons", "pages", "").buttons(pages.iter().map(|p| btn(p.id, p.title).icon(crate::icons::of(p.icons.0))).collect()));
+        rows.push(Row::new(RowKind::Buttons, "pages", "").buttons(pages.iter().map(|p| btn(p.id, p.title).icon(crate::look::of(p.icons.0))).collect()));
     }
     if rows.is_empty() {
-        rows.push(Row::new("note", "", "").value(format!("Nothing found for “{}”", text.trim())));
+        rows.push(Row::new(RowKind::Note, "", "").value(format!("Nothing found for “{}”", text.trim())));
     }
     rows
 }
@@ -287,7 +289,7 @@ impl Sheet for Window {
         let search = self.search.borrow().clone();
         let page = &options::PAGES[self.page.get()];
         let looking = !search.trim().is_empty();
-        let side = options::PAGES.iter().enumerate().map(|(i, p)| Side { title: p.title.into(), icon: crate::icons::of(p.icons.0).into(), on: i == self.page.get() && !looking, ..Side::default() });
+        let side = options::PAGES.iter().enumerate().map(|(i, p)| Side { title: p.title.into(), icon: crate::look::of(p.icons.0).into(), on: i == self.page.get() && !looking, ..Side::blank() });
         View {
             resets: true,
             title: "Settings".into(),
@@ -326,7 +328,7 @@ impl Sheet for Window {
     }
 
     fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
-        let menu = |m: Vec<Item>| app().menus.open(m, at, 0.0, 0.0);
+        let menu = |m: Vec<Item>| crate::menu::open(m, at, 0.0, 0.0);
         let parts: Vec<&str> = id.splitn(3, ':').collect();
         let zone = || Zone::parse(parts.get(1).copied().unwrap_or_default()).unwrap_or(Zone::Start);
         let step = if button == "up" { -1 } else { 1 };

@@ -21,7 +21,8 @@ use shellship_model::options::{Row, Shape};
 use shellship_model::places;
 
 use crate::app::app;
-use crate::menus::Item;
+use crate::menu::Item;
+use crate::system::system;
 use crate::sheet::{At, Open, Sheet, step};
 
 /// Open one, with the keyboard on a row ("": nowhere).
@@ -48,7 +49,7 @@ pub fn press(row: Option<Row>, button: &str, at: At, set: impl Fn(&str) + 'stati
             let look = move || {
                 let (title, put) = (title.clone(), put.clone());
                 spawn_local(async move {
-                    if let Some(p) = crate::files::choose(&title, folder).await {
+                    if let Some(p) = system().choose(&title, folder, None).await {
                         put(&short(&p));
                     }
                 });
@@ -68,7 +69,7 @@ pub fn press(row: Option<Row>, button: &str, at: At, set: impl Fn(&str) + 'stati
                 menu.push(Item::line());
             }
             menu.push(Item::new("From a File…", look));
-            app().menus.open(menu, at, 0.0, 0.0);
+            crate::menu::open(menu, at, 0.0, 0.0);
         }
         ("choose", Shape::Icon { .. }) => icons::open(&row.title, &row.value, set),
         _ => {}

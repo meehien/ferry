@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use shellship_model::exec::{Executor, LocalFuture};
 use shellship_model::settings::{self, Change};
 use shellship_model::vfs::Location;
+use shellship_ui::inside::app::{self, App, app};
+use shellship_ui::inside::sheets::{self, ask};
+use shellship_ui::inside::{act, bars, host, menu};
 use slint::{ComponentHandle, Model};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 
-use crate::app::{App, app};
-use crate::sheets::{self, ask};
-use crate::{act, bars};
+use crate::screen::window;
 
 // ---- a loop that is turned by hand ------------------------------------------------------------------
 
@@ -236,15 +237,15 @@ pub fn open_with(width: f32, height: f32, scale: f32, buffer: RepaintBufferType)
     let window = MinimalSoftwareWindow::new(buffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).expect("the first platform");
     own_settings(&home);
-    let a = crate::start::window(ByHand, vec![Location::Local(home.join("Documents"))]).expect("the window");
+    let w = crate::start::window(ByHand, [Location::Local(home.join("Documents")).uri().into()]).expect("the window");
     shellship_model::jobs::listen(|| {
-        app().change(crate::app::JOBS);
+        app().change(app::JOBS);
         true
     });
-    a.panes()[1].tab().browser.navigate(Location::Local(home.join("Projects/website")));
+    app().panes()[1].tab().browser.navigate(Location::Local(home.join("Projects/website")));
     let stage = Stage { home, window };
     stage.size(width, height, scale);
-    a.ui.show().expect("show");
+    w.ui.show().expect("show");
     settle();
     stage
 }
@@ -253,7 +254,7 @@ impl Stage {
     pub fn size(&self, width: f32, height: f32, scale: f32) {
         self.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
         self.window.set_size(slint::PhysicalSize::new((width * scale) as u32, (height * scale) as u32));
-        app().render_all();
+        render_all();
         settle();
     }
 
@@ -277,6 +278,13 @@ impl Stage {
     }
 }
 
+/// Draw every part again.
+fn render_all() {
+    app().render_all();
+    let w = window();
+    w.menus.show(&w.ui);
+}
+
 // ---- all there is to see ------------------------------------------------------------------------------
 
 fn select(names: &[&str]) {
@@ -289,7 +297,7 @@ pub fn clear() {
     while let Some(o) = a.sheets.top() {
         a.sheets.close(&o);
     }
-    a.menus.close();
+    window().menus.close();
     a.end_toast(None);
     settle();
 }
@@ -310,7 +318,7 @@ impl Before {
     }
 
     fn flags(a: &App) -> [bool; 6] {
-        [a.sidebar.get(), a.mac(), a.bottom.is_shown(0), a.bottom.is_shown(1), a.sync_browsing.get(), a.marking()]
+        [a.sidebar.get(), window().ui.get_mac(), a.bottom.is_shown(0), a.bottom.is_shown(1), a.sync_browsing.get(), a.marking()]
     }
 
     pub fn restore(&self, stage: &Stage) {
@@ -332,8 +340,8 @@ impl Before {
         }
         let [sidebar, mac, jobs, log, sync, marking] = self.flags;
         a.sidebar.set(sidebar);
-        if a.mac() != mac {
-            a.set_mac(mac);
+        if window().ui.get_mac() != mac {
+            window().set_mac(mac);
         }
         for (n, on) in [(0, jobs), (1, log)] {
             if a.bottom.is_shown(n) && !on {
@@ -353,13 +361,13 @@ impl Before {
             pane.tab().editing.set(false);
         }
         a.activate(self.active);
-        a.render_all();
+        render_all();
         settle();
     }
 }
 
 /// The window of the keys, once it has read them.
-pub fn keys() -> Rc<crate::sheet::Open> {
+pub fn keys() -> Rc<shellship_ui::inside::sheet::Open> {
     act::run("ssh-keys");
     let o = app().sheets.top().expect("a window");
     for _ in 0..100 {
@@ -374,10 +382,9 @@ pub fn keys() -> Rc<crate::sheet::Open> {
 /// The entry of the menu that is open.
 pub fn pick(label: &str) {
     settle();
-    let a = app();
-    let all: Vec<String> = a.menus.model().iter().next().map(|m| m.entries.iter().map(|e| e.label.to_string()).collect()).unwrap_or_default();
+    let all: Vec<String> = window().menus.model().iter().next().map(|m| m.entries.iter().map(|e| e.label.to_string()).collect()).unwrap_or_default();
     let n = all.iter().position(|l| l == label);
-    a.menus.pick(0, n.unwrap_or_else(|| panic!("no entry “{label}” in {all:?}")));
+    window().menus.pick(0, n.unwrap_or_else(|| panic!("no entry “{label}” in {all:?}")));
     settle();
 }
 
@@ -387,7 +394,7 @@ fn setting(id: &str, value: &str) {
 
 /// A menu of the bar, where the bar has it.
 fn bar_menu(n: i32) {
-    bars::title(n, 60.0 * n as f32, 28.0, true);
+    window().menus.title(n, 60.0 * n as f32, 28.0, true);
 }
 
 pub type Scene = (String, Box<dyn Fn(&App)>);
@@ -413,29 +420,29 @@ pub fn scenes() -> Vec<Scene> {
         a.panes()[0].open(a.tab().loc());
         a.panes()[1].tab().filtering.set(true);
         a.panes()[1].tab().filter("*.css");
-        a.change(crate::app::LAYOUT | crate::app::SIDE | crate::app::PANES);
+        a.change(app::LAYOUT | app::SIDE | app::PANES);
     }));
-    for n in 0..bars::menu_titles().len() as i32 {
+    for n in 0..shellship_ui::menu::bar().len() as i32 {
         add(&format!("menu-{n}"), Box::new(move |_| bar_menu(n)));
     }
-    add("submenu", Box::new(|a| {
+    add("submenu", Box::new(|_| {
         bar_menu(2);
         settle();
-        a.menus.hover(0, 4, (0.0, 0.0));
+        window().menus.hover(0, 4, (0.0, 0.0));
     }));
-    add("menu-of-connections", Box::new(|a| {
-        a.menus.open_live(|| act::entries(shellship_model::actions::connections_button()), (420.0, 60.0), 0.0);
+    add("menu-of-connections", Box::new(|_| {
+        menu::open_live(|| act::entries(shellship_model::actions::connections_button()), (420.0, 60.0), 0.0);
         settle();
-        let n = a.menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
-        a.menus.hover(0, n.expect("all connections"), (0.0, 0.0));
+        let n = window().menus.model().iter().next().and_then(|m| m.entries.iter().position(|e| e.label == "All Connections"));
+        window().menus.hover(0, n.expect("all connections"), (0.0, 0.0));
     }));
     for (id, _) in &shellship_model::sites::GROUP_STYLES[1..] {
-        add(&format!("menu-of-connections-{id}"), Box::new(move |a| {
+        add(&format!("menu-of-connections-{id}"), Box::new(move |_| {
             setting("connection-groups", id);
-            a.menus.open(crate::menus::in_groups(act::entries(shellship_model::actions::connections("connections")), id), (420.0, 60.0), 0.0, 0.0);
+            menu::open(menu::grouped(act::entries(shellship_model::actions::connections("connections"))), (420.0, 60.0), 0.0, 0.0);
         }));
     }
-    add("menu-of-the-plus-button", Box::new(|a| a.menus.open(bars::new_tab_menu(), (300.0, 100.0), 0.0, 0.0)));
+    add("menu-of-the-plus-button", Box::new(|_| menu::open(bars::new_tab_menu(), (300.0, 100.0), 0.0, 0.0)));
     add("menu-of-a-file", Box::new(|a| {
         a.panes()[1].tab().end_filter();
         select(&["notes.md"]);
@@ -448,7 +455,7 @@ pub fn scenes() -> Vec<Scene> {
     add("path", Box::new(|a| {
         a.bottom.toggle(1);
         a.tab().editing.set(true);
-        a.change(crate::app::PANES);
+        a.change(app::PANES);
     }));
     add("icons", Box::new(|a| {
         a.tab().editing.set(false);
@@ -504,12 +511,12 @@ pub fn scenes() -> Vec<Scene> {
     add("tab-options", run("tab-options"));
     add("connect", run("connect"));
     add("connections", run("manage-connections"));
-    add("menu-of-favorites", Box::new(|a| {
-        a.menus.open_live(bars::favorites, (420.0, 60.0), 0.0);
-        a.menus.hover(0, 0, (0.0, 0.0));
+    add("menu-of-favorites", Box::new(|_| {
+        menu::open_live(bars::favorites, (420.0, 60.0), 0.0);
+        window().menus.hover(0, 0, (0.0, 0.0));
         settle();
         // On the button that removes the first one.
-        a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(609.0, 78.0) });
+        window().ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(609.0, 78.0) });
     }));
     add("connection", Box::new(|_| sheets::connection::open(Some("database"))));
     add("icon-of-a-connection", Box::new(|_| {
@@ -526,8 +533,8 @@ pub fn scenes() -> Vec<Scene> {
         }) as Box<dyn Fn(&App)>
     };
     add("keys-menu", of_keys("more"));
-    add("keys-import", Box::new(|a| {
-        a.menus.open(keys().menu(1), (420.0, 300.0), 0.0, 0.0);
+    add("keys-import", Box::new(|_| {
+        menu::open(keys().menu(Some(1)), (420.0, 300.0), 0.0, 0.0);
         pick("Import…");
     }));
     add("sync", run("sync"));
@@ -561,13 +568,13 @@ pub fn scenes() -> Vec<Scene> {
         use shellship_model::askpass::Prompts;
         let text = "The authenticity of host 'web.example.org (192.0.2.4)' can't be established.\nED25519 key fingerprint is SHA256:3xH0mV8yJxkq0mXv1wYc9nRr7Tq2bLp5dFs8GhJkLmN.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?";
         shellship_model::exec::spawn_local(async move {
-            crate::host::Questions.host_key("web".into(), text.into()).await;
+            host::Questions.host_key("web".into(), text.into()).await;
         });
     }));
     add("question-password", Box::new(|_| {
         use shellship_model::askpass::Prompts;
         shellship_model::exec::spawn_local(async {
-            crate::host::Questions.secret("web".into(), "deploy@web.example.org's password:".into(), true, false).await;
+            host::Questions.secret("web".into(), "deploy@web.example.org's password:".into(), true, false).await;
         });
     }));
     add("question-sleep", Box::new(|_| {
@@ -580,7 +587,7 @@ pub fn scenes() -> Vec<Scene> {
     add("main-menu", Box::new(|_| bars::tool_pressed("menu", 1100.0, 34.0)));
     add("without-status-bar", run("show-status-bar"));
     // The pointer is on the button that closes the first tab.
-    let on_cross = |x: f32, y: f32| move |a: &App| a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let on_cross = |x: f32, y: f32| move |_: &App| window().ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
     let cross = on_cross(294.0, 60.0);
     add("tabs-with-the-pointer-on-a-cross", Box::new(move |a| {
         many_tabs(a);
@@ -589,8 +596,8 @@ pub fn scenes() -> Vec<Scene> {
     }));
     add("as-on-macos", Box::new(|a| {
         act::run("show-status-bar");
-        a.set_mac(true);
-        a.change(crate::app::TOOLS);
+        window().set_mac(true);
+        a.change(app::TOOLS);
     }));
     add("tabs-of-the-flat-theme", Box::new(on_cross(229.0, 68.0)));
     for (id, _) in &shellship_model::tablook::STYLES[1..] {
@@ -610,8 +617,8 @@ pub fn scenes() -> Vec<Scene> {
     add("connect-on-macos", run("connect"));
     add("question-on-macos", Box::new(|_| ask::say("Can't Connect", "ssh: connect to host web.example.org port 22: Connection timed out")));
     add("no-toolbar-on-macos", Box::new(|_| settings::update(Change::Toolbar, |s| s.toolbar.visible = false)));
-    add("title-bar-of-the-system", Box::new(|a| {
-        a.set_mac(false);
+    add("title-bar-of-the-system", Box::new(|_| {
+        window().set_mac(false);
         settings::update(Change::Toolbar, |s| {
             s.toolbar.visible = true;
             s.toolbar.menu_bar = true;
@@ -634,9 +641,9 @@ pub fn scenes() -> Vec<Scene> {
         a.tab().browser.navigate(Location::home().join("Documents"));
         settle();
         select(&["notes.md"]);
-        crate::files::command("a1");
+        shellship_ui::inside::files::command("a1");
         settle();
-        a.change(crate::app::JOBS);
+        a.change(app::JOBS);
     }));
     // Its file has gone.
     let failed = |list: bool| {
@@ -654,7 +661,7 @@ pub fn scenes() -> Vec<Scene> {
             if list {
                 a.bottom.open(0);
             }
-            a.change(crate::app::JOBS);
+            a.change(app::JOBS);
         }) as Box<dyn Fn(&App)>
     };
     add("transfer-that-failed", failed(false));

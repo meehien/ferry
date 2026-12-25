@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
-use shellship_desktop::app::app;
+use shellship_desktop::screen::window;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -77,7 +77,7 @@ pub fn layers(ui: &impl ElementRoot) -> Vec<ElementHandle> {
     all.extend(of("Bottom"));
     let panes = of("PaneView");
     let one = shellship_model::settings::peek(|s| s.panes == "one");
-    all.extend(panes.into_iter().enumerate().filter(|(i, _)| !one || *i == app().ui.get_active() as usize).map(|(_, p)| p));
+    all.extend(panes.into_iter().enumerate().filter(|(i, _)| !one || *i == window().ui.get_active() as usize).map(|(_, p)| p));
     all
 }
 
