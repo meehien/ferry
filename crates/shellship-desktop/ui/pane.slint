@@ -291,7 +291,6 @@ export component PaneView inherits Rectangle {
     in property <Pane> p;
     in property <Spot> spot;
     in property <int> n;
-    background: C.list;
     clip: true;
 
     changed width => { Act.pane-size(n, self.width, body.height); }

@@ -18,7 +18,8 @@ export component AppWindow inherits Window {
     min-height: 440px;
     preferred-width: 1280px;
     preferred-height: 800px;
-    background: C.window;
+    // That of the files, so that the panes do not paint it again. All the bars have their own.
+    background: C.list;
     default-font-size: M.font;
 
     // The bars are the title bar; on macOS the system draws the buttons of the window there.
