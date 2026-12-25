@@ -34,6 +34,18 @@ pub fn new_tab(tabs: Option<i32>, start: i32, end: i32, width: i32, gap: i32) ->
     tabs.map_or(start, |t| t + gap).min(end - width).max(start)
 }
 
+/// A column of a list is never narrower, except for the names, which need more.
+pub const COLUMN_LEAST: i32 = 40;
+
+/// The line between two columns is moved by `by` and stays below the pointer: it is the right edge of the column on its
+/// left, as in the lists of all systems. The names take what is left of the width, so the column on the right gives the
+/// room, and nothing else moves. Each column is its width and its least width.
+#[must_use]
+pub fn column_edge(left: (i32, i32), right: (i32, i32), by: i32) -> (i32, i32) {
+    let by = by.clamp((left.1 - left.0).min(0), (right.0 - right.1).max(0));
+    (left.0 + by, right.0 - by)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +63,15 @@ mod tests {
         assert_eq!(new_tab(Some(900), 3, 400, 28, 3), 372);
         assert_eq!(new_tab(None, 3, 400, 28, 3), 3);
         assert_eq!(new_tab(Some(100), 3, 20, 28, 3), 3);
+    }
+
+    #[test]
+    fn a_line_between_columns() {
+        assert_eq!(column_edge((100, 40), (150, 40), 30), (130, 120));
+        assert_eq!(column_edge((100, 40), (150, 40), -30), (70, 180));
+        assert_eq!(column_edge((100, 40), (150, 40), 500), (210, 40));
+        assert_eq!(column_edge((100, 40), (150, 40), -500), (40, 210));
+        // Narrower than allowed already: it does not jump.
+        assert_eq!(column_edge((30, 40), (20, 40), 5), (30, 20));
     }
 }

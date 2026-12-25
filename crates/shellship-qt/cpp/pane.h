@@ -69,7 +69,13 @@ protected:
     void dropEvent(QDropEvent *event) override;
     void showEvent(QShowEvent *event) override;
 
+public:
+    // 0: the left or upper one. Its columns have widths of their own.
+    void setSide(int side);
+    int side() const { return m_side; }
+
 private:
+    int m_side = 0;
     void updateTab(TabView *view);
     // The tab bar has it at `index` from now on.
     void adopt(TabView *view, int index);

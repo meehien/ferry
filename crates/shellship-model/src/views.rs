@@ -112,6 +112,24 @@ pub fn update(loc: Option<&Location>, f: impl FnOnce(&mut View)) {
     });
 }
 
+/// The widths of the columns in a pane (0 or 1), as far as the user has changed them.
+pub fn widths(pane: usize) -> BTreeMap<String, i32> {
+    settings::peek(|s| s.column_widths[pane.min(1)].clone())
+}
+
+/// The user has dragged the edges of these.
+pub fn set_widths(pane: usize, new: impl IntoIterator<Item = (String, i32)>) {
+    settings::update(Change::Views, |s| s.column_widths[pane.min(1)].extend(new));
+}
+
+/// The columns as at first: which ones and their order for all that `loc` uses, and the widths of the pane (`None`: both).
+pub fn reset_columns(loc: Option<&Location>, pane: Option<usize>) {
+    settings::update(Change::Views, |s| {
+        (0..2).filter(|n| pane.is_none_or(|p| p == *n)).for_each(|n| s.column_widths[n].clear());
+    });
+    update(loc, |v| v.columns = ColumnLayout::default());
+}
+
 /// Change one option by its id.
 pub fn set(loc: &Location, id: &str, value: &str) {
     update(Some(loc), |v| {
@@ -354,7 +372,6 @@ pub(crate) fn read(kf: &KeyFile, group: &str) -> Option<(String, Own)> {
     if let Some(shown) = split(kf, group, "columns") {
         *view.columns.list_mut(!place.starts_with("local|")) = shown;
     }
-    view.columns.widths = ColumnLayout::parse_widths(split(kf, group, "column-widths").unwrap_or_default());
     Some((place, Own { view, subfolders: kf.boolean(group, "subfolders").unwrap_or(false) }))
 }
 
@@ -368,7 +385,6 @@ pub(crate) fn write(kf: &KeyFile, group: &str, place: &str, own: &Own) {
     let c = &own.view.columns;
     list("column-order", &c.order);
     list("columns", c.list(!place.starts_with("local|")));
-    list("column-widths", &c.width_list());
 }
 
 // ---- groups ------------------------------------------------------------------------------------

@@ -232,7 +232,7 @@ QWidget *SettingsDialog::columnsPage() {
         auto fill = [list, remote](const QString &select) {
             const QSignalBlocker block(list);
             list->clear();
-            for (const QString &line : take(shellship_columns(0, remote)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            for (const QString &line : take(shellship_columns(0, remote, 0)).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
                 const QStringList f = line.split(QLatin1Char('\t'));
                 if (f.size() < 3 || f[0] == QLatin1String("name"))
                     continue;

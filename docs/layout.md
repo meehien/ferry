@@ -41,6 +41,7 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 
 - ☰ is at the end of the toolbar, also while there is a menu bar. The title bar has it when the toolbar is hidden.
 - The icon of the program is as large as the icons beside it, or as the text in the menu bar.
+- The line between two columns of a list is the right edge of the column on its left. It stays below the pointer, and the column on its right gives the room.
 - "+" is beside the last tab. When the tabs need all the room, it is at the end of the row.
 
 ## When there is no room

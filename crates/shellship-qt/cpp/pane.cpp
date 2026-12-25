@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <utility>
 
 #include "bridge.h"
 #include "layout.h"
@@ -125,6 +126,13 @@ Pane::Pane(QWidget *parent) : QWidget(parent) {
     });
 }
 
+void Pane::setSide(int side) {
+    if (std::exchange(m_side, side) == side)
+        return;
+    for (TabView *t : tabs())
+        t->applyColumns();
+}
+
 void Pane::placeAdd() {
     if (!m_add)
         return;
@@ -182,6 +190,7 @@ TabView *Pane::openTab(const QString &encoded) {
 
 void Pane::adopt(TabView *v, int index) {
     m_stack->addWidget(v);
+    v->applyColumns();
     const int i = m_tabs->insertTab(index, QString());
     m_tabs->setTabData(i, QVariant::fromValue<QObject *>(v));
     connect(v, &TabView::changed, this, [this, v] {

@@ -130,6 +130,8 @@ impl Ctx {
     pub fn swap(&self) {
         self.panes.borrow_mut().swap(0, 1);
         self.active.set(1 - self.active.get());
+        // The widths of the columns belong to the side.
+        self.all_tabs().iter().for_each(|t| t.apply_columns());
         self.arrange();
         self.activate(self.active.get());
         self.active_pane().focus();
@@ -441,6 +443,7 @@ impl Pane {
                 }
                 glib::idle_add_local_once(move || {
                     p.activate();
+                    t.apply_columns();
                     t.update_status();
                 });
             }
@@ -571,7 +574,7 @@ pub struct Tab {
     col_actions: gio::SimpleActionGroup,
     /// apply_columns() is moving columns: not a user reorder.
     applying_columns: Cell<bool>,
-    /// A width or order save is already scheduled.
+    /// The order is already going to be saved.
     columns_save_pending: Cell<bool>,
     pathbar: gtk::Box,
     stack: gtk::Stack,
@@ -1487,8 +1490,8 @@ impl Tab {
         let reset = gio::SimpleAction::new("reset", None);
         let weak = Rc::downgrade(self);
         reset.connect_activate(move |_, _| {
-            let Some(loc) = weak.upgrade().map(|t| t.loc.borrow().clone()) else { return };
-            views::update(Some(&loc), |v| v.columns = settings::ColumnLayout::default());
+            let Some((loc, side)) = weak.upgrade().map(|t| (t.loc.borrow().clone(), t.side())) else { return };
+            views::reset_columns(Some(&loc), Some(side));
         });
         self.col_actions.add_action(&reset);
         self.cv.insert_action_group("cols", Some(&self.col_actions));
@@ -1503,16 +1506,7 @@ impl Tab {
                 t.save_columns_later();
             }
         });
-        for (_, col) in &self.cols {
-            let weak = Rc::downgrade(self);
-            col.connect_fixed_width_notify(move |_| {
-                if let Some(t) = weak.upgrade()
-                    && !t.applying_columns.get()
-                {
-                    t.save_columns_later();
-                }
-            });
-        }
+        self.wire_edges();
         // A click on a header.
         if let Some(sorter) = self.cv.sorter() {
             let weak = Rc::downgrade(self);
@@ -1548,6 +1542,60 @@ impl Tab {
         });
     }
 
+    /// The lines between the titles of the columns are dragged as `arrange` says. GTK would move the other edge, because the
+    /// names take the rest of the width.
+    fn wire_edges(self: &Rc<Self>) {
+        let over = gtk::EventControllerMotion::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak = Rc::downgrade(self);
+        over.connect_motion(move |_, x, y| {
+            let Some((t, head)) = weak.upgrade().and_then(|t| t.cv.first_child().map(|h| (t, h))) else { return };
+            head.set_cursor_from_name(t.edge_at(x, y).map(|_| "col-resize"));
+        });
+        self.cv.add_controller(over);
+        let drag = gtk::GestureDrag::builder().button(gdk::BUTTON_PRIMARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let edge = Rc::new(RefCell::new(None));
+        let (weak, e) = (Rc::downgrade(self), edge.clone());
+        drag.connect_drag_begin(move |g, x, y| {
+            let found = weak.upgrade().and_then(|t| t.edge_at(x, y));
+            g.set_state(if found.is_some() { gtk::EventSequenceState::Claimed } else { gtk::EventSequenceState::Denied });
+            e.replace(found);
+        });
+        let (weak, e) = (Rc::downgrade(self), edge.clone());
+        drag.connect_drag_update(move |_, by, _| {
+            let (Some(t), Some([(a, wa), (b, wb)])) = (weak.upgrade(), e.borrow().clone()) else { return };
+            let is_name = |c: &gtk::ColumnViewColumn| t.col("name") == Some(c);
+            let least = |c| if is_name(c) { layout::chars(16) } else { arrange::COLUMN_LEAST };
+            let (left, right) = arrange::column_edge((wa, least(&a)), (wb, least(&b)), by.round() as i32);
+            for (c, w) in [(a, left), (b, right)] {
+                if !is_name(&c) {
+                    c.set_fixed_width(w);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| {
+            let (Some(t), Some(both)) = (weak.upgrade(), edge.take()) else { return };
+            let of = |c: &gtk::ColumnViewColumn| t.cols.iter().find(|(id, x)| *id != "name" && x == c).map(|(id, _)| (id.to_string(), c.fixed_width()));
+            views::set_widths(t.side(), both.iter().filter_map(|(c, _)| of(c)));
+        });
+        self.cv.add_controller(drag);
+    }
+
+    /// The columns on both sides of the line at this place of the titles, with their widths.
+    fn edge_at(&self, x: f64, y: f64) -> Option<[(gtk::ColumnViewColumn, i32); 2]> {
+        let head = self.cv.first_child().filter(|h| y < f64::from(h.height()))?;
+        let titles = std::iter::successors(head.first_child(), |c| c.next_sibling()).filter(|c| c.is_mapped());
+        let columns = self.cv.columns();
+        let shown = (0..columns.n_items()).filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>()).filter(|c| c.is_visible());
+        let all: Vec<_> = titles.zip(shown).filter_map(|(t, c)| Some((c, t.compute_bounds(&self.cv)?))).collect();
+        all.windows(2).find(|w| (x - f64::from(w[1].1.x())).abs() <= 5.0).map(|w| [0, 1].map(|n| (w[n].0.clone(), w[n].1.width().round() as i32)))
+    }
+
+    /// 0: in the left or upper pane.
+    fn side(&self) -> usize {
+        self.pane.borrow().upgrade().map_or(0, |p| p.index())
+    }
+
     fn col(&self, id: &str) -> Option<&gtk::ColumnViewColumn> {
         self.cols.iter().find(|(i, _)| *i == id).map(|(_, c)| c)
     }
@@ -1557,6 +1605,7 @@ impl Tab {
     /// room: without it the columns at the end give way.
     fn apply_columns(&self) {
         let wanted = self.look.view.borrow().columns.clone();
+        let widths = views::widths(self.side());
         let remote = self.loc.borrow().server().is_some();
         self.applying_columns.set(true);
         let columns = self.cv.columns();
@@ -1568,7 +1617,7 @@ impl Tab {
                 self.cv.insert_column(pos as u32, col);
             }
             // Dragged widths, else the built-in ones (so Reset restores them).
-            let width = wanted.widths.get(id.as_str()).copied().or(default_width(id));
+            let width = widths.get(id.as_str()).copied().or(default_width(id));
             if let Some(w) = width.filter(|w| col.fixed_width() != *w) {
                 col.set_fixed_width(w);
             }
@@ -1584,7 +1633,7 @@ impl Tab {
         self.applying_columns.set(false);
     }
 
-    /// Save the order and widths shortly after a drag ends (both fire many times).
+    /// Save the order shortly after a drag ends (it fires many times).
     fn save_columns_later(self: &Rc<Self>) {
         if self.columns_save_pending.replace(true) {
             return;
@@ -1601,20 +1650,13 @@ impl Tab {
             if order.len() != t.cols.len() {
                 return; // mid-move
             }
-            let widths: std::collections::BTreeMap<String, i32> = t
-                .cols
-                .iter()
-                .filter(|(id, c)| *id != "name" && c.fixed_width() > 0 && Some(c.fixed_width()) != default_width(id))
-                .map(|(id, c)| (id.to_string(), c.fixed_width()))
-                .collect();
             let current = t.view().columns;
-            if current.full_order() == order && current.widths == widths {
+            if current.full_order() == order {
                 return;
             }
             let loc = t.loc.borrow().clone();
             views::update(Some(&loc), |v| {
                 v.columns.order = order;
-                v.columns.widths = widths;
             });
         });
     }
@@ -2104,7 +2146,7 @@ fn name_column(cells: &Cells) -> gtk::ColumnViewColumn {
         }
     });
     let sorter = gtk::CustomSorter::new(|a, b| fmt::natural(&entry(a).name, &entry(b).name).into());
-    gtk::ColumnViewColumn::builder().title("Name").factory(&factory).expand(true).resizable(true).sorter(&sorter).build()
+    gtk::ColumnViewColumn::builder().title("Name").factory(&factory).expand(true).resizable(false).sorter(&sorter).build()
 }
 
 fn text_column(
@@ -2133,7 +2175,7 @@ fn text_column(
         let e = entry(&obj);
         l.set_label(&if e.is_header() { String::new() } else { text(&e) });
     });
-    let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width.unwrap_or(-1)).resizable(true).build();
+    let col = gtk::ColumnViewColumn::builder().title(title).factory(&factory).fixed_width(width.unwrap_or(-1)).resizable(false).build();
     if let Some(order) = order {
         // Ties fall back to the name, so the order is stable.
         col.set_sorter(Some(&gtk::CustomSorter::new(move |a, b| {

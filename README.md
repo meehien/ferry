@@ -8,7 +8,7 @@ A fast, dual-pane SFTP/SCP file manager for Linux, Windows and macOS, written in
 
 ## What it does
 - **Layout:** two panes with tabs (list, icon and column views, with a ".." row for the enclosing folder) and several servers open at once. Window controls follow the desktop's settings on KDE and GNOME.
-- **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set.
+- **List columns:** Size, Modified, Created, Accessed, Kind, Extension, Tags, Permissions, Octal, Owner, Group and Owner:Group. Choose and order them in Settings > Columns, by dragging headers, or from a header's right-click menu; local folders and servers each have their own set. The line between two titles changes the width of the column on its left, and each pane has its own widths.
 - **Groups:** a list can be grouped by kind, date or size (View > Group By). A click on the title of a group closes or opens it, as well as Space on the keyboard.
 - **View options (Ctrl+J):** view, order, groups, folders first, hidden files, sizes of folders, row height and columns. They are the same for all folders until a folder gets its own, with or without its subfolders. A button returns it to the general options, and Apply to All Folders makes the options of this folder the general ones. A click on a header changes the order only in that tab.
 - **Look:** dark by default, with themes (ShellShip Dark, Flat, Midnight, Light, Nord, Automatic), an accent colour, a colour for each part of the window and a text size for the lists.

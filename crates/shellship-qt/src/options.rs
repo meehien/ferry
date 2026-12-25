@@ -124,6 +124,17 @@ pub extern "C" fn shellship_new_tab_place(tabs: i32, start: i32, end: i32, width
     arrange::new_tab((tabs >= 0).then_some(tabs), start, end, width, gap)
 }
 
+/// The width of the column on the left of a line that is dragged by `by`; the one on the right has the rest of both.
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_column_edge(left: i32, left_least: i32, right: i32, right_least: i32, by: i32) -> i32 {
+    arrange::column_edge((left, left_least), (right, right_least), by).0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shellship_column_least() -> i32 {
+    arrange::COLUMN_LEAST
+}
+
 /// The tabs of this theme share the whole width of their pane.
 #[unsafe(no_mangle)]
 pub extern "C" fn shellship_wide_tabs() -> bool {

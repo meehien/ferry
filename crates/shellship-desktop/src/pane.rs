@@ -1,8 +1,10 @@
 //! One of the two panes: its tabs, and what the interface draws of them.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use shellship_model::arrange;
 use shellship_model::settings::{self, ColumnLayout};
 use shellship_model::tablook::{self, Look};
 use shellship_model::vfs::Location;
@@ -23,7 +25,7 @@ pub struct Pane {
     size: Cell<(f32, f32)>,
     ticks: Cell<(i32, i32)>,
     /// While a column gets another width.
-    widening: RefCell<Option<(String, f32)>>,
+    widening: RefCell<BTreeMap<String, f32>>,
     /// The tab that was drawn last.
     drawn: Cell<usize>,
     last: RefCell<ui::Pane>,
@@ -36,10 +38,6 @@ fn text_size() -> f32 {
 
 /// The name is never narrower.
 const NAME: f32 = 16.0;
-
-/// The other columns.
-const NARROW: f32 = 40.0;
-const WIDE: f32 = 600.0;
 
 fn usual_width(id: &str) -> f32 {
     CHARACTER * match id {
@@ -167,18 +165,27 @@ impl Pane {
         (((self.size.get().0 - BAR) / 116.0).floor() as isize).max(1)
     }
 
-    /// The left edge of a column is dragged; at the end the width is kept.
-    pub fn widen(&self, id: &str, width: f32, end: bool) {
-        let width = width.clamp(NARROW, WIDE);
+    /// The line before column `at` was dragged by so much; at the end the widths are kept.
+    pub fn widen(&self, at: usize, by: f32, end: bool) {
         if end {
-            self.widening.replace(None);
-            views::update(Some(&self.tab().loc()), |v| {
-                v.columns.widths.insert(id.into(), width as i32);
-            });
-        } else {
-            self.widening.replace(Some((id.into(), width)));
+            views::set_widths(self.side(), self.widening.take().into_iter().map(|(id, w)| (id, w.round() as i32)));
+        } else if let [a, b] = &self.last.borrow().columns.iter().skip(at.saturating_sub(1)).take(2).collect::<Vec<_>>()[..] {
+            let name = |id: &str| id == "name";
+            let of = |c: &ui::Column| if name(&c.id) { (self.tab().name_width.get() as i32, (NAME * CHARACTER) as i32) } else { (c.width.round() as i32, arrange::COLUMN_LEAST) };
+            let (left, right) = arrange::column_edge(of(a), of(b), by.round() as i32);
+            let mut now = self.widening.borrow_mut();
+            for (c, w) in [(a, left), (b, right)] {
+                if !name(&c.id) {
+                    now.insert(c.id.to_string(), w as f32);
+                }
+            }
         }
         app().change(PANES);
+    }
+
+    /// 0: the left or upper one.
+    fn side(&self) -> usize {
+        app().panes().iter().position(|p| std::ptr::eq(&**p, self)).unwrap_or(0)
     }
 
     /// The title of a column was dropped at `x` of the row of titles.
@@ -205,11 +212,12 @@ impl Pane {
         let view = tab.view.borrow();
         let c = &view.columns;
         let remote = tab.loc().server().is_some();
+        let widths = views::widths(self.side());
         let mut left = self.size.get().0 - BAR;
         let mut out = Vec::new();
         for id in std::iter::once("name".to_string()).chain(c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote))) {
-            let now = self.widening.borrow().as_ref().filter(|w| w.0 == id).map(|w| w.1);
-            let width = now.unwrap_or_else(|| c.widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).clamp(NARROW, WIDE);
+            let now = self.widening.borrow().get(&id).copied();
+            let width = now.unwrap_or_else(|| widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).max(arrange::COLUMN_LEAST as f32);
             // Those at the end give way first.
             if id != "name" {
                 if left - width < NAME * CHARACTER {

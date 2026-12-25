@@ -165,7 +165,7 @@ crates/shellship-qt/src/layout.rs	unsafe: 6
 crates/shellship-qt/src/log.rs	unsafe: 18
 crates/shellship-qt/src/more.rs	unsafe: 80
 crates/shellship-qt/src/ops.rs	unsafe: 131
-crates/shellship-qt/src/options.rs	unsafe: 81
+crates/shellship-qt/src/options.rs	unsafe: 86
 crates/shellship-qt/src/sums.rs	unsafe: 18
 crates/shellship-qt/src/tabs.rs	unsafe: 30
 crates/shellship-qt/src/toolbar.rs	unsafe: 39

@@ -111,6 +111,7 @@ MainWindow::MainWindow(const QStringList &open, QWidget *parent) : QMainWindow(p
     m_split->setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
         m_panes[i] = new Pane(m_split);
+        m_panes[i]->setSide(i);
         m_split->addWidget(m_panes[i]);
         connect(m_panes[i], &Pane::activated, this, &MainWindow::activate);
         connect(m_panes[i], &Pane::newTabMenuOpens, this, &MainWindow::fillNewTabMenu);
@@ -1241,6 +1242,8 @@ void MainWindow::swapPanes() {
     const QList<int> sizes = m_split->sizes();
     m_split->insertWidget(0, m_panes[1]);
     std::swap(m_panes[0], m_panes[1]);
+    for (int i = 0; i < 2; ++i)
+        m_panes[i]->setSide(i);
     m_split->setSizes(sizes);
     if (TabView *t = activeTab())
         t->focusList();

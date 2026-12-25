@@ -37,10 +37,11 @@ fn change(id: u64, f: impl FnOnce(&mut settings::ColumnLayout)) {
 
 /// Every column in the saved order: "id\ttitle\tshown (1/0)\twidth (0: default)".
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_columns(id: u64, remote: bool) -> *mut c_char {
+pub extern "C" fn shellship_columns(id: u64, remote: bool, pane: u32) -> *mut c_char {
+    let widths = views::widths(pane as usize);
     let c = browser(id).map_or_else(|| settings::get().view, |b| views::Tab::default().view(&b.location())).columns;
     let title = |id: &str| settings::ColumnLayout::ALL.iter().find(|(k, _)| *k == id).map_or_else(|| id.to_string(), |(_, t)| t.to_string());
-    let lines: Vec<String> = c.full_order().iter().map(|id| format!("{id}\t{}\t{}\t{}", title(id), u8::from(c.shows(id, remote)), c.widths.get(id).copied().unwrap_or(0))).collect();
+    let lines: Vec<String> = c.full_order().iter().map(|id| format!("{id}\t{}\t{}\t{}", title(id), u8::from(c.shows(id, remote)), widths.get(id).copied().unwrap_or(0))).collect();
     out(lines.join("\n"))
 }
 
@@ -64,17 +65,16 @@ pub unsafe extern "C" fn shellship_column_order(id: u64, shown: *const c_char, r
     change(id, |c| c.arrange(&shown, remote));
 }
 
+/// The user has dragged these in a pane: "id\twidth" per line.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn shellship_column_width(id: u64, column: *const c_char, width: i32) {
-    let column = unsafe { arg(column) };
-    change(id, |c| {
-        c.widths.insert(column, width);
-    });
+pub unsafe extern "C" fn shellship_column_widths(pane: u32, widths: *const c_char) {
+    let new = unsafe { lines(widths) };
+    views::set_widths(pane as usize, new.iter().filter_map(|l| l.split_once('\t')).filter_map(|(id, w)| Some((id.to_string(), w.parse().ok()?))));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_columns_reset(id: u64) {
-    change(id, |c| *c = Default::default());
+pub extern "C" fn shellship_columns_reset(id: u64, pane: u32) {
+    views::reset_columns(browser(id).map(|b| b.location()).as_ref(), Some(pane as usize));
 }
 
 // ---- tags --------------------------------------------------------------------------------------

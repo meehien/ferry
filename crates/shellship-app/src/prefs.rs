@@ -531,7 +531,7 @@ fn columns_page() -> adw::PreferencesPage {
         .title("List View Columns")
         .build();
     let reset = gtk::Button::builder().label("Reset").valign(gtk::Align::Center).css_classes(["flat"]).build();
-    reset.connect_clicked(|_| views::update(None, |v| v.columns = settings::ColumnLayout::default()));
+    reset.connect_clicked(|_| views::reset_columns(None, None));
     group.set_header_suffix(Some(&reset));
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     group.add(&list);

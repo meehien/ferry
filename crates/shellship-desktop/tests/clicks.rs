@@ -8,6 +8,8 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
+mod common;
+
 fn press(s: &Stage, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
     stage::point(&s.window, x, y);
@@ -538,4 +540,48 @@ fn hover_texts(s: &Stage) {
     heard(&Event::CursorMoved { device_id, position: PhysicalPosition::new(f64::from(x), f64::from(y) + 300.0) });
     assert!(!tip().get_shown());
     stage::clear();
+}
+
+/// The line between two columns is the right edge of the one on its left and stays below the pointer. Only these two
+/// change, and only in this pane. (Its own process: a program has one window.)
+#[test]
+fn the_edge_of_a_column() {
+    let run = |test: &str| common::run_parts(test, &["1".into()], &[]).remove(0).1;
+    let out = run("edges");
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+#[ignore = "started by the_edge_of_a_column"]
+fn edges() {
+    if std::env::var_os("PART").is_none() {
+        return;
+    }
+    let s = stage::open(1800.0, 800.0, 1.0);
+    let _ = s.draw();
+    // Where each title begins, and where the last one ends.
+    let heads = |pane: usize| -> Vec<(String, f32, f32)> {
+        let head = common::below(&app().ui.root_element(), "Heads").remove(pane);
+        let all = head.query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+        all.iter().map(|b| (b.accessible_label().unwrap().to_string(), b.absolute_position().x, b.size().width)).collect()
+    };
+    let y = button("Size").absolute_position().y + 10.0;
+    for (at, by) in [(2, 30.0), (2, -20.0), (1, 25.0), (1, 2000.0)] {
+        for pane in 0..2 {
+            let (before, other) = (heads(pane), heads(1 - pane));
+            drag(&s, (before[at].1, y), (before[at].1 + by, y));
+            let _ = s.draw();
+            let after = heads(pane);
+            assert_eq!(heads(1 - pane), other, "the other pane stays as it is");
+            let moved = after[at].1 - before[at].1;
+            assert!(if by > 1000.0 { after[at].2 == shellship_model::arrange::COLUMN_LEAST as f32 } else { (moved - by).abs() <= 1.0 }, "the line went {moved} and the pointer {by}");
+            for (n, (a, b)) in before.iter().zip(&after).enumerate() {
+                let wider = if n + 1 == at { moved } else if n == at { -moved } else { 0.0 };
+                assert!((b.2 - a.2 - wider).abs() <= 1.0, "{} from {} to {} at line {at}", a.0, a.2, b.2);
+            }
+        }
+    }
+    // Both are kept, each for its side.
+    let [left, right] = [0, 1].map(shellship_model::views::widths);
+    assert!(!left.is_empty() && !right.is_empty());
 }

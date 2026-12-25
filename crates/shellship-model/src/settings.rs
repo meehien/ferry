@@ -233,14 +233,13 @@ impl Zone {
 }
 
 /// The list view's columns: left-to-right order, which show in local folders
-/// and which on servers, and widths the user dragged. Ids are those of
-/// `ColumnLayout::ALL`.
+/// and which on servers. Ids are those of `ColumnLayout::ALL`. Their widths
+/// belong to the pane, see `Settings::column_widths`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnLayout {
     pub order: Vec<String>,
     pub local: Vec<String>,
     pub remote: Vec<String>,
-    pub widths: BTreeMap<String, i32>,
 }
 
 impl ColumnLayout {
@@ -291,8 +290,8 @@ impl ColumnLayout {
     }
 
     /// In the settings file: "size:120".
-    pub(crate) fn width_list(&self) -> Vec<String> {
-        self.widths.iter().map(|(id, px)| format!("{id}:{px}")).collect()
+    pub(crate) fn width_list(widths: &BTreeMap<String, i32>) -> Vec<String> {
+        widths.iter().map(|(id, px)| format!("{id}:{px}")).collect()
     }
 
     pub(crate) fn parse_widths(list: Vec<String>) -> BTreeMap<String, i32> {
@@ -349,7 +348,6 @@ impl Default for ColumnLayout {
             order: Self::ALL.iter().map(|(id, _)| id.to_string()).collect(),
             local: v(&["size", "modified", "kind"]),
             remote: v(&["size", "modified", "permissions", "owner"]),
-            widths: BTreeMap::new(),
         }
     }
 }
@@ -420,6 +418,8 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     /// Syncs and searches with a name (saved.rs).
     pub saved: Vec<BTreeMap<String, String>>,
+    /// Widths of columns that the user dragged, for the left (or upper) pane and the other one.
+    pub column_widths: [BTreeMap<String, i32>; 2],
     /// What belongs to one connection: server label → id → value (see sites.rs).
     pub servers: BTreeMap<String, BTreeMap<String, String>>,
     /// Jobs running at once; more wait in the queue.
@@ -521,6 +521,7 @@ impl Default for Settings {
             folded: Vec::new(),
             workspaces: Vec::new(),
             saved: Vec::new(),
+            column_widths: Default::default(),
             servers: BTreeMap::new(),
             transfers_at_once: 3,
             transfer_retries: 10,
@@ -649,7 +650,10 @@ impl Settings {
         if let Some(remote) = strings("remote") {
             s.view.columns.remote = remote;
         }
-        s.view.columns.widths = ColumnLayout::parse_widths(strings("widths").unwrap_or_default());
+        // Both panes had the same widths before.
+        let left = strings("widths").unwrap_or_default();
+        let right = strings("widths-right").unwrap_or_else(|| left.clone());
+        s.column_widths = [left, right].map(ColumnLayout::parse_widths);
         s.folders = kf.groups().iter().filter(|g| g.starts_with("folder:")).filter_map(|g| crate::views::read(kf, g)).collect();
         // Version 2 made "show hidden files" the default (user, 2026-12-15):
         // files saved before then had it off by default, so turn it on once.
@@ -838,7 +842,9 @@ impl Settings {
         kf.set_string_list("columns", "order", &c.order.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("columns", "local", &c.local.iter().map(String::as_str).collect::<Vec<_>>());
         kf.set_string_list("columns", "remote", &c.remote.iter().map(String::as_str).collect::<Vec<_>>());
-        kf.set_string_list("columns", "widths", &c.width_list().iter().map(String::as_str).collect::<Vec<_>>());
+        for (key, widths) in ["widths", "widths-right"].iter().zip(&self.column_widths) {
+            kf.set_string_list("columns", key, &ColumnLayout::width_list(widths).iter().map(String::as_str).collect::<Vec<_>>());
+        }
         for (i, (place, own)) in self.folders.iter().enumerate() {
             crate::views::write(&kf, &format!("folder:{}", i + 1), place, own);
         }
@@ -1056,7 +1062,8 @@ mod tests {
         s.view.columns.order = vec!["size".into(), "name".into(), "owner".into()];
         s.view.columns.local = vec![];
         s.view.columns.set_shown("owner", true, false);
-        s.view.columns.widths.insert("size".into(), 120);
+        s.column_widths[0].insert("size".into(), 120);
+        s.column_widths[1].insert("kind".into(), 90);
         s.session = vec![(vec!["local|/".into()], 0), (vec!["local|/tmp".into(), "sftp|h||".into()], 1)];
         s.active_pane = 1;
         s.workspaces = vec![Workspace { name: "deploy".into(), panes: vec![(vec!["local|/x".into()], 0), (vec!["sftp|h||/srv".into(), "local|/".into()], 1)], active: 1 }];

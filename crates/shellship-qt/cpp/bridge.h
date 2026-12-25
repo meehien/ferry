@@ -322,12 +322,14 @@ char *shellship_forget_known_host(uint32_t line);
 
 // Columns, tags, workspaces.
 // `id`: of a tab, for the options its folder uses; 0 for the general ones.
-char *shellship_columns(uint64_t id, bool remote);
+char *shellship_columns(uint64_t id, bool remote, uint32_t pane);
 void shellship_column_show(uint64_t id, const char *column, bool remote, bool on);
 void shellship_column_move(uint64_t id, const char *column, bool remote, int32_t step);
 void shellship_column_order(uint64_t id, const char *shown, bool remote);
-void shellship_column_width(uint64_t id, const char *column, int32_t width);
-void shellship_columns_reset(uint64_t id);
+void shellship_column_widths(uint32_t pane, const char *widths); // "id\twidth" per line
+void shellship_columns_reset(uint64_t id, uint32_t pane);
+int32_t shellship_column_edge(int32_t left, int32_t left_least, int32_t right, int32_t right_least, int32_t by); // the new left width
+int32_t shellship_column_least(void);
 // How a tab's folder is shown, its groups, and the window with its options (views.rs).
 char *shellship_view(uint64_t id);
 void shellship_view_sort(uint64_t id, const char *column, bool descending);

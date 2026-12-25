@@ -1,5 +1,7 @@
 //! The actions of shellship-model's list (menus, shortcuts and toolbar), done.
 
+use std::rc::Rc;
+
 use shellship_model::actions::{self, Entry, Facts};
 use shellship_model::commands::{self, List};
 use shellship_model::favorite::Favorite;
@@ -395,7 +397,8 @@ pub fn head_menu(id: &str, at: (f32, f32)) {
             m.push(Item::new(label, change(Box::new(move |l| l.move_shown(&id, remote, step)))));
         }
     }
-    m.push(Item::new("Reset Columns", change(Box::new(|l| *l = ColumnLayout::default()))));
+    let (loc, side) = (t.loc(), usize::from(!Rc::ptr_eq(&t, &app().panes()[0].tab())));
+    m.push(Item::new("Reset Columns", move || views::reset_columns(Some(&loc), Some(side))));
     app().menus.open(m, at, 0.0, 0.0);
 }
 

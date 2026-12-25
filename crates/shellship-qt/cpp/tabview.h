@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QStringList>
 #include <QWidget>
+#include <optional>
 
 #include "filemodel.h"
 
@@ -28,6 +29,8 @@ public:
     ~TabView() override;
 
     quint64 id() const { return m_id; }
+    // As the settings say for the folder and the pane.
+    void applyColumns();
     QString encoded() const;
     QString device() const;
     QString display() const;
@@ -118,7 +121,6 @@ private:
     void onEvent(int kind, const QString &text);
     void rebuildPathBar();
     void setViewMode(ViewMode mode);
-    void applyColumns();
     void fitColumns();
     // Sort and filter again, with the titles of groups.
     void regroup();
@@ -154,7 +156,14 @@ private:
     QString m_free;
     QPushButton *m_retry = nullptr;
     QStringList m_keep;
-    QHash<QString, int> m_pendingWidths;
+    // The line between two columns that is dragged: the columns, their widths at first, and where it was pressed.
+    struct ColumnEdge {
+        int left = -1, right = -1, leftWidth = 0, rightWidth = 0, from = 0;
+    };
+    std::optional<ColumnEdge> edgeAt(int x) const;
+    bool headerEvent(QEvent *event);
+    int side() const;
+    std::optional<ColumnEdge> m_edge;
     ViewMode m_mode = List;
     bool m_active = false;
     bool m_applying = false;

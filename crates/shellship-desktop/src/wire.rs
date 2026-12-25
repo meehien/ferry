@@ -128,7 +128,7 @@ fn panes(a: &ui::Act) {
         touch(p);
         act::head_menu(&id, (x, y));
     });
-    on!(a, on_head_width, |p, id, w, end| app().panes()[n(p)].widen(&id, w, end));
+    on!(a, on_head_width, |p, at, by, end| app().panes()[n(p)].widen(n(at), by, end));
     on!(a, on_head_moved, |p, id, x| app().panes()[n(p)].move_column(&id, x));
     on!(a, on_pane_size, |p, w, h| app().panes()[n(p)].resized(w, h));
 

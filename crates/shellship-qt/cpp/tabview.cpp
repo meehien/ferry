@@ -32,6 +32,7 @@
 #include "hub.h"
 #include "layout.h"
 #include "look.h"
+#include "pane.h"
 #include "style.h"
 
 QHash<quint64, TabView *> TabView::s_tabs;
@@ -122,17 +123,8 @@ TabView::TabView(const QString &encoded, QWidget *parent) : QWidget(parent) {
         if (!m_applying)
             saveOrder();
     });
-    connect(h, &QHeaderView::sectionResized, this, [this](int logical, int, int size) {
-        if (m_applying || logical == FileModel::Name)
-            return;
-        // Saved when the drag ends (a moment without changes).
-        m_pendingWidths.insert(QString::fromLatin1(FileModel::columnId(logical)), size);
-        QTimer::singleShot(600, this, [this] {
-            for (auto it = m_pendingWidths.cbegin(); it != m_pendingWidths.cend(); ++it)
-                shellship_column_width(m_id, u8(it.key()).constData(), it.value());
-            m_pendingWidths.clear();
-        });
-    });
+    h->viewport()->setMouseTracking(true);
+    h->viewport()->installEventFilter(this);
     connect(h, &QHeaderView::sortIndicatorChanged, this, [this](int column, Qt::SortOrder order) {
         if (!m_applying)
             sortBy(QString::fromLatin1(FileModel::columnId(column)), order == Qt::DescendingOrder);
@@ -597,7 +589,7 @@ void TabView::applyColumns() {
     const int cw = m_view->fontMetrics().averageCharWidth();
     int visual = 0;
     m_wanted.clear();
-    for (const QString &line : take(shellship_columns(m_id, remote())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+    for (const QString &line : take(shellship_columns(m_id, remote(), side())).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList f = line.split(QLatin1Char('\t'));
         const int c = FileModel::columnFor(f.value(0));
         if (c < 0)
@@ -613,12 +605,79 @@ void TabView::applyColumns() {
         if (c == FileModel::Name) {
             h->setSectionResizeMode(c, QHeaderView::Stretch);
         } else {
-            h->setSectionResizeMode(c, QHeaderView::Interactive);
+            // Its edges are dragged as arrange.rs says: Qt would move the other edge, because the names take the rest.
+            h->setSectionResizeMode(c, QHeaderView::Fixed);
             h->resizeSection(c, width);
         }
     }
     m_applying = false;
     fitColumns();
+}
+
+// 0: the left or upper pane.
+int TabView::side() const {
+    for (QWidget *p = parentWidget(); p; p = p->parentWidget())
+        if (auto *pane = qobject_cast<Pane *>(p))
+            return pane->side();
+    return 0;
+}
+
+std::optional<TabView::ColumnEdge> TabView::edgeAt(int x) const {
+    const QHeaderView *h = m_view->header();
+    const int reach = qMax(4, h->style()->pixelMetric(QStyle::PM_HeaderGripMargin, nullptr, h));
+    int left = -1;
+    for (int v = 0; v < h->count(); ++v) {
+        const int c = h->logicalIndex(v);
+        if (h->isSectionHidden(c))
+            continue;
+        if (left >= 0 && qAbs(x - h->sectionViewportPosition(c)) <= reach)
+            return ColumnEdge{left, c, h->sectionSize(left), h->sectionSize(c), x};
+        left = c;
+    }
+    return {};
+}
+
+// The lines between the titles of the columns.
+bool TabView::headerEvent(QEvent *event) {
+    QHeaderView *h = m_view->header();
+    const auto type = event->type();
+    if (type == QEvent::Leave && !m_edge)
+        h->viewport()->unsetCursor();
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseMove && type != QEvent::MouseButtonRelease && type != QEvent::MouseButtonDblClick)
+        return false;
+    auto *e = static_cast<QMouseEvent *>(event);
+    const int x = e->position().toPoint().x();
+    if (type == QEvent::MouseMove && m_edge) {
+        const auto least = [this](int c) { return c == FileModel::Name ? m_view->fontMetrics().averageCharWidth() * 16 : shellship_column_least(); };
+        const int left = shellship_column_edge(m_edge->leftWidth, least(m_edge->left), m_edge->rightWidth, least(m_edge->right), x - m_edge->from);
+        for (const auto &[c, width] : {std::pair(m_edge->left, left), std::pair(m_edge->right, m_edge->leftWidth + m_edge->rightWidth - left)}) {
+            if (c == FileModel::Name)
+                continue;
+            h->resizeSection(c, width);
+            m_wanted.insert(c, width);
+        }
+        return true;
+    }
+    if (type == QEvent::MouseButtonRelease && m_edge) {
+        QStringList widths;
+        for (const int c : {m_edge->left, m_edge->right})
+            if (c != FileModel::Name)
+                widths << QString::fromLatin1(FileModel::columnId(c)) + QLatin1Char('\t') + QString::number(h->sectionSize(c));
+        m_edge.reset();
+        shellship_column_widths(side(), u8(widths.join(QLatin1Char('\n'))).constData());
+        return true;
+    }
+    const auto edge = e->buttons() == Qt::NoButton || e->button() == Qt::LeftButton ? edgeAt(x) : std::nullopt;
+    if (!edge) {
+        if (type == QEvent::MouseMove && h->viewport()->cursor().shape() == Qt::SplitHCursor)
+            h->viewport()->unsetCursor();
+        return false;
+    }
+    if (type == QEvent::MouseMove)
+        h->viewport()->setCursor(Qt::SplitHCursor);
+    else if (type == QEvent::MouseButtonPress)
+        m_edge = edge;
+    return true;
 }
 
 // The names keep some room: without it the columns at the end give way.
@@ -677,7 +736,7 @@ void TabView::headerMenu(const QPoint &pos) {
     }
     menu.addSeparator();
     connect(menu.addAction(tr("Reset Columns")), &QAction::triggered, this, [this] {
-        shellship_columns_reset(m_id);
+        shellship_columns_reset(m_id, side());
     });
     menu.exec(h->mapToGlobal(pos));
 }
@@ -922,6 +981,8 @@ void TabView::mousePressEvent(QMouseEvent *event) {
 }
 
 bool TabView::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_view->header()->viewport())
+        return headerEvent(event);
     if (watched == m_views) {
         if (event->type() == QEvent::Resize)
             m_empty->setGeometry(m_views->rect());
