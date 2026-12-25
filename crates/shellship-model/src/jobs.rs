@@ -478,6 +478,10 @@ fn running() -> usize {
 
 /// Start queued jobs while fewer than the limit run.
 fn schedule() {
+    // Nothing starts any more, so that one that waits would be the next for ever.
+    if CLOSING.get() {
+        return;
+    }
     let limit = settings::get().transfers_at_once.max(1) as usize;
     while running() < limit {
         let Some(next) = jobs().into_iter().find(|j| *j.state.borrow() == State::Queued) else { break };
@@ -912,6 +916,12 @@ pub fn quit() {
     }
     let at_work = WORK.0.lock().unwrap();
     let _ = WORK.1.wait_timeout_while(at_work, Duration::from_secs(2), |n| *n > 0);
+}
+
+/// After a test has closed the program.
+#[doc(hidden)]
+pub fn goes_on() {
+    CLOSING.set(false);
 }
 
 /// Parts of transfers that run now.
@@ -1586,6 +1596,16 @@ pub fn fraction(job: &Job) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transfer_that_comes_while_the_program_ends() {
+        crate::sites::tests::alone("", |_| {
+            quit();
+            let j = enqueue(Op::Copy, Vec::new(), None, false, None, Rules::default());
+            assert!(!j.live.get() && *j.state.borrow() == State::Queued);
+            goes_on();
+        });
+    }
 
     #[test]
     fn what_is_tried_again() {
