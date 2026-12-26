@@ -242,6 +242,9 @@ impl Sheet for ViewOptions {
 struct Workspaces(Cell<Option<usize>>, RefCell<String>);
 
 pub fn workspaces() {
+    if app().sheets.raise("workspaces") {
+        return;
+    }
     let o = super::show(Rc::new(Workspaces(Cell::default(), RefCell::default())), "name");
     o.select([0]);
 }
@@ -494,6 +497,9 @@ pub fn server(server: &Server) {
 }
 
 pub fn shortcuts() {
+    if app().sheets.raise("shortcuts") {
+        return;
+    }
     let mut f = facts("Keyboard Shortcuts".into(), "shortcuts");
     f.button = Some(("Change…", || super::settings::open("shortcuts")));
     for (title, all) in shellship_model::actions::shortcuts() {
@@ -701,6 +707,9 @@ impl Sheet for Copying {
 
 /// End the program, after a question while transfers run.
 pub fn quit() {
+    if !app().sheets.may_all_close() {
+        return;
+    }
     let question = jobs::quit_question().filter(|_| settings::peek(|s| s.confirm_quit));
     spawn_local(async move {
         if let Some((title, text)) = question

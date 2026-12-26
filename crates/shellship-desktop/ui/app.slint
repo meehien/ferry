@@ -58,8 +58,13 @@ export component SheetWindow inherits Window {
     in property <[Sheet]> sheets;
     in property <[Menu]> menus;
     in property <string> toast;
-    min-width: 560px;
-    min-height: 360px;
+    // As the first one says; a height of 0 is that of what is in it.
+    in property <length> least-width: 320px;
+    in property <length> least-height: 120px;
+    min-width: least-width;
+    min-height: least-height;
+    // It needs this height now.
+    callback needs(length);
     background: C.window;
     default-font-size: M.font;
     in property <bool> dark <=> C.dark;
@@ -84,7 +89,15 @@ export component SheetWindow inherits Window {
             width: root.width;
             height: root.height;
             background: i == 0 ? transparent : C.shade;
-            SheetView { s: s; whole: i == 0; room-width: parent.width; room-height: parent.height; }
+            SheetView {
+                s: s;
+                whole: i == 0;
+                room-width: parent.width;
+                room-height: parent.height;
+                property <length> own-height: i == 0 && s.height == 0 ? self.needed-height : 0;
+                init => { if (self.own-height > 0) { root.needs(self.own-height); } }
+                changed own-height => { if (self.own-height > 0) { root.needs(self.own-height); } }
+            }
         }
         Toast { width: root.width; height: root.height; text: root.toast; }
         if root.menus.length > 0: TouchArea {

@@ -211,6 +211,8 @@ pub enum Stand {
     Page,
     /// The same, with its buttons in the title bar.
     Reader,
+    /// Drawn as a page, and gone after one answer: where to connect to, or an icon.
+    Choice,
     /// Something is done with what is filled in.
     Task,
     /// The same, with settings only.
@@ -223,6 +225,18 @@ pub enum Stand {
     Popover,
     /// The program about itself.
     About,
+}
+
+impl Stand {
+    /// Where a window of this kind is. This is the only place that says it: a window can choose its kind, and nothing else.
+    /// What is looked at, set or worked with has a window of its own, and the main one stays in use beside it. What has to
+    /// be answered first, or is gone after one choice, is inside the window that asks.
+    pub(crate) const fn is_beside(self) -> bool {
+        match self {
+            Stand::Page | Stand::Reader | Stand::Task => true,
+            Stand::Choice | Stand::Form | Stand::Question | Stand::Palette | Stand::Popover | Stand::About => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

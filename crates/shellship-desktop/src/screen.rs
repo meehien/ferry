@@ -39,6 +39,15 @@ struct Beside {
     focus: Cell<i32>,
 }
 
+impl Beside {
+    fn dye(&self, t: &draw::Theme) {
+        dye(&self.ui, t);
+        if let (Some(bar), Some(text)) = (t.toolbar, t.text) {
+            self.ui.window().with_winit_window(|w| crate::system::dress_beside(w, t.dark, bar, text));
+        }
+    }
+}
+
 thread_local! {
     static WINDOW: RefCell<Option<Rc<Window>>> = const { RefCell::new(None) };
 }
@@ -128,21 +137,47 @@ impl Window {
         let b = Rc::new(Beside { id: s.id.clone(), ui: ui::SheetWindow::new()?, focus: Cell::new(s.focus_tick) });
         crate::wire::connect(&b.ui);
         b.ui.global::<ui::M>().set_mac(self.ui.get_mac());
-        if let Some(t) = &*self.colours.borrow() {
-            dye(&b.ui, t);
-        }
         let (w, main) = (b.ui.window(), self.ui.window());
-        w.set_size(slint::LogicalSize::new(s.width, s.height));
+        // One that has the height of its content says so in a moment.
+        let height = if s.height > 0.0 { s.height } else { 240.0 };
+        b.ui.set_least_width((s.width * 0.6).max(320.0));
+        b.ui.set_least_height(if s.height > 0.0 { (s.height * 0.5).max(240.0) } else { 120.0 });
+        w.set_size(slint::LogicalSize::new(s.width, height));
+        let (weak, asked) = (b.ui.as_weak(), Cell::new(0.0_f32));
+        b.ui.on_needs(move |height| {
+            let Some(ui) = weak.upgrade().filter(|_| (asked.replace(height) - height).abs() > 0.5) else { return };
+            let (w, most) = (ui.window(), window().screen_height() * 0.9);
+            let width = w.size().to_logical(w.scale_factor()).width;
+            w.set_size(slint::LogicalSize::new(width, height.min(most)));
+        });
         // In the middle of the main one, and in front of it.
         let (at, room, scale) = (main.position(), main.size(), main.scale_factor());
         let middle = |at: i32, room: u32, size: f32| at + (room as i32 - (size * scale) as i32) / 2;
-        w.set_position(slint::PhysicalPosition::new(middle(at.x, room.width, s.width), middle(at.y, room.height, s.height)));
+        w.set_position(slint::PhysicalPosition::new(middle(at.x, room.width, s.width), middle(at.y, room.height, height)));
         crate::start::beside(&b.ui, &b.id);
         b.ui.show()?;
-        b.ui.window().with_winit_window(crate::system::dress_beside);
+        if let Some(t) = &*self.colours.borrow() {
+            b.dye(t);
+        }
+        // The system makes the window, and with it the title bar, a little later.
+        let weak = Rc::downgrade(&b);
+        let _ = slint::spawn_local(async move {
+            let Some(b) = weak.upgrade() else { return };
+            if b.ui.window().winit_window().await.is_ok()
+                && let Some(t) = &*window().colours.borrow()
+            {
+                b.dye(t);
+            }
+        });
         self.front.replace(b.id.clone());
         self.beside.borrow_mut().push(b.clone());
         Ok(b)
+    }
+
+    /// Of the screen that this window is on.
+    fn screen_height(&self) -> f32 {
+        let of = |w: &winit::window::Window| w.current_monitor().map(|m| m.size().height as f32 / w.scale_factor() as f32);
+        self.ui.window().with_winit_window(of).flatten().unwrap_or(800.0)
     }
 
     fn sheet(&self, old: &ModelRc<ui::Sheet>, s: &draw::Sheet) -> ui::Sheet {
@@ -247,7 +282,7 @@ impl Screen for Window {
 
     fn theme(&self, t: &draw::Theme) {
         dye(&self.ui, t);
-        self.beside.borrow().iter().for_each(|b| dye(&b.ui, t));
+        self.beside.borrow().iter().for_each(|b| b.dye(t));
         self.colours.replace(Some(t.clone()));
     }
     fn caption(&self, text: &str) {

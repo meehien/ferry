@@ -81,10 +81,10 @@ fn on_one_screen() {
             let _ = stage.draw();
         }
         let (w, h, pixels) = stage.draw();
-        // The folder of the test has another name each time, which moves the rest of the path. The time changes as well.
+        // The folder of the test has another name each time, which moves the rest of the path. The time and the free space change as well.
         let path = Area::of(&common::below(&window().ui.root_element(), "PaneView")[0]).y;
         let texts: Vec<_> = common::below(&window().ui.root_element(), "Label").iter().map(|e| { let a = Area::of(e); (e.accessible_label().unwrap_or_default().to_string(), a) }).collect();
-        println!("\nSCREEN {scene} {w}x{h} {} {:?}", pixels.len(), texts.iter().filter(|(t, a)| !t.contains("stage-") && !t.contains(':') && !(path + 34.0..path + 62.0).contains(&a.y)).collect::<Vec<_>>());
+        println!("\nSCREEN {scene} {w}x{h} {} {:?}", pixels.len(), texts.iter().filter(|(t, a)| !t.contains("stage-") && !t.contains(':') && !t.contains(" available") && !(path + 34.0..path + 62.0).contains(&a.y)).collect::<Vec<_>>());
     }
 }
 

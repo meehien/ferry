@@ -45,7 +45,12 @@ impl Sheets {
         for s in all {
             let there = self.open.borrow().iter().find(|o| o.id == s.id).cloned();
             match there {
-                Some(o) => o.show(s),
+                Some(o) => {
+                    o.show(s);
+                    if s.beside {
+                        o.fit(s);
+                    }
+                }
                 None => {
                     let o = Shown::new(s, &self.menus);
                     self.open.borrow_mut().push(o.clone());
@@ -171,6 +176,8 @@ struct Shown {
     dialog: Frame,
     /// Closed by shellship-ui, not by the user.
     gone: Cell<bool>,
+    /// The height that its content has asked for.
+    fitted: Cell<i32>,
     toasts: adw::ToastOverlay,
     ctx: Rc<Ctx>,
     parts: Option<Parts>,
@@ -194,9 +201,8 @@ struct Parts {
     status: gtk::Label,
     spinner: adw::Spinner,
     wait: adw::Spinner,
-    /// Before and behind the title, and at the bottom.
+    /// Before the title, and at the bottom.
     start: Buttons,
-    end: Buttons,
     first: Buttons,
     below: Buttons,
     side: Option<Side>,
@@ -228,7 +234,7 @@ impl Shown {
             toasts.set_child(Some(&parts.arranged(s, &dialog)));
             (dialog, Some(parts))
         };
-        let me = Rc::new(Shown { id: s.id.clone(), over: s.over.clone(), stand: s.stand, dialog, gone: Cell::default(), toasts, ctx, parts });
+        let me = Rc::new(Shown { id: s.id.clone(), over: s.over.clone(), stand: s.stand, dialog, gone: Cell::default(), fitted: Cell::default(), toasts, ctx, parts });
         let c = me.ctx.clone();
         let close = move || {
             c.flush();
@@ -284,6 +290,16 @@ impl Shown {
             && s.height == 0.0
         {
             d.set_content_height(self.toasts.measure(gtk::Orientation::Vertical, s.width as i32).1);
+        }
+        // A window goes on to grow with it, e.g. when the facts about a file have come.
+        if let Frame::Window(w) = &self.dialog
+            && s.height == 0.0
+        {
+            let screen = w.surface().and_then(|s| s.display().monitor_at_surface(&s)).map_or(800, |m| m.geometry().height());
+            let need = self.toasts.measure(gtk::Orientation::Vertical, s.width as i32).1.min(look::highest(screen));
+            if need > self.fitted.replace(need) {
+                w.set_default_size(w.width().max(s.width as i32), need);
+            }
         }
     }
 
@@ -356,7 +372,7 @@ impl Parts {
         foot.0.append(&foot.2.widget);
         foot.0.set_visible(false);
         // Where the main button is as narrow as one with a picture.
-        let narrow = matches!(s.stand, Stand::Form | Stand::Reader) || s.stand == Stand::Page && s.height == 0.0 && !s.table;
+        let narrow = matches!(s.stand, Stand::Form | Stand::Reader) || matches!(s.stand, Stand::Page | Stand::Choice) && s.height == 0.0 && !s.table;
         Parts {
             title: adw::WindowTitle::new(&s.title, ""),
             text: OnceCell::new(),
@@ -372,7 +388,6 @@ impl Parts {
             status: gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).selectable(s.beside).visible(false).build(),
             spinner: adw::Spinner::builder().width_request(layout::lines(1)).height_request(layout::lines(1)).visible(false).build(),
             start: Buttons::new(ctx, narrow),
-            end: Buttons::new(ctx, narrow),
             first: Buttons::new(ctx, narrow),
             below: Buttons::new(ctx, narrow),
             side: s.side.is_some().then(|| Side::new(s, dialog)),
@@ -409,7 +424,7 @@ impl Parts {
                 all.append(&self.below.widget);
                 all.upcast()
             }
-            Stand::Page | Stand::Reader | Stand::Task | Stand::Form | Stand::About => self.window(s, dialog),
+            Stand::Page | Stand::Choice | Stand::Reader | Stand::Task | Stand::Form | Stand::About => self.window(s, dialog),
         }
     }
 
@@ -437,14 +452,8 @@ impl Parts {
 
     fn window(&self, s: &draw::Sheet, dialog: &Frame) -> gtk::Widget {
         let bar = adw::HeaderBar::builder().title_widget(&self.title).build();
-        let task = matches!(s.stand, Stand::Task | Stand::Form);
-        if task {
-            // It has a button for that.
-            bar.set_show_end_title_buttons(false);
-        }
         bar.pack_start(&self.start.widget);
         bar.pack_start(&self.head.widget);
-        bar.pack_end(&self.end.widget);
         if !s.info.is_empty() {
             bar.pack_end(&layout::hint(&s.info));
         }
@@ -463,10 +472,9 @@ impl Parts {
         let body = if page && !s.rows.is_empty() {
             self.find.set_margin_bottom(layout::units(2));
             form.append(&self.find);
-            let buttons = whole && !task;
-            let edge = layout::units(if buttons { 3 } else { 2 });
-            form.set_margin_top(if buttons { edge } else { layout::units(4) });
-            form.set_margin_bottom(if buttons { 0 } else { layout::units(4) });
+            let edge = layout::units(if whole { 3 } else { 2 });
+            form.set_margin_top(if whole { edge } else { layout::units(4) });
+            form.set_margin_bottom(if whole { 0 } else { layout::units(4) });
             form.set_margin_start(edge);
             form.set_margin_end(edge);
             self.rows.set_vexpand(true);
@@ -479,7 +487,7 @@ impl Parts {
             body
         };
         form.append(&self.form.widget);
-        let form: gtk::Widget = if page && (task || !whole) { adw::Clamp::builder().child(&form).build().upcast() } else { form.upcast() };
+        let form: gtk::Widget = if page && !whole { adw::Clamp::builder().child(&form).build().upcast() } else { form.upcast() };
         if let Some(pages) = pages {
             bar.set_title_widget(Some(&adw::ViewSwitcher::builder().stack(pages).policy(adw::ViewSwitcherPolicy::Wide).build()));
             body.append(pages);
@@ -505,10 +513,7 @@ impl Parts {
         // Beside a list the buttons are all for what is shown.
         let beside = self.side.as_ref().is_some_and(|side| side.pages.is_none());
         let line = if beside { layout::bottom(&[space.upcast_ref()], &[first, below]) } else { layout::bottom(&[self.foot.0.upcast_ref(), first, space.upcast_ref()], &[below]) };
-        if task {
-            line.set_margin_top(0);
-            line.set_margin_bottom(layout::units(2));
-        } else if whole {
+        if whole {
             line.set_margin_top(layout::units(2));
             [gtk::Box::set_margin_bottom, gtk::Box::set_margin_start, gtk::Box::set_margin_end].iter().for_each(|side| side(&line, layout::units(3)));
         }
@@ -630,20 +635,17 @@ impl Parts {
     }
 
     fn buttons(&self, s: &draw::Sheet, stand: Stand) {
-        let strong = |b: &Btn| b.kind != BtnKind::Plain;
         let of = |all: &[Btn], f: &dyn Fn(&Btn) -> bool| all.iter().filter(|b| f(b)).cloned().collect::<Vec<_>>();
-        let (start, end, first, below) = match stand {
-            _ if s.beside => (s.left.clone(), Vec::new(), Vec::new(), of(&s.right, &|b| !closes(b))),
-            // The dialog closes itself.
-            Stand::Reader => (s.left.clone(), of(&s.right, &|b| !closes(b)), Vec::new(), Vec::new()),
-            Stand::Page => (Vec::new(), Vec::new(), s.left.clone(), of(&s.right, &|b| !closes(b))),
-            Stand::Task | Stand::Form => (of(&s.right, &closes), of(&s.right, &strong), Vec::new(), [s.left.clone(), of(&s.right, &|b| !closes(b) && !strong(b))].concat()),
-            Stand::Question => (Vec::new(), Vec::new(), Vec::new(), s.right.clone()),
-            Stand::Popover => (Vec::new(), Vec::new(), Vec::new(), s.left.clone()),
+        let (start, first, below) = match stand {
+            // Above a long text there are only signs.
+            _ if s.beside && is_text(s) => (s.left.clone(), Vec::new(), of(&s.right, &|b| !closes(b))),
+            // What is done stands at the bottom right, as in the other versions. The title bar has the button that closes it.
+            Stand::Page | Stand::Choice | Stand::Reader | Stand::Task | Stand::Form => (Vec::new(), s.left.clone(), of(&s.right, &|b| !closes(b))),
+            Stand::Question => (Vec::new(), Vec::new(), s.right.clone()),
+            Stand::Popover => (Vec::new(), Vec::new(), s.left.clone()),
             Stand::Palette | Stand::About => return,
         };
         self.start.show(&start);
-        self.end.show(&end);
         self.first.show(&first.iter().map(worded).collect::<Vec<_>>());
         self.below.show(&below.iter().map(worded).collect::<Vec<_>>());
         if stand == Stand::Question {

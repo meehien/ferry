@@ -21,7 +21,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSAppleEventManager, NSPoint, NSRect, NSSize, NSString, NSUserDefaults, ns_string};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::winit_030::winit::window::Window;
+use slint::winit_030::winit::window::{Theme, Window};
 use slint::{ComponentHandle, LogicalPosition};
 
 use crate::screen::window as screen;
@@ -371,8 +371,14 @@ fn single(e: &NSEvent) -> *mut NSEvent {
     new.map_or_else(|| std::ptr::from_ref(e).cast_mut(), Retained::autorelease_ptr)
 }
 
-/// macOS has nothing else in the title bar of a window beside the main one.
-pub fn dress_beside(_window: &Window) {}
+/// The title bar of a window beside the main one is that of macOS in the colours of the theme.
+pub fn dress_beside(window: &Window, dark: bool, bar: Colour, _text: Colour) {
+    window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+    let Some(w) = native(window) else { return };
+    let c = |v: u8| f64::from(v) / 255.0;
+    w.setTitlebarAppearsTransparent(true);
+    w.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(c(bar.r), c(bar.g), c(bar.b), 1.0)));
+}
 
 /// A double click on a title bar does what the user chose for all programs.
 pub fn zoomed(window: &Window) -> bool {

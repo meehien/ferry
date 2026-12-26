@@ -5,10 +5,11 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
+use shellship_ui::draw::Colour;
 use shellship_ui::system::{Program, drives};
 use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::winit_030::winit::window::Window;
+use slint::winit_030::winit::window::{Theme, Window};
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -158,9 +159,13 @@ pub fn dress(window: &Window, bar: Bar) {
     }
 }
 
-/// A window beside the main one has the title bar of Windows, with the program's icon.
-pub fn dress_beside(window: &Window) {
-    use slint::winit_030::winit::platform::windows::IconExtWindows;
+/// A window beside the main one has the title bar of Windows in the colours of the theme, with the program's icon. Windows 10
+/// knows only light and dark.
+pub fn dress_beside(window: &Window, dark: bool, bar: Colour, text: Colour) {
+    use slint::winit_030::winit::platform::windows::{Color, IconExtWindows};
+    window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+    window.set_title_background_color(Some(Color::from_rgb(bar.r, bar.g, bar.b)));
+    window.set_title_text_color(Color::from_rgb(text.r, text.g, text.b));
     window.set_window_icon(slint::winit_030::winit::window::Icon::from_resource(1, None).ok());
 }
 

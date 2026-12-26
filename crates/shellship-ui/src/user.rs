@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use shellship_model::settings;
+use shellship_model::{actions, settings};
 use shellship_model::shortcut::Shortcut;
 use shellship_model::vfs::Location;
 
@@ -659,6 +659,8 @@ fn sheet_key(o: &Rc<Open>, key: &str, held: Held) -> bool {
     }
     match key {
         "Escape" => app().sheets.close_top(),
+        // The window is what this key closes there.
+        _ if o.is_own() && written(key, held).is_some_and(|k| actions::keys("close-tab").contains(&k.to_string())) => app().sheets.close_top(),
         "Return" if held.none() => top(press_default),
         _ if !o.has_table() => return false,
         "Up" => o.step(-1, held.shift),

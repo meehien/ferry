@@ -2,7 +2,7 @@
 //! all connections, with the one that is edited beside them.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use shellship_model::conn::Status;
 use shellship_model::exec::spawn_local;
@@ -29,13 +29,23 @@ struct Window {
 
 /// `label`: the connection to show, instead of a new one.
 pub fn open(label: Option<&str>) {
+    thread_local! { static LAST: RefCell<Weak<Window>> = const { RefCell::new(Weak::new()) }; }
+    // What is not saved yet stays in the window that is there.
+    if let Some(w) = LAST.with_borrow(Weak::upgrade).filter(|_| app().sheets.raise("connection")) {
+        if label.is_some() {
+            w.editor.borrow_mut().show(label);
+        }
+        return app().change(SHEETS);
+    }
     let mut editor = Editor::default();
     editor.show(label);
-    open_with(editor);
+    LAST.set(Rc::downgrade(&open_with(editor)));
 }
 
-fn open_with(editor: Editor) {
-    super::show(Rc::new(Window { editor: RefCell::new(editor), search: RefCell::default(), said: RefCell::default(), may_go: Cell::new(false) }), "host");
+fn open_with(editor: Editor) -> Rc<Window> {
+    let w = Rc::new(Window { editor: RefCell::new(editor), search: RefCell::default(), said: RefCell::default(), may_go: Cell::new(false) });
+    super::show(w.clone(), "host");
+    w
 }
 
 /// The folders of a server were shown with other settings: connect again.
@@ -74,7 +84,7 @@ impl Sheet for Quick {
         "answer"
     }
     fn stand(&self) -> Option<Stand> {
-        Some(Stand::Page)
+        Some(Stand::Choice)
     }
     fn view(&self) -> View {
         View {

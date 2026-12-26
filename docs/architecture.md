@@ -19,6 +19,7 @@ All of this is compiled into one program. There is no language of our own and no
 | An option in the settings or of a connection | `shellship-model/src/ui/options.rs`, `shellship-model/src/sites.rs` |
 | The items of the toolbar, where the parts of the window are, the size of a window | `toolbar.rs`, `arrange.rs` and `layout.rs` in the same folder |
 | Colors and icons | `theme.rs`, `icons.rs` and `signs.rs` in the same folder |
+| Where a window is, i.e. beside the main one or inside it | `Stand` in `shellship-ui/src/draw.rs`: the kind of a window decides this, and a window can only choose its kind |
 | What a window shows and does | `shellship-ui/src/sheets/`, one file for each kind of window |
 | What a click or a key does | `shellship-ui/src/act.rs` for actions, `user.rs` for everything else |
 | A word that a version draws by itself, e.g. the hover text of the button for a new tab | `shellship-ui/src/words.rs` |

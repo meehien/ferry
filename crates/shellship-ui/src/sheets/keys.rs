@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use shellship_model::exec::spawn_local;
 use shellship_model::fileops::{MOVE_TO_TRASH, TRASH};
@@ -43,19 +43,25 @@ struct Window {
 
 /// `what`: the action of the menu that opened it.
 pub fn open(what: &'static str) {
+    thread_local! { static LAST: RefCell<Weak<Window>> = const { RefCell::new(Weak::new()) }; }
+    let then = move |w: Rc<Window>| match what {
+        "new-key" => w.new_key(),
+        "import-key" => w.choose_import(),
+        "known-hosts" => w.side(1),
+        _ => {}
+    };
+    if let Some(w) = LAST.with_borrow(Weak::upgrade).filter(|_| app().sheets.raise("keys")) {
+        return then(w);
+    }
     let w = Rc::new(Window::default());
+    LAST.set(Rc::downgrade(&w));
     let o = super::show(w.clone(), "");
     let me = w.clone();
     w.read(move || {
         if !in_rows() {
             o.select(first());
         }
-        match what {
-            "new-key" => me.new_key(),
-            "import-key" => me.choose_import(),
-            "known-hosts" => me.side(1),
-            _ => {}
-        }
+        then(me);
     });
 }
 

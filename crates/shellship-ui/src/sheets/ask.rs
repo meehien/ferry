@@ -102,9 +102,8 @@ impl Sheet for Question {
         "answer"
     }
 
-    fn beside(&self) -> bool {
-        // In GTK it is a dialog as the others.
-        self.ask.borrow().passes && crate::qt()
+    fn passes(&self) -> bool {
+        self.ask.borrow().passes
     }
 
     fn view(&self) -> View {

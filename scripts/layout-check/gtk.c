@@ -150,11 +150,22 @@ static void new_tab(GtkWidget *bar) {
     }
 }
 
+static GtkWidget *first_of(GtkWidget *w, const char *type) {
+    if (is(w, type)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = first_of(c, type);
+        if (found) return found;
+    }
+    return NULL;
+}
+
 /* The window has â°, and nothing of the toolbar is after it. */
 static void top(GtkWidget *window) {
     GtkWidget *more = named(window, "menu-button");
     say("measured", "toolbar");
-    if (!more || !gtk_widget_get_mapped(more)) say("no menu button", "");
+    // Without a toolbar the menu bar has everything (menu_button in arrange.rs).
+    GtkWidget *titles = first_of(window, "GtkPopoverMenuBar");
+    if ((!more || !gtk_widget_get_mapped(more)) && !(titles && gtk_widget_get_mapped(titles))) say("no menu button", "");
     for (GtkWidget *c = more ? gtk_widget_get_next_sibling(more) : NULL; c; c = gtk_widget_get_next_sibling(c))
         if (gtk_widget_get_mapped(c) && !is(c, "GtkWindowControls")) say("something after the menu button", G_OBJECT_TYPE_NAME(c));
 }
@@ -183,6 +194,9 @@ static void look(GtkWidget *w, GtkWidget *window) {
             g_free(d);
         }
         Edge e = {picture_of(w) != NULL, (int)r.origin.x, (int)(r.origin.x + r.size.width), n, G_OBJECT_TYPE(w), gtk_widget_get_parent(w)};
+        // Of buttons in a row only the last one ends a line.
+        GtkWidget *next = GTK_IS_BUTTON(w) ? gtk_widget_get_next_sibling(w) : NULL;
+        if (next && GTK_IS_BUTTON(next) && gtk_widget_get_mapped(next)) e.right = -1000 * (int)edges->len;
         if (ABS(own.size.width - r.size.width) < 0.5) g_array_append_val(edges, e);
         else g_free(n);
     }
@@ -190,7 +204,8 @@ static void look(GtkWidget *w, GtkWidget *window) {
     for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
         if (!gtk_widget_get_mapped(c) || GTK_IS_NATIVE(c)) continue;
         graphene_rect_t a, both;
-        if (!free_parts && !in_list && gtk_widget_compute_bounds(c, w, &a) && a.size.width > 0 && a.size.height > 0) {
+        // Many tabs are scrolled, and a new one slides to its place.
+        if (!free_parts && !in_list && !is(c, "AdwTab") && gtk_widget_compute_bounds(c, w, &a) && a.size.width > 0 && a.size.height > 0) {
             if (a.origin.x < -1 || a.origin.y < -1 || a.origin.x + a.size.width > gtk_widget_get_width(w) + 3 || a.origin.y + a.size.height > gtk_widget_get_height(w) + 3) {
                 char *n = name(c), *p = name(w), *d = g_strdup_printf("%s in %s", n, p);
                 say("outside of its place", d);
@@ -311,7 +326,9 @@ static GtkWidget *on_top(GtkWidget *window) {
         g_autoptr(GtkWidget) w = g_list_model_get_item(all, i);
         if (w != window && gtk_widget_get_mapped(w)) found = w;
     }
-    if (!found) found = (GtkWidget *)adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window));
+    // Each window can have a question inside.
+    AdwDialog *inside = !found ? adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window)) : ADW_IS_WINDOW(found) ? adw_window_get_visible_dialog(ADW_WINDOW(found)) : NULL;
+    if (inside) found = GTK_WIDGET(inside);
     GtkWidget *menu = popover_in(found ? found : window);
     return menu ? menu : found;
 }

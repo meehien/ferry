@@ -190,6 +190,9 @@ pub fn moved(from: &[&str], to: &[&str], behind: bool) {
 struct Customize;
 
 pub fn open() {
+    if app().sheets.raise("toolbar") {
+        return;
+    }
     super::show(Rc::new(Customize), "");
 }
 

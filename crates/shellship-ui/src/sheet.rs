@@ -350,8 +350,12 @@ pub trait Sheet {
     fn line(&self, _n: usize) -> Line {
         Line::blank()
     }
-    /// It is a window of its own, and the main one stays in use.
-    fn beside(&self) -> bool {
+    /// It says something that goes by itself: in Qt, whose questions are windows, it does not hold up the others.
+    fn passes(&self) -> bool {
+        false
+    }
+    /// There can be more than one of it at a time. Else a new one comes in the place of the one before.
+    fn several(&self) -> bool {
         false
     }
     /// More than one line can be selected.
@@ -419,7 +423,7 @@ pub struct Open {
 
 impl Open {
     fn new(id: u64, sheet: Rc<dyn Sheet>, over: Option<u64>) -> Rc<Open> {
-        let own = sheet.beside() && app().screen().has_windows();
+        let own = (stand(&*sheet, "").is_beside() || sheet.passes() && crate::qt()) && app().screen().has_windows();
         let (selected, current) = (Rc::new(RefCell::new(BTreeSet::new())), Rc::new(Cell::new(0)));
         let (s, sel, cur) = (Rc::downgrade(&sheet), selected.clone(), current.clone());
         let lines = Rows::new(move |n| {
@@ -428,6 +432,11 @@ impl Open {
             Some(Line { selected: selected.contains(&n), current: cur.get() == n && selected.len() > 1, ..line })
         });
         Rc::new(Open { id, sheet, own, over: over.filter(|_| !own), selected, current, anchor: Cell::new(0), lines, count: Cell::new(0), last: RefCell::default(), choices: RefCell::default(), recording: RefCell::default(), focus: RefCell::default(), scroll: Cell::default() })
+    }
+
+    /// A window of its own.
+    pub fn is_own(&self) -> bool {
+        self.own
     }
 
     pub fn chosen(&self) -> Vec<usize> {
@@ -573,7 +582,7 @@ impl Open {
             log: v.log,
             tabs: v.tabs,
             id: self.id.to_string(),
-            stand: self.sheet.stand().unwrap_or_else(|| stand(self.sheet.size(), &v)),
+            stand: stand(&*self.sheet, &v.icon),
             title: v.title,
             width,
             height: size.1 as f32,
@@ -621,12 +630,16 @@ impl Open {
     }
 }
 
-fn stand(size: &str, v: &View) -> Stand {
-    match size {
+/// The kind of a window. `icon`: of the question that is about the program.
+fn stand(sheet: &dyn Sheet, icon: &str) -> Stand {
+    if let Some(own) = sheet.stand() {
+        return own;
+    }
+    match sheet.size() {
         "quick-open" => Stand::Palette,
         // GTK opens it at its button.
-        "icons" => for_gtk(Stand::Popover, Stand::Page),
-        "answer" if v.icon == "shellship" => Stand::About,
+        "icons" => for_gtk(Stand::Popover, Stand::Choice),
+        "answer" if icon == "shellship" => Stand::About,
         "answer" => Stand::Question,
         "form" => Stand::Form,
         // GTK: its groups are as wide as those of the settings.
@@ -692,6 +705,10 @@ pub struct Stack {
 
 impl Stack {
     pub fn open(&self, sheet: Rc<dyn Sheet>) -> Rc<Open> {
+        if stand(&*sheet, "").is_beside() && !sheet.several() {
+            let before = self.open.borrow().iter().find(|o| o.sheet.size() == sheet.size()).cloned();
+            before.iter().for_each(|o| self.close(o));
+        }
         self.next.set(self.next.get() + 1);
         // A question that stays beside the window goes by itself: nothing is inside it.
         let over = self.active.get().filter(|id| self.open.borrow().iter().any(|o| o.id == *id && o.sheet.size() != "answer"));
@@ -768,6 +785,21 @@ impl Stack {
         if let Some(o) = self.of(sheet) {
             self.close(&o);
         }
+    }
+
+    /// The program ends: one that has something to ask first comes to the front and does it. True: none has.
+    pub fn may_all_close(&self) -> bool {
+        let all = self.open.borrow().clone();
+        all.iter().filter(|o| o.own).all(|o| {
+            self.active.set(Some(o.id));
+            let may = o.sheet.clone().may_close();
+            if may {
+                self.active.set(None);
+            } else {
+                o.focus("");
+            }
+            may
+        })
     }
 
     /// The user pressed Escape or the button.

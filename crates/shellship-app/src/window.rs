@@ -314,7 +314,9 @@ impl Screen for Window {
         if text.is_empty() {
             return;
         }
-        let t = adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(0).build();
+        // libadwaita's own title would cut a long reason off.
+        let words = gtk::Label::builder().label(text).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).css_classes(["heading"]).build();
+        let t = adw::Toast::builder().custom_title(&words).timeout(0).build();
         self.sheets.toasts().unwrap_or_else(|| self.toasts.clone()).add_toast(t.clone());
         self.toast.replace(Some(t));
     }

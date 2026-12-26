@@ -386,6 +386,7 @@ export component SheetView inherits Rectangle {
     // It fills a window of its own, which has the title and the button to close it.
     in property <bool> whole;
     property <length> head-height: whole ? 0 : 42px;
+    out property <length> needed-height: head-height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height;
 
     property <length> side-width: s.has-side ? s.side-width : 0;
     property <length> pad: 3 * M.unit;
@@ -403,7 +404,7 @@ export component SheetView inherits Rectangle {
     y: whole ? 0 : round((min(max(dy, -free-y), room-height - free-y - head.height) + free-y) / 1px) * 1px;
 
     width: whole ? room-width : min(max(s.width, side-width + buttons.preferred-width), room-width - 4 * M.unit);
-    height: whole ? room-height : min(s.height > 0 ? s.height : head.height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height, room-height - 4 * M.unit);
+    height: whole ? room-height : min(s.height > 0 ? s.height : needed-height, room-height - 4 * M.unit);
     background: C.window;
     border-radius: whole ? 0 : 9px;
     border-width: whole ? 0 : 1px;
@@ -648,6 +649,9 @@ export component SheetView inherits Rectangle {
             padding-right: root.pad;
             spacing: M.unit;
             for b in s.left: Button { b: b; opened(x, y) => { Act.button(b.id, x, y); } }
+            // They are beside the title where the window has it.
+            if whole && s.info != "": VerticalLayout { alignment: center; Info { text: s.info; } }
+            if whole && s.busy: VerticalLayout { alignment: center; Spinner { } }
             Rectangle { horizontal-stretch: 1; }
             for b in s.right: Button { b: b; opened(x, y) => { Act.button(b.id, x, y); } }
         }

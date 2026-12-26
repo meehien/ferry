@@ -115,6 +115,10 @@ impl Sheet for Window {
     fn size(&self) -> &'static str {
         self.tool.window()
     }
+    /// A search and a list of new names, for example.
+    fn several(&self) -> bool {
+        true
+    }
 
     fn view(&self) -> View {
         let t = &self.tool;

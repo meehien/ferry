@@ -369,10 +369,6 @@ impl Sheet for Window {
     fn size(&self) -> &'static str {
         "settings"
     }
-    /// What is set can be seen in the main window at the same time.
-    fn beside(&self) -> bool {
-        true
-    }
 
     fn view(&self) -> View {
         let search = self.search.borrow().clone();

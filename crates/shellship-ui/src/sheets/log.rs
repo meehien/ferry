@@ -47,9 +47,6 @@ impl Sheet for Log {
     fn size(&self) -> &'static str {
         "log"
     }
-    fn beside(&self) -> bool {
-        true
-    }
     fn view(&self) -> View {
         let kind = self.kind.get();
         let mut lines = self.lines.borrow_mut();

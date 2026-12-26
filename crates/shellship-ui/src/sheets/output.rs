@@ -22,7 +22,8 @@ impl Sheet for Output {
     fn size(&self) -> &'static str {
         "output"
     }
-    fn beside(&self) -> bool {
+    /// Each command has its own.
+    fn several(&self) -> bool {
         true
     }
     fn view(&self) -> View {

@@ -528,7 +528,13 @@ fn folder_kept_in_sync() {
         write(ready.clone(), "new");
         std::fs::rename(&ready, base.join("new")).unwrap();
         until("a new file", || read("new").as_deref() == Some("new")).await;
-        until("the new file is done", in_sync).await;
+        // The system can tell of it twice, and the second time is another copy. So nothing has happened for a while.
+        let (still, seen) = (std::cell::Cell::new(0), std::cell::Cell::new(None));
+        until("the new file is done", || {
+            let now = inode("new");
+            still.set(if in_sync() && now.is_some() && seen.replace(now) == now { still.get() + 1 } else { 0 });
+            still.get() > 60
+        }).await;
         let was = inode("new");
         std::fs::rename(base.join("new"), base.join("sub/moved")).unwrap();
         until("another name", || read("sub/moved").is_some()).await;
