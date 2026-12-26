@@ -6,6 +6,8 @@ use shellship_ui::inside::app::app;
 use shellship_desktop::stage::{self, Stage};
 use shellship_model::settings::{self, Zone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use shellship_ui::Screen;
+use shellship_ui::screen::ListText;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
@@ -301,7 +303,7 @@ fn everything_is_pressed_where_it_is() {
         let _ = s.draw();
     };
     on(&s, "Connections");
-    let first = ["Manage Connections…", "Connect to Server…"];
+    let first = ["Manage Connections…", "Open Local", "Connect to Server…"];
     assert_eq!(shown(0), [&first[..], &["Raspberry Pi", "web", "All Connections"]].concat());
     on(&s, "All Connections");
     let _ = s.draw();
@@ -312,7 +314,7 @@ fn everything_is_pressed_where_it_is() {
     assert_eq!(shown(0), [&first[..], &["Backup", "Raspberry Pi", "web", "All Connections"]].concat());
     on(&s, "Unpin “Backup”");
     let _ = s.draw();
-    assert!(window().menus.model().row_count() == 2 && shown(0).len() == 5);
+    assert!(window().menus.model().row_count() == 2 && shown(0).len() == 6);
     window().menus.close();
     stage::settle();
     // A favorite can be a pair: it has a folder for each pane, and a name.
@@ -581,6 +583,26 @@ fn edges() {
                 assert!((b.2 - a.2 - wider).abs() <= 1.0, "{} from {} to {} at line {at}", a.0, a.2, b.2);
             }
         }
+    }
+    // Pressed twice, the column on the left of the line becomes as wide as its longest text, whatever it was before.
+    let twice = |x: f32| {
+        press(&s, x, y);
+        press(&s, x, y);
+        let _ = s.draw();
+    };
+    let longest = |head: &(String, f32, f32)| {
+        let texts = common::below(&window().ui.root_element(), "FileRow").into_iter().flat_map(|r| common::below(&r, "Label"));
+        let inside = texts.filter(|t| (head.1..head.1 + head.2).contains(&t.absolute_position().x));
+        inside.map(|t| window().text_width(&t.accessible_label().unwrap_or_default(), ListText::Cell)).fold(0.0, f32::max)
+    };
+    for by in [90.0, -300.0] {
+        drag(&s, (heads(0)[2].1, y), (heads(0)[2].1 + by, y));
+        let before = heads(0);
+        twice(before[2].1);
+        let after = heads(0);
+        let room = after[1].2 - longest(&after[1]);
+        assert!((18.0..22.0).contains(&room) || after[1].2 < 60.0, "{} is {} wide, {room} more than its text", after[1].0, after[1].2);
+        assert!(before.iter().zip(&after).skip(2).all(|(a, b)| (a.2 - b.2).abs() <= 1.0), "the others stay as they are");
     }
     // Both are kept, each for its side.
     let [left, right] = [0, 1].map(shellship_model::views::widths);

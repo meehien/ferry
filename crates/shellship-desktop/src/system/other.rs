@@ -18,6 +18,7 @@ pub fn backend() -> Result<(), slint::PlatformError> {
 }
 pub fn menus() {}
 pub fn dress(_window: &slint::winit_030::winit::window::Window, _bar: crate::top::Bar) {}
+pub fn dress_beside(_window: &slint::winit_030::winit::window::Window) {}
 pub fn zoomed(_window: &slint::winit_030::winit::window::Window) -> bool {
     false
 }

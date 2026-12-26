@@ -186,7 +186,9 @@ bridge::At MainWindow::at(const QWidget *w, const QPoint &pos) {
 
 bridge::Metrics MainWindow::metrics() const {
     const QFontMetrics f = fontMetrics();
-    return {float(ui::chars(1)), float(ui::line()), float(f.averageCharWidth()), float(ui::unit()), float(style()->pixelMetric(QStyle::PM_ScrollBarExtent)), float(m_panes[0]->headHeight()), float(ui::chars(15)), 0};
+    // One letter for the picture beside the tags of a name.
+    return {float(ui::chars(1)), float(ui::line()), float(f.averageCharWidth()), float(ui::unit()), float(style()->pixelMetric(QStyle::PM_ScrollBarExtent)), float(m_panes[0]->headHeight()),
+            float(m_panes[0]->besideText(false)), float(m_panes[0]->besideText(true) + ui::chars(1)), 13, float(ui::chars(15)), 0};
 }
 
 bridge::Area MainWindow::area() const {
@@ -433,6 +435,7 @@ void MainWindow::give(bridge::Host &h) {
         QApplication::exit();
     };
     h.metrics = [] { return the()->metrics(); };
+    h.text_width = [](bridge::Text text, bridge::ListText of) { return the()->m_panes[0]->textWidth(text, of); };
     h.room = [] { return bridge::At{float(the()->width()), float(the()->height())}; };
     // A window of its own can be larger than this one.
     h.sheet_room = [] {

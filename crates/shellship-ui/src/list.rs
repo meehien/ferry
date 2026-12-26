@@ -16,8 +16,9 @@ use shellship_model::views::{self, Group, Groups, Header, View};
 use shellship_model::{fmt, tags};
 
 use crate::app::{PANES, app};
-use crate::draw::{Colour, Entry};
+use crate::draw::{self, Colour, Entry};
 use crate::rows::Rows;
+use crate::screen::ListText;
 use crate::words::DOCUMENT;
 use crate::{Front, for_gtk, front, system};
 
@@ -581,6 +582,37 @@ impl Tab {
                 }
             }
         })
+    }
+
+    /// The width that column `c` needs for its longest text, or its title.
+    pub fn need(&self, c: &draw::Column) -> f32 {
+        let (a, loc) = (app(), self.loc());
+        let screen = a.screen();
+        let (m, entries) = (screen.metrics(), self.browser.entries());
+        let title = m.cell + screen.text_width(&c.title, ListText::Title);
+        let shown = self.rows.borrow().iter().filter_map(|r| if let Shown::Entry(i) = r { Some(*i) } else { None }).collect::<Vec<_>>();
+        if c.tags {
+            return shown.iter().map(|i| entries[*i].tags.len()).max().map_or(title, |n| title.max(m.cell + n as f32 * m.dot));
+        }
+        let name = c.id == "name";
+        let marks = self.marks.borrow();
+        let mut all: Vec<(usize, String, f32)> = shown.iter().map(|i| &entries[*i]).map(|e| {
+            let text = if name { marks.get(&e.name).map_or_else(|| e.name.clone(), |s| format!("{}  {}", e.name, s.sign())) } else { cell(e, &c.id, Some(&loc)) };
+            (text.chars().count(), text, if name { m.name + e.tags.len() as f32 * m.dot } else { m.cell })
+        }).collect();
+        // The ones with the most letters first: once even the widest letter can't make a shorter one longer, it is done.
+        all.sort_unstable_by_key(|t| std::cmp::Reverse(t.0));
+        let font = if c.mono { ListText::Mono } else { ListText::Cell };
+        let widest = screen.text_width("W", font).max(screen.text_width("漢", font));
+        let dots = all.iter().map(|t| t.2).fold(0.0, f32::max);
+        let mut need = title;
+        for (letters, text, beside) in &all {
+            if *letters as f32 * widest + dots <= need {
+                break;
+            }
+            need = need.max(beside + screen.text_width(text, font));
+        }
+        need
     }
 
     // ---- what is selected -----------------------------------------------------------------------

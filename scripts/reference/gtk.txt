@@ -840,215 +840,215 @@
 1053   40   34   34 GtkButton 
 1058   45   24   24 GtkImage window-close-symbolic
 
-== key-settings: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Encryption
- 490  171  404   19 GtkLabel Encrypted key store
- 490  193  404   16 GtkLabel Off
- 900  182   16   16 GtkImage shellship-hint-symbolic
- 922  173   89   34 GtkButton 
- 939  178   55   24 GtkLabel Set Up…
- 490  235   99   19 GtkLabel disabled Key store folder
- 595  237   16   16 GtkImage disabled shellship-hint-symbolic
- 763  228  248   34 GtkEntry disabled 
- 672   66  159   19 GtkLabel Keys and Encryption
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== key-settings: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Encryption
+ 313  118  403   19 GtkLabel Encrypted key store
+ 313  140  403   16 GtkLabel Off
+ 722  129   16   16 GtkImage shellship-hint-symbolic
+ 744  120   89   34 GtkButton 
+ 761  125   55   24 GtkLabel Set Up…
+ 313  182   99   19 GtkLabel disabled Key store folder
+ 418  184   16   16 GtkImage disabled shellship-hint-symbolic
+ 585  175  248   34 GtkEntry disabled 
+ 494   13  159   19 GtkLabel Keys and Encryption
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== key-settings: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Queue
- 476  163  549   55 AdwSpinRow 0
- 476  218  549   54 AdwSpinRow 0
- 476  303  549   19 GtkLabel When Transfers Finish
- 490  353  429   19 GtkLabel Show a notification
- 965  350   46   26 GtkSwitch on 
- 490  408  429   19 GtkLabel Disconnect from all servers
- 965  405   46   26 GtkSwitch off 
- 476  476  549   19 GtkLabel Speed Limits
- 476  509  549   55 AdwSpinRow No limit
- 476  564  549   54 AdwSpinRow No limit
- 476  649  549   19 GtkLabel Files
- 490  699  426   19 GtkLabel When a file already exists
- 964  699   23   19 GtkLabel Ask
- 995  701   16   16 GtkImage pan-down-symbolic
- 490  754  307   19 GtkLabel Replace a file only when the new one is complete
- 803  756   16   16 GtkImage shellship-hint-symbolic
- 965  751   46   26 GtkSwitch on 
- 490  809  104   19 GtkLabel Check each copy
- 600  811   16   16 GtkImage shellship-hint-symbolic
- 965  806   46   26 GtkSwitch off 
- 476  877  549   19 GtkLabel Folders
- 490  927  176   19 GtkLabel Send folders as a tar stream
- 672  929   16   16 GtkImage shellship-hint-symbolic
- 965  924   46   26 GtkSwitch off 
- 476  995  549   19 GtkLabel Files to Copy
- 490 1036   61   34 GtkLabel Leave out
- 557 1045   16   16 GtkImage shellship-hint-symbolic
- 490 1082  521   34 GtkEntry 
- 490 1142  429   19 GtkLabel Copy hidden files
- 965 1139   46   26 GtkSwitch on 
- 490 1197  429   19 GtkLabel Copy empty folders
- 965 1194   46   26 GtkSwitch on 
- 476 1265  549   19 GtkLabel Names and Permissions
- 490 1315  429   19 GtkLabel Folders keep their dates
- 965 1312   46   26 GtkSwitch off 
- 490 1370  402   19 GtkLabel Permissions of uploaded files
- 940 1370   47   19 GtkLabel As here
- 995 1372   16   16 GtkImage pan-down-symbolic
- 490 1425  402   19 GtkLabel Permissions of uploaded folders
- 940 1425   47   19 GtkLabel As here
- 995 1427   16   16 GtkImage pan-down-symbolic
- 490 1480  195   19 GtkLabel Names that Windows can store
- 691 1482   16   16 GtkImage shellship-hint-symbolic
- 965 1477   46   26 GtkSwitch off 
- 708   66   86   19 GtkLabel Transfers
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== key-settings: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Queue
+ 299  110  548   55 AdwSpinRow 0
+ 299  165  548   54 AdwSpinRow 0
+ 299  250  548   19 GtkLabel When Transfers Finish
+ 313  300  428   19 GtkLabel Show a notification
+ 787  297   46   26 GtkSwitch on 
+ 313  355  428   19 GtkLabel Disconnect from all servers
+ 787  352   46   26 GtkSwitch off 
+ 299  423  548   19 GtkLabel Speed Limits
+ 299  456  548   55 AdwSpinRow No limit
+ 299  511  548   54 AdwSpinRow No limit
+ 299  596  548   19 GtkLabel Files
+ 313  646  425   19 GtkLabel When a file already exists
+ 786  646   23   19 GtkLabel Ask
+ 817  648   16   16 GtkImage pan-down-symbolic
+ 313  701  307   19 GtkLabel Replace a file only when the new one is complete
+ 626  703   16   16 GtkImage shellship-hint-symbolic
+ 787  698   46   26 GtkSwitch on 
+ 313  756  104   19 GtkLabel Check each copy
+ 423  758   16   16 GtkImage shellship-hint-symbolic
+ 787  753   46   26 GtkSwitch off 
+ 299  824  548   19 GtkLabel Folders
+ 313  874  176   19 GtkLabel Send folders as a tar stream
+ 495  876   16   16 GtkImage shellship-hint-symbolic
+ 787  871   46   26 GtkSwitch off 
+ 299  942  548   19 GtkLabel Files to Copy
+ 313  983   61   34 GtkLabel Leave out
+ 380  992   16   16 GtkImage shellship-hint-symbolic
+ 313 1029  520   34 GtkEntry 
+ 313 1089  428   19 GtkLabel Copy hidden files
+ 787 1086   46   26 GtkSwitch on 
+ 313 1144  428   19 GtkLabel Copy empty folders
+ 787 1141   46   26 GtkSwitch on 
+ 299 1212  548   19 GtkLabel Names and Permissions
+ 313 1262  428   19 GtkLabel Folders keep their dates
+ 787 1259   46   26 GtkSwitch off 
+ 313 1317  401   19 GtkLabel Permissions of uploaded files
+ 762 1317   47   19 GtkLabel As here
+ 817 1319   16   16 GtkImage pan-down-symbolic
+ 313 1372  401   19 GtkLabel Permissions of uploaded folders
+ 762 1372   47   19 GtkLabel As here
+ 817 1374   16   16 GtkImage pan-down-symbolic
+ 313 1427  195   19 GtkLabel Names that Windows can store
+ 514 1429   16   16 GtkImage shellship-hint-symbolic
+ 787 1424   46   26 GtkSwitch off 
+ 530   13   86   19 GtkLabel Transfers
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== key-settings: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Editor
- 490  180  382   19 GtkLabel Open files in
- 920  180   67   19 GtkLabel Text editor
- 995  182   16   16 GtkImage pan-down-symbolic
- 490  226  105   34 GtkLabel Editor command
- 601  235   16   16 GtkImage shellship-hint-symbolic
- 490  272  521   34 GtkEntry 
- 490  323  521   16 GtkLabel Example
- 490  342  521   19 GtkLabel The default application for the type of the file
- 490  378  481   34 GtkLabel Command to compare two files
- 490  424  521   34 GtkEntry 
- 490  484  429   19 GtkLabel Upload server files when saved
- 965  481   46   26 GtkSwitch on 
- 476  552  549   19 GtkLabel Open in VS Code
- 490  593  151   34 GtkLabel Folder on this computer
- 647  602   16   16 GtkImage shellship-hint-symbolic
- 490  639  521   34 GtkEntry 
- 490  690  114   34 GtkLabel Folder on a server
- 610  699   16   16 GtkImage shellship-hint-symbolic
- 490  736  521   34 GtkEntry 
- 476  809  549   19 GtkLabel Terminal
- 490  859  384   19 GtkLabel Terminal
- 922  859   65   19 GtkLabel Automatic
- 995  861   16   16 GtkImage pan-down-symbolic
- 490  905   92   34 GtkLabel Command line
- 588  914   16   16 GtkImage shellship-hint-symbolic
- 490  951  521   34 GtkEntry 
- 490 1011  130   19 GtkLabel More options for ssh
- 626 1013   16   16 GtkImage shellship-hint-symbolic
- 763 1004  248   34 GtkEntry 
- 490 1057  521   16 GtkLabel Example
- 490 1076  521   19 GtkLabel No terminal found. Install one, or set a command line.
- 476 1134  513   19 GtkLabel Editors for File Types
- 989 1127   36   34 GtkButton Add Editor
- 999 1136   16   16 GtkImage list-add-symbolic
- 490 1184  521   19 GtkLabel None yet
- 674   66  155   19 GtkLabel Editor and Terminal
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== key-settings: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Editor
+ 313  127  381   19 GtkLabel Open files in
+ 742  127   67   19 GtkLabel Text editor
+ 817  129   16   16 GtkImage pan-down-symbolic
+ 313  173  105   34 GtkLabel Editor command
+ 424  182   16   16 GtkImage shellship-hint-symbolic
+ 313  219  520   34 GtkEntry 
+ 313  270  520   16 GtkLabel Example
+ 313  289  520   19 GtkLabel The default application for the type of the file
+ 313  325  480   34 GtkLabel Command to compare two files
+ 313  371  520   34 GtkEntry 
+ 313  431  428   19 GtkLabel Upload server files when saved
+ 787  428   46   26 GtkSwitch on 
+ 299  499  548   19 GtkLabel Open in VS Code
+ 313  540  151   34 GtkLabel Folder on this computer
+ 470  549   16   16 GtkImage shellship-hint-symbolic
+ 313  586  520   34 GtkEntry 
+ 313  637  114   34 GtkLabel Folder on a server
+ 433  646   16   16 GtkImage shellship-hint-symbolic
+ 313  683  520   34 GtkEntry 
+ 299  756  548   19 GtkLabel Terminal
+ 313  806  383   19 GtkLabel Terminal
+ 744  806   65   19 GtkLabel Automatic
+ 817  808   16   16 GtkImage pan-down-symbolic
+ 313  852   92   34 GtkLabel Command line
+ 411  861   16   16 GtkImage shellship-hint-symbolic
+ 313  898  520   34 GtkEntry 
+ 313  958  130   19 GtkLabel More options for ssh
+ 449  960   16   16 GtkImage shellship-hint-symbolic
+ 585  951  248   34 GtkEntry 
+ 313 1004  520   16 GtkLabel Example
+ 313 1023  520   19 GtkLabel No terminal found. Install one, or set a command line.
+ 299 1081  512   19 GtkLabel Editors for File Types
+ 811 1074   36   34 GtkButton Add Editor
+ 821 1083   16   16 GtkImage list-add-symbolic
+ 313 1131  520   19 GtkLabel None yet
+ 496   13  155   19 GtkLabel Editor and Terminal
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== key-settings: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  513   19 GtkLabel Your Commands
- 989  123   36   34 GtkButton Add Command
- 999  132   16   16 GtkImage list-add-symbolic
- 490  180  521   19 GtkLabel None yet
- 702   66   99   19 GtkLabel Commands
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== key-settings: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  512   19 GtkLabel Your Commands
+ 811   70   36   34 GtkButton Add Command
+ 821   79   16   16 GtkImage list-add-symbolic
+ 313  127  520   19 GtkLabel None yet
+ 524   13   99   19 GtkLabel Commands
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
 == sync: Compare and Sync 1270 x 790
  125   89  490   16 GtkLabel Left
@@ -1118,38 +1118,38 @@
  853  230   34   34 GtkButton 
  858  235   24   24 GtkImage window-close-symbolic
 
-== edit-commands: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  513   19 GtkLabel Your Commands
- 989  123   36   34 GtkButton Add Command
- 999  132   16   16 GtkImage list-add-symbolic
- 490  180  521   19 GtkLabel None yet
- 702   66   99   19 GtkLabel Commands
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== edit-commands: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  512   19 GtkLabel Your Commands
+ 811   70   36   34 GtkButton Add Command
+ 821   79   16   16 GtkImage list-add-symbolic
+ 313  127  520   19 GtkLabel None yet
+ 524   13   99   19 GtkLabel Commands
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
 == customize-toolbar: Customize Toolbar 1270 x 790
  141  151  295   14 GtkLabel Left
@@ -1233,1150 +1233,1153 @@
 1109   97   34   34 GtkButton 
 1114  102   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Startup
- 490  180  429   19 GtkLabel Reopen the last tabs
- 965  177   46   26 GtkSwitch on 
- 490  235   57   19 GtkLabel Interface
- 553  237   16   16 GtkImage shellship-hint-symbolic
- 870  235  117   19 GtkLabel Match the desktop
- 995  237   16   16 GtkImage pan-down-symbolic
- 476  303  549   19 GtkLabel Confirmations
- 490  353  429   19 GtkLabel Before quitting during transfers
- 965  350   46   26 GtkSwitch on 
- 490  408  429   19 GtkLabel Before moving files to the Trash
- 965  405   46   26 GtkSwitch on 
- 490  463  429   19 GtkLabel disabled Before deleting files permanently
- 965  460   46   26 GtkSwitch on disabled 
- 490  518  429   19 GtkLabel Before deleting connections and workspaces
- 965  515   46   26 GtkSwitch on 
- 476  586  533   19 GtkLabel All Settings
-1009  588   16   16 GtkImage shellship-hint-symbolic
- 490  636  521   19 GtkLabel Export…
- 490  691  521   19 GtkLabel Import…
- 713   66   76   19 GtkLabel General
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Startup
+ 313  127  428   19 GtkLabel Reopen the last tabs
+ 787  124   46   26 GtkSwitch on 
+ 313  182   57   19 GtkLabel Interface
+ 376  184   16   16 GtkImage shellship-hint-symbolic
+ 692  182  117   19 GtkLabel Match the desktop
+ 817  184   16   16 GtkImage pan-down-symbolic
+ 299  250  548   19 GtkLabel Confirmations
+ 313  300  428   19 GtkLabel Before quitting during transfers
+ 787  297   46   26 GtkSwitch on 
+ 313  355  428   19 GtkLabel Before moving files to the Trash
+ 787  352   46   26 GtkSwitch on 
+ 313  410  428   19 GtkLabel disabled Before deleting files permanently
+ 787  407   46   26 GtkSwitch on disabled 
+ 313  465  428   19 GtkLabel Before deleting connections and workspaces
+ 787  462   46   26 GtkSwitch on 
+ 299  533  532   19 GtkLabel All Settings
+ 831  535   16   16 GtkImage shellship-hint-symbolic
+ 313  583  520   19 GtkLabel Export…
+ 313  638  520   19 GtkLabel Import…
+ 535   13   76   19 GtkLabel General
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Theme
- 484  166  116  110 GtkToggleButton on ShellShip Dark
- 490  254  104   19 GtkLabel ShellShip Dark
- 623  166  116  110 GtkToggleButton off Flat
- 629  254  104   19 GtkLabel Flat
- 762  166  116  110 GtkToggleButton off Midnight
- 768  254  104   19 GtkLabel Midnight
- 901  166  116  110 GtkToggleButton off Light
- 907  254  104   19 GtkLabel Light
- 484  288  116  110 GtkToggleButton off Nord
- 490  376  104   19 GtkLabel Nord
- 623  288  116  110 GtkToggleButton off Automatic
- 629  376  104   19 GtkLabel Automatic
- 490  442  234   19 GtkLabel Accent color
- 730  441   22   22 GtkToggleButton on Blue
- 758  441   22   22 GtkToggleButton off Purple
- 786  441   22   22 GtkToggleButton off Pink
- 814  441   22   22 GtkToggleButton off Red
- 842  441   22   22 GtkToggleButton off Orange
- 870  441   22   22 GtkToggleButton off Yellow
- 898  441   22   22 GtkToggleButton off Green
- 926  441   22   22 GtkToggleButton off Graphite
- 967  435   44   34 GtkButton 
- 476  510  549   19 GtkLabel File Lists
- 490  560  400   19 GtkLabel Row height
- 938  560   49   19 GtkLabel Regular
- 995  562   16   16 GtkImage pan-down-symbolic
- 476  598  549   55 AdwSpinRow 0 %
- 490  670  429   19 GtkLabel Alternating row colors
- 965  667   46   26 GtkSwitch off 
- 476  738  549   19 GtkLabel Window
- 490  788  392   19 GtkLabel Panes
- 888  781   34   34 GtkButton Reset to the default
- 888  790   34   16 GtkImage edit-undo-symbolic
- 930  788   57   19 GtkLabel Only one
- 995  790   16   16 GtkImage pan-down-symbolic
- 490  843  429   19 GtkLabel Tabs fill the width
- 965  840   46   26 GtkSwitch off 
- 490  898  352   19 GtkLabel Tab colors
- 890  898   97   19 GtkLabel Bar at the edge
- 995  900   16   16 GtkImage pan-down-symbolic
- 490  953  356   19 GtkLabel Groups in All Connections
- 894  953   93   19 GtkLabel Shaded names
- 995  955   16   16 GtkImage pan-down-symbolic
- 490 1008  429   19 GtkLabel Status bar
- 925 1001   34   34 GtkButton Reset to the default
- 925 1010   34   16 GtkImage edit-undo-symbolic
- 965 1005   46   26 GtkSwitch off 
- 476 1069  471   19 GtkLabel Window colors
- 476 1094  471   19 GtkLabel ShellShip Dark
- 947 1074   78   34 GtkButton 
- 957 1079   58   24 GtkLabel Reset All
- 490 1142  431   19 GtkLabel Window background
- 967 1135   44   34 GtkButton 
- 490 1197  431   19 GtkLabel Toolbar
- 967 1190   44   34 GtkButton 
- 490 1252  431   19 GtkLabel Sidebar
- 967 1245   44   34 GtkButton 
- 490 1307  431   19 GtkLabel Text
- 967 1300   44   34 GtkButton 
- 490 1362  431   19 GtkLabel Secondary text
- 967 1355   44   34 GtkButton 
- 476 1430  549   19 GtkLabel File List colors
- 490 1480  431   19 GtkLabel Background
- 967 1473   44   34 GtkButton 
- 490 1535  431   19 GtkLabel Alternate rows
- 967 1528   44   34 GtkButton 
- 490 1590  431   19 GtkLabel Selection in the other pane
- 967 1583   44   34 GtkButton 
- 490 1645  431   19 GtkLabel Path bar and column headers
- 967 1638   44   34 GtkButton 
- 490 1700  431   19 GtkLabel Separator lines
- 967 1693   44   34 GtkButton 
- 490 1755  431   19 GtkLabel Folder icons
- 967 1748   44   34 GtkButton 
- 699   66  104   19 GtkLabel Appearance
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Theme
+ 307  113  116  110 GtkToggleButton on ShellShip Dark
+ 313  201  104   19 GtkLabel ShellShip Dark
+ 446  113  116  110 GtkToggleButton off Flat
+ 452  201  104   19 GtkLabel Flat
+ 585  113  116  110 GtkToggleButton off Midnight
+ 591  201  104   19 GtkLabel Midnight
+ 723  113  116  110 GtkToggleButton off Light
+ 729  201  104   19 GtkLabel Light
+ 307  235  116  110 GtkToggleButton off Nord
+ 313  323  104   19 GtkLabel Nord
+ 446  235  116  110 GtkToggleButton off Automatic
+ 452  323  104   19 GtkLabel Automatic
+ 313  389  233   19 GtkLabel Accent color
+ 552  388   22   22 GtkToggleButton on Blue
+ 580  388   22   22 GtkToggleButton off Purple
+ 608  388   22   22 GtkToggleButton off Pink
+ 636  388   22   22 GtkToggleButton off Red
+ 664  388   22   22 GtkToggleButton off Orange
+ 692  388   22   22 GtkToggleButton off Yellow
+ 720  388   22   22 GtkToggleButton off Green
+ 748  388   22   22 GtkToggleButton off Graphite
+ 789  382   44   34 GtkButton 
+ 299  457  548   19 GtkLabel File Lists
+ 313  507  399   19 GtkLabel Row height
+ 760  507   49   19 GtkLabel Regular
+ 817  509   16   16 GtkImage pan-down-symbolic
+ 299  545  548   55 AdwSpinRow 0 %
+ 313  617  428   19 GtkLabel Alternating row colors
+ 787  614   46   26 GtkSwitch off 
+ 299  685  548   19 GtkLabel Window
+ 313  735  391   19 GtkLabel Panes
+ 710  728   34   34 GtkButton Reset to the default
+ 710  737   34   16 GtkImage edit-undo-symbolic
+ 752  735   57   19 GtkLabel Only one
+ 817  737   16   16 GtkImage pan-down-symbolic
+ 313  790  428   19 GtkLabel Tabs fill the width
+ 787  787   46   26 GtkSwitch off 
+ 313  845  351   19 GtkLabel Tab colors
+ 712  845   97   19 GtkLabel Bar at the edge
+ 817  847   16   16 GtkImage pan-down-symbolic
+ 313  900  355   19 GtkLabel Groups in All Connections
+ 716  900   93   19 GtkLabel Shaded names
+ 817  902   16   16 GtkImage pan-down-symbolic
+ 313  955  428   19 GtkLabel Status bar
+ 747  948   34   34 GtkButton Reset to the default
+ 747  957   34   16 GtkImage edit-undo-symbolic
+ 787  952   46   26 GtkSwitch off 
+ 299 1016  470   19 GtkLabel Window colors
+ 299 1041  470   19 GtkLabel ShellShip Dark
+ 769 1021   78   34 GtkButton 
+ 779 1026   58   24 GtkLabel Reset All
+ 313 1089  430   19 GtkLabel Window background
+ 789 1082   44   34 GtkButton 
+ 313 1144  430   19 GtkLabel Toolbar
+ 789 1137   44   34 GtkButton 
+ 313 1199  430   19 GtkLabel Sidebar
+ 789 1192   44   34 GtkButton 
+ 313 1254  430   19 GtkLabel Text
+ 789 1247   44   34 GtkButton 
+ 313 1309  430   19 GtkLabel Secondary text
+ 789 1302   44   34 GtkButton 
+ 299 1377  548   19 GtkLabel File List colors
+ 313 1427  430   19 GtkLabel Background
+ 789 1420   44   34 GtkButton 
+ 313 1482  430   19 GtkLabel Alternate rows
+ 789 1475   44   34 GtkButton 
+ 313 1537  430   19 GtkLabel Selection in the other pane
+ 789 1530   44   34 GtkButton 
+ 313 1592  430   19 GtkLabel Path bar and column headers
+ 789 1585   44   34 GtkButton 
+ 313 1647  430   19 GtkLabel Separator lines
+ 789 1640   44   34 GtkButton 
+ 313 1702  430   19 GtkLabel Folder icons
+ 789 1695   44   34 GtkButton 
+ 521   13  104   19 GtkLabel Appearance
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel File Lists
- 490  180  393   19 GtkLabel View
- 889  173   34   34 GtkButton Reset to the default
- 889  182   34   16 GtkImage edit-undo-symbolic
- 931  180   56   19 GtkLabel Columns
- 995  182   16   16 GtkImage pan-down-symbolic
- 490  235  411   19 GtkLabel Sort by
- 949  235   38   19 GtkLabel Name
- 995  237   16   16 GtkImage pan-down-symbolic
- 490  290  383   19 GtkLabel Order
- 921  290   66   19 GtkLabel Ascending
- 995  292   16   16 GtkImage pan-down-symbolic
- 490  345  429   19 GtkLabel Folders first
- 965  342   46   26 GtkSwitch on 
- 490  400  415   19 GtkLabel Group by
- 953  400   34   19 GtkLabel None
- 995  402   16   16 GtkImage pan-down-symbolic
- 490  455  429   19 GtkLabel Show hidden files
- 925  448   34   34 GtkButton Reset to the default
- 925  457   34   16 GtkImage edit-undo-symbolic
- 965  452   46   26 GtkSwitch off 
- 490  510   95   19 GtkLabel Sizes of folders
- 591  512   16   16 GtkImage shellship-hint-symbolic
- 965  507   46   26 GtkSwitch off 
- 490  565  429   19 GtkLabel Show “..”
- 965  562   46   26 GtkSwitch on 
- 490  620  399   19 GtkLabel Typing in a list
- 937  620   50   19 GtkLabel Filters it
- 995  622   16   16 GtkImage pan-down-symbolic
- 476  688  549   19 GtkLabel Dates and Sizes
- 490  738  429   19 GtkLabel Relative dates
- 965  735   46   26 GtkSwitch on 
- 490  793  362   19 GtkLabel Size units
- 900  793   87   19 GtkLabel KB, MB (0)
- 995  795   16   16 GtkImage pan-down-symbolic
- 719   66   64   19 GtkLabel Files
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel File Lists
+ 313  127  392   19 GtkLabel View
+ 711  120   34   34 GtkButton Reset to the default
+ 711  129   34   16 GtkImage edit-undo-symbolic
+ 753  127   56   19 GtkLabel Columns
+ 817  129   16   16 GtkImage pan-down-symbolic
+ 313  182  410   19 GtkLabel Sort by
+ 771  182   38   19 GtkLabel Name
+ 817  184   16   16 GtkImage pan-down-symbolic
+ 313  237  382   19 GtkLabel Order
+ 743  237   66   19 GtkLabel Ascending
+ 817  239   16   16 GtkImage pan-down-symbolic
+ 313  292  428   19 GtkLabel Folders first
+ 787  289   46   26 GtkSwitch on 
+ 313  347  414   19 GtkLabel Group by
+ 775  347   34   19 GtkLabel None
+ 817  349   16   16 GtkImage pan-down-symbolic
+ 313  402  428   19 GtkLabel Show hidden files
+ 747  395   34   34 GtkButton Reset to the default
+ 747  404   34   16 GtkImage edit-undo-symbolic
+ 787  399   46   26 GtkSwitch off 
+ 313  457   95   19 GtkLabel Sizes of folders
+ 414  459   16   16 GtkImage shellship-hint-symbolic
+ 787  454   46   26 GtkSwitch off 
+ 313  512  428   19 GtkLabel Show “..”
+ 787  509   46   26 GtkSwitch on 
+ 313  567  398   19 GtkLabel Typing in a list
+ 759  567   50   19 GtkLabel Filters it
+ 817  569   16   16 GtkImage pan-down-symbolic
+ 299  635  548   19 GtkLabel Dates and Sizes
+ 313  685  428   19 GtkLabel Relative dates
+ 787  682   46   26 GtkSwitch on 
+ 313  740  361   19 GtkLabel Size units
+ 722  740   87   19 GtkLabel KB, MB (0)
+ 817  742   16   16 GtkImage pan-down-symbolic
+ 541   13   64   19 GtkLabel Files
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  491   19 GtkLabel List View Columns
- 967  123   58   34 GtkButton 
- 977  128   38   24 GtkLabel Reset
- 490  180  285   19 GtkLabel Name
- 781  176   65   28 GtkCheckButton on disabled 
- 809  180   33   20 GtkLabel disabled Local
- 852  176   79   28 GtkCheckButton on disabled 
- 880  180   47   20 GtkLabel disabled Servers
- 937  173   34   34 GtkButton disabled Move left
- 937  182   34   16 GtkImage disabled go-up-symbolic
- 977  173   34   34 GtkButton Move right
- 977  182   34   16 GtkImage go-down-symbolic
- 490  235  285   19 GtkLabel Size
- 781  231   65   28 GtkCheckButton on 
- 809  235   33   20 GtkLabel Local
- 852  231   79   28 GtkCheckButton on 
- 880  235   47   20 GtkLabel Servers
- 937  228   34   34 GtkButton Move left
- 937  237   34   16 GtkImage go-up-symbolic
- 977  228   34   34 GtkButton Move right
- 977  237   34   16 GtkImage go-down-symbolic
- 490  290  285   19 GtkLabel Modified
- 781  286   65   28 GtkCheckButton on 
- 809  290   33   20 GtkLabel Local
- 852  286   79   28 GtkCheckButton on 
- 880  290   47   20 GtkLabel Servers
- 937  283   34   34 GtkButton Move left
- 937  292   34   16 GtkImage go-up-symbolic
- 977  283   34   34 GtkButton Move right
- 977  292   34   16 GtkImage go-down-symbolic
- 490  345  285   19 GtkLabel Created
- 781  341   65   28 GtkCheckButton off 
- 809  345   33   20 GtkLabel Local
- 852  341   79   28 GtkCheckButton off 
- 880  345   47   20 GtkLabel Servers
- 937  338   34   34 GtkButton Move left
- 937  347   34   16 GtkImage go-up-symbolic
- 977  338   34   34 GtkButton Move right
- 977  347   34   16 GtkImage go-down-symbolic
- 490  400  285   19 GtkLabel Accessed
- 781  396   65   28 GtkCheckButton off 
- 809  400   33   20 GtkLabel Local
- 852  396   79   28 GtkCheckButton off 
- 880  400   47   20 GtkLabel Servers
- 937  393   34   34 GtkButton Move left
- 937  402   34   16 GtkImage go-up-symbolic
- 977  393   34   34 GtkButton Move right
- 977  402   34   16 GtkImage go-down-symbolic
- 490  455  285   19 GtkLabel Kind
- 781  451   65   28 GtkCheckButton on 
- 809  455   33   20 GtkLabel Local
- 852  451   79   28 GtkCheckButton off 
- 880  455   47   20 GtkLabel Servers
- 937  448   34   34 GtkButton Move left
- 937  457   34   16 GtkImage go-up-symbolic
- 977  448   34   34 GtkButton Move right
- 977  457   34   16 GtkImage go-down-symbolic
- 490  510  285   19 GtkLabel Extension
- 781  506   65   28 GtkCheckButton off 
- 809  510   33   20 GtkLabel Local
- 852  506   79   28 GtkCheckButton off 
- 880  510   47   20 GtkLabel Servers
- 937  503   34   34 GtkButton Move left
- 937  512   34   16 GtkImage go-up-symbolic
- 977  503   34   34 GtkButton Move right
- 977  512   34   16 GtkImage go-down-symbolic
- 490  565  285   19 GtkLabel Tags
- 781  561   65   28 GtkCheckButton off 
- 809  565   33   20 GtkLabel Local
- 852  561   79   28 GtkCheckButton off 
- 880  565   47   20 GtkLabel Servers
- 937  558   34   34 GtkButton Move left
- 937  567   34   16 GtkImage go-up-symbolic
- 977  558   34   34 GtkButton Move right
- 977  567   34   16 GtkImage go-down-symbolic
- 490  620  285   19 GtkLabel Permissions
- 781  616   65   28 GtkCheckButton off 
- 809  620   33   20 GtkLabel Local
- 852  616   79   28 GtkCheckButton on 
- 880  620   47   20 GtkLabel Servers
- 937  613   34   34 GtkButton Move left
- 937  622   34   16 GtkImage go-up-symbolic
- 977  613   34   34 GtkButton Move right
- 977  622   34   16 GtkImage go-down-symbolic
- 490  675  285   19 GtkLabel Octal
- 781  671   65   28 GtkCheckButton off 
- 809  675   33   20 GtkLabel Local
- 852  671   79   28 GtkCheckButton off 
- 880  675   47   20 GtkLabel Servers
- 937  668   34   34 GtkButton Move left
- 937  677   34   16 GtkImage go-up-symbolic
- 977  668   34   34 GtkButton Move right
- 977  677   34   16 GtkImage go-down-symbolic
- 490  730  285   19 GtkLabel Owner
- 781  726   65   28 GtkCheckButton off 
- 809  730   33   20 GtkLabel Local
- 852  726   79   28 GtkCheckButton on 
- 880  730   47   20 GtkLabel Servers
- 937  723   34   34 GtkButton Move left
- 937  732   34   16 GtkImage go-up-symbolic
- 977  723   34   34 GtkButton Move right
- 977  732   34   16 GtkImage go-down-symbolic
- 490  785  285   19 GtkLabel Group
- 781  781   65   28 GtkCheckButton off 
- 809  785   33   20 GtkLabel Local
- 852  781   79   28 GtkCheckButton off 
- 880  785   47   20 GtkLabel Servers
- 937  778   34   34 GtkButton Move left
- 937  787   34   16 GtkImage go-up-symbolic
- 977  778   34   34 GtkButton Move right
- 977  787   34   16 GtkImage go-down-symbolic
- 490  840  285   19 GtkLabel Owner:Group
- 781  836   65   28 GtkCheckButton off 
- 809  840   33   20 GtkLabel Local
- 852  836   79   28 GtkCheckButton off 
- 880  840   47   20 GtkLabel Servers
- 937  833   34   34 GtkButton Move left
- 937  842   34   16 GtkImage go-up-symbolic
- 977  833   34   34 GtkButton disabled Move right
- 977  842   34   16 GtkImage disabled go-down-symbolic
- 710   66   82   19 GtkLabel Columns
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  490   19 GtkLabel List View Columns
+ 789   70   58   34 GtkButton 
+ 799   75   38   24 GtkLabel Reset
+ 313  127  284   19 GtkLabel Name
+ 603  123   65   28 GtkCheckButton on disabled 
+ 631  127   33   20 GtkLabel disabled Local
+ 674  123   79   28 GtkCheckButton on disabled 
+ 702  127   47   20 GtkLabel disabled Servers
+ 759  120   34   34 GtkButton disabled Move left
+ 759  129   34   16 GtkImage disabled go-up-symbolic
+ 799  120   34   34 GtkButton Move right
+ 799  129   34   16 GtkImage go-down-symbolic
+ 313  182  284   19 GtkLabel Size
+ 603  178   65   28 GtkCheckButton on 
+ 631  182   33   20 GtkLabel Local
+ 674  178   79   28 GtkCheckButton on 
+ 702  182   47   20 GtkLabel Servers
+ 759  175   34   34 GtkButton Move left
+ 759  184   34   16 GtkImage go-up-symbolic
+ 799  175   34   34 GtkButton Move right
+ 799  184   34   16 GtkImage go-down-symbolic
+ 313  237  284   19 GtkLabel Modified
+ 603  233   65   28 GtkCheckButton on 
+ 631  237   33   20 GtkLabel Local
+ 674  233   79   28 GtkCheckButton on 
+ 702  237   47   20 GtkLabel Servers
+ 759  230   34   34 GtkButton Move left
+ 759  239   34   16 GtkImage go-up-symbolic
+ 799  230   34   34 GtkButton Move right
+ 799  239   34   16 GtkImage go-down-symbolic
+ 313  292  284   19 GtkLabel Created
+ 603  288   65   28 GtkCheckButton off 
+ 631  292   33   20 GtkLabel Local
+ 674  288   79   28 GtkCheckButton off 
+ 702  292   47   20 GtkLabel Servers
+ 759  285   34   34 GtkButton Move left
+ 759  294   34   16 GtkImage go-up-symbolic
+ 799  285   34   34 GtkButton Move right
+ 799  294   34   16 GtkImage go-down-symbolic
+ 313  347  284   19 GtkLabel Accessed
+ 603  343   65   28 GtkCheckButton off 
+ 631  347   33   20 GtkLabel Local
+ 674  343   79   28 GtkCheckButton off 
+ 702  347   47   20 GtkLabel Servers
+ 759  340   34   34 GtkButton Move left
+ 759  349   34   16 GtkImage go-up-symbolic
+ 799  340   34   34 GtkButton Move right
+ 799  349   34   16 GtkImage go-down-symbolic
+ 313  402  284   19 GtkLabel Kind
+ 603  398   65   28 GtkCheckButton on 
+ 631  402   33   20 GtkLabel Local
+ 674  398   79   28 GtkCheckButton off 
+ 702  402   47   20 GtkLabel Servers
+ 759  395   34   34 GtkButton Move left
+ 759  404   34   16 GtkImage go-up-symbolic
+ 799  395   34   34 GtkButton Move right
+ 799  404   34   16 GtkImage go-down-symbolic
+ 313  457  284   19 GtkLabel Extension
+ 603  453   65   28 GtkCheckButton off 
+ 631  457   33   20 GtkLabel Local
+ 674  453   79   28 GtkCheckButton off 
+ 702  457   47   20 GtkLabel Servers
+ 759  450   34   34 GtkButton Move left
+ 759  459   34   16 GtkImage go-up-symbolic
+ 799  450   34   34 GtkButton Move right
+ 799  459   34   16 GtkImage go-down-symbolic
+ 313  512  284   19 GtkLabel Tags
+ 603  508   65   28 GtkCheckButton off 
+ 631  512   33   20 GtkLabel Local
+ 674  508   79   28 GtkCheckButton off 
+ 702  512   47   20 GtkLabel Servers
+ 759  505   34   34 GtkButton Move left
+ 759  514   34   16 GtkImage go-up-symbolic
+ 799  505   34   34 GtkButton Move right
+ 799  514   34   16 GtkImage go-down-symbolic
+ 313  567  284   19 GtkLabel Permissions
+ 603  563   65   28 GtkCheckButton off 
+ 631  567   33   20 GtkLabel Local
+ 674  563   79   28 GtkCheckButton on 
+ 702  567   47   20 GtkLabel Servers
+ 759  560   34   34 GtkButton Move left
+ 759  569   34   16 GtkImage go-up-symbolic
+ 799  560   34   34 GtkButton Move right
+ 799  569   34   16 GtkImage go-down-symbolic
+ 313  622  284   19 GtkLabel Octal
+ 603  618   65   28 GtkCheckButton off 
+ 631  622   33   20 GtkLabel Local
+ 674  618   79   28 GtkCheckButton off 
+ 702  622   47   20 GtkLabel Servers
+ 759  615   34   34 GtkButton Move left
+ 759  624   34   16 GtkImage go-up-symbolic
+ 799  615   34   34 GtkButton Move right
+ 799  624   34   16 GtkImage go-down-symbolic
+ 313  677  284   19 GtkLabel Owner
+ 603  673   65   28 GtkCheckButton off 
+ 631  677   33   20 GtkLabel Local
+ 674  673   79   28 GtkCheckButton on 
+ 702  677   47   20 GtkLabel Servers
+ 759  670   34   34 GtkButton Move left
+ 759  679   34   16 GtkImage go-up-symbolic
+ 799  670   34   34 GtkButton Move right
+ 799  679   34   16 GtkImage go-down-symbolic
+ 313  732  284   19 GtkLabel Group
+ 603  728   65   28 GtkCheckButton off 
+ 631  732   33   20 GtkLabel Local
+ 674  728   79   28 GtkCheckButton off 
+ 702  732   47   20 GtkLabel Servers
+ 759  725   34   34 GtkButton Move left
+ 759  734   34   16 GtkImage go-up-symbolic
+ 799  725   34   34 GtkButton Move right
+ 799  734   34   16 GtkImage go-down-symbolic
+ 313  787  284   19 GtkLabel Owner:Group
+ 603  783   65   28 GtkCheckButton off 
+ 631  787   33   20 GtkLabel Local
+ 674  783   79   28 GtkCheckButton off 
+ 702  787   47   20 GtkLabel Servers
+ 759  780   34   34 GtkButton Move left
+ 759  789   34   16 GtkImage go-up-symbolic
+ 799  780   34   34 GtkButton disabled Move right
+ 799  789   34   16 GtkImage disabled go-down-symbolic
+ 532   13   82   19 GtkLabel Columns
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 474  130  553   19 GtkLabel Buttons
- 488  180  293   19 GtkLabel Icons and text
- 829  180  160   19 GtkLabel Icons, Text on Main Buttons
- 997  182   16   16 GtkImage pan-down-symbolic
- 488  235  387   19 GtkLabel Icon set
- 923  235   66   19 GtkLabel ShellShip’s
- 997  237   16   16 GtkImage pan-down-symbolic
- 474  303  553   19 GtkLabel Bars
- 488  353  433   19 GtkLabel Toolbar
- 927  346   34   34 GtkButton Reset to the default
- 927  355   34   16 GtkImage edit-undo-symbolic
- 967  350   46   26 GtkSwitch off 
- 488  408  430   19 GtkLabel disabled Position
- 966  408   23   19 GtkLabel disabled Top
- 997  410   16   16 GtkImage disabled pan-down-symbolic
- 488  463  433   19 GtkLabel Menu bar
- 927  456   34   34 GtkButton Reset to the default
- 927  465   34   16 GtkImage edit-undo-symbolic
- 967  460   46   26 GtkSwitch on 
- 488  518  433   19 GtkLabel Combine with the title bar
- 967  515   46   26 GtkSwitch on 
- 474  586  553   19 GtkLabel Items
- 482  627   36   58 GtkLabel Left
- 559  633   20   20 GtkButton Remove from the toolbar
- 559  638   20   10 GtkImage window-close-symbolic
- 533  655   46   15 GtkLabel Sidebar
- 642  633   20   20 GtkButton Remove from the toolbar
- 642  638   20   10 GtkImage window-close-symbolic
- 594  655   68   15 GtkLabel Back/Forward
- 703  633   20   20 GtkButton Remove from the toolbar
- 703  638   20   10 GtkImage window-close-symbolic
- 677  655   46   15 GtkLabel Refresh
- 784  633   20   20 GtkButton Remove from the toolbar
- 784  638   20   10 GtkImage window-close-symbolic
- 738  655   66   15 GtkLabel View
- 482  697   36   58 GtkLabel Center
- 527  699  486   54 GtkLabel Drop items here
- 482  767   36   58 GtkLabel Right
- 559  775   20   20 GtkButton Remove from the toolbar
- 559  780   20   10 GtkImage window-close-symbolic
- 533  797   46   15 GtkLabel Favorites
- 635  775   20   20 GtkButton Remove from the toolbar
- 635  780   20   10 GtkImage window-close-symbolic
- 594  797   61   15 GtkLabel Connections
- 696  775   20   20 GtkButton Remove from the toolbar
- 696  780   20   10 GtkImage window-close-symbolic
- 670  797   46   15 GtkLabel Terminal
- 757  775   20   20 GtkButton Remove from the toolbar
- 757  780   20   10 GtkImage window-close-symbolic
- 731  797   46   15 GtkLabel Edit
- 818  775   20   20 GtkButton Remove from the toolbar
- 818  780   20   10 GtkImage window-close-symbolic
- 792  797   46   15 GtkLabel VS Code
- 879  775   20   20 GtkButton Remove from the toolbar
- 879  780   20   10 GtkImage window-close-symbolic
- 853  797   46   15 GtkLabel Sync
- 978  773   20   20 GtkButton Remove from the toolbar
- 978  778   20   10 GtkImage window-close-symbolic
- 914  800   84   15 GtkLabel Search
- 474  848   83   16 GtkLabel Available Items
- 563  848   16   16 GtkImage shellship-hint-symbolic
- 484  912   98   15 GtkLabel Sidebar
- 593  912   98   15 GtkLabel Back/Forward
- 702  912   98   15 GtkLabel Enclosing Folder
- 811  912   98   15 GtkLabel View
- 920  917   97   15 GtkLabel Search
- 484  973   98   15 GtkLabel Favorites
- 593  973   98   15 GtkLabel Connections
- 702  973   98   15 GtkLabel Connect
- 811  973   98   15 GtkLabel Disconnect
- 920  973   97   15 GtkLabel Terminal
- 484 1034   98   15 GtkLabel Edit
- 593 1034   98   15 GtkLabel VS Code
- 702 1034   98   15 GtkLabel Sync
- 811 1034   98   15 GtkLabel Copy
- 920 1034   97   15 GtkLabel Move
- 484 1095   98   15 GtkLabel New Folder
- 593 1095   98   15 GtkLabel Delete
- 702 1095   98   15 GtkLabel Get Info
- 811 1095   98   15 GtkLabel Hidden Files
- 920 1095   97   15 GtkLabel Sync Browsing
- 484 1156   98   15 GtkLabel Differences
- 593 1156   98   15 GtkLabel Swap Panes
- 702 1156   98   15 GtkLabel Filter
- 811 1156   98   15 GtkLabel Refresh
- 920 1156   97   15 GtkLabel New Tab
- 484 1217   98   15 GtkLabel Transfers
- 593 1217   98   15 GtkLabel SSH Keys
- 702 1217   98   15 GtkLabel Settings
- 811 1220   98   15 GtkLabel Separator
- 920 1222   97   15 GtkLabel Space
- 501 1257   64   22 GtkLabel ⟷
- 484 1283   98   15 GtkLabel Flexible Space
- 882 1327  145   34 GtkButton 
- 899 1332  111   24 GtkLabel Restore Defaults
- 714   66   74   19 GtkLabel Toolbar
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 298   77  551   19 GtkLabel Buttons
+ 312  127  291   19 GtkLabel Icons and text
+ 651  127  160   19 GtkLabel Icons, Text on Main Buttons
+ 819  129   16   16 GtkImage pan-down-symbolic
+ 312  182  385   19 GtkLabel Icon set
+ 745  182   66   19 GtkLabel ShellShip’s
+ 819  184   16   16 GtkImage pan-down-symbolic
+ 298  250  551   19 GtkLabel Bars
+ 312  300  431   19 GtkLabel Toolbar
+ 749  293   34   34 GtkButton Reset to the default
+ 749  302   34   16 GtkImage edit-undo-symbolic
+ 789  297   46   26 GtkSwitch off 
+ 312  355  428   19 GtkLabel disabled Position
+ 788  355   23   19 GtkLabel disabled Top
+ 819  357   16   16 GtkImage disabled pan-down-symbolic
+ 312  410  431   19 GtkLabel Menu bar
+ 749  403   34   34 GtkButton Reset to the default
+ 749  412   34   16 GtkImage edit-undo-symbolic
+ 789  407   46   26 GtkSwitch on 
+ 312  465  431   19 GtkLabel Combine with the title bar
+ 789  462   46   26 GtkSwitch on 
+ 298  533  551   19 GtkLabel Items
+ 306  574   36   58 GtkLabel Left
+ 383  580   20   20 GtkButton Remove from the toolbar
+ 383  585   20   10 GtkImage window-close-symbolic
+ 357  602   46   15 GtkLabel Sidebar
+ 466  580   20   20 GtkButton Remove from the toolbar
+ 466  585   20   10 GtkImage window-close-symbolic
+ 418  602   68   15 GtkLabel Back/Forward
+ 527  580   20   20 GtkButton Remove from the toolbar
+ 527  585   20   10 GtkImage window-close-symbolic
+ 501  602   46   15 GtkLabel Refresh
+ 608  580   20   20 GtkButton Remove from the toolbar
+ 608  585   20   10 GtkImage window-close-symbolic
+ 562  602   66   15 GtkLabel View
+ 306  644   36   58 GtkLabel Center
+ 351  646  484   54 GtkLabel Drop items here
+ 306  714   36   58 GtkLabel Right
+ 383  722   20   20 GtkButton Remove from the toolbar
+ 383  727   20   10 GtkImage window-close-symbolic
+ 357  744   46   15 GtkLabel Favorites
+ 459  722   20   20 GtkButton Remove from the toolbar
+ 459  727   20   10 GtkImage window-close-symbolic
+ 418  744   61   15 GtkLabel Connections
+ 520  722   20   20 GtkButton Remove from the toolbar
+ 520  727   20   10 GtkImage window-close-symbolic
+ 494  744   46   15 GtkLabel Terminal
+ 581  722   20   20 GtkButton Remove from the toolbar
+ 581  727   20   10 GtkImage window-close-symbolic
+ 555  744   46   15 GtkLabel Edit
+ 642  722   20   20 GtkButton Remove from the toolbar
+ 642  727   20   10 GtkImage window-close-symbolic
+ 616  744   46   15 GtkLabel VS Code
+ 703  722   20   20 GtkButton Remove from the toolbar
+ 703  727   20   10 GtkImage window-close-symbolic
+ 677  744   46   15 GtkLabel Sync
+ 802  720   20   20 GtkButton Remove from the toolbar
+ 802  725   20   10 GtkImage window-close-symbolic
+ 738  747   84   15 GtkLabel Search
+ 298  795   83   16 GtkLabel Available Items
+ 387  795   16   16 GtkImage shellship-hint-symbolic
+ 308  859   98   15 GtkLabel Sidebar
+ 417  859   98   15 GtkLabel Back/Forward
+ 526  859   97   15 GtkLabel Enclosing Folder
+ 634  859   97   15 GtkLabel View
+ 742  864   97   15 GtkLabel Search
+ 308  920   98   15 GtkLabel Favorites
+ 417  920   98   15 GtkLabel Connections
+ 526  920   97   15 GtkLabel Connect
+ 634  920   97   15 GtkLabel Disconnect
+ 742  920   97   15 GtkLabel Terminal
+ 308  981   98   15 GtkLabel Edit
+ 417  981   98   15 GtkLabel VS Code
+ 526  981   97   15 GtkLabel Sync
+ 634  981   97   15 GtkLabel Copy
+ 742  981   97   15 GtkLabel Move
+ 308 1042   98   15 GtkLabel New Folder
+ 417 1042   98   15 GtkLabel Delete
+ 526 1042   97   15 GtkLabel Get Info
+ 634 1042   97   15 GtkLabel Hidden Files
+ 742 1042   97   15 GtkLabel Sync Browsing
+ 308 1103   98   15 GtkLabel Differences
+ 417 1103   98   15 GtkLabel Swap Panes
+ 526 1103   97   15 GtkLabel Filter
+ 634 1103   97   15 GtkLabel Refresh
+ 742 1103   97   15 GtkLabel New Tab
+ 308 1164   98   15 GtkLabel Transfers
+ 417 1164   98   15 GtkLabel SSH Keys
+ 526 1164   97   15 GtkLabel Settings
+ 634 1167   97   15 GtkLabel Separator
+ 742 1169   97   15 GtkLabel Space
+ 325 1204   64   22 GtkLabel ⟷
+ 308 1230   98   15 GtkLabel Flexible Space
+ 704 1274  145   34 GtkButton 
+ 721 1279  111   24 GtkLabel Restore Defaults
+ 536   13   74   19 GtkLabel Toolbar
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Navigation
- 490  180  275   19 GtkLabel Back
- 811  173   34   34 GtkButton No shortcut
- 811  182   34   16 GtkImage edit-clear-symbolic
- 851  173  160   34 GtkButton 
- 868  178  126   24 GtkLabel Alt+Left
- 490  235  275   19 GtkLabel Forward
- 811  228   34   34 GtkButton No shortcut
- 811  237   34   16 GtkImage edit-clear-symbolic
- 851  228  160   34 GtkButton 
- 868  233  126   24 GtkLabel Alt+Right
- 490  290  275   19 GtkLabel Enclosing Folder
- 811  283   34   34 GtkButton No shortcut
- 811  292   34   16 GtkImage edit-clear-symbolic
- 851  283  160   34 GtkButton 
- 868  288  126   24 GtkLabel Alt+Up
- 490  345  275   19 GtkLabel Home Folder
- 811  338   34   34 GtkButton No shortcut
- 811  347   34   16 GtkImage edit-clear-symbolic
- 851  338  160   34 GtkButton 
- 868  343  126   24 GtkLabel Alt+Home
- 490  400  275   19 GtkLabel Refresh
- 811  393   34   34 GtkButton No shortcut
- 811  402   34   16 GtkImage edit-clear-symbolic
- 851  393  160   34 GtkButton 
- 868  398  126   24 GtkLabel Ctrl+R
- 490  455  275   19 GtkLabel Quick Open
- 811  448   34   34 GtkButton No shortcut
- 811  457   34   16 GtkImage edit-clear-symbolic
- 851  448  160   34 GtkButton 
- 868  453  126   24 GtkLabel Ctrl+P
- 490  510  275   19 GtkLabel Add to Favorites
- 811  503   34   34 GtkButton No shortcut
- 811  512   34   16 GtkImage edit-clear-symbolic
- 851  503  160   34 GtkButton 
- 868  508  126   24 GtkLabel Ctrl+D
- 476  578  549   19 GtkLabel Files
- 490  628  275   19 GtkLabel Open
- 851  621  160   34 GtkButton 
- 868  626  126   24 GtkLabel None
- 490  683  275   19 GtkLabel Open With
- 851  676  160   34 GtkButton 
- 868  681  126   24 GtkLabel None
- 490  738  275   19 GtkLabel Open in Editor
- 811  731   34   34 GtkButton No shortcut
- 811  740   34   16 GtkImage edit-clear-symbolic
- 851  731  160   34 GtkButton 
- 868  736  126   24 GtkLabel F0
- 490  793  275   19 GtkLabel Open in Default App
- 851  786  160   34 GtkButton 
- 868  791  126   24 GtkLabel None
- 490  848  275   19 GtkLabel Preview
- 851  841  160   34 GtkButton 
- 868  846  126   24 GtkLabel None
- 490  903  275   19 GtkLabel Copy to Other Pane
- 811  896   34   34 GtkButton No shortcut
- 811  905   34   16 GtkImage edit-clear-symbolic
- 851  896  160   34 GtkButton 
- 868  901  126   24 GtkLabel F0
- 490  958  275   19 GtkLabel Move to Other Pane
- 811  951   34   34 GtkButton No shortcut
- 811  960   34   16 GtkImage edit-clear-symbolic
- 851  951  160   34 GtkButton 
- 868  956  126   24 GtkLabel F0
- 490 1013  275   19 GtkLabel Copy With Options
- 811 1006   34   34 GtkButton No shortcut
- 811 1015   34   16 GtkImage edit-clear-symbolic
- 851 1006  160   34 GtkButton 
- 868 1011  126   24 GtkLabel Shift+F0
- 490 1068  275   19 GtkLabel Copy To
- 811 1061   34   34 GtkButton No shortcut
- 811 1070   34   16 GtkImage edit-clear-symbolic
- 851 1061  160   34 GtkButton 
- 868 1066  126   24 GtkLabel Ctrl+F0
- 490 1123  275   19 GtkLabel Move To
- 811 1116   34   34 GtkButton No shortcut
- 811 1125   34   16 GtkImage edit-clear-symbolic
- 851 1116  160   34 GtkButton 
- 868 1121  126   24 GtkLabel Ctrl+F0
- 490 1178  275   19 GtkLabel Cut
- 851 1171  160   34 GtkButton 
- 868 1176  126   24 GtkLabel None
- 490 1233  275   19 GtkLabel Copy
- 851 1226  160   34 GtkButton 
- 868 1231  126   24 GtkLabel None
- 490 1288  275   19 GtkLabel Paste
- 851 1281  160   34 GtkButton 
- 868 1286  126   24 GtkLabel None
- 490 1343  275   19 GtkLabel Copy Name
- 851 1336  160   34 GtkButton 
- 868 1341  126   24 GtkLabel None
- 490 1398  275   19 GtkLabel Copy Path
- 811 1391   34   34 GtkButton No shortcut
- 811 1400   34   16 GtkImage edit-clear-symbolic
- 851 1391  160   34 GtkButton 
- 868 1396  126   24 GtkLabel Ctrl+Shift+C
- 490 1453  275   19 GtkLabel Copy URL
- 851 1446  160   34 GtkButton 
- 868 1451  126   24 GtkLabel None
- 490 1508  275   19 GtkLabel New Folder
- 811 1501   34   34 GtkButton No shortcut
- 811 1510   34   16 GtkImage edit-clear-symbolic
- 851 1501  160   34 GtkButton 
- 868 1506  126   24 GtkLabel F0
- 490 1563  275   19 GtkLabel New File
- 811 1556   34   34 GtkButton No shortcut
- 811 1565   34   16 GtkImage edit-clear-symbolic
- 851 1556  160   34 GtkButton 
- 868 1561  126   24 GtkLabel Shift+F0
- 490 1618  275   19 GtkLabel New Folder With Selection
- 811 1611   34   34 GtkButton No shortcut
- 811 1620   34   16 GtkImage edit-clear-symbolic
- 851 1611  160   34 GtkButton 
- 868 1616  126   24 GtkLabel Ctrl+Shift+N
- 490 1673  275   19 GtkLabel New Symbolic Link
- 851 1666  160   34 GtkButton 
- 868 1671  126   24 GtkLabel None
- 490 1728  275   19 GtkLabel Change Target of Link
- 851 1721  160   34 GtkButton 
- 868 1726  126   24 GtkLabel None
- 490 1783  275   19 GtkLabel Show Original
- 851 1776  160   34 GtkButton 
- 868 1781  126   24 GtkLabel None
- 490 1838  275   19 GtkLabel Rename
- 811 1831   34   34 GtkButton No shortcut
- 811 1840   34   16 GtkImage edit-clear-symbolic
- 851 1831  160   34 GtkButton 
- 868 1836  126   24 GtkLabel F0
- 490 1893  275   19 GtkLabel Duplicate
- 811 1886   34   34 GtkButton No shortcut
- 811 1895   34   16 GtkImage edit-clear-symbolic
- 851 1886  160   34 GtkButton 
- 868 1891  126   24 GtkLabel Ctrl+Shift+D
- 490 1948  275   19 GtkLabel Delete
- 811 1941   34   34 GtkButton No shortcut
- 811 1950   34   16 GtkImage edit-clear-symbolic
- 851 1941  160   34 GtkButton 
- 868 1946  126   24 GtkLabel F0
- 490 2003  275   19 GtkLabel Delete Permanently
- 851 1996  160   34 GtkButton 
- 868 2001  126   24 GtkLabel None
- 490 2058  275   19 GtkLabel Compress
- 851 2051  160   34 GtkButton 
- 868 2056  126   24 GtkLabel None
- 490 2113  275   19 GtkLabel Extract Here
- 851 2106  160   34 GtkButton 
- 868 2111  126   24 GtkLabel None
- 490 2168  275   19 GtkLabel Compare Files
- 851 2161  160   34 GtkButton 
- 868 2166  126   24 GtkLabel None
- 490 2223  275   19 GtkLabel Checksums
- 811 2216   34   34 GtkButton No shortcut
- 811 2225   34   16 GtkImage edit-clear-symbolic
- 851 2216  160   34 GtkButton 
- 868 2221  126   24 GtkLabel Ctrl+Shift+I
- 490 2278  275   19 GtkLabel Get Info
- 811 2271   34   34 GtkButton No shortcut
- 811 2280   34   16 GtkImage edit-clear-symbolic
- 851 2271  160   34 GtkButton 
- 868 2276  126   24 GtkLabel Ctrl+I
- 490 2333  275   19 GtkLabel Find
- 811 2326   34   34 GtkButton No shortcut
- 811 2335   34   16 GtkImage edit-clear-symbolic
- 851 2326  160   34 GtkButton 
- 868 2331  126   24 GtkLabel Ctrl+F
- 490 2388  275   19 GtkLabel Select All
- 851 2381  160   34 GtkButton 
- 868 2386  126   24 GtkLabel None
- 490 2443  275   19 GtkLabel Invert Selection
- 811 2436   34   34 GtkButton No shortcut
- 811 2445   34   16 GtkImage edit-clear-symbolic
- 851 2436  160   34 GtkButton 
- 868 2441  126   24 GtkLabel Ctrl+Shift+A
- 490 2498  275   19 GtkLabel Select by Pattern
- 811 2491   34   34 GtkButton No shortcut
- 811 2500   34   16 GtkImage edit-clear-symbolic
- 851 2491  160   34 GtkButton 
- 868 2496  126   24 GtkLabel Ctrl+Shift+S
- 476 2566  549   19 GtkLabel View
- 490 2616  275   19 GtkLabel List
- 811 2609   34   34 GtkButton No shortcut
- 811 2618   34   16 GtkImage edit-clear-symbolic
- 851 2609  160   34 GtkButton 
- 868 2614  126   24 GtkLabel Ctrl+0
- 490 2671  275   19 GtkLabel Icons
- 811 2664   34   34 GtkButton No shortcut
- 811 2673   34   16 GtkImage edit-clear-symbolic
- 851 2664  160   34 GtkButton 
- 868 2669  126   24 GtkLabel Ctrl+0
- 490 2726  275   19 GtkLabel Columns
- 811 2719   34   34 GtkButton No shortcut
- 811 2728   34   16 GtkImage edit-clear-symbolic
- 851 2719  160   34 GtkButton 
- 868 2724  126   24 GtkLabel Ctrl+0
- 490 2781  275   19 GtkLabel Show Hidden Files
- 811 2774   34   34 GtkButton No shortcut
- 811 2783   34   16 GtkImage edit-clear-symbolic
- 851 2774  160   34 GtkButton 
- 868 2779  126   24 GtkLabel Ctrl+H
- 490 2836  275   19 GtkLabel View Options
- 811 2829   34   34 GtkButton No shortcut
- 811 2838   34   16 GtkImage edit-clear-symbolic
- 851 2829  160   34 GtkButton 
- 868 2834  126   24 GtkLabel Ctrl+J
- 490 2891  275   19 GtkLabel Filter Names
- 811 2884   34   34 GtkButton No shortcut
- 811 2893   34   16 GtkImage edit-clear-symbolic
- 851 2884  160   34 GtkButton 
- 868 2889  126   24 GtkLabel Ctrl+Shift+F
- 490 2946  275   19 GtkLabel Show Sidebar
- 811 2939   34   34 GtkButton No shortcut
- 811 2948   34   16 GtkImage edit-clear-symbolic
- 851 2939  160   34 GtkButton 
- 868 2944  126   24 GtkLabel F0
- 490 3001  275   19 GtkLabel Show Transfers
- 811 2994   34   34 GtkButton No shortcut
- 811 3003   34   16 GtkImage edit-clear-symbolic
- 851 2994  160   34 GtkButton 
- 868 2999  126   24 GtkLabel Ctrl+Shift+T
- 490 3056  275   19 GtkLabel Show Log
- 811 3049   34   34 GtkButton No shortcut
- 811 3058   34   16 GtkImage edit-clear-symbolic
- 851 3049  160   34 GtkButton 
- 868 3054  126   24 GtkLabel Ctrl+Shift+L
- 476 3124  549   19 GtkLabel Tabs and Panes
- 490 3174  275   19 GtkLabel New Tab
- 811 3167   34   34 GtkButton No shortcut
- 811 3176   34   16 GtkImage edit-clear-symbolic
- 851 3167  160   34 GtkButton 
- 868 3172  126   24 GtkLabel Ctrl+T
- 490 3229  275   19 GtkLabel Close Tab
- 811 3222   34   34 GtkButton No shortcut
- 811 3231   34   16 GtkImage edit-clear-symbolic
- 851 3222  160   34 GtkButton 
- 868 3227  126   24 GtkLabel Ctrl+W
- 490 3284  275   19 GtkLabel Close Other Tabs
- 851 3277  160   34 GtkButton 
- 868 3282  126   24 GtkLabel None
- 490 3339  275   19 GtkLabel Duplicate Tab
- 851 3332  160   34 GtkButton 
- 868 3337  126   24 GtkLabel None
- 490 3394  275   19 GtkLabel Pinned
- 851 3387  160   34 GtkButton 
- 868 3392  126   24 GtkLabel None
- 490 3449  275   19 GtkLabel Tab Options
- 851 3442  160   34 GtkButton 
- 868 3447  126   24 GtkLabel None
- 490 3504  275   19 GtkLabel Open Tab in Other Pane
- 851 3497  160   34 GtkButton 
- 868 3502  126   24 GtkLabel None
- 490 3559  275   19 GtkLabel Open in New Tab
- 811 3552   34   34 GtkButton No shortcut
- 811 3561   34   16 GtkImage edit-clear-symbolic
- 851 3552  160   34 GtkButton 
- 868 3557  126   24 GtkLabel Ctrl+Return
- 490 3614  275   19 GtkLabel Open in Other Pane
- 811 3607   34   34 GtkButton No shortcut
- 811 3616   34   16 GtkImage edit-clear-symbolic
- 851 3607  160   34 GtkButton 
- 868 3612  126   24 GtkLabel Ctrl+Shift+O
- 490 3669  275   19 GtkLabel Side by Side
- 851 3662  160   34 GtkButton 
- 868 3667  126   24 GtkLabel None
- 490 3724  275   19 GtkLabel One Above the Other
- 851 3717  160   34 GtkButton 
- 868 3722  126   24 GtkLabel None
- 490 3779  275   19 GtkLabel Only One
- 851 3772  160   34 GtkButton 
- 868 3777  126   24 GtkLabel None
- 490 3834  275   19 GtkLabel Swap Panes
- 811 3827   34   34 GtkButton No shortcut
- 811 3836   34   16 GtkImage edit-clear-symbolic
- 851 3827  160   34 GtkButton 
- 868 3832  126   24 GtkLabel Ctrl+U
- 490 3889  275   19 GtkLabel Mark Differences
- 811 3882   34   34 GtkButton No shortcut
- 811 3891   34   16 GtkImage edit-clear-symbolic
- 851 3882  160   34 GtkButton 
- 868 3887  126   24 GtkLabel Ctrl+Shift+M
- 490 3944  275   19 GtkLabel Sync Browsing
- 811 3937   34   34 GtkButton No shortcut
- 811 3946   34   16 GtkImage edit-clear-symbolic
- 851 3937  160   34 GtkButton 
- 868 3942  126   24 GtkLabel Ctrl+Shift+B
- 476 4012  549   19 GtkLabel Servers and Tools
- 490 4062  275   19 GtkLabel Connect to Server
- 811 4055   34   34 GtkButton No shortcut
- 811 4064   34   16 GtkImage edit-clear-symbolic
- 851 4055  160   34 GtkButton 
- 868 4060  126   24 GtkLabel Ctrl+K
- 490 4117  275   19 GtkLabel Manage Connections
- 851 4110  160   34 GtkButton 
- 868 4115  126   24 GtkLabel None
- 490 4172  275   19 GtkLabel Disconnect
- 851 4165  160   34 GtkButton 
- 868 4170  126   24 GtkLabel None
- 490 4227  275   19 GtkLabel Connection Settings
- 851 4220  160   34 GtkButton 
- 868 4225  126   24 GtkLabel None
- 490 4282  275   19 GtkLabel Server Information
- 851 4275  160   34 GtkButton 
- 868 4280  126   24 GtkLabel None
- 490 4337  275   19 GtkLabel SSH Keys
- 811 4330   34   34 GtkButton No shortcut
- 811 4339   34   16 GtkImage edit-clear-symbolic
- 851 4330  160   34 GtkButton 
- 868 4335  126   24 GtkLabel Ctrl+Shift+K
- 490 4392  275   19 GtkLabel New SSH Key
- 851 4385  160   34 GtkButton 
- 868 4390  126   24 GtkLabel None
- 490 4447  275   19 GtkLabel Import SSH Key
- 851 4440  160   34 GtkButton 
- 868 4445  126   24 GtkLabel None
- 490 4502  275   19 GtkLabel Known Hosts
- 851 4495  160   34 GtkButton 
- 868 4500  126   24 GtkLabel None
- 490 4557  275   19 GtkLabel Keys and Encryption
- 851 4550  160   34 GtkButton 
- 868 4555  126   24 GtkLabel None
- 490 4612  275   19 GtkLabel Open Terminal Here
- 811 4605   34   34 GtkButton No shortcut
- 811 4614   34   16 GtkImage edit-clear-symbolic
- 851 4605  160   34 GtkButton 
- 868 4610  126   24 GtkLabel Ctrl+Alt+T
- 490 4667  275   19 GtkLabel Open in VS Code
- 851 4660  160   34 GtkButton 
- 868 4665  126   24 GtkLabel None
- 490 4722  275   19 GtkLabel Compare and Sync
- 811 4715   34   34 GtkButton No shortcut
- 811 4724   34   16 GtkImage edit-clear-symbolic
- 851 4715  160   34 GtkButton 
- 868 4720  126   24 GtkLabel Ctrl+Shift+Y
- 490 4777  275   19 GtkLabel Saved Syncs and Searches
- 811 4770   34   34 GtkButton No shortcut
- 811 4779   34   16 GtkImage edit-clear-symbolic
- 851 4770  160   34 GtkButton 
- 868 4775  126   24 GtkLabel Ctrl+Alt+S
- 490 4832  275   19 GtkLabel Workspaces
- 811 4825   34   34 GtkButton No shortcut
- 811 4834   34   16 GtkImage edit-clear-symbolic
- 851 4825  160   34 GtkButton 
- 868 4830  126   24 GtkLabel Ctrl+Alt+W
- 490 4887  275   19 GtkLabel Edit Commands
- 851 4880  160   34 GtkButton 
- 868 4885  126   24 GtkLabel None
- 476 4955  549   19 GtkLabel ShellShip
- 490 5005  275   19 GtkLabel Show Menu Bar
- 811 4998   34   34 GtkButton No shortcut
- 811 5007   34   16 GtkImage edit-clear-symbolic
- 851 4998  160   34 GtkButton 
- 868 5003  126   24 GtkLabel Ctrl+M
- 490 5060  275   19 GtkLabel Show Toolbar
- 851 5053  160   34 GtkButton 
- 868 5058  126   24 GtkLabel None
- 490 5115  275   19 GtkLabel Show Status Bar
- 851 5108  160   34 GtkButton 
- 868 5113  126   24 GtkLabel None
- 490 5170  275   19 GtkLabel Customize Toolbar
- 851 5163  160   34 GtkButton 
- 868 5168  126   24 GtkLabel None
- 490 5225  275   19 GtkLabel Settings
- 811 5218   34   34 GtkButton No shortcut
- 811 5227   34   16 GtkImage edit-clear-symbolic
- 851 5218  160   34 GtkButton 
- 868 5223  126   24 GtkLabel Ctrl+,
- 490 5280  275   19 GtkLabel Keyboard Shortcuts
- 811 5273   34   34 GtkButton No shortcut
- 811 5282   34   16 GtkImage edit-clear-symbolic
- 851 5273  160   34 GtkButton 
- 868 5278  126   24 GtkLabel Ctrl+?
- 490 5335  275   19 GtkLabel About ShellShip
- 851 5328  160   34 GtkButton 
- 868 5333  126   24 GtkLabel None
- 490 5390  275   19 GtkLabel Quit
- 811 5383   34   34 GtkButton No shortcut
- 811 5392   34   16 GtkImage edit-clear-symbolic
- 851 5383  160   34 GtkButton 
- 868 5388  126   24 GtkLabel Ctrl+Q
- 707   66   89   19 GtkLabel Shortcuts
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Navigation
+ 313  127  274   19 GtkLabel Back
+ 633  120   34   34 GtkButton No shortcut
+ 633  129   34   16 GtkImage edit-clear-symbolic
+ 673  120  160   34 GtkButton 
+ 690  125  126   24 GtkLabel Alt+Left
+ 313  182  274   19 GtkLabel Forward
+ 633  175   34   34 GtkButton No shortcut
+ 633  184   34   16 GtkImage edit-clear-symbolic
+ 673  175  160   34 GtkButton 
+ 690  180  126   24 GtkLabel Alt+Right
+ 313  237  274   19 GtkLabel Enclosing Folder
+ 633  230   34   34 GtkButton No shortcut
+ 633  239   34   16 GtkImage edit-clear-symbolic
+ 673  230  160   34 GtkButton 
+ 690  235  126   24 GtkLabel Alt+Up
+ 313  292  274   19 GtkLabel Home Folder
+ 633  285   34   34 GtkButton No shortcut
+ 633  294   34   16 GtkImage edit-clear-symbolic
+ 673  285  160   34 GtkButton 
+ 690  290  126   24 GtkLabel Alt+Home
+ 313  347  274   19 GtkLabel Refresh
+ 633  340   34   34 GtkButton No shortcut
+ 633  349   34   16 GtkImage edit-clear-symbolic
+ 673  340  160   34 GtkButton 
+ 690  345  126   24 GtkLabel Ctrl+R
+ 313  402  274   19 GtkLabel Quick Open
+ 633  395   34   34 GtkButton No shortcut
+ 633  404   34   16 GtkImage edit-clear-symbolic
+ 673  395  160   34 GtkButton 
+ 690  400  126   24 GtkLabel Ctrl+P
+ 313  457  274   19 GtkLabel Add to Favorites
+ 633  450   34   34 GtkButton No shortcut
+ 633  459   34   16 GtkImage edit-clear-symbolic
+ 673  450  160   34 GtkButton 
+ 690  455  126   24 GtkLabel Ctrl+D
+ 299  525  548   19 GtkLabel Files
+ 313  575  274   19 GtkLabel Open
+ 673  568  160   34 GtkButton 
+ 690  573  126   24 GtkLabel None
+ 313  630  274   19 GtkLabel Open With
+ 673  623  160   34 GtkButton 
+ 690  628  126   24 GtkLabel None
+ 313  685  274   19 GtkLabel Open in Editor
+ 633  678   34   34 GtkButton No shortcut
+ 633  687   34   16 GtkImage edit-clear-symbolic
+ 673  678  160   34 GtkButton 
+ 690  683  126   24 GtkLabel F0
+ 313  740  274   19 GtkLabel Open in Default App
+ 673  733  160   34 GtkButton 
+ 690  738  126   24 GtkLabel None
+ 313  795  274   19 GtkLabel Preview
+ 673  788  160   34 GtkButton 
+ 690  793  126   24 GtkLabel None
+ 313  850  274   19 GtkLabel Copy to Other Pane
+ 633  843   34   34 GtkButton No shortcut
+ 633  852   34   16 GtkImage edit-clear-symbolic
+ 673  843  160   34 GtkButton 
+ 690  848  126   24 GtkLabel F0
+ 313  905  274   19 GtkLabel Move to Other Pane
+ 633  898   34   34 GtkButton No shortcut
+ 633  907   34   16 GtkImage edit-clear-symbolic
+ 673  898  160   34 GtkButton 
+ 690  903  126   24 GtkLabel F0
+ 313  960  274   19 GtkLabel Copy With Options
+ 633  953   34   34 GtkButton No shortcut
+ 633  962   34   16 GtkImage edit-clear-symbolic
+ 673  953  160   34 GtkButton 
+ 690  958  126   24 GtkLabel Shift+F0
+ 313 1015  274   19 GtkLabel Copy To
+ 633 1008   34   34 GtkButton No shortcut
+ 633 1017   34   16 GtkImage edit-clear-symbolic
+ 673 1008  160   34 GtkButton 
+ 690 1013  126   24 GtkLabel Ctrl+F0
+ 313 1070  274   19 GtkLabel Move To
+ 633 1063   34   34 GtkButton No shortcut
+ 633 1072   34   16 GtkImage edit-clear-symbolic
+ 673 1063  160   34 GtkButton 
+ 690 1068  126   24 GtkLabel Ctrl+F0
+ 313 1125  274   19 GtkLabel Cut
+ 673 1118  160   34 GtkButton 
+ 690 1123  126   24 GtkLabel None
+ 313 1180  274   19 GtkLabel Copy
+ 673 1173  160   34 GtkButton 
+ 690 1178  126   24 GtkLabel None
+ 313 1235  274   19 GtkLabel Paste
+ 673 1228  160   34 GtkButton 
+ 690 1233  126   24 GtkLabel None
+ 313 1290  274   19 GtkLabel Copy Name
+ 673 1283  160   34 GtkButton 
+ 690 1288  126   24 GtkLabel None
+ 313 1345  274   19 GtkLabel Copy Path
+ 633 1338   34   34 GtkButton No shortcut
+ 633 1347   34   16 GtkImage edit-clear-symbolic
+ 673 1338  160   34 GtkButton 
+ 690 1343  126   24 GtkLabel Ctrl+Shift+C
+ 313 1400  274   19 GtkLabel Copy URL
+ 673 1393  160   34 GtkButton 
+ 690 1398  126   24 GtkLabel None
+ 313 1455  274   19 GtkLabel New Folder
+ 633 1448   34   34 GtkButton No shortcut
+ 633 1457   34   16 GtkImage edit-clear-symbolic
+ 673 1448  160   34 GtkButton 
+ 690 1453  126   24 GtkLabel F0
+ 313 1510  274   19 GtkLabel New File
+ 633 1503   34   34 GtkButton No shortcut
+ 633 1512   34   16 GtkImage edit-clear-symbolic
+ 673 1503  160   34 GtkButton 
+ 690 1508  126   24 GtkLabel Shift+F0
+ 313 1565  274   19 GtkLabel New Folder With Selection
+ 633 1558   34   34 GtkButton No shortcut
+ 633 1567   34   16 GtkImage edit-clear-symbolic
+ 673 1558  160   34 GtkButton 
+ 690 1563  126   24 GtkLabel Ctrl+Shift+N
+ 313 1620  274   19 GtkLabel New Symbolic Link
+ 673 1613  160   34 GtkButton 
+ 690 1618  126   24 GtkLabel None
+ 313 1675  274   19 GtkLabel Change Target of Link
+ 673 1668  160   34 GtkButton 
+ 690 1673  126   24 GtkLabel None
+ 313 1730  274   19 GtkLabel Show Original
+ 673 1723  160   34 GtkButton 
+ 690 1728  126   24 GtkLabel None
+ 313 1785  274   19 GtkLabel Rename
+ 633 1778   34   34 GtkButton No shortcut
+ 633 1787   34   16 GtkImage edit-clear-symbolic
+ 673 1778  160   34 GtkButton 
+ 690 1783  126   24 GtkLabel F0
+ 313 1840  274   19 GtkLabel Duplicate
+ 633 1833   34   34 GtkButton No shortcut
+ 633 1842   34   16 GtkImage edit-clear-symbolic
+ 673 1833  160   34 GtkButton 
+ 690 1838  126   24 GtkLabel Ctrl+Shift+D
+ 313 1895  274   19 GtkLabel Delete
+ 633 1888   34   34 GtkButton No shortcut
+ 633 1897   34   16 GtkImage edit-clear-symbolic
+ 673 1888  160   34 GtkButton 
+ 690 1893  126   24 GtkLabel F0
+ 313 1950  274   19 GtkLabel Delete Permanently
+ 673 1943  160   34 GtkButton 
+ 690 1948  126   24 GtkLabel None
+ 313 2005  274   19 GtkLabel Compress
+ 673 1998  160   34 GtkButton 
+ 690 2003  126   24 GtkLabel None
+ 313 2060  274   19 GtkLabel Extract Here
+ 673 2053  160   34 GtkButton 
+ 690 2058  126   24 GtkLabel None
+ 313 2115  274   19 GtkLabel Compare Files
+ 673 2108  160   34 GtkButton 
+ 690 2113  126   24 GtkLabel None
+ 313 2170  274   19 GtkLabel Checksums
+ 633 2163   34   34 GtkButton No shortcut
+ 633 2172   34   16 GtkImage edit-clear-symbolic
+ 673 2163  160   34 GtkButton 
+ 690 2168  126   24 GtkLabel Ctrl+Shift+I
+ 313 2225  274   19 GtkLabel Get Info
+ 633 2218   34   34 GtkButton No shortcut
+ 633 2227   34   16 GtkImage edit-clear-symbolic
+ 673 2218  160   34 GtkButton 
+ 690 2223  126   24 GtkLabel Ctrl+I
+ 313 2280  274   19 GtkLabel Find
+ 633 2273   34   34 GtkButton No shortcut
+ 633 2282   34   16 GtkImage edit-clear-symbolic
+ 673 2273  160   34 GtkButton 
+ 690 2278  126   24 GtkLabel Ctrl+F
+ 313 2335  274   19 GtkLabel Select All
+ 673 2328  160   34 GtkButton 
+ 690 2333  126   24 GtkLabel None
+ 313 2390  274   19 GtkLabel Invert Selection
+ 633 2383   34   34 GtkButton No shortcut
+ 633 2392   34   16 GtkImage edit-clear-symbolic
+ 673 2383  160   34 GtkButton 
+ 690 2388  126   24 GtkLabel Ctrl+Shift+A
+ 313 2445  274   19 GtkLabel Select by Pattern
+ 633 2438   34   34 GtkButton No shortcut
+ 633 2447   34   16 GtkImage edit-clear-symbolic
+ 673 2438  160   34 GtkButton 
+ 690 2443  126   24 GtkLabel Ctrl+Shift+S
+ 299 2513  548   19 GtkLabel View
+ 313 2563  274   19 GtkLabel List
+ 633 2556   34   34 GtkButton No shortcut
+ 633 2565   34   16 GtkImage edit-clear-symbolic
+ 673 2556  160   34 GtkButton 
+ 690 2561  126   24 GtkLabel Ctrl+0
+ 313 2618  274   19 GtkLabel Icons
+ 633 2611   34   34 GtkButton No shortcut
+ 633 2620   34   16 GtkImage edit-clear-symbolic
+ 673 2611  160   34 GtkButton 
+ 690 2616  126   24 GtkLabel Ctrl+0
+ 313 2673  274   19 GtkLabel Columns
+ 633 2666   34   34 GtkButton No shortcut
+ 633 2675   34   16 GtkImage edit-clear-symbolic
+ 673 2666  160   34 GtkButton 
+ 690 2671  126   24 GtkLabel Ctrl+0
+ 313 2728  274   19 GtkLabel Show Hidden Files
+ 633 2721   34   34 GtkButton No shortcut
+ 633 2730   34   16 GtkImage edit-clear-symbolic
+ 673 2721  160   34 GtkButton 
+ 690 2726  126   24 GtkLabel Ctrl+H
+ 313 2783  274   19 GtkLabel View Options
+ 633 2776   34   34 GtkButton No shortcut
+ 633 2785   34   16 GtkImage edit-clear-symbolic
+ 673 2776  160   34 GtkButton 
+ 690 2781  126   24 GtkLabel Ctrl+J
+ 313 2838  274   19 GtkLabel Filter Names
+ 633 2831   34   34 GtkButton No shortcut
+ 633 2840   34   16 GtkImage edit-clear-symbolic
+ 673 2831  160   34 GtkButton 
+ 690 2836  126   24 GtkLabel Ctrl+Shift+F
+ 313 2893  274   19 GtkLabel Show Sidebar
+ 633 2886   34   34 GtkButton No shortcut
+ 633 2895   34   16 GtkImage edit-clear-symbolic
+ 673 2886  160   34 GtkButton 
+ 690 2891  126   24 GtkLabel F0
+ 313 2948  274   19 GtkLabel Show Transfers
+ 633 2941   34   34 GtkButton No shortcut
+ 633 2950   34   16 GtkImage edit-clear-symbolic
+ 673 2941  160   34 GtkButton 
+ 690 2946  126   24 GtkLabel Ctrl+Shift+T
+ 313 3003  274   19 GtkLabel Show Log
+ 633 2996   34   34 GtkButton No shortcut
+ 633 3005   34   16 GtkImage edit-clear-symbolic
+ 673 2996  160   34 GtkButton 
+ 690 3001  126   24 GtkLabel Ctrl+Shift+L
+ 299 3071  548   19 GtkLabel Tabs and Panes
+ 313 3121  274   19 GtkLabel New Tab
+ 633 3114   34   34 GtkButton No shortcut
+ 633 3123   34   16 GtkImage edit-clear-symbolic
+ 673 3114  160   34 GtkButton 
+ 690 3119  126   24 GtkLabel Ctrl+T
+ 313 3176  274   19 GtkLabel Close Tab
+ 633 3169   34   34 GtkButton No shortcut
+ 633 3178   34   16 GtkImage edit-clear-symbolic
+ 673 3169  160   34 GtkButton 
+ 690 3174  126   24 GtkLabel Ctrl+W
+ 313 3231  274   19 GtkLabel Close Other Tabs
+ 673 3224  160   34 GtkButton 
+ 690 3229  126   24 GtkLabel None
+ 313 3286  274   19 GtkLabel Open Local
+ 673 3279  160   34 GtkButton 
+ 690 3284  126   24 GtkLabel None
+ 313 3341  274   19 GtkLabel Duplicate Tab
+ 673 3334  160   34 GtkButton 
+ 690 3339  126   24 GtkLabel None
+ 313 3396  274   19 GtkLabel Pinned
+ 673 3389  160   34 GtkButton 
+ 690 3394  126   24 GtkLabel None
+ 313 3451  274   19 GtkLabel Tab Options
+ 673 3444  160   34 GtkButton 
+ 690 3449  126   24 GtkLabel None
+ 313 3506  274   19 GtkLabel Open Tab in Other Pane
+ 673 3499  160   34 GtkButton 
+ 690 3504  126   24 GtkLabel None
+ 313 3561  274   19 GtkLabel Open in New Tab
+ 633 3554   34   34 GtkButton No shortcut
+ 633 3563   34   16 GtkImage edit-clear-symbolic
+ 673 3554  160   34 GtkButton 
+ 690 3559  126   24 GtkLabel Ctrl+Return
+ 313 3616  274   19 GtkLabel Open in Other Pane
+ 633 3609   34   34 GtkButton No shortcut
+ 633 3618   34   16 GtkImage edit-clear-symbolic
+ 673 3609  160   34 GtkButton 
+ 690 3614  126   24 GtkLabel Ctrl+Shift+O
+ 313 3671  274   19 GtkLabel Side by Side
+ 673 3664  160   34 GtkButton 
+ 690 3669  126   24 GtkLabel None
+ 313 3726  274   19 GtkLabel One Above the Other
+ 673 3719  160   34 GtkButton 
+ 690 3724  126   24 GtkLabel None
+ 313 3781  274   19 GtkLabel Only One
+ 673 3774  160   34 GtkButton 
+ 690 3779  126   24 GtkLabel None
+ 313 3836  274   19 GtkLabel Swap Panes
+ 633 3829   34   34 GtkButton No shortcut
+ 633 3838   34   16 GtkImage edit-clear-symbolic
+ 673 3829  160   34 GtkButton 
+ 690 3834  126   24 GtkLabel Ctrl+U
+ 313 3891  274   19 GtkLabel Mark Differences
+ 633 3884   34   34 GtkButton No shortcut
+ 633 3893   34   16 GtkImage edit-clear-symbolic
+ 673 3884  160   34 GtkButton 
+ 690 3889  126   24 GtkLabel Ctrl+Shift+M
+ 313 3946  274   19 GtkLabel Sync Browsing
+ 633 3939   34   34 GtkButton No shortcut
+ 633 3948   34   16 GtkImage edit-clear-symbolic
+ 673 3939  160   34 GtkButton 
+ 690 3944  126   24 GtkLabel Ctrl+Shift+B
+ 299 4014  548   19 GtkLabel Servers and Tools
+ 313 4064  274   19 GtkLabel Connect to Server
+ 633 4057   34   34 GtkButton No shortcut
+ 633 4066   34   16 GtkImage edit-clear-symbolic
+ 673 4057  160   34 GtkButton 
+ 690 4062  126   24 GtkLabel Ctrl+K
+ 313 4119  274   19 GtkLabel Manage Connections
+ 673 4112  160   34 GtkButton 
+ 690 4117  126   24 GtkLabel None
+ 313 4174  274   19 GtkLabel Disconnect
+ 673 4167  160   34 GtkButton 
+ 690 4172  126   24 GtkLabel None
+ 313 4229  274   19 GtkLabel Connection Settings
+ 673 4222  160   34 GtkButton 
+ 690 4227  126   24 GtkLabel None
+ 313 4284  274   19 GtkLabel Server Information
+ 673 4277  160   34 GtkButton 
+ 690 4282  126   24 GtkLabel None
+ 313 4339  274   19 GtkLabel SSH Keys
+ 633 4332   34   34 GtkButton No shortcut
+ 633 4341   34   16 GtkImage edit-clear-symbolic
+ 673 4332  160   34 GtkButton 
+ 690 4337  126   24 GtkLabel Ctrl+Shift+K
+ 313 4394  274   19 GtkLabel New SSH Key
+ 673 4387  160   34 GtkButton 
+ 690 4392  126   24 GtkLabel None
+ 313 4449  274   19 GtkLabel Import SSH Key
+ 673 4442  160   34 GtkButton 
+ 690 4447  126   24 GtkLabel None
+ 313 4504  274   19 GtkLabel Known Hosts
+ 673 4497  160   34 GtkButton 
+ 690 4502  126   24 GtkLabel None
+ 313 4559  274   19 GtkLabel Keys and Encryption
+ 673 4552  160   34 GtkButton 
+ 690 4557  126   24 GtkLabel None
+ 313 4614  274   19 GtkLabel Open Terminal Here
+ 633 4607   34   34 GtkButton No shortcut
+ 633 4616   34   16 GtkImage edit-clear-symbolic
+ 673 4607  160   34 GtkButton 
+ 690 4612  126   24 GtkLabel Ctrl+Alt+T
+ 313 4669  274   19 GtkLabel Open in VS Code
+ 673 4662  160   34 GtkButton 
+ 690 4667  126   24 GtkLabel None
+ 313 4724  274   19 GtkLabel Compare and Sync
+ 633 4717   34   34 GtkButton No shortcut
+ 633 4726   34   16 GtkImage edit-clear-symbolic
+ 673 4717  160   34 GtkButton 
+ 690 4722  126   24 GtkLabel Ctrl+Shift+Y
+ 313 4779  274   19 GtkLabel Saved Syncs and Searches
+ 633 4772   34   34 GtkButton No shortcut
+ 633 4781   34   16 GtkImage edit-clear-symbolic
+ 673 4772  160   34 GtkButton 
+ 690 4777  126   24 GtkLabel Ctrl+Alt+S
+ 313 4834  274   19 GtkLabel Workspaces
+ 633 4827   34   34 GtkButton No shortcut
+ 633 4836   34   16 GtkImage edit-clear-symbolic
+ 673 4827  160   34 GtkButton 
+ 690 4832  126   24 GtkLabel Ctrl+Alt+W
+ 313 4889  274   19 GtkLabel Edit Commands
+ 673 4882  160   34 GtkButton 
+ 690 4887  126   24 GtkLabel None
+ 299 4957  548   19 GtkLabel ShellShip
+ 313 5007  274   19 GtkLabel Show Menu Bar
+ 633 5000   34   34 GtkButton No shortcut
+ 633 5009   34   16 GtkImage edit-clear-symbolic
+ 673 5000  160   34 GtkButton 
+ 690 5005  126   24 GtkLabel Ctrl+M
+ 313 5062  274   19 GtkLabel Show Toolbar
+ 673 5055  160   34 GtkButton 
+ 690 5060  126   24 GtkLabel None
+ 313 5117  274   19 GtkLabel Show Status Bar
+ 673 5110  160   34 GtkButton 
+ 690 5115  126   24 GtkLabel None
+ 313 5172  274   19 GtkLabel Customize Toolbar
+ 673 5165  160   34 GtkButton 
+ 690 5170  126   24 GtkLabel None
+ 313 5227  274   19 GtkLabel Settings
+ 633 5220   34   34 GtkButton No shortcut
+ 633 5229   34   16 GtkImage edit-clear-symbolic
+ 673 5220  160   34 GtkButton 
+ 690 5225  126   24 GtkLabel Ctrl+,
+ 313 5282  274   19 GtkLabel Keyboard Shortcuts
+ 633 5275   34   34 GtkButton No shortcut
+ 633 5284   34   16 GtkImage edit-clear-symbolic
+ 673 5275  160   34 GtkButton 
+ 690 5280  126   24 GtkLabel Ctrl+?
+ 313 5337  274   19 GtkLabel About ShellShip
+ 673 5330  160   34 GtkButton 
+ 690 5335  126   24 GtkLabel None
+ 313 5392  274   19 GtkLabel Quit
+ 633 5385   34   34 GtkButton No shortcut
+ 633 5394   34   16 GtkImage edit-clear-symbolic
+ 673 5385  160   34 GtkButton 
+ 690 5390  126   24 GtkLabel Ctrl+Q
+ 529   13   89   19 GtkLabel Shortcuts
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel SSH
- 490  180   25   19 GtkLabel SSH
- 521  182   16   16 GtkImage shellship-hint-symbolic
- 922  180   65   19 GtkLabel Automatic
- 995  182   16   16 GtkImage pan-down-symbolic
- 476  248  549   19 GtkLabel Log
- 490  298  338   19 GtkLabel Log level
- 876  298  111   19 GtkLabel Logins and errors
- 995  300   16   16 GtkImage pan-down-symbolic
- 698   66  107   19 GtkLabel Connections
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel SSH
+ 313  127   25   19 GtkLabel SSH
+ 344  129   16   16 GtkImage shellship-hint-symbolic
+ 744  127   65   19 GtkLabel Automatic
+ 817  129   16   16 GtkImage pan-down-symbolic
+ 299  195  548   19 GtkLabel Log
+ 313  245  337   19 GtkLabel Log level
+ 698  245  111   19 GtkLabel Logins and errors
+ 817  247   16   16 GtkImage pan-down-symbolic
+ 520   13  107   19 GtkLabel Connections
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Encryption
- 490  171  404   19 GtkLabel Encrypted key store
- 490  193  404   16 GtkLabel Off
- 900  182   16   16 GtkImage shellship-hint-symbolic
- 922  173   89   34 GtkButton 
- 939  178   55   24 GtkLabel Set Up…
- 490  235   99   19 GtkLabel disabled Key store folder
- 595  237   16   16 GtkImage disabled shellship-hint-symbolic
- 763  228  248   34 GtkEntry disabled 
- 672   66  159   19 GtkLabel Keys and Encryption
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Encryption
+ 313  118  403   19 GtkLabel Encrypted key store
+ 313  140  403   16 GtkLabel Off
+ 722  129   16   16 GtkImage shellship-hint-symbolic
+ 744  120   89   34 GtkButton 
+ 761  125   55   24 GtkLabel Set Up…
+ 313  182   99   19 GtkLabel disabled Key store folder
+ 418  184   16   16 GtkImage disabled shellship-hint-symbolic
+ 585  175  248   34 GtkEntry disabled 
+ 494   13  159   19 GtkLabel Keys and Encryption
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Queue
- 476  163  549   55 AdwSpinRow 0
- 476  218  549   54 AdwSpinRow 0
- 476  303  549   19 GtkLabel When Transfers Finish
- 490  353  429   19 GtkLabel Show a notification
- 965  350   46   26 GtkSwitch on 
- 490  408  429   19 GtkLabel Disconnect from all servers
- 965  405   46   26 GtkSwitch off 
- 476  476  549   19 GtkLabel Speed Limits
- 476  509  549   55 AdwSpinRow No limit
- 476  564  549   54 AdwSpinRow No limit
- 476  649  549   19 GtkLabel Files
- 490  699  426   19 GtkLabel When a file already exists
- 964  699   23   19 GtkLabel Ask
- 995  701   16   16 GtkImage pan-down-symbolic
- 490  754  307   19 GtkLabel Replace a file only when the new one is complete
- 803  756   16   16 GtkImage shellship-hint-symbolic
- 965  751   46   26 GtkSwitch on 
- 490  809  104   19 GtkLabel Check each copy
- 600  811   16   16 GtkImage shellship-hint-symbolic
- 965  806   46   26 GtkSwitch off 
- 476  877  549   19 GtkLabel Folders
- 490  927  176   19 GtkLabel Send folders as a tar stream
- 672  929   16   16 GtkImage shellship-hint-symbolic
- 965  924   46   26 GtkSwitch off 
- 476  995  549   19 GtkLabel Files to Copy
- 490 1036   61   34 GtkLabel Leave out
- 557 1045   16   16 GtkImage shellship-hint-symbolic
- 490 1082  521   34 GtkEntry 
- 490 1142  429   19 GtkLabel Copy hidden files
- 965 1139   46   26 GtkSwitch on 
- 490 1197  429   19 GtkLabel Copy empty folders
- 965 1194   46   26 GtkSwitch on 
- 476 1265  549   19 GtkLabel Names and Permissions
- 490 1315  429   19 GtkLabel Folders keep their dates
- 965 1312   46   26 GtkSwitch off 
- 490 1370  402   19 GtkLabel Permissions of uploaded files
- 940 1370   47   19 GtkLabel As here
- 995 1372   16   16 GtkImage pan-down-symbolic
- 490 1425  402   19 GtkLabel Permissions of uploaded folders
- 940 1425   47   19 GtkLabel As here
- 995 1427   16   16 GtkImage pan-down-symbolic
- 490 1480  195   19 GtkLabel Names that Windows can store
- 691 1482   16   16 GtkImage shellship-hint-symbolic
- 965 1477   46   26 GtkSwitch off 
- 708   66   86   19 GtkLabel Transfers
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Queue
+ 299  110  548   55 AdwSpinRow 0
+ 299  165  548   54 AdwSpinRow 0
+ 299  250  548   19 GtkLabel When Transfers Finish
+ 313  300  428   19 GtkLabel Show a notification
+ 787  297   46   26 GtkSwitch on 
+ 313  355  428   19 GtkLabel Disconnect from all servers
+ 787  352   46   26 GtkSwitch off 
+ 299  423  548   19 GtkLabel Speed Limits
+ 299  456  548   55 AdwSpinRow No limit
+ 299  511  548   54 AdwSpinRow No limit
+ 299  596  548   19 GtkLabel Files
+ 313  646  425   19 GtkLabel When a file already exists
+ 786  646   23   19 GtkLabel Ask
+ 817  648   16   16 GtkImage pan-down-symbolic
+ 313  701  307   19 GtkLabel Replace a file only when the new one is complete
+ 626  703   16   16 GtkImage shellship-hint-symbolic
+ 787  698   46   26 GtkSwitch on 
+ 313  756  104   19 GtkLabel Check each copy
+ 423  758   16   16 GtkImage shellship-hint-symbolic
+ 787  753   46   26 GtkSwitch off 
+ 299  824  548   19 GtkLabel Folders
+ 313  874  176   19 GtkLabel Send folders as a tar stream
+ 495  876   16   16 GtkImage shellship-hint-symbolic
+ 787  871   46   26 GtkSwitch off 
+ 299  942  548   19 GtkLabel Files to Copy
+ 313  983   61   34 GtkLabel Leave out
+ 380  992   16   16 GtkImage shellship-hint-symbolic
+ 313 1029  520   34 GtkEntry 
+ 313 1089  428   19 GtkLabel Copy hidden files
+ 787 1086   46   26 GtkSwitch on 
+ 313 1144  428   19 GtkLabel Copy empty folders
+ 787 1141   46   26 GtkSwitch on 
+ 299 1212  548   19 GtkLabel Names and Permissions
+ 313 1262  428   19 GtkLabel Folders keep their dates
+ 787 1259   46   26 GtkSwitch off 
+ 313 1317  401   19 GtkLabel Permissions of uploaded files
+ 762 1317   47   19 GtkLabel As here
+ 817 1319   16   16 GtkImage pan-down-symbolic
+ 313 1372  401   19 GtkLabel Permissions of uploaded folders
+ 762 1372   47   19 GtkLabel As here
+ 817 1374   16   16 GtkImage pan-down-symbolic
+ 313 1427  195   19 GtkLabel Names that Windows can store
+ 514 1429   16   16 GtkImage shellship-hint-symbolic
+ 787 1424   46   26 GtkSwitch off 
+ 530   13   86   19 GtkLabel Transfers
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  549   19 GtkLabel Editor
- 490  180  382   19 GtkLabel Open files in
- 920  180   67   19 GtkLabel Text editor
- 995  182   16   16 GtkImage pan-down-symbolic
- 490  226  105   34 GtkLabel Editor command
- 601  235   16   16 GtkImage shellship-hint-symbolic
- 490  272  521   34 GtkEntry 
- 490  323  521   16 GtkLabel Example
- 490  342  521   19 GtkLabel The default application for the type of the file
- 490  378  481   34 GtkLabel Command to compare two files
- 490  424  521   34 GtkEntry 
- 490  484  429   19 GtkLabel Upload server files when saved
- 965  481   46   26 GtkSwitch on 
- 476  552  549   19 GtkLabel Open in VS Code
- 490  593  151   34 GtkLabel Folder on this computer
- 647  602   16   16 GtkImage shellship-hint-symbolic
- 490  639  521   34 GtkEntry 
- 490  690  114   34 GtkLabel Folder on a server
- 610  699   16   16 GtkImage shellship-hint-symbolic
- 490  736  521   34 GtkEntry 
- 476  809  549   19 GtkLabel Terminal
- 490  859  384   19 GtkLabel Terminal
- 922  859   65   19 GtkLabel Automatic
- 995  861   16   16 GtkImage pan-down-symbolic
- 490  905   92   34 GtkLabel Command line
- 588  914   16   16 GtkImage shellship-hint-symbolic
- 490  951  521   34 GtkEntry 
- 490 1011  130   19 GtkLabel More options for ssh
- 626 1013   16   16 GtkImage shellship-hint-symbolic
- 763 1004  248   34 GtkEntry 
- 490 1057  521   16 GtkLabel Example
- 490 1076  521   19 GtkLabel No terminal found. Install one, or set a command line.
- 476 1134  513   19 GtkLabel Editors for File Types
- 989 1127   36   34 GtkButton Add Editor
- 999 1136   16   16 GtkImage list-add-symbolic
- 490 1184  521   19 GtkLabel None yet
- 674   66  155   19 GtkLabel Editor and Terminal
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  548   19 GtkLabel Editor
+ 313  127  381   19 GtkLabel Open files in
+ 742  127   67   19 GtkLabel Text editor
+ 817  129   16   16 GtkImage pan-down-symbolic
+ 313  173  105   34 GtkLabel Editor command
+ 424  182   16   16 GtkImage shellship-hint-symbolic
+ 313  219  520   34 GtkEntry 
+ 313  270  520   16 GtkLabel Example
+ 313  289  520   19 GtkLabel The default application for the type of the file
+ 313  325  480   34 GtkLabel Command to compare two files
+ 313  371  520   34 GtkEntry 
+ 313  431  428   19 GtkLabel Upload server files when saved
+ 787  428   46   26 GtkSwitch on 
+ 299  499  548   19 GtkLabel Open in VS Code
+ 313  540  151   34 GtkLabel Folder on this computer
+ 470  549   16   16 GtkImage shellship-hint-symbolic
+ 313  586  520   34 GtkEntry 
+ 313  637  114   34 GtkLabel Folder on a server
+ 433  646   16   16 GtkImage shellship-hint-symbolic
+ 313  683  520   34 GtkEntry 
+ 299  756  548   19 GtkLabel Terminal
+ 313  806  383   19 GtkLabel Terminal
+ 744  806   65   19 GtkLabel Automatic
+ 817  808   16   16 GtkImage pan-down-symbolic
+ 313  852   92   34 GtkLabel Command line
+ 411  861   16   16 GtkImage shellship-hint-symbolic
+ 313  898  520   34 GtkEntry 
+ 313  958  130   19 GtkLabel More options for ssh
+ 449  960   16   16 GtkImage shellship-hint-symbolic
+ 585  951  248   34 GtkEntry 
+ 313 1004  520   16 GtkLabel Example
+ 313 1023  520   19 GtkLabel No terminal found. Install one, or set a command line.
+ 299 1081  512   19 GtkLabel Editors for File Types
+ 811 1074   36   34 GtkButton Add Editor
+ 821 1083   16   16 GtkImage list-add-symbolic
+ 313 1131  520   19 GtkLabel None yet
+ 496   13  155   19 GtkLabel Editor and Terminal
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
-== preferences: Settings 1270 x 790
- 185  161   16   24 GtkImage preferences-system-symbolic
- 213  161   50   24 GtkLabel General
- 185  199   16   24 GtkImage applications-graphics-symbolic
- 213  199   75   24 GtkLabel Appearance
- 185  237   16   24 GtkImage folder-symbolic
- 213  237   28   24 GtkLabel Files
- 185  275   16   24 GtkImage view-list-symbolic
- 213  275   56   24 GtkLabel Columns
- 185  313   16   24 GtkImage shellship-toolbar-symbolic
- 213  313   48   24 GtkLabel Toolbar
- 185  351   16   24 GtkImage input-keyboard-symbolic
- 213  351   60   24 GtkLabel Shortcuts
- 185  389   16   24 GtkImage network-wired-symbolic
- 213  389   78   24 GtkLabel Connections
- 185  427   16   24 GtkImage dialog-password-symbolic
- 213  427  127   24 GtkLabel Keys and Encryption
- 185  465   16   24 GtkImage shellship-activities-symbolic
- 213  465   59   24 GtkLabel Transfers
- 185  503   16   24 GtkImage document-edit-symbolic
- 213  503  123   24 GtkLabel Editor and Terminal
- 185  541   16   24 GtkImage system-run-symbolic
- 213  541   72   24 GtkLabel Commands
- 248   68   79   19 GtkLabel Settings
- 183  106  208   34 GtkSearchEntry 
- 476  130  513   19 GtkLabel Your Commands
- 989  123   36   34 GtkButton Add Command
- 999  132   16   16 GtkImage list-add-symbolic
- 490  180  521   19 GtkLabel None yet
- 702   66   99   19 GtkLabel Commands
-1053   59   34   34 GtkButton 
-1058   64   24   24 GtkImage window-close-symbolic
+== preferences: Settings 918 x 674
+  14  108   16   24 GtkImage preferences-system-symbolic
+  42  108   50   24 GtkLabel General
+  14  146   16   24 GtkImage applications-graphics-symbolic
+  42  146   75   24 GtkLabel Appearance
+  14  184   16   24 GtkImage folder-symbolic
+  42  184   28   24 GtkLabel Files
+  14  222   16   24 GtkImage view-list-symbolic
+  42  222   56   24 GtkLabel Columns
+  14  260   16   24 GtkImage shellship-toolbar-symbolic
+  42  260   48   24 GtkLabel Toolbar
+  14  298   16   24 GtkImage input-keyboard-symbolic
+  42  298   60   24 GtkLabel Shortcuts
+  14  336   16   24 GtkImage network-wired-symbolic
+  42  336   78   24 GtkLabel Connections
+  14  374   16   24 GtkImage dialog-password-symbolic
+  42  374  127   24 GtkLabel Keys and Encryption
+  14  412   16   24 GtkImage shellship-activities-symbolic
+  42  412   59   24 GtkLabel Transfers
+  14  450   16   24 GtkImage document-edit-symbolic
+  42  450  123   24 GtkLabel Editor and Terminal
+  14  488   16   24 GtkImage system-run-symbolic
+  42  488   72   24 GtkLabel Commands
+  75   15   79   19 GtkLabel Settings
+  12   53  205   34 GtkSearchEntry 
+ 299   77  512   19 GtkLabel Your Commands
+ 811   70   36   34 GtkButton Add Command
+ 821   79   16   16 GtkImage list-add-symbolic
+ 313  127  520   19 GtkLabel None yet
+ 524   13   99   19 GtkLabel Commands
+ 872    6   34   34 GtkButton 
+ 877   11   24   24 GtkImage window-close-symbolic
 
 == shortcuts: Keyboard Shortcuts 1270 x 790
  382  130  505   19 GtkLabel Navigation

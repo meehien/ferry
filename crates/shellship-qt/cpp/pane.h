@@ -29,6 +29,9 @@ public:
     void redraw(const bridge::Theme &t);
     void focusList();
     int headHeight() const;
+    float textWidth(const QString &text, bridge::ListText of) const;
+    // What a cell needs for more than its text.
+    int besideText(bool picture) const;
     // Files of the pane whose row is being dragged; empty when they are not on this computer.
     static void drag(bridge::List<bridge::Text> files);
     // For the check of the layout: what is drawn of a tab.
@@ -98,7 +101,7 @@ private:
     };
     std::optional<Press> m_press;
     int m_tab = -1;
-    int m_edge = 0;
+    int m_edge = 0; // the line that is dragged
     // From the pointer to the edge.
     int m_grip = 0;
     bool m_setting = false;

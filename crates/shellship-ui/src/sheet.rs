@@ -419,7 +419,7 @@ pub struct Open {
 
 impl Open {
     fn new(id: u64, sheet: Rc<dyn Sheet>, over: Option<u64>) -> Rc<Open> {
-        let own = sheet.beside();
+        let own = sheet.beside() && app().screen().has_windows();
         let (selected, current) = (Rc::new(RefCell::new(BTreeSet::new())), Rc::new(Cell::new(0)));
         let (s, sel, cur) = (Rc::downgrade(&sheet), selected.clone(), current.clone());
         let lines = Rows::new(move |n| {

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use shellship_ui::draw::{Bars, Bottom, Drag, Layout, Pane, Place, Sheet, Spot, Summary, Theme};
 use shellship_ui::menu::MenuRequest;
-use shellship_ui::screen::{Metrics, Screen};
+use shellship_ui::screen::{ListText, Metrics, Screen};
 
 use crate::bridge::{self, Give, Hold, List, Text};
 use crate::{host, menus};
@@ -80,7 +80,11 @@ impl Screen for Window {
 
     fn metrics(&self) -> Metrics {
         let m = (host().metrics)();
-        Metrics { character: m.character, line: m.line, letter: m.letter, unit: m.unit, bar: m.bar, head: m.head, tile: m.tile, title: m.title }
+        Metrics { character: m.character, line: m.line, letter: m.letter, unit: m.unit, bar: m.bar, head: m.head, cell: m.cell, name: m.name, dot: m.dot, tile: m.tile, title: m.title }
+    }
+    fn text_width(&self, text: &str, of: ListText) -> f32 {
+        let of = match of { ListText::Cell => bridge::ListText::Cell, ListText::Mono => bridge::ListText::Mono, ListText::Title => bridge::ListText::Title };
+        (host().text_width)(Text::new(text.as_bytes()), of)
     }
     fn room(&self) -> (f32, f32) {
         (host().room)().into()

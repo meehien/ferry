@@ -12,7 +12,7 @@ use shellship_ui::{Executor, Front, user};
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
 use slint::winit_030::winit::window::Theme;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
-use slint::{CloseRequestResponse, ComponentHandle};
+use slint::{CloseRequestResponse, ComponentHandle, Global};
 
 use crate::screen::{Window, window as open_window};
 use crate::{system, top, ui, wire};
@@ -55,6 +55,7 @@ pub fn program(open: impl IntoIterator<Item = OsString>) -> Result<(), slint::Pl
     shellship_ui::set_dark(system::dark());
     system::backend()?;
     let w = window(Loop, open)?;
+    w.many.set(true);
     w.ui.window().on_close_requested(|| {
         user::quit();
         CloseRequestResponse::KeepWindowShown
@@ -91,8 +92,9 @@ thread_local! {
 
 /// What Slint does not pass on: files from other programs, and light or dark.
 pub fn heard(e: &WindowEvent) {
-    tip(e);
+    tip(&open_window().ui, e);
     match e {
+        WindowEvent::Focused(true) => open_window().fronted(""),
         WindowEvent::ThemeChanged(t) => shellship_ui::set_dark(*t == Theme::Dark),
         WindowEvent::RedrawRequested => open_window().ready(),
         WindowEvent::Resized(_) => slint::Timer::single_shot(Duration::ZERO, top::resized),
@@ -110,13 +112,37 @@ pub fn heard(e: &WindowEvent) {
     }
 }
 
+/// What a window beside the main one tells.
+pub fn beside(ui: &ui::SheetWindow, id: &str) {
+    let (weak, close, id) = (ui.as_weak(), id.to_string(), id.to_string());
+    ui.window().on_close_requested(move || {
+        open_window().fronted(&close);
+        user::close();
+        // It goes when shellship-ui says so: there can be a question.
+        CloseRequestResponse::KeepWindowShown
+    });
+    ui.window().on_winit_window_event(move |_, e| {
+        if let Some(ui) = weak.upgrade() {
+            tip(&ui, e);
+        }
+        match e {
+            WindowEvent::Focused(true) => open_window().fronted(&id),
+            WindowEvent::RedrawRequested => open_window().ready(),
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+}
+
 /// The end of the hover text, whatever has become of the thing that it is about.
-fn tip(e: &WindowEvent) {
-    let a = open_window();
-    let t = a.ui.global::<ui::Tip>();
+fn tip<'a, U: ComponentHandle>(ui: &'a U, e: &WindowEvent)
+where
+    ui::Tip<'a>: Global<'a, U>,
+{
+    let t = ui.global::<ui::Tip>();
     match e {
         WindowEvent::CursorMoved { position, .. } if t.get_shown() => {
-            let at = position.to_logical::<f32>(f64::from(a.ui.window().scale_factor()));
+            let at = position.to_logical::<f32>(f64::from(ui.window().scale_factor()));
             let on = (t.get_x()..t.get_x() + t.get_width()).contains(&at.x) && (t.get_y()..t.get_y() + t.get_height()).contains(&at.y);
             t.set_shown(on);
         }

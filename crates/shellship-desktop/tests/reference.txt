@@ -615,28 +615,30 @@
 == 07-menu-4
  246   34  205   24 Button Manage Connections…
  252   34  193   24 text Manage Connections…
- 246   58  205   24 Button Connect to Server…
- 252   58  123   24 text Connect to Server…
- 405   58   40   24 text Ctrl+K
- 246   91  181   24 Button Raspberry Pi
- 272   91  149   24 text Raspberry Pi
- 427   91   24   24 Button Unpin “Raspberry Pi”
- 252   96   14   14 Image 
- 432   96   14   14 Image 
- 246  115  181   24 Button web
- 272  115  149   24 text web
- 427  115   24   24 Button Unpin “web”
+ 246   58  205   24 Button Open Local
+ 252   58  193   24 text Open Local
+ 246   82  205   24 Button Connect to Server…
+ 252   82  123   24 text Connect to Server…
+ 405   82   40   24 text Ctrl+K
+ 246  115  181   24 Button Raspberry Pi
+ 272  115  149   24 text Raspberry Pi
+ 427  115   24   24 Button Unpin “Raspberry Pi”
  252  120   14   14 Image 
  432  120   14   14 Image 
- 246  148  205   24 Button All Connections
- 252  148  173   24 text All Connections
- 431  153   14   14 Image 
- 246  181  205   24 Button Connection Settings…
- 252  181  193   24 text Connection Settings…
- 246  205  205   24 Button Server Information
- 252  205  193   24 text Server Information
- 246  229  205   24 Button Disconnect
- 252  229  193   24 text Disconnect
+ 246  139  181   24 Button web
+ 272  139  149   24 text web
+ 427  139   24   24 Button Unpin “web”
+ 252  144   14   14 Image 
+ 432  144   14   14 Image 
+ 246  172  205   24 Button All Connections
+ 252  172  173   24 text All Connections
+ 431  177   14   14 Image 
+ 246  205  205   24 Button Connection Settings…
+ 252  205  193   24 text Connection Settings…
+ 246  229  205   24 Button Server Information
+ 252  229  193   24 text Server Information
+ 246  253  205   24 Button Disconnect
+ 252  253  193   24 text Disconnect
 
 == 08-menu-5
  306   34  243   24 Button Manage SSH Keys…
@@ -783,50 +785,52 @@
 == 12-menu-of-connections
  426   66  205   24 Button Manage Connections…
  432   66  193   24 text Manage Connections…
- 426   90  205   24 Button Connect to Server…
- 432   90  123   24 text Connect to Server…
- 585   90   40   24 text Ctrl+K
- 426  123  181   24 Button Raspberry Pi
- 452  123  149   24 text Raspberry Pi
- 607  123   24   24 Button Unpin “Raspberry Pi”
- 432  128   14   14 Image 
- 612  128   14   14 Image 
- 426  147  181   24 Button web
- 452  147  149   24 text web
- 607  147   24   24 Button Unpin “web”
+ 426   90  205   24 Button Open Local
+ 432   90  193   24 text Open Local
+ 426  114  205   24 Button Connect to Server…
+ 432  114  123   24 text Connect to Server…
+ 585  114   40   24 text Ctrl+K
+ 426  147  181   24 Button Raspberry Pi
+ 452  147  149   24 text Raspberry Pi
+ 607  147   24   24 Button Unpin “Raspberry Pi”
  432  152   14   14 Image 
  612  152   14   14 Image 
- 426  180  205   24 Button All Connections
- 432  180  173   24 text All Connections
- 611  185   14   14 Image 
- 639  180  198   24 Button Raspberry Pi
- 665  180  166   24 text Raspberry Pi
- 837  180   24   24 Button Unpin “Raspberry Pi”
- 645  185   14   14 Image 
- 842  185   14   14 Image 
- 639  210  222   24 Button disabled Work
- 645  210  210   24 text Work
- 639  234  222   24 Button Backup
- 665  234  166   24 text Backup
- 645  239   14   14 Image 
- 639  264  222   24 Button disabled Work / Web
- 645  264  210   24 text Work / Web
- 639  288  222   24 Button Staging
- 665  288  166   24 text Staging
- 645  293   14   14 Image 
- 639  312  198   24 Button web
- 665  312  166   24 text web
- 837  312   24   24 Button Unpin “web”
+ 426  171  181   24 Button web
+ 452  171  149   24 text web
+ 607  171   24   24 Button Unpin “web”
+ 432  176   14   14 Image 
+ 612  176   14   14 Image 
+ 426  204  205   24 Button All Connections
+ 432  204  173   24 text All Connections
+ 611  209   14   14 Image 
+ 639  204  198   24 Button Raspberry Pi
+ 665  204  166   24 text Raspberry Pi
+ 837  204   24   24 Button Unpin “Raspberry Pi”
+ 645  209   14   14 Image 
+ 842  209   14   14 Image 
+ 639  234  222   24 Button disabled Work
+ 645  234  210   24 text Work
+ 639  258  222   24 Button Backup
+ 665  258  166   24 text Backup
+ 645  263   14   14 Image 
+ 639  288  222   24 Button disabled Work / Web
+ 645  288  210   24 text Work / Web
+ 639  312  222   24 Button Staging
+ 665  312  166   24 text Staging
  645  317   14   14 Image 
- 842  317   14   14 Image 
- 639  342  222   24 Button disabled ~/.ssh/config
- 645  342  210   24 text ~/.ssh/config
- 639  366  222   24 Button database
- 665  366  166   24 text database
- 645  371   14   14 Image 
- 639  390  222   24 Button archive-of-the-department
- 665  390  166   24 text archive-of-the-department
+ 639  336  198   24 Button web
+ 665  336  166   24 text web
+ 837  336   24   24 Button Unpin “web”
+ 645  341   14   14 Image 
+ 842  341   14   14 Image 
+ 639  366  222   24 Button disabled ~/.ssh/config
+ 645  366  210   24 text ~/.ssh/config
+ 639  390  222   24 Button database
+ 665  390  166   24 text database
  645  395   14   14 Image 
+ 639  414  222   24 Button archive-of-the-department
+ 665  414  166   24 text archive-of-the-department
+ 645  419   14   14 Image 
 
 == 13-menu-of-connections-tree
  426   66  210   24 Button Raspberry Pi
@@ -892,15 +896,17 @@
  306  106  205   24 Button Duplicate Tab
  312  106  124   24 text Duplicate Tab
  466  106   39   24 text Ctrl+T
- 306  130  205   24 Button Connect to Server…
- 312  130  123   24 text Connect to Server…
- 465  130   40   24 text Ctrl+K
- 306  163  205   24 Button Raspberry Pi
- 332  163  173   24 text Raspberry Pi
- 312  168   14   14 Image 
- 306  187  205   24 Button web
- 332  187  173   24 text web
+ 306  130  205   24 Button Open Local
+ 312  130  193   24 text Open Local
+ 306  154  205   24 Button Connect to Server…
+ 312  154  123   24 text Connect to Server…
+ 465  154   40   24 text Ctrl+K
+ 306  187  205   24 Button Raspberry Pi
+ 332  187  173   24 text Raspberry Pi
  312  192   14   14 Image 
+ 306  211  205   24 Button web
+ 332  211  173   24 text web
+ 312  216   14   14 Image 
 
 == 16-menu-of-a-file
  306  206  181   24 Button Open

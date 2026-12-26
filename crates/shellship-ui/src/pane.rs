@@ -193,9 +193,9 @@ impl Pane {
 
     /// The line before column `at` was dragged by so much; at the end the widths are kept.
     pub fn widen(&self, at: usize, by: f32, end: bool) {
-        if end {
-            views::set_widths(self.side(), self.widening.take().into_iter().map(|(id, w)| (id, w.round() as i32)));
-        } else if let [a, b] = self.drawn_columns().get(at.saturating_sub(1)..=at.max(1)).unwrap_or_default() {
+        if !end
+            && let [a, b] = self.drawn_columns().get(at.saturating_sub(1)..=at.max(1)).unwrap_or_default()
+        {
             let least = (NAME * app().screen().metrics().character) as i32;
             let name = |id: &str| id == "name";
             let of = |c: &draw::Column| if name(&c.id) { (self.tab().name_width.get() as i32, least) } else { (c.width.round() as i32, arrange::COLUMN_LEAST) };
@@ -207,6 +207,37 @@ impl Pane {
                 }
             }
         }
+        if end {
+            views::set_widths(self.side(), self.widening.take().into_iter().map(|(id, w)| (id, w.round() as i32)));
+        }
+        app().change(PANES);
+    }
+
+    /// The column before the line `at` becomes as wide as its longest text, or its title. The names take the rest of the width,
+    /// so the others stay as they are. For the names the others give what they have more than they need, and what the names
+    /// do not need goes to the last one.
+    pub fn fit(&self, at: usize) {
+        let columns = self.drawn_columns();
+        let Some(c) = at.checked_sub(1).and_then(|n| columns.get(n)) else { return };
+        let (t, least) = (self.tab(), arrange::COLUMN_LEAST as f32);
+        let (need, names) = (t.need(c).ceil(), t.name_width.get());
+        let names_least = NAME * app().screen().metrics().character;
+        let mut new = Vec::new();
+        if c.id != "name" {
+            new.push((c, need.clamp(least, (c.width + names - names_least).max(least))));
+        } else if need <= names {
+            new.extend(columns.last().filter(|l| l.id != "name").map(|l| (l, l.width + names - need.max(names_least))));
+        } else {
+            let mut wanted = need - names;
+            for c in &columns[1..] {
+                let gives = (c.width - t.need(c).ceil().max(least)).clamp(0.0, wanted);
+                wanted -= gives;
+                new.push((c, c.width - gives));
+            }
+        }
+        // A hand is never quite still, and that was no drag.
+        self.widening.take();
+        views::set_widths(self.side(), new.into_iter().map(|(c, w)| (c.id.clone(), w.round() as i32)));
         app().change(PANES);
     }
 

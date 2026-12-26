@@ -299,7 +299,6 @@ async fn session(ui: &Rc<dyn EditUi>, server: &Server, remote: &str) -> Result<R
         return Ok(s);
     }
     let local = working_copy(server, remote);
-    let name = Location::Remote { server: server.clone(), path: remote.into() }.name();
     let conn = crate::conn::get(server).await?;
     let (r, l) = (remote.to_string(), local.clone());
     let baseline = crate::rt::run(async move {
@@ -323,7 +322,6 @@ async fn session(ui: &Rc<dyn EditUi>, server: &Server, remote: &str) -> Result<R
     });
     watch(ui, &session);
     SESSIONS.with(|m| m.borrow_mut().insert(key, session.clone()));
-    ui.toast(&format!("Editing “{name}”: saves are uploaded to {}", server.label()));
     Ok(session)
 }
 

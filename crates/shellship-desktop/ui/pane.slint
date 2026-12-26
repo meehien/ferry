@@ -253,6 +253,7 @@ component Heads inherits Rectangle {
                     x: -4px;
                     width: 9px;
                     mouse-cursor: ew-resize;
+                    double-clicked => { Act.head-fit(pane, i); }
                     moved => { if (self.pressed) { Act.head-width(pane, i, self.mouse-x - self.pressed-x, false); } }
                     pointer-event(e) => { if (e.kind == PointerEventKind.up) { Act.head-width(pane, i, 0px, true); } }
                 }

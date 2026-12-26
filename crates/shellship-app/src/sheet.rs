@@ -155,7 +155,7 @@ impl Frame {
 
 /// Its buttons are in the title bar.
 fn is_read(s: &draw::Sheet) -> bool {
-    s.beside || s.stand == Stand::Reader
+    s.beside && is_text(s) || s.stand == Stand::Reader
 }
 
 /// It has one long text.

@@ -3,7 +3,7 @@
 //! commands are made here. Every change is active and saved at once.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use shellship_model::commands::{self, List};
 use shellship_model::exec::spawn_local;
@@ -30,8 +30,18 @@ struct Window {
 
 /// `page`: the id of the page to begin with ("": the first one).
 pub fn open(page: &str) {
-    let page = options::PAGES.iter().position(|p| p.id == page).unwrap_or(0);
-    super::show(Rc::new(Window { page: Cell::new(page), search: RefCell::default(), problem: RefCell::default(), lists: Lists::default() }), "side");
+    thread_local! { static LAST: RefCell<Weak<Window>> = const { RefCell::new(Weak::new()) }; }
+    let at = options::PAGES.iter().position(|p| p.id == page);
+    if let Some(w) = LAST.with_borrow(Weak::upgrade).filter(|_| app().sheets.raise("settings")) {
+        if let Some(at) = at {
+            w.search.borrow_mut().clear();
+            w.page.set(at);
+        }
+        return app().change(SHEETS);
+    }
+    let w = Rc::new(Window { page: Cell::new(at.unwrap_or(0)), search: RefCell::default(), problem: RefCell::default(), lists: Lists::default() });
+    LAST.set(Rc::downgrade(&w));
+    super::show(w, "side");
 }
 
 fn moves(first: bool, last: bool) -> [Btn; 2] {
@@ -358,6 +368,10 @@ fn page_icon(p: &options::Page) -> String {
 impl Sheet for Window {
     fn size(&self) -> &'static str {
         "settings"
+    }
+    /// What is set can be seen in the main window at the same time.
+    fn beside(&self) -> bool {
+        true
     }
 
     fn view(&self) -> View {

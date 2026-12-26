@@ -270,7 +270,7 @@ QIcon action(const QString &id) {
         {"copy-name", "edit-copy"}, {"copy-url", "edit-copy"}, {"copy-to", "edit-copy"}, {"clipboard-paste", "edit-paste"},
         {"delete", "edit-delete"}, {"delete-permanently", "edit-delete-shred"}, {"rename", "edit-rename"}, {"duplicate", "edit-duplicate"},
         {"edit", "document-edit"}, {"open-selected", "document-open"}, {"open-default", "document-open"}, {"open-with", "document-open"},
-        {"open-in-new-tab", "tab-new"}, {"new-tab", "tab-new"}, {"open-in-other", "view-split-left-right"},
+        {"open-in-new-tab", "tab-new"}, {"new-tab", "tab-new"}, {"open-local", "computer"}, {"open-in-other", "view-split-left-right"},
         {"tab-to-other", "view-split-left-right"}, {"sync-browsing", "view-split-left-right"}, {"quick-open", "search"},
         {"preferences", "configure"}, {"tab-options", "configure"}, {"terminal", "utilities-terminal"}, {"add-favorite", "bookmark-new"},
         {"select-all", "edit-select-all"}, {"select-invert", "edit-select-invert"}, {"filter", "view-filter"}, {"close-tab", "tab-close"},

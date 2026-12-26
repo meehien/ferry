@@ -622,6 +622,34 @@ void Pane::tellSize() {
 
 // ---- the header ---------------------------------------------------------------------------
 
+float Pane::textWidth(const QString &text, bridge::ListText of) const {
+    const QStyle *s = m_list->style();
+    if (of == bridge::ListText::Title)
+        return m_list->header()->fontMetrics().horizontalAdvance(text) + 2 * s->pixelMetric(QStyle::PM_HeaderMargin, nullptr, m_list->header()) + s->pixelMetric(QStyle::PM_HeaderMarkSize, nullptr, m_list->header());
+    QFont f = m_list->font();
+    if (of == bridge::ListText::Mono) {
+        // As RowsModel has it.
+        f = QFont(QStringLiteral("monospace"));
+        f.setStyleHint(QFont::Monospace);
+        f.resolve(m_list->font());
+    }
+    return QFontMetrics(f).horizontalAdvance(text);
+}
+
+int Pane::besideText(bool picture) const {
+    QStyleOptionViewItem o;
+    o.initFrom(m_list);
+    o.font = m_list->font();
+    o.fontMetrics = QFontMetrics(o.font);
+    o.features = QStyleOptionViewItem::HasDisplay;
+    if (picture) {
+        o.features |= QStyleOptionViewItem::HasDecoration;
+        o.decorationSize = m_list->iconSize();
+    }
+    o.text = QStringLiteral("x");
+    return m_list->style()->sizeFromContents(QStyle::CT_ItemViewItem, &o, QSize(), m_list).width() - o.fontMetrics.horizontalAdvance(o.text) + 2;
+}
+
 int Pane::edgeAt(int x) const {
     const QHeaderView *h = m_list->header();
     const int reach = qMax(4, h->style()->pixelMetric(QStyle::PM_HeaderGripMargin, nullptr, h));
@@ -656,6 +684,8 @@ bool Pane::headerEvent(QEvent *event) {
     }
     if (type == QEvent::MouseMove) {
         h->viewport()->setCursor(Qt::SplitHCursor);
+    } else if (type == QEvent::MouseButtonDblClick) {
+        bridge::user_head_fit(m_side, edge);
     } else if (type == QEvent::MouseButtonPress) {
         m_edge = edge;
         m_grip = h->sectionViewportPosition(edge) - x;

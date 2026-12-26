@@ -21,10 +21,24 @@ pub struct Metrics {
     pub bar: f32,
     /// The titles of the columns.
     pub head: f32,
+    /// Beside the text in a cell, and beside a name with its picture.
+    pub cell: f32,
+    pub name: f32,
+    /// A tag's dot with the space after it.
+    pub dot: f32,
     /// A picture with its name in the view of icons.
     pub tile: f32,
     /// The part of the window at its top that a window inside it leaves free.
     pub title: f32,
+}
+
+/// The fonts of a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListText {
+    Cell,
+    Mono,
+    /// Of a column, with the arrow of the one that is sorted by.
+    Title,
 }
 
 /// The window. Each method is called only when that part has changed, after [`redraw`](Screen::redraw) has asked for it.
@@ -66,10 +80,16 @@ pub trait Screen {
     fn metrics(&self) -> Metrics;
     /// The width and height of the window.
     fn room(&self) -> (f32, f32);
+    /// How wide a text of a list is.
+    fn text_width(&self, text: &str, of: ListText) -> f32;
     /// The width and height that a sheet can have.
     fn sheet_room(&self) -> (f32, f32) {
         let (w, h) = self.room();
         (w, h - self.metrics().title)
+    }
+    /// There can be more windows than this one.
+    fn has_windows(&self) -> bool {
+        true
     }
     /// Where the two panes are in it: x, y, width and height.
     fn area(&self) -> (f32, f32, f32, f32);

@@ -1,10 +1,11 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
 use shellship_ui::system::{Program, home, shell_quote};
 
-pub use super::mac_window::{dress, menus, zoomed};
+pub use super::mac_window::{dress, dress_beside, menus, zoomed};
 pub use super::store::{keep_secret, secret};
 
 /// Where passwords go, in the text of a checkbox.
@@ -16,12 +17,14 @@ pub fn text_sizes() -> (f32, f32) {
     (13.0, 12.0)
 }
 
-/// As Slint makes it, but without its menus, and with a window that has our title bar from the start.
+/// As Slint makes it, but without its menus, and with a main window that has our title bar from the start. Those beside it
+/// have that of macOS.
 /// ShellShip draws the window itself and only what has changed, as on Windows. With OpenGL the system keeps four pictures of the
 /// window and more on the graphics card, together about 90 MB. SHELLSHIP_RENDERER=femtovg is that way, to compare them (examples/usage.rs).
 pub fn backend() -> Result<(), slint::PlatformError> {
-    let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_renderer_name(std::env::var("SHELLSHIP_RENDERER").unwrap_or("software".into())).with_window_attributes_hook(|a| {
-        let ours = shellship_ui::look::blend();
+    let main = Cell::new(true);
+    let backend = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false).with_renderer_name(std::env::var("SHELLSHIP_RENDERER").unwrap_or("software".into())).with_window_attributes_hook(move |a| {
+        let ours = main.take() && shellship_ui::look::blend();
         a.with_titlebar_transparent(ours).with_title_hidden(ours).with_fullsize_content_view(ours)
     });
     slint::platform::set_platform(Box::new(backend.build()?)).map_err(|e| slint::PlatformError::Other(e.to_string()))

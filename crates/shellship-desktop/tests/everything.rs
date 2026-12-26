@@ -309,6 +309,10 @@ fn gestures(s: &Stage) {
     drag((head.x + 1.0, head.y + 8.0), (head.x + 31.0, head.y + 8.0));
     expect("the edge of a column", &["head-width"]);
     fresh();
+    let head = Area::of(&button("Size"));
+    twice((head.x + 1.0, head.y + 8.0));
+    expect("a double click on the edge of a column", &["head-fit"]);
+    fresh();
     let head = middle(&button("Size"));
     drag(head, (head.0 + 150.0, head.1));
     expect("a column that is dragged", &["head-moved"]);

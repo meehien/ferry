@@ -182,6 +182,11 @@ user! {
         app().panes()[p].widen(column, by, end);
     }
 
+    /// The line before column `column` was pressed twice: the column on its left becomes as wide as its longest text.
+    fn head_fit(p: usize, column: usize) {
+        app().panes()[p].fit(column);
+    }
+
     /// The title of a column was dropped at `x` of the row of titles.
     fn head_moved(p: usize, id: &str, x: f32) {
         app().panes()[p].move_column(id, x);

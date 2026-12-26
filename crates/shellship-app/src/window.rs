@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use shellship_ui::draw::{self, Panes};
 use shellship_ui::menu::MenuRequest;
+use shellship_ui::screen::ListText;
 use shellship_ui::user::{self, Held};
 use shellship_ui::{Metrics, Screen, look};
 
@@ -365,7 +366,10 @@ impl Screen for Window {
 
     fn metrics(&self) -> Metrics {
         let (character, line) = layout::measure();
-        Metrics { character: character as f32, letter: character as f32, line: line as f32, unit: layout::units(1) as f32, bar: 0.0, head: 0.0, tile: pane::TILE, title: 0.0 }
+        Metrics { character: character as f32, letter: character as f32, line: line as f32, unit: layout::units(1) as f32, bar: 0.0, head: 0.0, cell: 20.0, name: (20 + pane::PICTURE[0] + layout::units(2)) as f32, dot: (8 + layout::half()) as f32, tile: pane::TILE, title: 0.0 }
+    }
+    fn text_width(&self, text: &str, of: ListText) -> f32 {
+        self.panes[0].text_width(text, of)
     }
     fn room(&self) -> (f32, f32) {
         let (w, h) = (self.win.width(), self.win.height());

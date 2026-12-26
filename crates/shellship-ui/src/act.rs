@@ -115,6 +115,7 @@ pub fn run(id: &str) {
         "close-tab" => a.pane().close(a.pane().at.get()),
         "close-other-tabs" => a.pane().close_others(),
         "new-tab" | "duplicate-tab" => a.open_as(Look { pinned: false, ..t.look() }, t.loc()),
+        "open-local" => drop(a.pane().open(shellship_model::vfs::Location::home())),
         "pin-tab" => t.set_look(Look { pinned: !t.look().pinned, ..t.look() }),
         "tab-options" => tool::open(TabOptions::open(&t.loc(), t.look(), move |look| t.set_look(look))),
         "tab-to-other" => {

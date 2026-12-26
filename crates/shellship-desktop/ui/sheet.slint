@@ -383,7 +383,9 @@ export component SheetView inherits Rectangle {
     in property <Sheet> s;
     in property <length> room-width;
     in property <length> room-height;
-    property <length> head-height: 42px;
+    // It fills a window of its own, which has the title and the button to close it.
+    in property <bool> whole;
+    property <length> head-height: whole ? 0 : 42px;
 
     property <length> side-width: s.has-side ? s.side-width : 0;
     property <length> pad: 3 * M.unit;
@@ -397,16 +399,16 @@ export component SheetView inherits Rectangle {
     property <length> dy;
     property <length> most-x: (room-width + self.width) / 2 - 90px;
     property <length> free-y: (room-height - self.height) / 2;
-    x: round((min(max(dx, -most-x), most-x) + (room-width - self.width) / 2) / 1px) * 1px;
-    y: round((min(max(dy, -free-y), room-height - free-y - head.height) + free-y) / 1px) * 1px;
+    x: whole ? 0 : round((min(max(dx, -most-x), most-x) + (room-width - self.width) / 2) / 1px) * 1px;
+    y: whole ? 0 : round((min(max(dy, -free-y), room-height - free-y - head.height) + free-y) / 1px) * 1px;
 
-    width: min(max(s.width, side-width + buttons.preferred-width), room-width - 4 * M.unit);
-    height: min(s.height > 0 ? s.height : head.height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height, room-height - 4 * M.unit);
+    width: whole ? room-width : min(max(s.width, side-width + buttons.preferred-width), room-width - 4 * M.unit);
+    height: whole ? room-height : min(s.height > 0 ? s.height : head.height + 2 * M.unit + top-part.preferred-height + form-height + bottom-part.preferred-height + foot.height, room-height - 4 * M.unit);
     background: C.window;
-    border-radius: 9px;
-    border-width: 1px;
+    border-radius: whole ? 0 : 9px;
+    border-width: whole ? 0 : 1px;
     border-color: C.border;
-    drop-shadow-blur: 28px;
+    drop-shadow-blur: whole ? 0 : 28px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: C.shadow;
     accessible-role: groupbox;
@@ -415,7 +417,8 @@ export component SheetView inherits Rectangle {
 
     head := Rectangle {
         y: 0;
-        height: 42px;
+        height: root.head-height;
+        visible: !root.whole;
         TouchArea {
             // It goes with the pointer, so that this is always what is left to go.
             moved => {
@@ -445,7 +448,7 @@ export component SheetView inherits Rectangle {
         width: side-width - 1px;
         height: root.height - head.height - 1px;
         background: C.sidebar;
-        border-bottom-left-radius: 8px;
+        border-bottom-left-radius: root.whole ? 0 : 8px;
         VerticalLayout {
             padding: M.unit;
             spacing: M.unit;

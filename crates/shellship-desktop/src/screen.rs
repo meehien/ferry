@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use shellship_ui::draw::{self, BtnKind, Fold, Mark, PaneState, Panes, RowKind, Sort, ToolKind, ToolsAt, ViewMode};
 use shellship_ui::menu::MenuRequest;
+use shellship_ui::screen::ListText;
 use shellship_ui::{Metrics, Screen};
 use slint::winit_030::{WinitWindowAccessor, winit, winit::window::UserAttentionType};
-use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString};
+use slint::{Color, ComponentHandle, Global, Image, Model, ModelRc, SharedString};
 
 use crate::menus::Menus;
 use crate::models::{List, keep, reuse};
@@ -24,6 +25,18 @@ pub struct Window {
     picture: RefCell<Option<(PathBuf, Image)>>,
     /// Something is drawn when this event is over.
     due: Cell<bool>,
+    /// The windows beside this one. A test has a single window, and draws them in it.
+    beside: RefCell<Vec<Rc<Beside>>>,
+    pub many: Cell<bool>,
+    /// The one of them that has the keyboard.
+    front: RefCell<String>,
+    colours: RefCell<Option<draw::Theme>>,
+}
+
+struct Beside {
+    id: String,
+    ui: ui::SheetWindow,
+    focus: Cell<i32>,
 }
 
 thread_local! {
@@ -37,7 +50,7 @@ pub fn window() -> Rc<Window> {
 
 impl Window {
     pub fn start(ui: ui::AppWindow) -> Rc<Window> {
-        let w = Rc::new(Window { ui, menus: Menus::default(), picture: RefCell::default(), due: Cell::new(false) });
+        let w = Rc::new(Window { ui, menus: Menus::default(), picture: RefCell::default(), due: Cell::new(false), beside: RefCell::default(), many: Cell::new(false), front: RefCell::default(), colours: RefCell::default() });
         w.set_mac(cfg!(target_os = "macos"));
         w.ui.set_menus(w.menus.model());
         WINDOW.set(Some(w.clone()));
@@ -55,14 +68,91 @@ impl Window {
     pub fn ready(&self) {
         if self.due.get() {
             shellship_ui::ready();
-            self.menus.show(&self.ui);
+            self.show_menus();
         }
+    }
+
+    /// In the window that has the keyboard.
+    fn show_menus(&self) {
+        if self.menus.show(&self.ui) {
+            let front = self.front.borrow();
+            let model = |here: bool| if here { self.menus.model() } else { ModelRc::default() };
+            let beside = self.beside.borrow();
+            self.ui.set_menus(model(!beside.iter().any(|b| b.id == *front)));
+            beside.iter().for_each(|b| b.ui.set_menus(model(b.id == *front)));
+        }
+    }
+
+    /// The window with the keyboard is this one of those beside the main one, or the main one ("").
+    pub fn fronted(&self, id: &str) {
+        if *self.front.borrow() != id {
+            self.menus.close();
+            self.front.replace(id.into());
+        }
+        shellship_ui::user::front(id);
+    }
+
+    /// The windows beside the main one are there as `all` says, each with those that are over it.
+    fn show_beside(&self, all: &[Rc<draw::Sheet>]) {
+        let gone: Vec<_> = self.beside.borrow_mut().extract_if(.., |b| all.iter().all(|s| s.id != b.id)).collect();
+        for b in gone {
+            if *self.front.borrow() == b.id {
+                self.front.take();
+            }
+            // It fails only when the loop has ended.
+            let _ = b.ui.hide();
+        }
+        for s in all.iter().filter(|s| s.beside) {
+            let there = self.beside.borrow().iter().find(|b| b.id == s.id).cloned();
+            let b = match there {
+                Some(b) => b,
+                None => match self.open_beside(s) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("shellship: no window for {}: {e}", s.title);
+                        continue;
+                    }
+                },
+            };
+            let old = b.ui.get_sheets();
+            let mine = all.iter().filter(|x| x.id == s.id || x.over == s.id);
+            b.ui.set_sheets(reuse(Some(&old), mine.map(|s| self.sheet(&old, s)).collect()));
+            // Asked for again, or on a field of it.
+            if b.focus.replace(s.focus_tick) != s.focus_tick && s.focus.is_empty() {
+                b.ui.window().with_winit_window(winit::window::Window::focus_window);
+            }
+        }
+    }
+
+    fn open_beside(&self, s: &draw::Sheet) -> Result<Rc<Beside>, slint::PlatformError> {
+        let b = Rc::new(Beside { id: s.id.clone(), ui: ui::SheetWindow::new()?, focus: Cell::new(s.focus_tick) });
+        crate::wire::connect(&b.ui);
+        b.ui.global::<ui::M>().set_mac(self.ui.get_mac());
+        if let Some(t) = &*self.colours.borrow() {
+            dye(&b.ui, t);
+        }
+        let (w, main) = (b.ui.window(), self.ui.window());
+        w.set_size(slint::LogicalSize::new(s.width, s.height));
+        // In the middle of the main one, and in front of it.
+        let (at, room, scale) = (main.position(), main.size(), main.scale_factor());
+        let middle = |at: i32, room: u32, size: f32| at + (room as i32 - (size * scale) as i32) / 2;
+        w.set_position(slint::PhysicalPosition::new(middle(at.x, room.width, s.width), middle(at.y, room.height, s.height)));
+        crate::start::beside(&b.ui, &b.id);
+        b.ui.show()?;
+        b.ui.window().with_winit_window(crate::system::dress_beside);
+        self.front.replace(b.id.clone());
+        self.beside.borrow_mut().push(b.clone());
+        Ok(b)
+    }
+
+    fn sheet(&self, old: &ModelRc<ui::Sheet>, s: &draw::Sheet) -> ui::Sheet {
+        sheet(old.iter().find(|o| o.id == s.id.as_str()).unwrap_or_default(), s, s.picture.as_deref().and_then(|p| self.image(p)))
     }
 
     fn draw(&self) {
         self.due.set(false);
         shellship_ui::render();
-        self.menus.show(&self.ui);
+        self.show_menus();
         // Slint waits with a picture until a refresh of the screen after the last one. This one is asked for
         // directly, because the window draws only what has changed and is done long before.
         if cfg!(windows) {
@@ -147,56 +237,26 @@ impl Screen for Window {
 
     fn sheets(&self, all: &[Rc<draw::Sheet>]) {
         let old = self.ui.get_sheets();
-        let new = all.iter().map(|s| sheet(old.iter().find(|o| o.id == s.id.as_str()).unwrap_or_default(), s, s.picture.as_deref().and_then(|p| self.image(p)))).collect();
-        self.ui.set_sheets(reuse(Some(&old), new));
+        self.show_beside(all);
+        let here = all.iter().filter(|s| !s.beside && s.over.is_empty());
+        self.ui.set_sheets(reuse(Some(&old), here.map(|s| self.sheet(&old, s)).collect()));
         if all.iter().all(|s| s.picture.is_none()) {
             self.picture.take();
         }
     }
 
     fn theme(&self, t: &draw::Theme) {
-        let c = self.ui.global::<ui::C>();
-        c.set_window(colour(t.window));
-        c.set_text(colour(t.text));
-        c.set_list(colour(t.list));
-        c.set_toolbar(colour(t.toolbar));
-        c.set_sidebar(colour(t.sidebar));
-        c.set_popover(colour(t.popover));
-        c.set_card(colour(t.card));
-        c.set_accent(colour(t.accent));
-        c.set_accent_text(colour(t.accent_text));
-        c.set_on_accent(colour(t.on_accent));
-        c.set_border(colour(t.border));
-        c.set_zebra(colour(t.zebra));
-        c.set_secondary(colour(t.secondary));
-        c.set_faint(colour(t.faint));
-        c.set_bar(colour(t.bar));
-        c.set_line(colour(t.line));
-        c.set_other_selection(colour(t.other_selection));
-        c.set_icon(colour(t.icon));
-        c.set_hover(colour(t.hover));
-        c.set_tint(colour(t.tint));
-        c.set_tint_strong(colour(t.tint_strong));
-        c.set_tab(colour(t.tab));
-        c.set_panel(colour(t.panel));
-        c.set_trough(colour(t.trough));
-        c.set_folder(colour(t.folder));
-        self.ui.set_dark(t.dark);
-        let m = self.ui.global::<ui::M>();
-        m.set_font(t.font);
-        m.set_small(t.small);
-        m.set_list(t.list_text);
-        m.set_mono(t.mono.as_str().into());
-        m.set_wide_tabs(t.wide_tabs);
-        m.set_tab_bar(t.tab_bar);
-        m.set_tab_tint(t.tab_tint);
+        dye(&self.ui, t);
+        self.beside.borrow().iter().for_each(|b| dye(&b.ui, t));
+        self.colours.replace(Some(t.clone()));
     }
-
     fn caption(&self, text: &str) {
         self.ui.set_caption(text.into());
     }
     fn toast(&self, text: &str) {
-        self.ui.set_toast(text.into());
+        let front = self.front.borrow();
+        self.ui.set_toast(if front.is_empty() { text } else { "" }.into());
+        self.beside.borrow().iter().for_each(|b| b.ui.set_toast(if b.id == *front { text } else { "" }.into()));
     }
     fn focus(&self) {
         self.ui.set_focus_tick(self.ui.get_focus_tick().wrapping_add(1));
@@ -243,7 +303,15 @@ impl Screen for Window {
 
     fn metrics(&self) -> Metrics {
         // The bar of a list lies over its right side.
-        Metrics { character: 7.0, line: 18.0, letter: 7.0, unit: 6.0, bar: 14.0, head: 24.0, tile: 116.0, title: self.ui.get_title_height() }
+        Metrics { character: 7.0, line: 18.0, letter: 7.0, unit: 6.0, bar: 14.0, head: 24.0, cell: 19.0, name: 50.0, dot: 12.0, tile: 116.0, title: self.ui.get_title_height() }
+    }
+    fn text_width(&self, text: &str, of: ListText) -> f32 {
+        let ui = &self.ui;
+        ui.set_ruler_text(text.into());
+        ui.set_ruler_mono(of == ListText::Mono);
+        ui.set_ruler_title(of == ListText::Title);
+        // The arrow with its space.
+        ui.get_ruler_width() + if of == ListText::Title { 14.0 } else { 0.0 }
     }
     fn room(&self) -> (f32, f32) {
         let w = self.ui.window();
@@ -257,6 +325,9 @@ impl Screen for Window {
     fn is_maximized(&self) -> bool {
         self.ui.window().is_maximized()
     }
+    fn has_windows(&self) -> bool {
+        self.many.get()
+    }
     fn is_mac(&self) -> bool {
         self.ui.get_mac()
     }
@@ -268,6 +339,49 @@ impl Screen for Window {
 }
 
 // ---- each value as the interface has it ----------------------------------------------------------------
+
+/// The colours and measures of a window: each has its own.
+fn dye<'a, U: ComponentHandle>(ui: &'a U, t: &draw::Theme)
+where
+    ui::C<'a>: Global<'a, U>,
+    ui::M<'a>: Global<'a, U>,
+{
+    let c = ui.global::<ui::C>();
+    c.set_window(colour(t.window));
+    c.set_text(colour(t.text));
+    c.set_list(colour(t.list));
+    c.set_toolbar(colour(t.toolbar));
+    c.set_sidebar(colour(t.sidebar));
+    c.set_popover(colour(t.popover));
+    c.set_card(colour(t.card));
+    c.set_accent(colour(t.accent));
+    c.set_accent_text(colour(t.accent_text));
+    c.set_on_accent(colour(t.on_accent));
+    c.set_border(colour(t.border));
+    c.set_zebra(colour(t.zebra));
+    c.set_secondary(colour(t.secondary));
+    c.set_faint(colour(t.faint));
+    c.set_bar(colour(t.bar));
+    c.set_line(colour(t.line));
+    c.set_other_selection(colour(t.other_selection));
+    c.set_icon(colour(t.icon));
+    c.set_hover(colour(t.hover));
+    c.set_tint(colour(t.tint));
+    c.set_tint_strong(colour(t.tint_strong));
+    c.set_tab(colour(t.tab));
+    c.set_panel(colour(t.panel));
+    c.set_trough(colour(t.trough));
+    c.set_folder(colour(t.folder));
+    c.set_dark(t.dark);
+    let m = ui.global::<ui::M>();
+    m.set_font(t.font);
+    m.set_small(t.small);
+    m.set_list(t.list_text);
+    m.set_mono(t.mono.as_str().into());
+    m.set_wide_tabs(t.wide_tabs);
+    m.set_tab_bar(t.tab_bar);
+    m.set_tab_tint(t.tab_tint);
+}
 
 /// None is transparent.
 pub fn colour(c: Option<draw::Colour>) -> Color {

@@ -158,6 +158,12 @@ pub fn dress(window: &Window, bar: Bar) {
     }
 }
 
+/// A window beside the main one has the title bar of Windows, with the program's icon.
+pub fn dress_beside(window: &Window) {
+    use slint::winit_030::winit::platform::windows::IconExtWindows;
+    window.set_window_icon(slint::winit_030::winit::window::Icon::from_resource(1, None).ok());
+}
+
 /// The program's icon in the title bar and in the taskbar, each in the size that this screen shows: Windows picks the
 /// drawing of that size from the program, and does not scale another one.
 fn own_icons(window: HWND) {

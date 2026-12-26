@@ -3,7 +3,7 @@
 
 use shellship_ui::user::{self, Held};
 use shellship_ui::words;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Global};
 use slint::platform::Key;
 
 use crate::screen::window;
@@ -17,7 +17,13 @@ fn note(name: &str) {
     let _ = name;
 }
 
-pub fn connect(ui: &ui::AppWindow) {
+/// The main window or one beside it.
+pub fn connect<'a, U: ComponentHandle>(ui: &'a U)
+where
+    ui::Icons<'a>: Global<'a, U>,
+    ui::W<'a>: Global<'a, U>,
+    ui::Act<'a>: Global<'a, U>,
+{
     let icons = ui.global::<ui::Icons>();
     icons.on_get(|name, folder, side| icons::get(&name, folder, side));
     icons.on_plain(|name| icons::plain(&name));
@@ -88,6 +94,7 @@ fn panes(a: &ui::Act) {
     a.on_head(|p, id| user::head(n(p), &id));
     a.on_head_menu(|p, id, x, y| user::head_menu(n(p), &id, (x, y)));
     a.on_head_width(|p, at, by, end| user::head_width(n(p), n(at), by, end));
+    a.on_head_fit(|p, at| user::head_fit(n(p), n(at)));
     a.on_head_moved(|p, id, x| user::head_moved(n(p), &id, x));
     a.on_pane_size(|p, w, h| user::pane_size(n(p), w, h));
     a.on_press(|p, row, ctrl, shift| user::press(n(p), at(row), ctrl, shift));

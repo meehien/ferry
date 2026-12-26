@@ -20,7 +20,7 @@ const OTHER_WAY: &[(&str, &str)] = &[
 const PARTS: [&str; 4] = ["Press", "RowTouch", "Grip", "Divider"];
 
 /// Where time itself is what counts. Everything else waits for an event.
-const TIMERS: &[(&str, &str)] = &[("TipOn", "the pointer has rested for a while"), ("AppWindow", "a hover text has been there long enough"), ("SheetView", "the list goes on while a row is held at its edge")];
+const TIMERS: &[(&str, &str)] = &[("TipOn", "the pointer has rested for a while"), ("TipBox", "a hover text has been there long enough"), ("SheetView", "the list goes on while a row is held at its edge")];
 
 fn crates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().into()

@@ -371,6 +371,9 @@ fn single(e: &NSEvent) -> *mut NSEvent {
     new.map_or_else(|| std::ptr::from_ref(e).cast_mut(), Retained::autorelease_ptr)
 }
 
+/// macOS has nothing else in the title bar of a window beside the main one.
+pub fn dress_beside(_window: &Window) {}
+
 /// A double click on a title bar does what the user chose for all programs.
 pub fn zoomed(window: &Window) -> bool {
     let Some(w) = native(window) else { return false };

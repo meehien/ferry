@@ -562,7 +562,7 @@
    0   84  140   54 cell Network
    0  138  140   54 cell Recent Files
    0  192  140   24 cell Recent Locations
-   0  216  140   37 cell 
+   0  216  140   36 cell 
  147   46   17   32 KDEPrivate::KUrlNavigatorDropDownButton Go to Location on Path
  289   46  563   32 KDEPrivate::KUrlNavigatorToggleButton off Click to Edit Location
  164   46   63   32 KDEPrivate::KUrlNavigatorButton Home
@@ -1047,79 +1047,81 @@
  519 2485  262   32 QLineEdit (Press shortcut)
  204 2485  109   32 QLabel Close Other Tabs
  519 2529  262   32 QLineEdit (Press shortcut)
- 204 2529   89   32 QLabel Duplicate Tab
+ 204 2529   74   32 QLabel Open Local
  519 2573  262   32 QLineEdit (Press shortcut)
- 204 2573   49   32 QLabel Pinned
+ 204 2573   89   32 QLabel Duplicate Tab
  519 2617  262   32 QLineEdit (Press shortcut)
- 204 2617   79   32 QLabel Tab Options
+ 204 2617   49   32 QLabel Pinned
  519 2661  262   32 QLineEdit (Press shortcut)
- 204 2661  152   32 QLabel Open Tab in Other Pane
- 519 2705  262   32 QLineEdit Ctrl+Return
- 204 2705  110   32 QLabel Open in New Tab
- 519 2749  262   32 QLineEdit Ctrl+Shift+O
- 204 2749  127   32 QLabel Open in Other Pane
- 519 2793  262   32 QLineEdit (Press shortcut)
- 204 2793   79   32 QLabel Side by Side
+ 204 2661   79   32 QLabel Tab Options
+ 519 2705  262   32 QLineEdit (Press shortcut)
+ 204 2705  152   32 QLabel Open Tab in Other Pane
+ 519 2749  262   32 QLineEdit Ctrl+Return
+ 204 2749  110   32 QLabel Open in New Tab
+ 519 2793  262   32 QLineEdit Ctrl+Shift+O
+ 204 2793  127   32 QLabel Open in Other Pane
  519 2837  262   32 QLineEdit (Press shortcut)
- 204 2837  135   32 QLabel One Above the Other
+ 204 2837   79   32 QLabel Side by Side
  519 2881  262   32 QLineEdit (Press shortcut)
- 204 2881   63   32 QLabel Only One
- 519 2925  262   32 QLineEdit Ctrl+U
- 204 2925   79   32 QLabel Swap Panes
- 519 2969  262   32 QLineEdit Ctrl+Shift+M
- 204 2969  110   32 QLabel Mark Differences
- 519 3013  262   32 QLineEdit Ctrl+Shift+B
- 204 3013   94   32 QLabel Sync Browsing
- 204 3054  577   32 QLabel Servers and Tools
- 519 3095  262   32 QLineEdit Ctrl+K
- 204 3095  115   32 QLabel Connect to Server
- 519 3139  262   32 QLineEdit (Press shortcut)
- 204 3139  135   32 QLabel Manage Connections
+ 204 2881  135   32 QLabel One Above the Other
+ 519 2925  262   32 QLineEdit (Press shortcut)
+ 204 2925   63   32 QLabel Only One
+ 519 2969  262   32 QLineEdit Ctrl+U
+ 204 2969   79   32 QLabel Swap Panes
+ 519 3013  262   32 QLineEdit Ctrl+Shift+M
+ 204 3013  110   32 QLabel Mark Differences
+ 519 3057  262   32 QLineEdit Ctrl+Shift+B
+ 204 3057   94   32 QLabel Sync Browsing
+ 204 3098  577   32 QLabel Servers and Tools
+ 519 3139  262   32 QLineEdit Ctrl+K
+ 204 3139  115   32 QLabel Connect to Server
  519 3183  262   32 QLineEdit (Press shortcut)
- 204 3183   73   32 QLabel Disconnect
+ 204 3183  135   32 QLabel Manage Connections
  519 3227  262   32 QLineEdit (Press shortcut)
- 204 3227  128   32 QLabel Connection Settings
+ 204 3227   73   32 QLabel Disconnect
  519 3271  262   32 QLineEdit (Press shortcut)
- 204 3271  122   32 QLabel Server Information
- 519 3315  262   32 QLineEdit Ctrl+Shift+K
- 204 3315   61   32 QLabel SSH Keys
- 519 3359  262   32 QLineEdit (Press shortcut)
- 204 3359   86   32 QLabel New SSH Key
+ 204 3271  128   32 QLabel Connection Settings
+ 519 3315  262   32 QLineEdit (Press shortcut)
+ 204 3315  122   32 QLabel Server Information
+ 519 3359  262   32 QLineEdit Ctrl+Shift+K
+ 204 3359   61   32 QLabel SSH Keys
  519 3403  262   32 QLineEdit (Press shortcut)
- 204 3403  101   32 QLabel Import SSH Key
+ 204 3403   86   32 QLabel New SSH Key
  519 3447  262   32 QLineEdit (Press shortcut)
- 204 3447   86   32 QLabel Known Hosts
+ 204 3447  101   32 QLabel Import SSH Key
  519 3491  262   32 QLineEdit (Press shortcut)
- 204 3491  129   32 QLabel Keys and Encryption
- 519 3535  262   32 QLineEdit Ctrl+Alt+T
- 204 3535  129   32 QLabel Open Terminal Here
- 519 3579  262   32 QLineEdit (Press shortcut)
- 204 3579  107   32 QLabel Open in VS Code
- 519 3623  262   32 QLineEdit Ctrl+Shift+Y
- 204 3623  120   32 QLabel Compare and Sync
- 519 3667  262   32 QLineEdit Ctrl+Alt+S
- 204 3667  165   32 QLabel Saved Syncs and Searches
- 519 3711  262   32 QLineEdit Ctrl+Alt+W
- 204 3711   79   32 QLabel Workspaces
- 519 3755  262   32 QLineEdit (Press shortcut)
- 204 3755  102   32 QLabel Edit Commands
- 204 3796  577   32 QLabel ShellShip
- 519 3837  262   32 QLineEdit Ctrl+M
- 204 3837  102   32 QLabel Show Menu Bar
- 519 3881  262   32 QLineEdit (Press shortcut)
- 204 3881   88   32 QLabel Show Toolbar
+ 204 3491   86   32 QLabel Known Hosts
+ 519 3535  262   32 QLineEdit (Press shortcut)
+ 204 3535  129   32 QLabel Keys and Encryption
+ 519 3579  262   32 QLineEdit Ctrl+Alt+T
+ 204 3579  129   32 QLabel Open Terminal Here
+ 519 3623  262   32 QLineEdit (Press shortcut)
+ 204 3623  107   32 QLabel Open in VS Code
+ 519 3667  262   32 QLineEdit Ctrl+Shift+Y
+ 204 3667  120   32 QLabel Compare and Sync
+ 519 3711  262   32 QLineEdit Ctrl+Alt+S
+ 204 3711  165   32 QLabel Saved Syncs and Searches
+ 519 3755  262   32 QLineEdit Ctrl+Alt+W
+ 204 3755   79   32 QLabel Workspaces
+ 519 3799  262   32 QLineEdit (Press shortcut)
+ 204 3799  102   32 QLabel Edit Commands
+ 204 3840  577   32 QLabel ShellShip
+ 519 3881  262   32 QLineEdit Ctrl+M
+ 204 3881  102   32 QLabel Show Menu Bar
  519 3925  262   32 QLineEdit (Press shortcut)
- 204 3925  105   32 QLabel Show Status Bar
+ 204 3925   88   32 QLabel Show Toolbar
  519 3969  262   32 QLineEdit (Press shortcut)
- 204 3969  119   32 QLabel Customize Toolbar
- 519 4013  262   32 QLineEdit Ctrl+,
- 204 4013   55   32 QLabel Settings
- 519 4057  262   32 QLineEdit Ctrl+?
- 204 4057  126   32 QLabel Keyboard Shortcuts
- 519 4101  262   32 QLineEdit (Press shortcut)
- 204 4101  102   32 QLabel About ShellShip
- 519 4145  262   32 QLineEdit Ctrl+Q
- 204 4145   32   32 QLabel Quit
+ 204 3969  105   32 QLabel Show Status Bar
+ 519 4013  262   32 QLineEdit (Press shortcut)
+ 204 4013  119   32 QLabel Customize Toolbar
+ 519 4057  262   32 QLineEdit Ctrl+,
+ 204 4057   55   32 QLabel Settings
+ 519 4101  262   32 QLineEdit Ctrl+?
+ 204 4101  126   32 QLabel Keyboard Shortcuts
+ 519 4145  262   32 QLineEdit (Press shortcut)
+ 204 4145  102   32 QLabel About ShellShip
+ 519 4189  262   32 QLineEdit Ctrl+Q
+ 204 4189   32   32 QLabel Quit
  718  604   84   34 QPushButton &Close
 
 == customize-toolbar: Settings 812 x 648
@@ -1671,79 +1673,81 @@
  519 2485  262   32 QLineEdit (Press shortcut)
  204 2485  109   32 QLabel Close Other Tabs
  519 2529  262   32 QLineEdit (Press shortcut)
- 204 2529   89   32 QLabel Duplicate Tab
+ 204 2529   74   32 QLabel Open Local
  519 2573  262   32 QLineEdit (Press shortcut)
- 204 2573   49   32 QLabel Pinned
+ 204 2573   89   32 QLabel Duplicate Tab
  519 2617  262   32 QLineEdit (Press shortcut)
- 204 2617   79   32 QLabel Tab Options
+ 204 2617   49   32 QLabel Pinned
  519 2661  262   32 QLineEdit (Press shortcut)
- 204 2661  152   32 QLabel Open Tab in Other Pane
- 519 2705  262   32 QLineEdit Ctrl+Return
- 204 2705  110   32 QLabel Open in New Tab
- 519 2749  262   32 QLineEdit Ctrl+Shift+O
- 204 2749  127   32 QLabel Open in Other Pane
- 519 2793  262   32 QLineEdit (Press shortcut)
- 204 2793   79   32 QLabel Side by Side
+ 204 2661   79   32 QLabel Tab Options
+ 519 2705  262   32 QLineEdit (Press shortcut)
+ 204 2705  152   32 QLabel Open Tab in Other Pane
+ 519 2749  262   32 QLineEdit Ctrl+Return
+ 204 2749  110   32 QLabel Open in New Tab
+ 519 2793  262   32 QLineEdit Ctrl+Shift+O
+ 204 2793  127   32 QLabel Open in Other Pane
  519 2837  262   32 QLineEdit (Press shortcut)
- 204 2837  135   32 QLabel One Above the Other
+ 204 2837   79   32 QLabel Side by Side
  519 2881  262   32 QLineEdit (Press shortcut)
- 204 2881   63   32 QLabel Only One
- 519 2925  262   32 QLineEdit Ctrl+U
- 204 2925   79   32 QLabel Swap Panes
- 519 2969  262   32 QLineEdit Ctrl+Shift+M
- 204 2969  110   32 QLabel Mark Differences
- 519 3013  262   32 QLineEdit Ctrl+Shift+B
- 204 3013   94   32 QLabel Sync Browsing
- 204 3054  577   32 QLabel Servers and Tools
- 519 3095  262   32 QLineEdit Ctrl+K
- 204 3095  115   32 QLabel Connect to Server
- 519 3139  262   32 QLineEdit (Press shortcut)
- 204 3139  135   32 QLabel Manage Connections
+ 204 2881  135   32 QLabel One Above the Other
+ 519 2925  262   32 QLineEdit (Press shortcut)
+ 204 2925   63   32 QLabel Only One
+ 519 2969  262   32 QLineEdit Ctrl+U
+ 204 2969   79   32 QLabel Swap Panes
+ 519 3013  262   32 QLineEdit Ctrl+Shift+M
+ 204 3013  110   32 QLabel Mark Differences
+ 519 3057  262   32 QLineEdit Ctrl+Shift+B
+ 204 3057   94   32 QLabel Sync Browsing
+ 204 3098  577   32 QLabel Servers and Tools
+ 519 3139  262   32 QLineEdit Ctrl+K
+ 204 3139  115   32 QLabel Connect to Server
  519 3183  262   32 QLineEdit (Press shortcut)
- 204 3183   73   32 QLabel Disconnect
+ 204 3183  135   32 QLabel Manage Connections
  519 3227  262   32 QLineEdit (Press shortcut)
- 204 3227  128   32 QLabel Connection Settings
+ 204 3227   73   32 QLabel Disconnect
  519 3271  262   32 QLineEdit (Press shortcut)
- 204 3271  122   32 QLabel Server Information
- 519 3315  262   32 QLineEdit Ctrl+Shift+K
- 204 3315   61   32 QLabel SSH Keys
- 519 3359  262   32 QLineEdit (Press shortcut)
- 204 3359   86   32 QLabel New SSH Key
+ 204 3271  128   32 QLabel Connection Settings
+ 519 3315  262   32 QLineEdit (Press shortcut)
+ 204 3315  122   32 QLabel Server Information
+ 519 3359  262   32 QLineEdit Ctrl+Shift+K
+ 204 3359   61   32 QLabel SSH Keys
  519 3403  262   32 QLineEdit (Press shortcut)
- 204 3403  101   32 QLabel Import SSH Key
+ 204 3403   86   32 QLabel New SSH Key
  519 3447  262   32 QLineEdit (Press shortcut)
- 204 3447   86   32 QLabel Known Hosts
+ 204 3447  101   32 QLabel Import SSH Key
  519 3491  262   32 QLineEdit (Press shortcut)
- 204 3491  129   32 QLabel Keys and Encryption
- 519 3535  262   32 QLineEdit Ctrl+Alt+T
- 204 3535  129   32 QLabel Open Terminal Here
- 519 3579  262   32 QLineEdit (Press shortcut)
- 204 3579  107   32 QLabel Open in VS Code
- 519 3623  262   32 QLineEdit Ctrl+Shift+Y
- 204 3623  120   32 QLabel Compare and Sync
- 519 3667  262   32 QLineEdit Ctrl+Alt+S
- 204 3667  165   32 QLabel Saved Syncs and Searches
- 519 3711  262   32 QLineEdit Ctrl+Alt+W
- 204 3711   79   32 QLabel Workspaces
- 519 3755  262   32 QLineEdit (Press shortcut)
- 204 3755  102   32 QLabel Edit Commands
- 204 3796  577   32 QLabel ShellShip
- 519 3837  262   32 QLineEdit Ctrl+M
- 204 3837  102   32 QLabel Show Menu Bar
- 519 3881  262   32 QLineEdit (Press shortcut)
- 204 3881   88   32 QLabel Show Toolbar
+ 204 3491   86   32 QLabel Known Hosts
+ 519 3535  262   32 QLineEdit (Press shortcut)
+ 204 3535  129   32 QLabel Keys and Encryption
+ 519 3579  262   32 QLineEdit Ctrl+Alt+T
+ 204 3579  129   32 QLabel Open Terminal Here
+ 519 3623  262   32 QLineEdit (Press shortcut)
+ 204 3623  107   32 QLabel Open in VS Code
+ 519 3667  262   32 QLineEdit Ctrl+Shift+Y
+ 204 3667  120   32 QLabel Compare and Sync
+ 519 3711  262   32 QLineEdit Ctrl+Alt+S
+ 204 3711  165   32 QLabel Saved Syncs and Searches
+ 519 3755  262   32 QLineEdit Ctrl+Alt+W
+ 204 3755   79   32 QLabel Workspaces
+ 519 3799  262   32 QLineEdit (Press shortcut)
+ 204 3799  102   32 QLabel Edit Commands
+ 204 3840  577   32 QLabel ShellShip
+ 519 3881  262   32 QLineEdit Ctrl+M
+ 204 3881  102   32 QLabel Show Menu Bar
  519 3925  262   32 QLineEdit (Press shortcut)
- 204 3925  105   32 QLabel Show Status Bar
+ 204 3925   88   32 QLabel Show Toolbar
  519 3969  262   32 QLineEdit (Press shortcut)
- 204 3969  119   32 QLabel Customize Toolbar
- 519 4013  262   32 QLineEdit Ctrl+,
- 204 4013   55   32 QLabel Settings
- 519 4057  262   32 QLineEdit Ctrl+?
- 204 4057  126   32 QLabel Keyboard Shortcuts
- 519 4101  262   32 QLineEdit (Press shortcut)
- 204 4101  102   32 QLabel About ShellShip
- 519 4145  262   32 QLineEdit Ctrl+Q
- 204 4145   32   32 QLabel Quit
+ 204 3969  105   32 QLabel Show Status Bar
+ 519 4013  262   32 QLineEdit (Press shortcut)
+ 204 4013  119   32 QLabel Customize Toolbar
+ 519 4057  262   32 QLineEdit Ctrl+,
+ 204 4057   55   32 QLabel Settings
+ 519 4101  262   32 QLineEdit Ctrl+?
+ 204 4101  126   32 QLabel Keyboard Shortcuts
+ 519 4145  262   32 QLineEdit (Press shortcut)
+ 204 4145  102   32 QLabel About ShellShip
+ 519 4189  262   32 QLineEdit Ctrl+Q
+ 204 4189   32   32 QLabel Quit
  718  604   84   34 QPushButton &Close
 
 == preferences: Settings 812 x 648

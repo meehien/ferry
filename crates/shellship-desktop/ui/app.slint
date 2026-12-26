@@ -11,6 +11,94 @@ import { SheetView } from "sheet.slint";
 
 export { C, M, W, Dbg, Icons, Tip, Act }
 
+// The hover text, above everything in the window.
+component TipBox {
+    if Tip.shown: Rectangle {
+        property <length> most: 420px;
+        property <length> below: Tip.y + Tip.height + 4px;
+        x: max(4px, min(Tip.at + 8px, root.width - self.width - 4px));
+        y: below + self.height + 4px <= root.height ? below : max(4px, Tip.y - self.height - 4px);
+        Timer { interval: 10s; running: true; triggered => { Tip.shown = false; Tip.quiet = true; } }
+        width: min(most, one.preferred-width + 18px);
+        height: tip.preferred-height + 10px;
+        background: C.popover;
+        border-width: 1px;
+        border-color: C.border;
+        border-radius: 5px;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: C.shadow;
+        one := Text { visible: false; text: Tip.text; font-size: M.small; }
+        tip := Label { x: 9px; y: 5px; width: parent.width - 18px; text: Tip.text; font-size: M.small; wrap: word-wrap; height: self.preferred-height; }
+    }
+}
+
+component Toast {
+    in property <string> text;
+    if root.text != "": Rectangle {
+        y: root.height - self.height - 40px;
+        width: min(root.width - 40px, tl.preferred-width);
+        height: tl.preferred-height;
+        background: C.toast;
+        border-radius: 8px;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: C.shadow;
+        tl := HorizontalLayout {
+            padding: 1.5 * M.unit;
+            padding-left: 2.5 * M.unit;
+            padding-right: 2.5 * M.unit;
+            Label { text: root.text; color: C.on-toast; wrap: word-wrap; accessible-live-region: polite; }
+        }
+        TouchArea { clicked => { Act.toast(); } }
+    }
+}
+
+// A window beside the main one: the first sheet fills it, and the others are over that.
+export component SheetWindow inherits Window {
+    title: sheets.length > 0 ? sheets[0].title : "";
+    in property <[Sheet]> sheets;
+    in property <[Menu]> menus;
+    in property <string> toast;
+    min-width: 560px;
+    min-height: 360px;
+    background: C.window;
+    default-font-size: M.font;
+    in property <bool> dark <=> C.dark;
+    function scheme() { Palette.color-scheme = C.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { scheme(); keys.focus(); }
+    changed dark => { scheme(); }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if (Act.key-first(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) { return accept; }
+            reject
+        }
+        key-pressed(e) => {
+            if (Act.key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) { return accept; }
+            reject
+        }
+        for s[i] in root.sheets: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            background: i == 0 ? transparent : C.shade;
+            SheetView { s: s; whole: i == 0; room-width: parent.width; room-height: parent.height; }
+        }
+        Toast { width: root.width; height: root.height; text: root.toast; }
+        if root.menus.length > 0: TouchArea {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.menu-close(); } }
+        }
+        for m[i] in root.menus: MenuPanel { menu: m; level: i; room-width: root.width; room-height: root.height; }
+        TipBox { width: root.width; height: root.height; }
+    }
+}
+
 export component AppWindow inherits Window {
     title: caption;
     in property <string> caption: "ShellShip";
@@ -87,6 +175,13 @@ export component AppWindow inherits Window {
     in property <length> drag-x;
     in property <length> drag-y;
     in property <int> focus-tick;
+
+    // Says how wide a text of a list is.
+    in property <string> ruler-text;
+    in property <bool> ruler-mono;
+    in property <bool> ruler-title;
+    out property <length> ruler-width: ruler.preferred-width;
+    ruler := Text { visible: false; width: 0; height: 0; text: root.ruler-text; font-size: root.ruler-title ? M.small : M.font * M.list; font-family: root.ruler-mono ? M.mono : ""; }
 
     out property <length> area-x: area.absolute-position.x;
     out property <length> area-y: area.absolute-position.y;
@@ -268,22 +363,7 @@ export component AppWindow inherits Window {
             zoom-hover: root.zoom-hover;
         }
 
-        if root.toast != "": Rectangle {
-            y: root.height - self.height - 40px;
-            width: min(root.width - 40px, tl.preferred-width);
-            height: tl.preferred-height;
-            background: C.toast;
-            border-radius: 8px;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: C.shadow;
-            tl := HorizontalLayout {
-                padding: 1.5 * M.unit;
-                padding-left: 2.5 * M.unit;
-                padding-right: 2.5 * M.unit;
-                Label { text: root.toast; color: C.on-toast; wrap: word-wrap; accessible-live-region: polite; }
-            }
-            TouchArea { clicked => { Act.toast(); } }
-        }
+        Toast { width: root.width; height: root.height; text: root.toast; }
 
         if root.menus.length > 0: TouchArea {
             x: 0;
@@ -304,22 +384,6 @@ export component AppWindow inherits Window {
             dl := HorizontalLayout { padding-left: 2 * M.unit; padding-right: 2 * M.unit; Label { text: root.drag-text; color: C.on-accent; } }
         }
 
-        if Tip.shown: Rectangle {
-            property <length> most: 420px;
-            property <length> below: Tip.y + Tip.height + 4px;
-            x: max(4px, min(Tip.at + 8px, root.width - self.width - 4px));
-            y: below + self.height + 4px <= root.height ? below : max(4px, Tip.y - self.height - 4px);
-            Timer { interval: 10s; running: true; triggered => { Tip.shown = false; Tip.quiet = true; } }
-            width: min(most, one.preferred-width + 18px);
-            height: tip.preferred-height + 10px;
-            background: C.popover;
-            border-width: 1px;
-            border-color: C.border;
-            border-radius: 5px;
-            drop-shadow-blur: 8px;
-            drop-shadow-color: C.shadow;
-            one := Text { visible: false; text: Tip.text; font-size: M.small; }
-            tip := Label { x: 9px; y: 5px; width: parent.width - 18px; text: Tip.text; font-size: M.small; wrap: word-wrap; height: self.preferred-height; }
-        }
+        TipBox { width: root.width; height: root.height; }
     }
 }

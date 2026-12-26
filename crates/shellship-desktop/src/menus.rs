@@ -373,9 +373,10 @@ impl Menus {
 
     /// What the interface has becomes what is open. A menu that stays keeps its panel, because to make a new one for each
     /// movement of the pointer takes longer than the time until the next one.
-    pub fn show(&self, ui: &ui::AppWindow) {
+    /// False: nothing has changed.
+    pub fn show(&self, ui: &ui::AppWindow) -> bool {
         if !self.changed.replace(false) {
-            return;
+            return false;
         }
         ui.set_menu_open(self.bar.get());
         let shown = &self.shown;
@@ -454,6 +455,7 @@ impl Menus {
                 shown.insert(n, new);
             }
         }
+        true
     }
 }
 

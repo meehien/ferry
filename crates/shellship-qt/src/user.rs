@@ -74,6 +74,10 @@ pub extern "C" fn user_head_width(p: usize, column: usize, by: f32, end: bool) {
     user::head_width(p, column, by, end);
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn user_head_fit(p: usize, column: usize) {
+    user::head_fit(p, column);
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn user_head_moved(p: usize, id: Text, x: f32) {
     user::head_moved(p, &id.str(), x);
 }

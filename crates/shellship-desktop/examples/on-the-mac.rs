@@ -35,7 +35,9 @@ mod mac {
     fn window() -> Retained<NSWindow> {
         let mtm = MainThreadMarker::new().unwrap();
         let all = NSApplication::sharedApplication(mtm).windows();
-        all.iter().find(|w| w.isVisible() && w.frame().size.height > 300.0).expect("the window")
+        // A window beside the main one is in front of it.
+        let front = NSApplication::sharedApplication(mtm).keyWindow();
+        front.or_else(|| all.iter().find(|w| w.isVisible() && w.frame().size.height > 300.0)).expect("the window")
     }
 
     fn picture(file: &str) {

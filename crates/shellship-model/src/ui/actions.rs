@@ -84,6 +84,7 @@ pub const ACTIONS: &[Action] = &[
     a(TABS, "new-tab", "New Tab", "Ctrl+T"),
     a(TABS, "close-tab", "Close Tab", "Ctrl+W"),
     a(TABS, "close-other-tabs", "Close Other Tabs", ""),
+    a(TABS, "open-local", "Open Local", ""),
     a(TABS, "duplicate-tab", "Duplicate Tab", ""),
     a(TABS, "pin-tab", "Pinned", ""),
     a(TABS, "tab-options", "Tab Options…", ""),
@@ -399,7 +400,7 @@ pub fn tab_menu() -> Vec<Entry> {
 /// Of the "+" beside the tabs. `remote`: the tab in front is on a server.
 #[must_use]
 pub fn new_tab_menu(remote: bool) -> Vec<Entry> {
-    let mut m = vec![named("new-tab", if remote { "Duplicate Connection" } else { "Duplicate Tab" }), act("connect")];
+    let mut m = vec![named("new-tab", if remote { "Duplicate Connection" } else { "Duplicate Tab" }), act("open-local"), act("connect")];
     if !sites::top().is_empty() {
         m.extend([Entry::Line, Entry::Own("new-tab-connections")]);
     }
@@ -430,7 +431,7 @@ pub fn connections(which: &str) -> Vec<Entry> {
 /// Of the toolbar's button for connections. The menu of the menu bar begins with the same.
 #[must_use]
 pub fn connections_button() -> Vec<Entry> {
-    let mut m = acts(&["manage-connections", "connect", "-"]);
+    let mut m = acts(&["manage-connections", "open-local", "connect", "-"]);
     m.extend([Entry::Own("top-connections"), Entry::Line, Entry::Own("connections")]);
     m
 }
@@ -642,7 +643,7 @@ mod tests {
                 m.into_iter().map(one).collect::<Vec<_>>().join(" ")
             };
             let button = || text(only(live(connections_button()), &|_| true));
-            assert_eq!(button(), "manage-connections connect - connections");
+            assert_eq!(button(), "manage-connections open-local connect - connections");
             for (host, group) in [("b", "Work/Web"), ("a", "Work"), ("c", "")] {
                 let mut d = crate::sites::Draft::load(None);
                 d.set("host", host);
@@ -651,15 +652,15 @@ mod tests {
             }
             crate::sites::visited("a");
             crate::sites::pin(&crate::vfs::Server::new("b"), true);
-            assert_eq!(button(), "manage-connections connect - b* a - connections");
-            assert_eq!(text(new_tab_menu(true)), "new-tab connect - new-tab-connections");
+            assert_eq!(button(), "manage-connections open-local connect - b* a - connections");
+            assert_eq!(text(new_tab_menu(true)), "new-tab open-local connect - new-tab-connections");
             assert_eq!(text(connections("new-tab-connections")), "b* a");
             assert_eq!(text(connections("connections")), "c [Work] a [Work / Web] b* [~/.ssh/config] alias");
         });
         crate::sites::tests::alone("", |_| {
-            assert_eq!(new_tab_menu(true), [named("new-tab", "Duplicate Connection"), act("connect")]);
+            assert_eq!(new_tab_menu(true), [named("new-tab", "Duplicate Connection"), act("open-local"), act("connect")]);
             assert_eq!(new_tab_menu(false)[0], named("new-tab", "Duplicate Tab"));
-            assert_eq!(only(live(connections_button()), &|_| true), acts(&["manage-connections", "connect"]));
+            assert_eq!(only(live(connections_button()), &|_| true), acts(&["manage-connections", "open-local", "connect"]));
         });
     }
 

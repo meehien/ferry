@@ -624,8 +624,18 @@ pub struct Metrics {
     pub unit: f32,
     pub bar: f32,
     pub head: f32,
+    pub cell: f32,
+    pub name: f32,
+    pub dot: f32,
     pub tile: f32,
     pub title: f32,
+}
+
+#[repr(C)]
+pub enum ListText {
+    Cell,
+    Mono,
+    Title,
 }
 
 #[repr(C)]
@@ -697,6 +707,7 @@ pub struct Host {
     pub attention: extern "C" fn(text: Text),
     pub quit: extern "C" fn(),
     pub metrics: extern "C" fn() -> Metrics,
+    pub text_width: extern "C" fn(text: Text, of: ListText) -> f32,
     /// The size of the window.
     pub room: extern "C" fn() -> At,
     /// The size that a sheet can have.

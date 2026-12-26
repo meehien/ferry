@@ -70,6 +70,7 @@ crates/shellship-core/src/transfer.rs	match crate::os::create(&file, crate::os::
 crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
 crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
 crates/shellship-desktop/build.rs	println!("cargo:rerun-if-changed={file}");
+crates/shellship-desktop/src/screen.rs	eprintln!("shellship: no window for {}: {e}", s.title);
 crates/shellship-desktop/src/screen.rs	kind: match b.kind { BtnKind::Plain => "", BtnKind::Primary => "primary", BtnKind::Danger => "danger" }.into(),
 crates/shellship-desktop/src/screen.rs	fn tool(t: &draw::Tool) -> ui::Tool {
 crates/shellship-desktop/src/shots.rs	println!("{}", file.display());
@@ -136,7 +137,7 @@ crates/shellship-qt/src/lists.rs	unsafe: 3
 crates/shellship-qt/src/menus.rs	unsafe: 4
 crates/shellship-qt/src/start.rs	unsafe: 16
 crates/shellship-qt/src/system.rs	unsafe: 4
-crates/shellship-qt/src/user.rs	unsafe: 64
+crates/shellship-qt/src/user.rs	unsafe: 65
 crates/shellship-ui/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> Tool {
 crates/shellship-ui/src/bars.rs	Shape::Favorites => out.push(Tool { shown: text, opens: true, ..tool("favorites", &p.label, p.icon, &p.tip) }),
 crates/shellship-ui/src/bars.rs	Shape::Connections => out.push(Tool { shown: text, opens: true, ..tool("connections", &p.label, p.icon, &p.tip) }),

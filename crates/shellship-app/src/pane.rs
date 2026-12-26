@@ -4,8 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, pango};
 use shellship_ui::draw::{self, Btn, BtnKind, Colour, Entry, PaneState, Sort, Spot, ViewMode};
+use shellship_ui::screen::ListText;
 use shellship_ui::{user, words};
 
 use crate::layout::{self, class};
@@ -19,7 +20,7 @@ const GAP: i32 = 3;
 /// The least room of an icon in the view of icons, its padding of style.css with it: GTK fits so many beside each other.
 pub const TILE: f32 = 112.0;
 /// The pictures of the files in the three views.
-const PICTURE: [i32; 3] = [22, 56, 18];
+pub const PICTURE: [i32; 3] = [22, 56, 18];
 
 pub struct Pane {
     pub widget: gtk::Box,
@@ -505,10 +506,48 @@ impl Pane {
             c.set(weak.upgrade().zip(g.widget()).and_then(|(p, head)| p.edge(&head, x)));
             g.set_state(if c.get().is_some() { gtk::EventSequenceState::Claimed } else { gtk::EventSequenceState::Denied });
         });
+        let twice = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let (weak, moved) = (Rc::downgrade(self), column.clone());
+        twice.connect_pressed(move |g, times, x, _| {
+            if times == 2
+                && let Some(c) = weak.upgrade().zip(g.widget()).and_then(|(p, head)| p.edge(&head, x))
+            {
+                // The same press begins to move the line, too.
+                let moved = moved.clone();
+                glib::idle_add_local_once(move || {
+                    moved.set(None);
+                    user::head_fit(n, c);
+                });
+            }
+        });
+        // Part of the same press.
+        twice.group_with(&drag);
+        head.add_controller(twice);
         let c = column.clone();
         drag.connect_drag_update(move |_, by, _| c.get().into_iter().for_each(|c| user::head_width(n, c, by as f32, false)));
         drag.connect_drag_end(move |_, by, _| column.take().into_iter().for_each(|c| user::head_width(n, c, by as f32, true)));
         head.add_controller(drag);
+    }
+
+    /// As style.css has the fonts of a list.
+    pub fn text_width(&self, text: &str, of: ListText) -> f32 {
+        let l = self.files.create_pango_layout(Some(text));
+        let all = pango::AttrList::new();
+        all.insert(pango::AttrFontFeatures::new("tnum"));
+        match of {
+            ListText::Cell => {}
+            ListText::Mono => {
+                all.insert(pango::AttrString::new_family("monospace"));
+                all.insert(pango::AttrFloat::new_scale(0.9));
+            }
+            ListText::Title => {
+                all.insert(pango::AttrFloat::new_scale(0.82));
+                all.insert(pango::AttrInt::new_weight(pango::Weight::Semibold));
+            }
+        }
+        l.set_attributes(Some(&all));
+        // The arrow is as large as a small icon.
+        l.pixel_size().0 as f32 + if of == ListText::Title { 20.0 } else { 0.0 }
     }
 
     /// Where the columns end, in the row of titles.
@@ -577,7 +616,7 @@ impl Pane {
         });
         for (page, text) in [(&self.empty, &p.empty), (&self.message, &p.message)] {
             let (title, more) = text.split_once('\n').unwrap_or((text, ""));
-            page.set_title(&glib::markup_escape_text(title));
+            page.set_title(title);
             page.set_description(Some(glib::markup_escape_text(more)).filter(|m| !m.is_empty()).as_deref());
         }
         self.empty.set_visible(!p.empty.is_empty());
