@@ -257,7 +257,7 @@ void QuestionBox::show(const bridge::Sheet &s) {
         setText(text);
     }
     for (const bridge::Row &r : s.rows)
-        setDetailedText(r.value);
+        setDetailedText(r.detail.empty() ? r.value : r.detail);
     for (const bridge::Btn &b : s.right)
         if (QPushButton *mine = m_buttons.value(b.id.bytes())) {
             ::Button::set(mine, b);

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -135,6 +136,9 @@ void getSecret(uint64_t req, const QString &session, const QList<QDBusObjectPath
 
 namespace keyring {
 
+static void find(uint64_t req, const StringMap &attrs);
+static void keep(uint64_t req, const QString &label, const StringMap &attrs, const QString &secret);
+
 bool available() {
     QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
     if (!bus)
@@ -142,9 +146,21 @@ bool available() {
     return bus->isServiceRegistered(BUS) || bus->activatableServiceNames().value().contains(BUS);
 }
 
+// It is asked for on a thread that waits, and the answers of D-Bus come to a thread with an event loop.
+static void onMain(std::function<void()> f) {
+    QMetaObject::invokeMethod(qApp, std::move(f), Qt::QueuedConnection);
+}
+
 void lookup(uint64_t req, bridge::List<bridge::Pair> attributes) {
+    onMain([req, attrs = mapOf(attributes)] { find(req, attrs); });
+}
+
+void store(uint64_t req, const QString &label, bridge::List<bridge::Pair> attributes, const QString &secret) {
+    onMain([=, attrs = mapOf(attributes)] { keep(req, label, attrs, secret); });
+}
+
+static void find(uint64_t req, const StringMap &attrs) {
     registerTypes();
-    const StringMap attrs = mapOf(attributes);
     openSession([req, attrs](const QString &session, const QString &error) {
         if (!error.isEmpty())
             return found(req);
@@ -172,9 +188,8 @@ void lookup(uint64_t req, bridge::List<bridge::Pair> attributes) {
     });
 }
 
-void store(uint64_t req, const QString &label, bridge::List<bridge::Pair> attributes, const QString &secret) {
+static void keep(uint64_t req, const QString &label, const StringMap &attrs, const QString &secret) {
     registerTypes();
-    const StringMap attrs = mapOf(attributes);
     openSession([=](const QString &session, const QString &error) {
         if (!error.isEmpty())
             return kept(req, error);

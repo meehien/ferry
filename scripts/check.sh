@@ -63,6 +63,7 @@ if [ "${1:-}" = all ]; then
         if [ -x "$program" ]; then
             scripts/reference.sh "$kind" "$program" || failed=1
             scripts/press-everything.sh "$kind" "$program" || failed=1
+            scripts/password-question.sh "$kind" "$program" || failed=1
         else echo "FAIL  $kind: there is no program to press, see \$SHELLSHIP and \$SHELLSHIP_QT"; failed=1; fi
     done
     scripts/security-check.sh || failed=1
