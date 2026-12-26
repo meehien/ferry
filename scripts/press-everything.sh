@@ -17,6 +17,8 @@ X=
 clean_up() {
     if [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$T/report" "$T/log" "$KEEP/" 2>/dev/null; fi
     [ -z "$X" ] || kill "$X" 2>/dev/null
+    # What the desktop's libraries have started for the program, and only for this one.
+    for p in $(pgrep -u 65534); do tr '\0' '\n' < "/proc/$p/environ" 2> /dev/null | grep -q "^HOME=$T/" && kill "$p"; done 2> /dev/null
     chmod -R u+rwX "${T:?}"
     rm -rf "${T:?}"
 }
@@ -41,7 +43,7 @@ printf '%s\n' 'Host web' '  HostName 192.0.2.17' '  ConnectTimeout 1' > "$T/home
 printf '%s\n' '[general]' settings-version=8 '[session]' "pane0=local|$T/home;" "pane1=local|$T/home/other;" \
     '[server:web]' favorite=true colour=green '[server:me@192.0.2.18]' saved=true name=Backup group=Work > "$T/settings.ini"
 # All actions of the list. Quit would be the end.
-sed -nE 's/^    a\([A-Z]+, "([^"]+)".*/\1/p' "$here/../crates/shellship-model/src/actions.rs" | grep -vx quit > "$T/actions"
+sed -nE 's/^    a\([A-Z]+, "([^"]+)".*/\1/p' "$here/../crates/shellship-model/src/ui/actions.rs" | grep -vx quit > "$T/actions"
 [ "$(wc -l < "$T/actions")" -gt 60 ] || { echo "FAIL  $kind: the list of the actions is not found"; exit 1; }
 if [ "$kind" = gtk ]; then
     gcc -shared -fPIC -O1 -o "$T/check.so" "$here/layout-check/gtk.c" $(pkg-config --cflags --libs libadwaita-1) || exit 1
@@ -59,7 +61,7 @@ chown -R 65534:65534 "$T"
 exec 3< <(exec "${nobody[@]}" Xvfb -displayfd 1 -screen 0 1500x920x24 2> /dev/null)
 X=$!
 read -r display <&3 || { echo "FAIL  $kind: no display"; exit 1; }
-settings=(HOME="$T/home" PATH="$T/bin" DISPLAY=":$display" XDG_RUNTIME_DIR="$T/runtime" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache"
+settings=(HOME="$T/home" USER=nobody PATH="$T/bin" DISPLAY=":$display" XDG_RUNTIME_DIR="$T/runtime" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache"
     XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" LANG=C.UTF-8 SHELLSHIP_SETTINGS="$T/settings.ini"
     LAYOUT_CHECK="$T/report" PRESS_ACTIONS="$T/actions" PRESS_RESET="$T/reset" LD_PRELOAD="$T/check.so"
     GSK_RENDERER=cairo GSETTINGS_BACKEND=memory G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb)

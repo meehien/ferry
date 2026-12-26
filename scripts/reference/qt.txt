@@ -546,7 +546,7 @@
 == new-key: New SSH Key 560 x 244
   95   10  455   32 QComboBox Ed0 (recommended) of 0
   95   48  455   32 QLineEdit id_ed0
-  95   86  455   32 QLineEdit @0e0acc0
+  95   86  455   32 QLineEdit nobody@0e0acc0
   95  124  455   32 QLineEdit (recommended)
   95  162  455   32 QLineEdit (again)
   56   10   33   31 QLabel Type:

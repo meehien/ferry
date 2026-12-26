@@ -782,7 +782,7 @@
  509  314  252   16 GtkLabel File in ~/.ssh
  509  333  252   34 GtkEntry id_ed0
  509  379  252   16 GtkLabel Comment
- 509  398  252   34 GtkEntry @0e0acc0
+ 509  398  252   34 GtkEntry nobody@0e0acc0
  509  444  252   16 GtkLabel Passphrase
  509  463  252   34 GtkPasswordEntry 
  509  500  252   34 GtkPasswordEntry 

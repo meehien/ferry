@@ -4,10 +4,10 @@ All windows follow the same rules, so that they look alike and nothing is cut of
 
 ## Measures
 
-- The table in `crates/shellship-model/src/layout.rs` has the size of every window in characters and lines of the font. A window is never larger than 90 % of the screen, and one without a height is as high as its content.
+- The table in `crates/shellship-model/src/ui/layout.rs` has the size of every window in characters and lines of the font. A window is never larger than 90 % of the screen, and one without a height is as high as its content.
 - One unit is a third of a line (6 pixels with a usual font). It is the space between things that belong together, and two units separate groups.
-- The front ends add only the size of their font: `layout.rs` in `shellship-app`, `layout.h` in `shellship-qt`. A window has no pixel sizes of its own.
-- `shellship-desktop` draws its windows inside the main one. `ui/sheet.slint` lays all of them out, `src/sheet.rs` has their content, and `ui/theme.slint` has the unit, the font and the colours.
+- The versions add only the size of their font: `layout.rs` in `shellship-app`, `layout.h` in `shellship-qt`. A window has no pixel sizes of its own.
+- Each version has one general window that draws all of them: `sheet.rs` in `shellship-app`, `sheet.cpp` in `shellship-qt`, and `ui/sheet.slint` in `shellship-desktop`, which draws them inside the main window. Their content is in `shellship-ui/src/sheets/`.
 - All fields of a form have the same width and end at the same edge. Buttons are where the desktop has them: in the title bar in the GTK version, at the bottom right in the Qt version and on Windows and macOS.
 
 ## Buttons in a line
@@ -23,7 +23,7 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 
 ## Names and menus
 
-`crates/shellship-model/src/actions.rs` has the name, the keys and the menus of each action, for all front ends. What is used every day is in the menu itself, the rest is in a submenu.
+`crates/shellship-model/src/ui/actions.rs` has the name, the keys and the menus of each action, for all front ends. What is used every day is in the menu itself, the rest is in a submenu.
 
 `toolbar.rs` beside it has the items of the toolbar and `icons.rs` their icons, which are drawn as lines in the colour of the text at any size. `scripts/icons/` makes `icons.rs`, and `signs.rs` has the ones that a connection can get, below the names of their groups. `options.rs` has every option with its page, and says which front ends have it.
 
@@ -37,7 +37,7 @@ Nobody calculates this for a window. `LineButton` in `ui/widgets.slint` is a squ
 
 ## Where things are
 
-`crates/shellship-model/src/arrange.rs` says where the parts of the window are, for all front ends. Each of them asks there and only draws the parts with its own widgets. The checks below measure the result.
+`crates/shellship-model/src/ui/arrange.rs` says where the parts of the window are, for all front ends. Each of them asks there and only draws the parts with its own widgets. The checks below measure the result.
 
 - ☰ is at the end of the toolbar, also while there is a menu bar. The title bar has it when the toolbar is hidden.
 - The icon of the program is as large as the icons beside it, or as the text in the menu bar.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes crates/shellship-model/src/icons.rs: the icons of names.txt, from the Lucide set
+"""Writes crates/shellship-model/src/ui/icons.rs: the icons of names.txt, from the Lucide set
 and from the folder own.
 
   curl -L https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz | tar xz
@@ -60,4 +60,4 @@ for line in (here / "names.txt").read_text().splitlines():
         rows.append(f'    ("{ours}", "{"".join(path(k, a) for k, a in elements(theirs))}"),')
 
 text = (here / "icons.rs.in").read_text().replace("@VERSION@", version).replace("@ROWS@", "\n".join(rows))
-(here.parent.parent / "crates/shellship-model/src/icons.rs").write_text(text)
+(here.parent.parent / "crates/shellship-model/src/ui/icons.rs").write_text(text)
