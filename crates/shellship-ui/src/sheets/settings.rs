@@ -18,7 +18,7 @@ use crate::{Front, for_gtk, front, qt};
 use crate::menu::Item;
 use crate::system::system;
 use crate::sheet::{At, Btn, Row, RowKind, Sheet, Side, Tick, View, btn, sign};
-use crate::sheets::ask::{Ask, ask, failed, sure};
+use crate::sheets::ask::{Ask, ask, sure};
 use crate::sheets::lists::Lists;
 
 struct Window {
@@ -232,8 +232,7 @@ fn export() {
         }
         Ok(())
     };
-    // GTK gives the reason alone.
-    crate::files::save_in(file, write, |e| app().toast(&for_gtk(e.clone(), format!("Can't save the file: {e}"))));
+    crate::files::save_in(file, write, crate::files::not_saved);
 }
 
 /// `me`: it begins again.
@@ -251,7 +250,7 @@ fn import(me: Rc<Window>) {
         }
         if sure(("Import Settings", "warning"), &question, &text, btn("import", "Import").danger()).await {
             match settings::import(&file) {
-                Err(e) => failed("Import Settings", &e),
+                Err(e) => app().toast(&e),
                 // All rows have other values now: GTK makes them anew, Qt begins with the first page.
                 Ok(()) => match front() {
                     Front::Gtk => {
@@ -321,7 +320,7 @@ fn found(text: &str) -> Vec<Row> {
         }
     }
     if rows.is_empty() && front() == Front::Gtk {
-        rows.push(Row { detail: format!("No setting has “{}”", text.trim()), ..Row::heading("Nothing Found") });
+        rows.push(Row { detail: format!("No setting has “{}”", text.trim()), ..Row::heading("Nothing found") });
     } else if rows.is_empty() {
         rows.push(Row::new(RowKind::Note, "", &format!("Nothing found for “{}”", text.trim())));
     }

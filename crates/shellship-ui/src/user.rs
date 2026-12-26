@@ -709,9 +709,6 @@ fn list_key(key: &str, held: Held) -> bool {
         return alone;
     }
     match key {
-        // Where there is no other line of icons, Qt stays.
-        "Up" if crate::qt() && line > 1 && t.current() < line as usize => {}
-        "Down" if crate::qt() && line > 1 && t.current() + line as usize >= t.count() => {}
         "Up" => t.step(-line, held.shift),
         "Down" => t.step(line, held.shift),
         "Left" if mode == ViewMode::Icons => t.step(-1, held.shift),

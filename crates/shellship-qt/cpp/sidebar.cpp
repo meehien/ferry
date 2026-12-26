@@ -1,6 +1,7 @@
 #include "sidebar.h"
 
 #include <QApplication>
+#include <QHeaderView>
 #include <QScrollBar>
 
 #include "layout.h"
@@ -13,6 +14,13 @@ constexpr int Number = Qt::UserRole;
 
 Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent) {
     setHeaderHidden(true);
+    // The second one has the state of a server.
+    setColumnCount(2);
+    header()->setStretchLastSection(false);
+    header()->setMinimumSectionSize(0);
+    header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    header()->resizeSection(1, ui::icon() + ui::unit());
     setRootIsDecorated(false);
     setIndentation(8);
     setFrameShape(QFrame::NoFrame);
@@ -52,6 +60,12 @@ void Sidebar::show(const bridge::List<bridge::Place> &places) {
             i = new QTreeWidgetItem(section);
             i->setIcon(0, p.colour ? look::dot(look::colour(p.colour)) : look::named(p.icon, look::colour(p.tint)));
             i->setToolTip(0, p.detail);
+            if (p.connected || p.connecting)
+                i->setIcon(1, look::dot(p.connected ? QColor(60, 199, 107) : QColor(230, 160, 40)));
+            if (p.connected)
+                i->setToolTip(1, word::CONNECTED);
+            // The tag that the list is narrowed to.
+            i->setSelected(p.on);
         }
         i->setText(0, p.title);
         i->setData(0, Number, n++);

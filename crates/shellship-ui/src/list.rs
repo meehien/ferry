@@ -264,8 +264,7 @@ fn cell(e: &FileEntry, column: &str, folder: Option<&Location>) -> String {
         "owner" => e.owner.clone().unwrap_or_default(),
         "group" => e.group.clone().unwrap_or_default(),
         "owner-group" => owner_group(e),
-        // The others show their dots.
-        "tags" if front() == Front::Gtk => e.tags.join(", "),
+        // Of the tags there are the dots.
         _ => String::new(),
     }
 }
@@ -578,8 +577,7 @@ impl Tab {
                     open: false,
                     selected: self.selected.borrow().contains(&e.name),
                     current,
-                    // Qt's desktops show hidden files as all others.
-                    dim: !crate::qt() && e.is_hidden(),
+                    dim: e.is_hidden(),
                 }
             }
         })
@@ -921,16 +919,14 @@ impl Tab {
         if self.silent.get() || !self.is_listed() || self.rows.borrow().iter().any(|r| gtk || *r != Shown::Up) {
             return String::new();
         }
-        // It is a title there.
-        let (nothing, empty) = for_gtk(("Nothing Found", "Empty Folder"), ("Nothing found", "Empty folder"));
         // For Qt what a tag leaves out is hidden, too.
         let (narrow, hidden) = if crate::qt() { (!self.narrow.borrow().text.is_empty(), self.browser.entries().len()) } else { (*self.narrow.borrow() != Narrow::default(), self.hidden()) };
         if narrow {
-            return format!("{nothing}\nEscape shows everything again.");
+            return format!("Nothing found\nEscape shows everything again.");
         }
         match hidden {
-            0 => empty.into(),
-            n => format!("{empty}\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
+            0 => "Empty folder".into(),
+            n => format!("Empty folder\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
         }
     }
 }

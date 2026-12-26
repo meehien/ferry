@@ -64,7 +64,7 @@ read -r display <&3 || { echo "FAIL  $kind: no display"; exit 1; }
 settings=(HOME="$T/home" USER=nobody PATH="$T/bin" DISPLAY=":$display" XDG_RUNTIME_DIR="$T/runtime" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache"
     XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" LANG=C.UTF-8 SHELLSHIP_SETTINGS="$T/settings.ini"
     LAYOUT_CHECK="$T/report" PRESS_ACTIONS="$T/actions" PRESS_RESET="$T/reset" LD_PRELOAD="$T/check.so"
-    GSK_RENDERER=cairo GSETTINGS_BACKEND=memory G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb)
+    GSK_RENDERER=cairo GSETTINGS_BACKEND=memory G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb QT_FORCE_STDERR_LOGGING=1)
 [ -z "${REFERENCE:-}" ] || settings+=(REFERENCE="$T/reference")
 [ -z "${PICTURES:-}" ] || { mkdir -p "$T/pictures"; chown 65534 "$T/pictures"; settings+=(PICTURES="$T/pictures"); }
 [ "$kind" = gtk ] || settings+=(XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KDE_FULL_SESSION=true)
@@ -80,6 +80,9 @@ if ! grep -qP '^all\tpressed\t' "$T/report"; then
 ended with $code after: $(grep -P '\tpress\t' "$T/report" | tail -n 1)
 $(grep -vE 'dbus-daemon|portal|MESA|DRI3' "$T/log" | tail -n 6)"
 fi
+pictures=$(grep -ho 'no picture .*' "$T/log" | sort -u)
+[ -z "$pictures" ] || bad="$bad
+$pictures"
 # The sockets of the display and of ShellShip are in /tmp.
 outside=$(find / -xdev -newer "$T/began" -uid 65534 ! -path "$T*" ! -path '/proc/*' ! -path '/tmp/.X*' ! -path '/tmp/shellship-65534*' 2> /dev/null)
 [ -z "$outside" ] || bad="$bad

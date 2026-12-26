@@ -135,8 +135,9 @@ void BottomPanel::showButtons(const bridge::List<bridge::Btn> &all) {
 
 void BottomPanel::showJob(QTreeWidgetItem *row, const bridge::Job &j) {
     row->setIcon(What, look::button(j.icon));
-    row->setText(What, j.title);
-    row->setToolTip(What, j.title);
+    const QString what = j.route.empty() ? QString(j.title) : QString(j.title) + QLatin1Char('\n') + QString(j.route);
+    row->setText(What, what);
+    row->setToolTip(What, what);
     row->setText(Status, j.status);
     row->setToolTip(Status, j.status);
 

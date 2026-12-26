@@ -761,7 +761,7 @@ impl Pane {
     }
 
     fn column(self: &Rc<Self>, c: &draw::Column) -> gtk::ColumnViewColumn {
-        let cells = if c.width <= 0.0 { name_cells(&self.list, true) } else { self.text_cells(c) };
+        let cells = if c.width <= 0.0 { name_cells(&self.list, true) } else if c.tags { tag_cells(&self.list) } else { self.text_cells(c) };
         // Only its arrow is wanted: shellship-ui sorts.
         let sorter = gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal);
         gtk::ColumnViewColumn::builder().factory(&cells).sorter(&sorter).build()
@@ -874,7 +874,7 @@ fn name_cells(list: &Rc<List<Entry>>, tags: bool) -> gtk::SignalListItemFactory 
     let make = move || {
         let label = gtk::Label::builder().xalign(0.0).hexpand(!tags).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
         let b = cell(layout::line(1), if tags { PICTURE[0] } else { PICTURE[2] }, &label);
-        b.append(&gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build());
+        b.append(&tag_dots());
         if !tags {
             b.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["dim-label"]).build());
         }
@@ -886,10 +886,22 @@ fn name_cells(list: &Rc<List<Entry>>, tags: bool) -> gtk::SignalListItemFactory 
         if !tags {
             last.set_visible(["folder", "folder-up"].contains(&e.icon.as_str()));
         }
-        let dots = dots.and_downcast::<gtk::Box>().expect("the tags");
-        while let Some(c) = dots.first_child() {
-            dots.remove(&c);
-        }
-        e.tags.iter().for_each(|t| dots.append(&crate::menu::dot(*t)));
+        show_tags(&dots.and_downcast::<gtk::Box>().expect("the tags"), e);
     })
+}
+
+fn tag_dots() -> gtk::Box {
+    gtk::Box::builder().spacing(layout::half()).valign(gtk::Align::Center).css_classes(["shellship-tags"]).build()
+}
+
+fn show_tags(dots: &gtk::Box, e: &Entry) {
+    while let Some(c) = dots.first_child() {
+        dots.remove(&c);
+    }
+    e.tags.iter().for_each(|t| dots.append(&crate::menu::dot(*t)));
+}
+
+/// The column that has only them.
+fn tag_cells(list: &Rc<List<Entry>>) -> gtk::SignalListItemFactory {
+    list.factory(tag_dots, |b: &gtk::Box, e, _| show_tags(b, e))
 }

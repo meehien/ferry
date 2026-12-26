@@ -214,17 +214,6 @@ impl Btn {
     }
 }
 
-/// Something did not work: Qt's version says it in a window, the others in passing.
-pub fn failed(what: &str, why: &str) {
-    if !crate::qt() {
-        return app().toast(why);
-    }
-    let q = Ask::new(why, "", vec![btn("ok", "OK").primary()]).within(what, "warning").short();
-    exec::spawn_local(async move {
-        ask(q).await;
-    });
-}
-
 /// A text to be read, with the way out.
 #[cfg(feature = "shots")]
 pub fn say(title: &str, text: &str) {

@@ -18,10 +18,10 @@ use shellship_model::vfs::Location;
 
 use crate::app::{PANES, app};
 use crate::draw::{self, Panes};
-use crate::{Front, for_gtk, front};
+use crate::{Front, front};
 use crate::list::Tab;
 use crate::sheet::btn;
-use crate::sheets::ask::{self, Ask, Field, ask};
+use crate::sheets::ask::{Ask, Field, ask};
 use crate::sheets::tool;
 use crate::system::{Offer, system};
 
@@ -34,8 +34,7 @@ pub fn to_other(is_move: bool) {
     let (src, dst) = (app().tab(), app().other().tab());
     let items = src.items();
     if items.is_empty() {
-        // GTK says the same for both.
-        return toast(if is_move && front() != Front::Gtk { "Select files or folders to move first" } else { "Select files or folders to copy first" });
+        return toast(if is_move { "Select files or folders to move first" } else { "Select files or folders to copy first" });
     }
     transfer(items, &dst.loc(), dst.all_names(), is_move, None);
 }
@@ -269,8 +268,7 @@ pub fn open_with(files: Vec<Location>, with: With) {
 pub fn open_in_default() {
     let all = files(&app().tab());
     if all.is_empty() {
-        // GTK says the same wherever a file is missing, also below.
-        return toast(for_gtk("Select a file to open", "Select a file first"));
+        return toast("Select a file to open");
     }
     open_with(all, With::DefaultApp);
 }
@@ -278,7 +276,7 @@ pub fn open_in_default() {
 pub fn edit_selected() {
     let all = files(&app().tab());
     if all.is_empty() {
-        return toast(for_gtk("Select a file to open", "Select a file to edit"));
+        return toast("Select a file to edit");
     }
     open_with(all, With::Editor);
 }
@@ -415,8 +413,7 @@ pub fn copy_as(what: &str) {
         "url" => "URL",
         _ => "Path",
     };
-    // Qt says what was copied, not how many.
-    toast(&format!("{word}{} copied", if texts.len() > 1 && !crate::qt() { "s" } else { "" }));
+    toast(&format!("{word}{} copied", if texts.len() > 1 { "s" } else { "" }));
 }
 
 // ---- dragging -------------------------------------------------------------------------------------
@@ -499,19 +496,11 @@ fn end_drag() {
     }
 }
 
-/// Qt's window goes on with the pane that got files.
-fn used(p: usize) {
-    if crate::qt() {
-        app().activate(p);
-    }
-}
-
 pub fn dropped(x: f32, y: f32, shift: bool) {
     let Some(d) = DRAG.with_borrow(Clone::clone) else { return };
     let to = pane_at(x, y).filter(|p| *p != d.from);
     end_drag();
     if let Some(p) = to {
-        used(p);
         let t = app().panes()[p].tab();
         transfer(d.items, &t.loc(), t.all_names(), shift, None);
     }
@@ -551,7 +540,6 @@ fn give_away(files: Vec<PathBuf>) {
 /// Files of another program were dropped on the window.
 pub fn dropped_files(files: &[PathBuf], x: f32, y: f32, shift: bool) {
     let p = pane_at(x, y).unwrap_or(app().active());
-    used(p);
     let t = app().panes()[p].tab();
     transfer(fileops::items_from_files(files), &t.loc(), t.all_names(), shift, None);
 }
@@ -560,18 +548,20 @@ pub fn dropped_files(files: &[PathBuf], x: f32, y: f32, shift: bool) {
 
 /// Let the user choose where a text goes.
 pub fn save_text(title: &'static str, name: &str, text: String) {
-    // Qt's window has the title for that, and says only why.
-    let failed = move |e| ask::failed(title, &if crate::qt() { e } else { format!("Can't save the file: {e}") });
-    save_in(system().save(title, name), move |file| std::fs::write(file, text).map_err(|e| e.to_string()), failed);
+    save_in(system().save(title, name), move |file| std::fs::write(file, text).map_err(|e| e.to_string()), not_saved);
+}
+
+pub fn not_saved(e: &str) {
+    toast(&format!("Can't save the file: {e}"));
 }
 
 /// `file`: what the user chooses. `failed` says what went wrong.
-pub fn save_in(file: LocalFuture<Option<PathBuf>>, write: impl FnOnce(&Path) -> Result<(), String> + 'static, failed: impl FnOnce(String) + 'static) {
+pub fn save_in(file: LocalFuture<Option<PathBuf>>, write: impl FnOnce(&Path) -> Result<(), String> + 'static, failed: fn(&str)) {
     spawn_local(async move {
         if let Some(f) = file.await
             && let Err(e) = write(&f)
         {
-            failed(e);
+            failed(&e);
         }
     });
 }

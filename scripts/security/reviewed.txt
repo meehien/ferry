@@ -140,7 +140,7 @@ crates/shellship-qt/src/user.rs	unsafe: 64
 crates/shellship-ui/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> Tool {
 crates/shellship-ui/src/bars.rs	Shape::Favorites => out.push(Tool { shown: text, opens: true, ..tool("favorites", &p.label, p.icon, &p.tip) }),
 crates/shellship-ui/src/bars.rs	Shape::Connections => out.push(Tool { shown: text, opens: true, ..tool("connections", &p.label, p.icon, &p.tip) }),
-crates/shellship-ui/src/bars.rs	let t = tool(id, label, id, &with_keys(label, id));
+crates/shellship-ui/src/bars.rs	Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
 crates/shellship-ui/src/failed.rs	b.push(btn("forget", "Forget Old Key…").danger());
 crates/shellship-ui/src/failed.rs	if !sure(("Forget Old Key", "warning"), &title, text, btn("forget", "Forget and Reconnect").danger()).await {
 crates/shellship-ui/src/files.rs	buttons.push(btn("replace", "Replace").danger());
@@ -148,7 +148,7 @@ crates/shellship-ui/src/files.rs	let yes = btn("delete", button).danger().pictur
 crates/shellship-ui/src/host.rs	let buttons = vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()];
 crates/shellship-ui/src/sheet.rs	pub(crate) fn danger(mut self) -> Btn {
 crates/shellship-ui/src/sheets/connection.rs	!settings::peek(|s| s.confirm_remove) || sure(("Delete Connection", "warning"), &format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
-crates/shellship-ui/src/sheets/connection.rs	let q = Ask::new(title, "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
+crates/shellship-ui/src/sheets/connection.rs	let q = Ask::new("Discard changes?", "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
 crates/shellship-ui/src/sheets/ended.rs	View { title, text: Some(text), right: vec![cancel, now.danger()], ..View::default() }
 crates/shellship-ui/src/sheets/keys.rs	if sure((MOVE_TO_TRASH, "question"), &format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger().or_yes()).await {
 crates/shellship-ui/src/sheets/keys.rs	if sure(("Delete Key", "question"), &format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger().or_yes()).await {

@@ -18,7 +18,7 @@ use shellship_model::views;
 
 use crate::app::{PANES, SHEETS, SIDE, app};
 use crate::draw::Form;
-use crate::{Front, desktop, for_gtk, front, qt};
+use crate::{Front, for_gtk, front, qt};
 use crate::menu::Item;
 use crate::system::system;
 use crate::sheet::{At, Btn, Line, Row, RowKind, Sheet, View, btn, col, sign};
@@ -207,12 +207,9 @@ impl Sheet for ViewOptions {
     }
     fn view(&self) -> View {
         let f = self.0.borrow();
-        let mut left: Vec<Btn> = f.back().map(|t| btn("back", &t).pictured("edit-undo")).into_iter().collect();
-        let mut right = vec![btn("close", "Close")];
-        // Qt's stands where nothing is that closes the window.
-        if qt() { &mut left } else { &mut right }.insert(0, btn("all", "Apply to All Folders…").pictured("edit-select-all"));
-        // GTK and Qt: each row can go back to its default.
-        View { title: "View Options".into(), rows: Row::options(&f.rows()), resets: !desktop(), left, right, ..View::default() }
+        let left: Vec<Btn> = f.back().map(|t| btn("back", &t).pictured("edit-undo")).into_iter().collect();
+        let right = vec![btn("close", "Close"), btn("all", "Apply to All Folders…").pictured("edit-select-all")];
+        View { title: "View Options".into(), rows: Row::options(&f.rows()), resets: true, left, right, ..View::default() }
     }
     fn set(self: Rc<Self>, id: &str, value: &str) {
         self.0.borrow_mut().set(id, value);
@@ -308,8 +305,7 @@ impl Sheet for Workspaces {
         let tabs = w.panes.iter().flat_map(|(t, _)| t);
         let count = tabs.clone().count();
         let some: Vec<String> = tabs.filter_map(|t| shellship_model::tablook::location(t)).map(|l| l.display()).take(4).collect();
-        // GTK does not count one tab in another way.
-        Line { cells: vec![w.name], detail: format!("{count} tab{}: {}", if count == 1 && front() != Front::Gtk { "" } else { "s" }, some.join(", ")), icon: "view-columns".into(), ..Line::blank() }
+        Line { cells: vec![w.name], detail: format!("{count} tab{}: {}", if count == 1 { "" } else { "s" }, some.join(", ")), icon: "view-columns".into(), ..Line::blank() }
     }
     fn selected(self: Rc<Self>, lines: &[usize]) {
         self.0.set(lines.first().copied());

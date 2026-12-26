@@ -521,6 +521,7 @@ fn place(p: &draw::Place) -> ui::Place {
 fn job(old: Option<&ui::Job>, j: &draw::Job) -> ui::Job {
     ui::Job {
         title: j.title.as_str().into(),
+        route: j.route.as_str().into(),
         icon: j.icon.as_str().into(),
         status: j.status.as_str().into(),
         fraction: j.fraction,

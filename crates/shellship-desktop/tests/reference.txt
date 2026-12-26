@@ -230,7 +230,7 @@
 
 == 02-main-with-everything
    6   74  204  519 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -1070,7 +1070,7 @@
 
 == 20-log
    6   74  204  519 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -1142,7 +1142,7 @@
 1070  603  102   28 Button Connections
 1082  603   78   28 text Connections
 1178  603   28   28 Button disabled Copy All
-1212  603   28   28 Button disabled Save…
+1212  603   28   28 Button disabled Save As…
 1246  603   28   28 Button disabled Clear
 1184  609   16   16 Image 
 1218  609   16   16 Image 
@@ -1297,7 +1297,7 @@
 
 == 21-path
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -1503,7 +1503,7 @@
 
 == 22-icons
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -1673,7 +1673,7 @@
 
 == 23-columns
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -1865,7 +1865,7 @@
 
 == 24-groups
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -2121,7 +2121,7 @@
 
 == 25-stacked
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -2341,7 +2341,7 @@
 
 == 26-one-pane
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -2494,7 +2494,7 @@
 
 == 27-differences
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -2727,7 +2727,7 @@
 
 == 28-transfers
    6   74  204  519 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -2803,11 +2803,12 @@
 1041  609   16   16 Image 
 1151  609   16   16 Image 
    0  634 1280  166 List 
-1246  636   28   28 Button Remove from List
-  12  642   16   16 Image 
-  40  642  472   16 text 0 items  to ~Projects/website
- 678  642  472   16 text Done · 0.0 MB in 0:0
-1252  642   16   16 Image 
+  40  640  472   16 text 0 items
+1246  642   28   28 Button Remove from List
+  12  648   16   16 Image 
+ 678  648  472   16 text Done · 0.0 MB in 0:0
+1252  648   16   16 Image 
+  40  656  472   15 text to ~Projects/website
  214   71   89   28 Tab Local
  241   71   34   28 text Local
  306   71   89   28 Tab Local
@@ -3017,7 +3018,7 @@
  927   59   56   14 text VS Code
  993   59   37   14 text Sync
    6   88  204  706 List 
-  12   88  186   28 text Places
+  12   88  186   28 text Favorites
    6  116  198   26 Button user
    6  116  198   26 ListItem user
   34  116  164   26 text user
@@ -3273,7 +3274,7 @@
 
 == 30-toast
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -4018,37 +4019,37 @@
  878   73   42   42 Button Close (Esc)
  891   86   16   16 Image 
  378  121  524   34 Groupbox These options are for
- 378  124  240   28 text These options are for
+ 378  124  200   28 text These options are for
  630  124  272   28 Combobox These options are for = All Folders
  639  124  232   28 text All Folders
  880  130   16   16 Image 
  378  155  524   33 Groupbox File List
  378  167  524   15 text File List
  378  188  524   34 Groupbox View
- 378  191  240   28 text View
+ 378  191  200   28 text View
  630  191  272   28 Combobox View = List
  639  191  232   28 text List
  880  197   16   16 Image 
  378  222  524   34 Groupbox Sort by
- 378  225  240   28 text Sort by
+ 378  225  200   28 text Sort by
  630  225  272   28 Combobox Sort by = Name
  639  225  232   28 text Name
  880  231   16   16 Image 
  378  256  524   34 Groupbox Order
- 378  259  240   28 text Order
+ 378  259  200   28 text Order
  630  259  272   28 Combobox Order = Ascending
  639  259  232   28 text Ascending
  880  265   16   16 Image 
  378  290  524   34 Groupbox Folders first
- 378  293  474   28 text Folders first
+ 378  293  434   28 text Folders first
  864  293   38   28 Switch on Folders first
  378  324  524   34 Groupbox Group by
- 378  327  240   28 text Group by
+ 378  327  200   28 text Group by
  630  327  272   28 Combobox Group by = None
  639  327  232   28 text None
  880  333   16   16 Image 
  378  358  524   34 Groupbox Show hidden files
- 378  361  474   28 text Show hidden files
+ 378  361  434   28 text Show hidden files
  864  361   38   28 Switch on Show hidden files
  378  392  524   34 Groupbox Sizes of folders
  378  395   96   28 text Sizes of folders
@@ -4056,35 +4057,35 @@
  476  397   24   24 Image About this
  481  402   14   14 Image 
  378  426  524   34 Groupbox Row height
- 378  429  240   28 text Row height
+ 378  429  200   28 text Row height
  630  429  272   28 Combobox Row height = Regular
  639  429  232   28 text Regular
  880  435   16   16 Image 
  378  460  524   33 Groupbox Columns
  378  472  524   15 text Columns
  378  493  524   34 Groupbox Size
- 378  496  474   28 text Size
+ 378  496  434   28 text Size
  864  496   38   28 Switch on Size
  378  527  524   34 Groupbox Modified
- 378  530  474   28 text Modified
+ 378  530  434   28 text Modified
  864  530   38   28 Switch on Modified
  378  561  524   34 Groupbox Created
- 378  564  474   28 text Created
+ 378  564  434   28 text Created
  864  564   38   28 Switch Created
  378  595  524   34 Groupbox Accessed
- 378  598  474   28 text Accessed
+ 378  598  434   28 text Accessed
  864  598   38   28 Switch Accessed
  378  629  524   34 Groupbox Kind
- 378  632  474   28 text Kind
+ 378  632  434   28 text Kind
  864  632   38   28 Switch on Kind
  378  663  524   34 Groupbox Extension
- 378  666  474   28 text Extension
+ 378  666  434   28 text Extension
  864  666   38   28 Switch Extension
  378  697  524   34 Groupbox Tags
- 680  717  156   28 Button Apply to All Folders…
- 692  717  132   28 text Apply to All Folders…
- 842  717   60   28 Button Close
- 854  717   36   28 text Close
+ 680  717   60   28 Button Close
+ 692  717   36   28 text Close
+ 746  717  156   28 Button Apply to All Folders…
+ 758  717  132   28 text Apply to All Folders…
 
 == 49-tab-options
  392  294   87   42 text Tab Options
@@ -6301,7 +6302,7 @@
 
 == 86-flat
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -6577,7 +6578,7 @@
  904   11   16   16 Image 
  926   11  163   16 text Search
    6   44  204  750 List 
-  12   44  186   28 text Places
+  12   44  186   28 text Favorites
    6   72  198   26 Button user
    6   72  198   26 ListItem user
   34   72  164   26 text user
@@ -6911,7 +6912,7 @@
  904   11   16   16 Image 
  926   11  163   16 text Search
    6   44  204  750 List 
-  12   44  186   28 text Places
+  12   44  186   28 text Favorites
    6   72  198   26 Button user
    6   72  198   26 ListItem user
   34   72  164   26 text user
@@ -7209,7 +7210,7 @@
  904   11   16   16 Image 
  926   11  163   16 text Search
    6   44  204  750 List 
-  12   44  186   28 text Places
+  12   44  186   28 text Favorites
    6   72  198   26 Button user
    6   72  198   26 ListItem user
   34   72  164   26 text user
@@ -7517,7 +7518,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -7823,7 +7824,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -8130,7 +8131,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -8437,7 +8438,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -8744,7 +8745,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -9045,7 +9046,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -9352,7 +9353,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -9652,7 +9653,7 @@
 1209   17   18   18 Image 
 1247   17   18   18 Image 
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -9966,7 +9967,7 @@
  927   29   56   14 text VS Code
  993   29   37   14 text Sync
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -10267,7 +10268,7 @@
 1042   18   16   16 Image 
 1064   18  163   16 text Search
    6   58  204  736 List 
-  12   58  186   28 text Places
+  12   58  186   28 text Favorites
    6   86  198   26 Button user
    6   86  198   26 ListItem user
   34   86  164   26 text user
@@ -10663,7 +10664,7 @@
 
 == 105-no-toolbar-on-macos
    6   34  204  760 List 
-  12   34  186   28 text Places
+  12   34  186   28 text Favorites
    6   62  198   26 Button user
    6   62  198   26 ListItem user
   34   62  164   26 text user
@@ -10987,7 +10988,7 @@
 1042   37   16   16 Image 
 1064   37  163   16 text Search
    6   70  204  724 List 
-  12   70  186   28 text Places
+  12   70  186   28 text Favorites
    6   98  198   26 Button user
    6   98  198   26 ListItem user
   34   98  164   26 text user
@@ -11260,7 +11261,7 @@
 
 == 107-toolbar-at-the-left
   54   36  204  758 List 
-  60   36  186   28 text Places
+  60   36  186   28 text Favorites
   54   64  198   26 Button user
   54   64  198   26 ListItem user
   82   64  164   26 text user
@@ -11533,7 +11534,7 @@
 
 == 108-toolbar-at-the-right
    6   36  204  758 List 
-  12   36  186   28 text Places
+  12   36  186   28 text Favorites
    6   64  198   26 Button user
    6   64  198   26 ListItem user
   34   64  164   26 text user
@@ -11843,7 +11844,7 @@
 1042  773   16   16 Image 
 1064  773  163   16 text Search
    6   36  204  720 List 
-  12   36  186   28 text Places
+  12   36  186   28 text Favorites
    6   64  198   26 Button user
    6   64  198   26 ListItem user
   34   64  164   26 text user
@@ -12116,7 +12117,7 @@
 
 == 110-large-text
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -12361,7 +12362,7 @@
 
 == 111-light
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -12609,7 +12610,7 @@
 == 112-folder-that-cannot-be-read
   44   35   36   28 Button Back
    6   74  204  720 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -12793,7 +12794,7 @@
 == 113-output-of-a-command
   44   35   36   28 Button Back
    6   74  204  519 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -13049,7 +13050,7 @@
 == 114-transfer-that-failed
   44   35   36   28 Button Back
    6   74  204  696 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -13292,7 +13293,7 @@
 == 115-list-with-a-transfer-that-failed
   44   35   36   28 Button Back
    6   74  204  495 List 
-  12   74  186   28 text Places
+  12   74  186   28 text Favorites
    6  102  198   26 Button user
    6  102  198   26 ListItem user
   34  102  164   26 text user
@@ -13369,25 +13370,28 @@
 1041  585   16   16 Image 
 1151  585   16   16 Image 
    0  610 1280  166 List 
-1218  612   28   28 Button Retry
-1246  612   28   28 Button Remove from List
-  12  618   16   16 Image 
-  40  618  472   16 text script.sh  to ~Projects/website
- 678  618  472   16 text Failed: ~Documents/script.sh: No such file or directory (os error 0)
-1224  618   16   16 Image 
-1252  618   16   16 Image 
-1218  644   28   28 Button Retry
-1246  644   28   28 Button Remove from List
-  12  650   16   16 Image 
-  40  650  472   16 text script.sh  to ~Projects/website
- 678  650  472   16 text Failed: ~Documents/script.sh: No such file or directory (os error 0)
-1224  650   16   16 Image 
-1252  650   16   16 Image 
-1246  676   28   28 Button Remove from List
-  12  682   16   16 Image 
-  40  682  472   16 text 0 items  to ~Projects/website
- 678  682  472   16 text Done · 0.0 MB in 0:0
-1252  682   16   16 Image 
+  40  616  472   16 text script.sh
+1218  618   28   28 Button Retry
+1246  618   28   28 Button Remove from List
+  12  624   16   16 Image 
+ 678  624  472   16 text Failed: ~Documents/script.sh: No such file or directory (os error 0)
+1224  624   16   16 Image 
+1252  624   16   16 Image 
+  40  632  472   15 text to ~Projects/website
+  40  660  472   16 text script.sh
+1218  662   28   28 Button Retry
+1246  662   28   28 Button Remove from List
+  12  668   16   16 Image 
+ 678  668  472   16 text Failed: ~Documents/script.sh: No such file or directory (os error 0)
+1224  668   16   16 Image 
+1252  668   16   16 Image 
+  40  676  472   15 text to ~Projects/website
+  40  704  472   16 text 0 items
+1246  706   28   28 Button Remove from List
+  12  712   16   16 Image 
+ 678  712  472   16 text Done · 0.0 MB in 0:0
+1252  712   16   16 Image 
+  40  720  472   15 text to ~Projects/website
  214   71   89   28 Tab Local
  241   71   34   28 text Local
  306   71   89   28 Tab Local

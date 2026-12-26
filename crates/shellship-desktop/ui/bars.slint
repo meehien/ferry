@@ -290,7 +290,7 @@ export component Sidebar inherits Rectangle {
 component JobRow inherits Rectangle {
     in property <Job> j;
     in property <int> n;
-    height: 32px;
+    height: j.route == "" ? 32px : 44px;
     HorizontalLayout {
         padding-left: 2 * M.unit;
         padding-right: M.unit;
@@ -299,9 +299,13 @@ component JobRow inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
             preferred-width: 0;
-            Label { width: 100%; text: j.title; overflow: elide; may-elide: true; }
+            VerticalLayout {
+                alignment: center;
+                Label { text: j.title; overflow: elide; may-elide: true; }
+                if j.route != "": Label { text: j.route; font-size: M.small; color: C.secondary; overflow: elide; may-elide: true; }
+            }
             t1 := TouchArea { }
-            TipOn { text: j.title; hover: t1.has-hover; place: t1.absolute-position; place-width: t1.width; place-height: t1.height; mouse-x: t1.mouse-x; }
+            TipOn { text: j.route == "" ? j.title : j.title + "\n" + j.route; hover: t1.has-hover; place: t1.absolute-position; place-width: t1.width; place-height: t1.height; mouse-x: t1.mouse-x; }
         }
         VerticalLayout {
             alignment: center;

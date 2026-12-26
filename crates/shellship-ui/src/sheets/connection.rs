@@ -12,7 +12,7 @@ use shellship_model::vfs::Location;
 use shellship_model::{conn, siteimport};
 
 use crate::app::{SHEETS, SIDE, app};
-use crate::{Front, desktop, for_gtk, front, qt};
+use crate::{Front, front, qt};
 use crate::menu::Item;
 use crate::system::system;
 use crate::draw::{Fold, Stand};
@@ -339,8 +339,7 @@ impl Sheet for Window {
             "import" => {
                 let (a, b) = (self.clone(), self.clone());
                 let mut m = vec![Item::new("From a File of WinSCP, PuTTY or FileZilla…", move || a.clone().import(false))];
-                // Qt always offers it, and says what is missing.
-                if qt() || putty_sessions().is_dir() {
+                if putty_sessions().is_dir() {
                     m.push(Item::new("From PuTTY’s Sessions Folder…", move || b.clone().import(true)));
                 }
                 crate::menu::open(m, at, 0.0, 0.0);
@@ -374,10 +373,8 @@ impl Sheet for Window {
             return true;
         }
         spawn_local(async move {
-            // GTK and Qt: words for what the button does, and GNOME writes headings with capitals.
-            let stay = btn("cancel", if desktop() { "Cancel" } else { "Keep Editing" });
-            let title = for_gtk("Discard Changes?", "Discard changes?");
-            let q = Ask::new(title, "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
+            let stay = btn("cancel", "Keep Editing");
+            let q = Ask::new("Discard changes?", "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
             if ask(q.within("Discard Changes", "question").short().calm()).await.is_some_and(|a| a.button == "discard") {
                 self.may_go.set(true);
                 app().sheets.close_this(&self);

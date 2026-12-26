@@ -10,8 +10,8 @@ use shellship_model::options;
 use crate::app::{SHEETS, app};
 use crate::draw::Mark;
 use crate::sheet::{At, Line, Row, Sheet, Side, View, btn, sign};
-use crate::sheets::ask::{self, Ask, ask};
-use crate::{files, for_gtk, qt};
+use crate::sheets::ask::{Ask, ask};
+use crate::{files, for_gtk};
 
 struct Log {
     kind: Cell<Kind>,
@@ -35,11 +35,9 @@ pub fn open() {
     super::show(me, "");
 }
 
-/// GTK's window has no line for messages.
-fn failed(e: String) {
-    if qt() {
-        return ask::failed("Save the Log", &e);
-    }
+/// The window has no line for messages, and it can be in front of the one that has.
+fn failed(e: &str) {
+    let e = e.to_string();
     shellship_model::exec::spawn_local(async move {
         ask(Ask::new(FAILED, &e, vec![btn("close", "Close")])).await;
     });
@@ -67,7 +65,7 @@ impl Sheet for Log {
             count: lines.len(),
             empty: kind.empty().into(),
             // GTK has it in a tip, where the others have it in words, too.
-            left: vec![sign("copy", "copy", "Copy All").worded("copy"), sign("save", "save", for_gtk("Save…", "Save As…")).worded("save"), sign("clear", "edit-clear-all-symbolic", "Clear").worded("clear-history")],
+            left: vec![sign("copy", "copy", "Copy All").worded("copy"), sign("save", "save", "Save As…").worded("save"), sign("clear", "edit-clear-all-symbolic", "Clear").worded("clear-history")],
             right: vec![btn("close", "Close")],
             ..View::default()
         }
@@ -82,7 +80,7 @@ impl Sheet for Log {
     }
     fn set(self: Rc<Self>, id: &str, value: &str) {
         if let Err(e) = options::set(id, value) {
-            ask::failed(FAILED, &e);
+            failed(&e);
         }
         app().change(SHEETS);
     }

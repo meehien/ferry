@@ -339,11 +339,14 @@ pub struct Place {
     pub colour: *const Colour,
     pub tint: *const Colour,
     pub on: bool,
+    pub connected: bool,
+    pub connecting: bool,
 }
 
 #[repr(C)]
 pub struct Job {
     pub title: Text,
+    pub route: Text,
     pub icon: Text,
     pub status: Text,
     pub fraction: f32,
@@ -597,8 +600,8 @@ same! {
     }
     Tool { id, label, icon, tip, shown, on, enabled, switches, opens, kind, place }
     Bars { blend, menu_bar, menu_titles, tools, tools_at, tools_start, tools_center, tools_end, tools_under, tools_pictures, tools_more, narrowed }
-    Place { title, detail, icon, header, colour, tint, on }
-    Job { title, icon, status, fraction, busy, bar, bad, buttons }
+    Place { title, detail, icon, header, colour, tint, on, connected, connecting }
+    Job { title, route, icon, status, fraction, busy, bar, bad, buttons }
     Panel { title }
     Then { label, choices, chosen, tip }
     Bottom { panels, panel, panel_buttons, then, jobs, log, panel_empty }

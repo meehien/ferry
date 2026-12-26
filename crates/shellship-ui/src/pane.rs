@@ -87,10 +87,9 @@ impl Pane {
         self.open_as(Look::default(), loc)
     }
 
-    /// Where a new one comes: beside the present one, in Qt's bar the last.
+    /// Where a new one comes: beside the present one.
     fn next(&self) -> usize {
-        let count = self.tabs.borrow().len();
-        if crate::qt() { count } else { count.min(self.at.get() + 1) }
+        self.tabs.borrow().len().min(self.at.get() + 1)
     }
 
     pub fn open_as(&self, look: Look, loc: Location) -> Rc<Tab> {

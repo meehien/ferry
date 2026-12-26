@@ -18,7 +18,7 @@ use crate::menu::Item;
 use crate::draw::{Badge, Tone};
 use crate::{Front, desktop, for_gtk, front, qt};
 use crate::sheet::{At, Col, Line, Row, RowKind, Sheet, Side, View, btn, col, sign};
-use crate::sheets::ask::{failed, sure};
+use crate::sheets::ask::sure;
 use crate::sheets::form::{Check, Fields, Values, fill, get};
 use crate::system::{Owner, system, who};
 
@@ -112,16 +112,10 @@ impl Window {
 
     /// Do something, say what happened and look again.
     fn work(self: &Rc<Self>, what: impl Future<Output = Result<String, String>> + 'static) {
-        self.work_on("", what);
-    }
-
-    /// `title`: of the window that says what went wrong.
-    fn work_on(self: &Rc<Self>, title: &'static str, what: impl Future<Output = Result<String, String>> + 'static) {
         let me = self.clone();
         spawn_local(async move {
             match what.await {
                 Ok(t) if t.is_empty() => {}
-                Err(e) if !title.is_empty() => failed(title, &e),
                 Ok(t) | Err(t) => toast(&t),
             }
             me.read(|| {});
@@ -204,13 +198,12 @@ impl Window {
         };
         let mut m = Vec::new();
         let private = k.encrypted.is_some();
-        // Qt's menu has these for every key: grey when there is no private key for them.
-        if private || qt() {
+        if private {
             let locked = k.encrypted == Some(true);
             // GTK says in a toast that the agent does not run.
-            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(private && (in_rows() || self.agent.borrow().is_some())).pictured("dialog-password"));
+            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(in_rows() || self.agent.borrow().is_some()).pictured("dialog-password"));
             if !k.in_store {
-                m.push(item(if locked { "Change Passphrase…" } else { "Set Passphrase…" }, Window::passphrase).when(private).pictured("document-encrypt"));
+                m.push(item(if locked { "Change Passphrase…" } else { "Set Passphrase…" }, Window::passphrase).pictured("document-encrypt"));
             }
             if self.saved.borrow().contains(&k.private) {
                 m.push(item("Forget Saved Passphrase", Window::forget).pictured("edit-clear"));
@@ -277,8 +270,7 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let old = k.encrypted == Some(true);
-            // Qt: the name of the window is short.
-            let title = if qt() { "Passphrase".into() } else { format!("Passphrase of {}", k.name()) };
+            let title = format!("Passphrase of {}", k.name());
             let Some((old, new)) = new_password(&title, "", "Change", old, For::Key).await else { return };
             me.work(async move {
                 rt::blocking(move || {
@@ -299,7 +291,7 @@ impl Window {
             let text = "Servers that only accept this key will refuse you.";
             if sure((MOVE_TO_TRASH, "question"), &format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger().or_yes()).await {
                 let files = k.files();
-                me.work_on(MOVE_TO_TRASH, async move { rt::blocking(move || files.iter().try_for_each(|p| system().trash(p).map_err(|e| format!("{}: {e}", p.display())))).await.map(|()| String::new()) });
+                me.work(async move { rt::blocking(move || files.iter().try_for_each(|p| system().trash(p).map_err(|e| format!("{}: {e}", p.display())))).await.map(|()| String::new()) });
             }
         });
     }
@@ -317,8 +309,7 @@ impl Window {
     fn export(self: &Rc<Self>, k: Key) {
         let me = self.clone();
         spawn_local(async move {
-            // Qt: the name of the window is short.
-            let title = if qt() { "Export Private Key".into() } else { format!("Export {}", k.name()) };
+            let title = format!("Export {}", k.name());
             let Some((_, pass)) = new_password(&title, "The file gets its own passphrase.", "Choose File…", false, For::File).await else { return };
             let Some(path) = system().save("Export Private Key", "exported_key").await else { return };
             let text = format!("Exported to {}", path.display());
@@ -342,7 +333,7 @@ impl Window {
                 let path = path.clone();
                 match rt::blocking(move || keystore::look_at(&path)).await {
                     Ok(l) => l,
-                    Err(e) => return failed(IMPORT, &e),
+                    Err(e) => return toast(&e),
                 }
             };
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -368,7 +359,7 @@ impl Window {
                 match keystore::import(path.clone(), get(&v, "pass").into(), !in_rows() && get(&v, "save") == "true").await {
                     Ok(new) => break new,
                     Err(e) if locked => problem = e,
-                    Err(e) => return failed(IMPORT, &e),
+                    Err(e) => return toast(&e),
                 }
             };
             let kept = if in_rows() && locked && get(&v, "save") == "true" { keep_passphrase(new.clone(), get(&v, "pass").into()).await } else { Ok(()) };
@@ -407,8 +398,7 @@ impl Window {
             let first = names.first().map(|n| n.0.clone()).unwrap_or_default();
             // GTK: a choice of those that are known, and an entry.
             let kind = if names.is_empty() || in_rows() { RowKind::Text } else { RowKind::Combo };
-            // Qt: the name of the window is short.
-            let title = if qt() { "Install on a Server".into() } else { format!("Install {} on a Server", k.name()) };
+            let title = format!("Install {} on a Server", k.name());
             // The name of Qt's window says what the field is.
             let field = if qt() { "" } else { "Server" };
             let mut f = Fields::new(&title, "Install", move |_| {
@@ -504,7 +494,7 @@ impl Window {
             let text = "The next connection will show its key again and ask whether to trust it.";
             if sure((FORGET_HOST, "question"), &format!("Forget the key of {name}?"), text, btn("forget", "Forget").danger().or_yes()).await {
                 // Qt's list shows it.
-                me.work_on(FORGET_HOST, async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| if qt() { String::new() } else { format!("Forgot {name}") }) });
+                me.work(async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| if qt() { String::new() } else { format!("Forgot {name}") }) });
             }
         });
     }

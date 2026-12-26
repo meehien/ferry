@@ -16,7 +16,7 @@ use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
 use crate::menu::{GroupStyle, Item, in_groups};
 use crate::sheets::{self, tool};
-use crate::{Front, for_gtk, front};
+use crate::{Front, front};
 
 /// Whether the menus are in a bar. In the version for GTK they are at the end of the title bar if the user has not chosen that.
 pub fn menu_bar() -> bool {
@@ -139,8 +139,7 @@ pub fn run(id: &str) {
         "sync-browsing" => {
             let on = !a.sync_browsing.get();
             a.sync_browsing.set(on);
-            // GNOME says what will happen as a sentence.
-            a.toast(if on { for_gtk("Sync Browsing on: entering a folder in one pane enters it in the other", "Sync Browsing on: steps repeat in the other pane") } else { "Sync Browsing off" });
+            a.toast(if on { "Sync Browsing on: steps repeat in the other pane" } else { "Sync Browsing off" });
             a.change(TOOLS);
         }
         "connect" => sheets::connection::quick(),
@@ -230,8 +229,6 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "show-menu-bar" => menu_bar(),
         "show-toolbar" => bar(|b| b.visible),
         "show-status-bar" => settings::peek(|s| s.status_bar),
-        // The GTK version keeps them as they are, whatever the history holds.
-        "back" | "forward" | "go-up" if front() == Front::Gtk => return (true, None),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
         "go-up" => return (t.loc().parent().is_some(), None),
@@ -344,8 +341,7 @@ fn tag_menu() -> Vec<Item> {
 
 fn toggle_tag(id: &str) {
     let t = app().tab();
-    // GTK also says why.
-    let Location::Local(dir) = t.loc() else { return app().toast(for_gtk("Tags are for local files (servers keep no tags over SFTP)", "Tags are for local files")) };
+    let Location::Local(dir) = t.loc() else { return app().toast("Tags are for local files") };
     let paths: Vec<_> = t.chosen().iter().map(|e| dir.join(&e.name)).collect();
     match tags::toggle(&paths, id) {
         Ok(_) => t.browser.reload(),

@@ -151,6 +151,17 @@ fn styles_of_gtk_are_there_and_used() {
     report("Styles", &[faults, missing].concat());
 }
 
+/// The pictures of a transfer that no desktop has: GTK has files for them, and Qt has a name of its desktop for each.
+#[test]
+fn pictures_of_transfers() {
+    let of = |folder, kinds: &[&str], file: &str| files(folder, kinds).into_iter().find(|(f, _)| f.ends_with(file)).unwrap_or_else(|| panic!("no {file}")).1;
+    let (jobs, look) = (of("shellship-model/src", &["rs"], "jobs.rs"), of("shellship-qt/cpp", &["cpp"], "look.cpp"));
+    let own: BTreeSet<String> = parts(&jobs).texts.into_iter().map(|t| t.1).filter(|t| t.starts_with("shellship-") && t.ends_with("-symbolic")).collect();
+    assert!(!own.is_empty());
+    let faults: Vec<String> = own.iter().filter(|n| !look.contains(&format!("{{\"{n}\", "))).map(|n| format!("Qt has no picture for {n}")).collect();
+    report("Pictures of transfers", &faults);
+}
+
 /// What the user reads: one spelling, real dots and quotes, and no word from the inside.
 #[test]
 fn texts_for_the_user() {

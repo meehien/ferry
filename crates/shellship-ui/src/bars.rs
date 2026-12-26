@@ -46,11 +46,7 @@ fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<Tool> {
             Shape::Action | Shape::Toggle => out.push(Tool { shown: text, switches: matches!(p.kind, Shape::Toggle), ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
             Shape::Favorites => out.push(Tool { shown: text, opens: true, ..tool("favorites", &p.label, p.icon, &p.tip) }),
             Shape::Connections => out.push(Tool { shown: text, opens: true, ..tool("connections", &p.label, p.icon, &p.tip) }),
-            Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| {
-                let t = tool(id, label, id, &with_keys(label, id));
-                // The Qt version never shows them as unavailable.
-                Tool { enabled: t.enabled || crate::qt(), ..t }
-            })),
+            Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
                 Tool { switches: true, ..tool(&action, label, &format!("view-{id}"), &with_keys(label, &action)) }
@@ -210,8 +206,7 @@ impl Bars {
             rows.push(Place { title: text.into(), header: true, ..Place::blank() });
         };
         let here = app().tab();
-        // GTK calls them as its menus do.
-        title(&mut spots, &mut rows, for_gtk("Favorites", "Places"));
+        title(&mut spots, &mut rows, "Favorites");
         for p in places::places() {
             let (id, (icon, tint)) = (p.id(), picture(&p));
             rows.push(Place { title: p.name, detail: p.detail, icon, tint, ..Place::blank() });
@@ -224,9 +219,8 @@ impl Bars {
         for s in servers {
             let sign = signs::of_server(&s);
             let tint = tint(&sign);
-            // Qt does not show it there.
-            let status = (!crate::qt()).then(|| conn::status(&s));
-            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, server: true, connected: status == Some(Status::Online), connecting: status == Some(Status::Connecting), ..Place::blank() });
+            let status = conn::status(&s);
+            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, server: true, connected: status == Status::Online, connecting: status == Status::Connecting, ..Place::blank() });
             spots.push(Spot::Server(s));
         }
         title(&mut spots, &mut rows, "Devices");
@@ -248,10 +242,7 @@ impl Bars {
         title(&mut spots, &mut rows, "Tags");
         let now = here.narrow.borrow().tag.clone();
         for (id, label) in tags::COLOURS {
-            // GTK has a tip for it.
-            let detail = if front() == Front::Gtk { format!("Show only items tagged {label}") } else { String::new() };
-            // Qt says it in the pane alone.
-            rows.push(Place { title: (*label).into(), detail, colour: Some(crate::list::tag_colour(id)), on: !crate::qt() && now.as_deref() == Some(id), ..Place::blank() });
+            rows.push(Place { title: (*label).into(), colour: Some(crate::list::tag_colour(id)), on: now.as_deref() == Some(id), ..Place::blank() });
             spots.push(Spot::Tag(id));
         }
         self.spots.replace(spots);
@@ -288,24 +279,17 @@ impl Bars {
             Some(Spot::Server(s)) => {
                 let (label, off) = (s.label(), s.clone());
                 let mut m = vec![Item::new("Edit Connection…", move || crate::sheets::connection::open(Some(&label))).pictured("document-edit")];
-                // GTK and Qt have it in the menu of the pane and of the window.
-                if desktop() && conn::status(&s) == Status::Online {
-                    m.push(Item::new("Disconnect", move || app().disconnect(&off)));
+                if conn::status(&s) == Status::Online {
+                    m.push(Item::new("Disconnect", move || app().disconnect(&off)).pictured("network-disconnect"));
                 }
                 m
             }
             _ => return,
         };
-        // Those of GTK and Qt have only what a click with a key can't do.
-        if desktop() {
-            if !menu.is_empty() {
-                menu.insert(0, Item::line());
-            }
-            menu.insert(0, Item::new("Open in New Tab", move || app().bars.place(n, true)));
+        if !menu.is_empty() {
+            menu.insert(0, Item::line());
         }
-        if menu.is_empty() {
-            return;
-        }
+        menu.insert(0, Item::new("Open in New Tab", move || app().bars.place(n, true)).pictured("tab-new"));
         menu::open(menu, at, 0.0, 0.0);
     }
 }
@@ -520,8 +504,7 @@ impl Bottom {
         }
         panels.extend(self.outputs.borrow().iter().map(|o| panel(&o.title, true)));
         let none = match self.at.get() {
-            // GNOME says it as a whole sentence would.
-            0 if all.is_empty() => for_gtk("No transfers yet", "No transfers"),
+            0 if all.is_empty() => "No transfers",
             1 if self.text.borrow().is_empty() => self.kind.get().empty(),
             _ => "",
         };
@@ -558,9 +541,8 @@ impl Bottom {
                 let is = |s: State| all.iter().any(|j| *j.state.borrow() == s);
                 let resume = !is(State::Running) && is(State::Paused);
                 let then = afterwards::next();
-                // GTK and Qt keep them usable, and have a choice for what comes then.
-                let own = !desktop();
-                let mut b = if own {
+                // GTK and Qt have a choice for what comes then.
+                let mut b = if !desktop() {
                     vec![Btn { tip: menu::tip("Log", "show-log"), ..text("log", "Log", for_gtk("shellship-log-symbolic", "list")) }]
                 } else {
                     vec![btn("then", &format!("When all are done: {}", then.label())).opens()]
@@ -572,15 +554,15 @@ impl Bottom {
                     Front::Desktop => "check",
                 };
                 b.extend([
-                    text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(own || is(State::Running) || is(State::Paused) || is(State::Queued)),
-                    text("clear", "Clear Finished", clear).when(own || all.iter().any(|j| j.state.borrow().finished())),
+                    text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(is(State::Running) || is(State::Paused) || is(State::Queued)),
+                    text("clear", "Clear Finished", clear).when(all.iter().any(|j| j.state.borrow().finished())),
                 ]);
                 b
             }
             1 => {
                 let kinds = Kind::ALL.iter().enumerate().map(|(i, (k, label))| Btn { on: *k == self.kind.get(), ..btn(&format!("kind{i}"), label) });
                 let some = !self.text.borrow().is_empty();
-                kinds.chain([sign("log-copy", "copy", "Copy All").when(some), sign("log-save", "save", "Save…").when(some), sign("log-clear", "trash", "Clear").when(some)]).collect()
+                kinds.chain([sign("log-copy", "copy", "Copy All").when(some), sign("log-save", "save", "Save As…").when(some), sign("log-clear", "trash", "Clear").when(some)]).collect()
             }
             _ => {
                 let running = self.output().is_some_and(|o| o.running.get());
@@ -694,10 +676,9 @@ fn job(j: &Rc<Job>) -> draw::Job {
     let waits = j.waits();
     let mut b = Vec::new();
     if matches!(state, State::Failed(_)) && j.errors.borrow().len() > 1 {
-        // GNOME writes tips as sentences, here and below.
-        b.push(sign("errors", "list", for_gtk("Show all errors", "Show All Errors")));
+        b.push(sign("errors", "list", "Show All Errors"));
     }
-    let (queue, list) = for_gtk(("Remove from the queue", "Remove from the list"), ("Remove from List", "Remove from List"));
+    let remove = || sign("remove", "close", "Remove from List");
     let more = |b: &mut Vec<Btn>| {
         if !jobs::menu(j).is_empty() {
             b.push(sign("more", "more", "Order and Speed"));
@@ -714,26 +695,21 @@ fn job(j: &Rc<Job>) -> draw::Job {
         State::Paused => {
             b.push(sign("resume", "play", "Resume"));
             more(&mut b);
-            b.push(if waits { sign("remove", "close", queue) } else { sign("stop", "stop", "Stop") });
+            b.push(if waits { remove() } else { sign("stop", "stop", "Stop") });
         }
         State::Queued => {
-            b.extend([sign("start", "play", for_gtk("Start now", "Start Now")), sign("pause", "pause", "Pause")]);
+            b.extend([sign("start", "play", "Start Now"), sign("pause", "pause", "Pause")]);
             more(&mut b);
-            b.push(sign("remove", "close", queue));
+            b.push(remove());
         }
-        State::Done => b.push(sign("remove", "close", list)),
-        State::Failed(_) | State::Stopped => b.extend([sign("retry", "reload", "Retry"), sign("remove", "close", list)]),
+        State::Done => b.push(remove()),
+        State::Failed(_) | State::Stopped => b.extend([sign("retry", "reload", "Retry"), remove()]),
     }
     // Qt's bar stays, and is full then.
     let part = if crate::qt() && state == State::Done { Some(1.0) } else { jobs::fraction(j) };
-    let (mut title, mut route) = (format!("{}{}", j.verb(), j.title()), j.route());
-    // GTK has room for it below the title; Qt says it nowhere.
-    if desktop() && !route.is_empty() {
-        title = format!("{title}  {}", std::mem::take(&mut route));
-    }
     draw::Job {
-        title,
-        route,
+        title: format!("{}{}", j.verb(), j.title()),
+        route: j.route(),
         stage: match state {
             State::Queued => Stage::Waiting,
             State::Running => Stage::Running,

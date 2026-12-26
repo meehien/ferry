@@ -202,10 +202,8 @@ impl App {
 
     pub fn swap(&self) {
         self.panes.borrow_mut().swap(0, 1);
-        // GTK and Qt go on with the same folder, at its other side.
-        if !desktop() {
-            self.active.set(1 - self.active.get());
-        }
+        // The user goes on with the same folder, at its other side.
+        self.active.set(1 - self.active.get());
         self.compare();
         self.change(PANES);
     }

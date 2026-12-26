@@ -68,8 +68,7 @@ impl Prompts for Questions {
     fn host_key(&self, host: String, text: String) -> LocalFuture<bool> {
         Box::pin(async move {
             let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains("continue connecting")).collect();
-            // GTK and Qt have room for what comes of it.
-            let text = if desktop() { "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator." } else { "ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file." };
+            let text = "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator.";
             let mut q = Ask::new(&format!("Trust {host}?"), text, vec![btn("cancel", "Cancel"), btn("trust", "Trust and Connect").primary()]).within("Unknown Server", "question");
             q.code = lines.join("\n");
             if !desktop() {
@@ -99,7 +98,7 @@ impl Prompts for Questions {
             if can_remember && rt::blocking(|| system().keeps_secrets()).await {
                 let place = system().store();
                 // Only for a key it is not plain that it is asked for once.
-                q.tick = Some((if for_key { format!("Remember for this key in {place}{}", if desktop() { "" } else { " (all servers)" }) } else { format!("Remember in {place}") }, false));
+                q.tick = Some((if for_key { format!("Remember for this key in {place} (all servers)") } else { format!("Remember in {place}") }, false));
             }
             ask(q).await.filter(|a| a.button == "ok").map(|a| (a.text, a.on))
         })
@@ -126,8 +125,7 @@ impl EditUi for Hands {
 
     fn ask_changed(&self, name: String, server: String) -> LocalFuture<Changed> {
         Box::pin(async move {
-            // GTK and Qt have room for what the answers do.
-            let text = if desktop() { "Someone changed the copy on the server after you opened it." } else { "Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?" };
+            let text = "Someone changed the copy on the server after you opened it.";
             let buttons = vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()];
             let q = Ask::new(&format!("“{name}” Changed on {server}"), text, buttons).within("File Changed on Server", "warning");
             match ask(q).await.map(|a| a.button).as_deref() {

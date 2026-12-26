@@ -227,6 +227,14 @@ QColor colour(const bridge::Colour *c) { return of(c); }
 
 QIcon folder() { return QIcon(new Folder); }
 
+// scripts/press-everything.sh fails when a picture is not there.
+static QIcon found(const QString &name) {
+    const QIcon i = QIcon::fromTheme(name);
+    if (i.isNull())
+        qWarning("no picture %s", qPrintable(name));
+    return i;
+}
+
 QIcon named(const QString &name, const QColor &colour) {
     static QHash<QString, bool> lines;
     if (name.isEmpty())
@@ -234,11 +242,11 @@ QIcon named(const QString &name, const QColor &colour) {
     if (name == QLatin1String("folder"))
         return folder();
     if (name.endsWith(QLatin1String("-symbolic"))) // Breeze has these too, but plain ones fit menus.
-        return QIcon::fromTheme(name.chopped(9));
+        return found(name.chopped(9));
     auto known = lines.constFind(name);
     if (known == lines.constEnd())
         known = lines.insert(name, !given([&](void *to, bridge::Take take) { bridge::line_picture(name.toUtf8(), QByteArrayLiteral("#000000"), to, take); }).isEmpty());
-    return *known ? QIcon(new Lines(name.toLatin1(), colour)) : QIcon::fromTheme(name);
+    return *known ? QIcon(new Lines(name.toLatin1(), colour)) : found(name);
 }
 
 QIcon dot(const QColor &colour) {
@@ -274,7 +282,7 @@ QIcon action(const QString &id) {
         {"saved", "folder-saved-search"}, {"ssh-keys", "dialog-password"}, {"new-key", "list-add"}, {"import-key", "document-import"},
         {"workspaces", "project-development"}, {"quick-select", "edit-select"}, {"disconnect", "network-disconnect"},
         {"server-information", "help-about"}, {"about", "help-about"}, {"show-log", "view-list-text"},
-        {"shortcuts", "help-keyboard-shortcuts"}, {"mark-differences", "vcs-diff"}, {"swap-panes", "object-flip-horizontal"},
+        {"shortcuts", "configure-shortcuts"}, {"mark-differences", "vcs-diff"}, {"swap-panes", "object-flip-horizontal"},
         {"view-mode::list", "view-list-details"}, {"view-mode::icons", "view-list-icons"}, {"view-mode::columns", "view-file-columns"},
         {"show-hidden", "view-hidden"}, {"view-options", "view-list-details"}, {"show-transfers", "folder-download"},
         {"show-menu-bar", "show-menu"}, {"show-toolbar", "configure-toolbars"}, {"customize-toolbar", "configure-toolbars"},
@@ -292,7 +300,7 @@ QIcon action(const QString &id) {
     if (id == QLatin1String("show-sidebar"))
         return first({"sidebar-show", "sidebar-expand-left"});
     const char *known = names.value(id);
-    return known ? QIcon::fromTheme(QString::fromLatin1(known)) : QIcon();
+    return known ? found(QString::fromLatin1(known)) : QIcon();
 }
 
 QIcon button(const QString &name) {
@@ -309,9 +317,11 @@ QIcon button(const QString &name) {
         {"close", "edit-clear"},            {"up", "go-up"},               {"down", "go-down"},              {"more", "overflow-menu"},
         {"pause", "media-playback-pause"},  {"play", "media-playback-start"}, {"next", "media-skip-forward"}, {"list", "view-list-text"},
         {"reset", "edit-undo"},             {"pin", "window-pin"}, {"warning", "dialog-warning"},         {"right", "go-next"},
+        {"shellship-upload-symbolic", "edit-copy"}, {"shellship-download-symbolic", "edit-copy"},
     };
     const char *known = names.value(name);
-    return known ? QIcon::fromTheme(QString::fromLatin1(known), named(name)) : named(name);
+    const QIcon i = known ? found(QString::fromLatin1(known)) : QIcon();
+    return i.isNull() ? named(name) : i;
 }
 
 QIcon tool(const QString &name) { return desktopTools ? button(name) : QIcon(new Lines(name.toLatin1())); }

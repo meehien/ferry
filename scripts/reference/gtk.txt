@@ -102,8 +102,8 @@
  635  732  635   23 GtkLabel 0 items — 0 GB available
   18    6   24   34 GtkImage io.github.meehien.ShellShip
   54    6   44   34 GtkToggleButton off Show the sidebar (F0)
- 104    6   34   34 GtkButton Back (Alt+Left)
- 137    6   34   34 GtkButton Forward (Alt+Right)
+ 104    6   34   34 GtkButton disabled Back (Alt+Left)
+ 137    6   34   34 GtkButton disabled Forward (Alt+Right)
  177    6   44   34 GtkButton Refresh the active pane (Ctrl+R)
  227    6   44   34 GtkToggleButton on List (Ctrl+0)
  270    6   44   34 GtkToggleButton off Icons (Ctrl+0)
@@ -549,7 +549,7 @@
 == show-log: Log 918 x 560
   12    6   34   34 GtkButton Copy All
   17   15   24   16 GtkImage edit-copy-symbolic
-  52    6   34   34 GtkButton Save…
+  52    6   34   34 GtkButton Save As…
   57   15   24   16 GtkImage document-save-symbolic
   92    6   34   34 GtkButton Clear
   97   15   24   16 GtkImage edit-clear-all-symbolic
@@ -566,7 +566,7 @@
  399  271  121   19 GtkLabel No connections yet
   12    6   34   34 GtkButton Copy All
   17   15   24   16 GtkImage edit-copy-symbolic
-  52    6   34   34 GtkButton Save…
+  52    6   34   34 GtkButton Save As…
   57   15   24   16 GtkImage document-save-symbolic
   92    6   34   34 GtkButton Clear
   97   15   24   16 GtkImage edit-clear-all-symbolic
