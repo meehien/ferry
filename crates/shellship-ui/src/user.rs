@@ -11,7 +11,7 @@ use crate::app::{PANES, SHEETS, SIDE, app};
 use crate::draw::{Colour, Panes, ViewMode};
 use crate::menu::{self, Item};
 use crate::sheet::{Open, Sheet};
-use crate::{act, bars, files};
+use crate::{Front, act, bars, files};
 
 /// Further than any list goes.
 const FAR: isize = 1 << 40;
@@ -35,6 +35,11 @@ fn enter_pane(p: usize) {
     app().focus();
 }
 
+/// The right button, and a press beside the files or on something of the pane. GTK: the keyboard goes only where GTK takes it.
+fn point_at_pane(p: usize) {
+    if crate::front() == Front::Gtk { app().activate(p) } else { enter_pane(p) }
+}
+
 // ---- the panes -----------------------------------------------------------------------------------
 
 user! {
@@ -45,7 +50,7 @@ user! {
 
     /// The pane was pressed anywhere.
     fn touch(p: usize) {
-        enter_pane(p);
+        point_at_pane(p);
     }
 
     /// The toolkit gave the keyboard to something in this pane.
@@ -85,7 +90,7 @@ user! {
 
     /// The "+" beside the tabs.
     fn tab_add(p: usize, at: At) {
-        enter_pane(p);
+        point_at_pane(p);
         menu::open(bars::new_tab_menu(), at, 0.0, 0.0);
     }
 
@@ -138,6 +143,9 @@ user! {
         let t = app().tab();
         if !keep {
             t.end_filter();
+        } else if crate::front() == Front::Gtk {
+            // GTK: the first one that is found, always.
+            t.first();
         } else if t.chosen().is_empty() {
             t.step(1, false);
         }
@@ -145,6 +153,12 @@ user! {
 
     fn retry(p: usize) {
         app().panes()[p].tab().browser.reload_now();
+    }
+
+    /// One of `Pane::ways` out of a folder that can't be shown.
+    fn way(p: usize, id: &str) {
+        enter_pane(p);
+        crate::failed::press(&app().tab(), id);
     }
 
     /// The title of a column.
@@ -159,7 +173,7 @@ user! {
     }
 
     fn head_menu(p: usize, id: &str, at: At) {
-        enter_pane(p);
+        point_at_pane(p);
         act::head_menu(id, at);
     }
 
@@ -180,11 +194,11 @@ user! {
 
     /// None: the empty place below the list.
     fn press(p: usize, row: Option<usize>, ctrl: bool, shift: bool) {
-        enter_pane(p);
+        if row.is_some() { enter_pane(p) } else { point_at_pane(p) }
         app().tab().pressed(row, ctrl, shift);
     }
 
-    /// These rows and no others, as with a frame that is drawn around them.
+    /// These rows are selected now and no others: a frame that was drawn around them, or what a screen reader selects.
     fn choose(p: usize, rows: &[usize]) {
         app().panes()[p].tab().choose(rows);
     }
@@ -201,7 +215,7 @@ user! {
 
     /// The right button. None: the empty place below the list.
     fn menu(p: usize, row: Option<usize>, at: At) {
-        enter_pane(p);
+        point_at_pane(p);
         let t = app().tab();
         let file = row.filter(|r| t.entry(*r).is_some_and(|e| !e.is_parent_row()));
         // One that is not selected yet is selected; beside the files nothing is.
@@ -211,11 +225,17 @@ user! {
         act::context_menu(file.is_some(), at);
     }
 
-    /// A row of the folder before or after this one, in the view of columns.
-    fn side_row(p: usize, after: bool, row: usize, twice: bool) {
+    /// The menu that a key asks for.
+    fn keys_menu(p: usize, at: At) {
+        enter_pane(p);
+        act::context_menu(!app().tab().chosen().is_empty(), at);
+    }
+
+    /// A row of a folder beside this one, in the view of columns. `column`: which of `Pane::before`; None: `Pane::after`.
+    fn side_row(p: usize, column: Option<usize>, row: usize, twice: bool) {
         enter_pane(p);
         if !twice {
-            app().tab().open_beside(after, row);
+            app().tab().open_beside(column, row);
         }
     }
 
@@ -349,6 +369,11 @@ user! {
         app().bottom.button(id, at);
     }
 
+    /// What happens when all transfers are done: the nth of the choices.
+    fn then(n: usize) {
+        app().bottom.then(n);
+    }
+
     /// A button of a transfer.
     fn job(i: usize, id: &str, at: At) {
         app().bottom.job(i, id, at);
@@ -387,7 +412,7 @@ user! {
 
     /// This window has the keyboard now, or the main one (""), where they are windows of their own.
     fn front(sheet: &str) {
-        app().sheets.front(sheet);
+        app().sheets.activate(sheet);
     }
 
     /// It is being typed.
@@ -601,6 +626,18 @@ user! {
             None => list_key(key, held),
         }
     }
+
+    /// The same where the keyboard is on something beside the files that moves it by the arrow keys and Tab itself.
+    fn key_beside(key: Option<&str>, held: Held) -> bool {
+        let Some(key) = key else { return false };
+        match app().sheets.top() {
+            Some(o) => sheet_key(&o, key, held),
+            None => match key {
+                "Escape" | "F10" | "Menu" => list_key(key, held),
+                _ => shortcut(key, held),
+            },
+        }
+    }
 }
 
 /// The keys as a shortcut. A sign like "?" has its Shift in it.
@@ -635,21 +672,42 @@ fn sheet_key(o: &Rc<Open>, key: &str, held: Held) -> bool {
     true
 }
 
+fn shortcut(key: &str, held: Held) -> bool {
+    let id = written(key, held).and_then(|s| act::with_shortcut(&s));
+    id.iter().for_each(|id| act::run(id));
+    id.is_some()
+}
+
 fn list_key(key: &str, held: Held) -> bool {
     let a = app();
     let t = a.tab();
     if key == "Space" && held.none() && t.toggle_current() {
         return true;
     }
-    if let Some(id) = written(key, held).and_then(|s| act::with_shortcut(&s)) {
-        act::run(&id);
+    if shortcut(key, held) {
         return true;
-    }
-    if !held.none() {
-        return false;
     }
     let mode = ViewMode::of(&t.view.borrow().mode);
     let line = if mode == ViewMode::Icons { a.pane().per_line() } else { 1 };
+    if !held.none() {
+        // GTK: with Control the keyboard moves alone (and Control+Space selects there).
+        let by = match key {
+            "Up" => -line,
+            "Down" => line,
+            "Left" if mode == ViewMode::Icons => -1,
+            "Right" if mode == ViewMode::Icons => 1,
+            "PgUp" => -a.pane().page() * line,
+            "PgDown" => a.pane().page() * line,
+            "Home" => -FAR,
+            "End" => FAR,
+            _ => return false,
+        };
+        let alone = crate::front() == Front::Gtk && held.ctrl && !(held.alt || held.meta || held.shift);
+        if alone {
+            t.walk(by);
+        }
+        return alone;
+    }
     match key {
         // Where there is no other line of icons, Qt stays.
         "Up" if crate::qt() && line > 1 && t.current() < line as usize => {}
@@ -658,6 +716,8 @@ fn list_key(key: &str, held: Held) -> bool {
         "Down" => t.step(line, held.shift),
         "Left" if mode == ViewMode::Icons => t.step(-1, held.shift),
         "Right" if mode == ViewMode::Icons => t.step(1, held.shift),
+        // GTK leaves these keys to the window.
+        "Left" | "Right" if mode == ViewMode::Columns && crate::front() == Front::Gtk => return false,
         "Left" if mode == ViewMode::Columns => t.browser.up(),
         "Right" if mode == ViewMode::Columns => {
             if t.entry(t.current()).is_some_and(|e| e.is_dir) {
@@ -681,7 +741,7 @@ fn list_key(key: &str, held: Held) -> bool {
             if a.screen().is_mac() {
                 return false;
             }
-            if settings::peek(|s| s.toolbar.menu_bar) {
+            if crate::act::menu_bar() {
                 a.screen().open_menu_bar();
             } else {
                 bars::tool_pressed("menu", 8.0, 40.0);

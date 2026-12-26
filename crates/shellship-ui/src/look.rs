@@ -7,7 +7,7 @@ use shellship_model::settings;
 use shellship_model::theme::{self, Rgb};
 
 pub use shellship_model::arrange::{new_tab, program_icon};
-pub use shellship_model::icons::{LINES, path, svg};
+pub use shellship_model::icons::{LINES, WIDTH, path, svg};
 pub use shellship_model::layout::{highest, unit};
 
 /// The pictures of files, which have colours of their own. Each version has them as files.
@@ -21,6 +21,35 @@ pub const FILES: &[&str] = &[
 pub fn folder(r: u8, g: u8, b: u8) -> String {
     let part = |v: u8| f32::from(v) / 255.0;
     theme::folder_svg(Rgb(part(r), part(g), part(b)))
+}
+
+/// The colours of the theme by the names that a style sheet uses.
+#[must_use]
+pub fn variables() -> Vec<(&'static str, String)> {
+    settings::peek(theme::variables)
+}
+
+/// The theme is the one that the system has now.
+#[must_use]
+pub fn follows_system() -> bool {
+    settings::peek(|s| s.theme == "system")
+}
+
+/// The picture of a folder in an icon theme of its own, and where that is, if the user has given folders another colour.
+#[must_use]
+pub fn folder_icon() -> Option<(String, std::path::PathBuf)> {
+    theme::folder_icon_file(settings::peek(|s| theme::palette(s).1["folder"]))
+}
+
+/// The buttons of the toolbar have the pictures of the desktop.
+#[must_use]
+pub fn desktop_icons() -> bool {
+    settings::peek(|s| s.toolbar.desktop_icons)
+}
+
+/// What the program says about itself.
+pub mod about {
+    pub use shellship_model::about::{AUTHOR, COPYRIGHT, HOME, NAME, VERSION, WHAT};
 }
 
 /// The bars of the window are its title bar.
@@ -66,13 +95,14 @@ pub fn listen(f: impl Fn(Change) + 'static) {
 /// The icon of a place, of a job or of a page of the settings, which the model names as the desktops do.
 #[must_use]
 pub(crate) fn of(desktop: &str) -> Cow<'static, str> {
-    if crate::qt() {
+    // GTK and Qt have the desktop's pictures.
+    if !crate::desktop() {
         return desktop.to_string().into();
     }
-    own(desktop).into()
+    line(desktop).into()
 }
 
-fn own(desktop: &str) -> &'static str {
+fn line(desktop: &str) -> &'static str {
     match desktop {
         "user-home-symbolic" => "home",
         "user-desktop-symbolic" => "desktop",
@@ -111,11 +141,11 @@ mod tests {
     #[test]
     fn every_place_has_a_picture() {
         for desktop in ["user-home", "folder", "folder-remote", "view-dual", "network-server", "dialog-password", "computer", "user-trash", "drive-harddisk"] {
-            let name = own(&format!("{desktop}-symbolic"));
+            let name = line(&format!("{desktop}-symbolic"));
             assert!(path(name).is_some(), "{desktop}: {name}");
         }
         for p in shellship_model::options::PAGES {
-            assert!(p.id == "files" || own(p.icons.0) != "folder-line", "{}", p.icons.0);
+            assert!(p.id == "files" || line(p.icons.0) != "folder-line", "{}", p.icons.0);
         }
     }
 }

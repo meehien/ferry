@@ -6376,13 +6376,10 @@ dependencies = [
 name = "shellship-app"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "glib-build-tools",
  "gtk4",
  "libadwaita",
- "shellship-core",
- "shellship-model",
- "tokio",
+ "shellship-ui",
 ]
 
 [[package]]

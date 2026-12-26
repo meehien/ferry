@@ -14,10 +14,10 @@
 namespace {
 
 // A space or a line has no icon: it is drawn as it looks on the toolbar.
-QIcon iconOf(const QString &name) {
-    const bool line = name == QLatin1String("separator"), wide = name == QLatin1String("flex-space");
-    if (!line && !wide && name != QLatin1String("space"))
-        return look::tool(name);
+QIcon iconOf(const bridge::Tool &t) {
+    if (t.kind == bridge::ToolKind::Button || t.kind == bridge::ToolKind::Search)
+        return look::tool(t.icon);
+    const bool line = t.kind == bridge::ToolKind::Separator, wide = t.kind == bridge::ToolKind::Flexible;
     QPixmap pm(48, 24);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
@@ -58,24 +58,25 @@ Chips::Chips(QByteArray row, const QByteArray &among, bool ordered, QWidget *par
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        if (const QModelIndex i = indexAt(pos); i.isValid())
-            bridge::user_row_button(id(i.row()), QByteArrayLiteral("more"), MainWindow::at(viewport(), pos));
+        if (const QListWidgetItem *i = itemAt(pos))
+            bridge::user_row_button(id(i), QByteArrayLiteral("more"), MainWindow::at(viewport(), pos));
     });
-    connect(this, &QListWidget::itemActivated, this, [this](QListWidgetItem *i) { bridge::user_row_button(id(indexFromItem(i).row()), QByteArrayLiteral("open"), {}); });
+    connect(this, &QListWidget::itemActivated, this, [this](QListWidgetItem *i) { bridge::user_row_button(id(i), QByteArrayLiteral("open"), {}); });
 }
 
-void Chips::show(const bridge::List<bridge::Line> &lines) {
-    while (count() > int(lines.size))
+void Chips::show(const bridge::List<bridge::Tool> &tools) {
+    while (count() > int(tools.size))
         delete takeItem(count() - 1);
     int n = 0;
-    for (const bridge::Line &l : lines) {
+    for (const bridge::Tool &t : tools) {
         QListWidgetItem *i = item(n++);
         if (!i)
             i = new QListWidgetItem(this);
-        i->setText(l.cells.begin()[0]);
-        i->setIcon(iconOf(l.icon));
-        i->setToolTip(l.tip);
-        i->setData(Qt::ForegroundRole, l.mark == bridge::Mark::Dim ? QVariant(palette().color(QPalette::Disabled, QPalette::Text)) : QVariant());
+        i->setData(Qt::UserRole, t.id.bytes());
+        i->setText(t.label);
+        i->setIcon(iconOf(t));
+        i->setToolTip(t.tip);
+        i->setData(Qt::ForegroundRole, t.on ? QVariant(palette().color(QPalette::Disabled, QPalette::Text)) : QVariant());
     }
     fit();
 }
@@ -98,7 +99,7 @@ QStringList Chips::mimeTypes() const { return {m_mime}; }
 QMimeData *Chips::mimeData(const QList<QListWidgetItem *> &items) const {
     auto *d = new QMimeData();
     if (!items.isEmpty())
-        d->setData(m_mime, id(indexFromItem(items.first()).row()));
+        d->setData(m_mime, id(items.first()));
     return d;
 }
 
@@ -130,7 +131,9 @@ void Chips::dropEvent(QDropEvent *e) {
     mark(-1);
     if (!e->mimeData()->hasFormat(m_mime))
         return e->ignore();
-    const QByteArray to = id(indexAtPointer(e->position().toPoint())), from = e->mimeData()->data(m_mime);
+    // Behind the last one: into the list itself.
+    const QListWidgetItem *at = item(indexAtPointer(e->position().toPoint()));
+    const QByteArray to = at ? id(at) : m_row, from = e->mimeData()->data(m_mime);
     e->setDropAction(Qt::CopyAction);
     e->accept();
     // After the drag has ended: it still has the item.

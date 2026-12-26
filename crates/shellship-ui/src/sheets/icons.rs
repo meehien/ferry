@@ -6,6 +6,7 @@ use std::rc::Rc;
 use shellship_model::signs;
 
 use crate::app::{SHEETS, app};
+use crate::for_gtk;
 use crate::sheet::{At, Row, RowKind, Sheet, View, btn, sign};
 
 struct Window {
@@ -38,7 +39,8 @@ impl Sheet for Window {
             rows,
             find: Some(("Search icons".into(), search)),
             left: vec![btn("default", "Use Default Icon").when(!self.now.is_empty())],
-            right: vec![btn("close", "Cancel")],
+            // GTK: a click beside it closes it.
+            right: for_gtk(Vec::new(), vec![btn("close", "Cancel")]),
             ..View::default()
         }
     }

@@ -1,11 +1,9 @@
-//! The measures of all windows, from the font and the screen (layout.rs of
-//! shellship-model). No window has numbers of its own.
+//! The measures of all windows, from the font. No window has numbers of its own.
 
 use std::cell::Cell;
 
 use adw::prelude::*;
-use shellship_model::layout;
-use gtk::{gdk, pango};
+use gtk::pango;
 
 thread_local! {
     /// Width of a character and height of a line of the present font.
@@ -34,24 +32,12 @@ pub fn follow_font() {
 
 /// The space between things that belong together, times `n`; groups are two apart.
 pub fn units(n: i32) -> i32 {
-    n * layout::unit(font().1)
+    n * ((font().1 + 1) / 3).max(4)
 }
 
 /// Between the parts of one thing, as a name and the line below it.
 pub fn half() -> i32 {
     units(1) / 2
-}
-
-/// Escape in the search field of a window: what is typed goes first, then the window.
-pub fn escape(search: &gtk::SearchEntry, dialog: &adw::Dialog) {
-    let dialog = dialog.downgrade();
-    search.connect_stop_search(move |s| {
-        if !s.text().is_empty() {
-            s.set_text("");
-        } else if let Some(d) = dialog.upgrade() {
-            d.close();
-        }
-    });
 }
 
 /// The width of this many characters.
@@ -64,29 +50,20 @@ pub fn lines(n: i32) -> i32 {
     n * font().1
 }
 
-pub trait Window {
-    fn set_size(&self, width: i32, height: Option<i32>);
+/// A character and a line of the font.
+pub fn measure() -> (i32, i32) {
+    font()
 }
 
-impl Window for adw::Dialog {
-    fn set_size(&self, width: i32, height: Option<i32>) {
-        self.set_content_width(width);
-        self.set_content_height(height.unwrap_or(-1));
-    }
+/// This place of `w` as shellship-ui knows places: in the window.
+pub fn at(w: &impl IsA<gtk::Widget>, x: f64, y: f64) -> (f32, f32) {
+    let there = w.root().and_then(|r| w.compute_point(&r, &gtk::graphene::Point::new(x as f32, y as f32)));
+    there.map_or((x as f32, y as f32), |p| (p.x(), p.y()))
 }
 
-impl Window for adw::Window {
-    fn set_size(&self, width: i32, height: Option<i32>) {
-        self.set_default_size(width, height.unwrap_or(-1));
-    }
-}
-
-/// The size of a window by its name in layout.rs of shellship-model.
-pub fn size(window: &impl Window, name: &str) {
-    let monitors = gdk::Display::default().map(|d| d.monitors());
-    let room = monitors.iter().flat_map(|m| m.iter::<gdk::Monitor>()).flatten().map(|m| (m.geometry().width(), m.geometry().height())).max().unwrap_or((1280, 800));
-    let (w, h) = layout::window(name, font().0, font().1, room);
-    window.set_size(w, (h > 0).then_some(h));
+/// Where the menu of a button opens: at its lower corner.
+pub fn below(w: &impl IsA<gtk::Widget>) -> (f32, f32) {
+    at(w, 0.0, f64::from(w.height()))
 }
 
 /// Things one below the other, `gap` units apart.
@@ -99,9 +76,9 @@ pub fn line(gap: i32) -> gtk::Box {
     gtk::Box::builder().spacing(units(gap)).build()
 }
 
-/// The text of a button that opens a menu is not above its menu.
-pub fn quiet(b: &gtk::MenuButton) {
-    b.connect_active_notify(|b| b.set_has_tooltip(!b.is_active() && b.tooltip_text().is_some()));
+/// Give or take a class.
+pub fn class(w: &impl IsA<gtk::Widget>, name: &str, on: bool) {
+    if on { w.add_css_class(name) } else { w.remove_css_class(name) }
 }
 
 /// The rare thing to know that nobody can guess: a small sign, the text appears

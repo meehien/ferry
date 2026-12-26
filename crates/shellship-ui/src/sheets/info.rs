@@ -10,6 +10,7 @@ use shellship_model::properties::{self, COLUMNS, Form, MODE_HELP, ROWS, Sheet as
 use shellship_model::vfs::{FileEntry, Location};
 
 use crate::app::{SHEETS, app};
+use crate::{Front, desktop, for_gtk, front, qt};
 use crate::sheet::{At, Row, RowKind, Sheet, View, btn};
 use crate::draw::{Cell as Tick, Form as Layout};
 
@@ -42,6 +43,10 @@ pub fn open() {
     }
     let w = Rc::new(Window { title, facts, size: RefCell::new("Counting…".into()), found: RefCell::default(), form: RefCell::default(), applying: Cell::new(false), rights: Cell::new(false) });
     super::show(w.clone(), "");
+    if front() == Front::Gtk {
+        // It keeps the height that it has before the owner and the permissions are known.
+        app().render();
+    }
     w.load(dir, entries);
 }
 
@@ -99,7 +104,7 @@ impl Window {
 }
 
 fn tick(label: &str, on: bool, part: bool, tip: &str) -> Tick {
-    Tick { label: label.into(), on, part, tip: tip.into() }
+    Tick { label: label.into(), on, part, tip: tip.into(), enabled: true }
 }
 
 /// The boxes of the permissions, with the heads of their columns.
@@ -135,7 +140,8 @@ impl Sheet for Window {
         let (mut status, mut bad) = (String::new(), false);
         match &*self.found.borrow() {
             None => {
-                if crate::qt() && self.rights.get() {
+                // Only Qt says it in words, see `busy`.
+                if qt() && self.rights.get() {
                     status = "Reading the permissions…".into();
                 }
             }
@@ -151,13 +157,21 @@ impl Sheet for Window {
                 }
                 rows.push(Row::heading("Permissions"));
                 rows.extend(grid(&v));
-                let (kind, title) = match crate::qt() {
-                    false => (RowKind::Example, "Result"),
-                    // The same letters as in a terminal, if it is what one shows.
-                    true if v.preview.starts_with('0') => (RowKind::Example, ""),
-                    true => (RowKind::Value, ""),
-                };
-                rows.push(Row::new(kind, "result", title).value(v.preview.as_str()));
+                // Below the boxes, whose result it is. The same letters as in a terminal, if it is what one shows.
+                let numbers = v.preview.starts_with('0');
+                rows.push(match front() {
+                    Front::Desktop => Row::new(RowKind::Example, "result", "Result").value(v.preview.as_str()),
+                    _ if numbers => Row::new(for_gtk(RowKind::Note, RowKind::Example), "result", "").value(v.preview.as_str()),
+                    Front::Gtk => Row::new(RowKind::Note, "result", &v.preview),
+                    Front::Qt => Row::new(RowKind::Value, "result", "").value(v.preview.as_str()),
+                });
+                // GTK: what is to be said about it stands there, too.
+                let gtk = front() == Front::Gtk;
+                if gtk {
+                    let mut said = Row::new(RowKind::Note, "", v.problem.as_deref().or(v.warning).unwrap_or_default());
+                    (said.bad, said.warns) = (v.problem.is_some(), v.problem.is_none() && v.warning.is_some());
+                    rows.push(said);
+                }
                 rows.push(Row::new(RowKind::Text, "mode", "Change").value(f.mode.as_str()).hint("No change").help(MODE_HELP));
                 if p.has_folder() {
                     rows.push(Row::new(RowKind::Switch, "enclosed", "Apply to enclosed items").on(f.enclosed));
@@ -168,21 +182,24 @@ impl Sheet for Window {
                     }
                 }
                 (status, bad) = match (&v.problem, v.warning) {
+                    _ if gtk => Default::default(),
                     (Some(p), _) => (p.clone(), true),
                     (None, Some(w)) => (w.into(), false),
                     _ => Default::default(),
                 };
                 apply = apply.when(v.changes && v.problem.is_none() && !self.applying.get());
-                if !crate::qt() {
+                if !qt() {
                     right.push(apply.clone());
                 }
             }
         }
         // It has its place there from the start.
-        if crate::qt() {
+        if qt() {
             right.push(apply);
         }
-        View { title: self.title.clone(), form: crate::qt().then_some(Layout::Groups), rows, status, bad, busy: !crate::qt() && self.rights.get() && self.found.borrow().is_none() || !crate::qt() && self.applying.get(), right, ..View::default() }
+        // GTK's window is as high as the facts, without a line for the reading; Qt's says it in words.
+        let busy = desktop() && self.rights.get() && self.found.borrow().is_none() || !qt() && self.applying.get();
+        View { title: self.title.clone(), form: qt().then_some(Layout::Groups), rows, status, bad, busy, right, ..View::default() }
     }
 
     fn set(self: Rc<Self>, id: &str, value: &str) {

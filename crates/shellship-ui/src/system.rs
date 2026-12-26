@@ -1,5 +1,8 @@
 //! What the operating system or its desktop does, in the way of each version.
 
+pub use shellship_model::clipboard::FORMS;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -26,6 +29,17 @@ pub struct Offer {
     pub cut: bool,
 }
 
+/// A kind of files, as the desktop has it.
+#[derive(Clone)]
+pub struct FileKind {
+    /// "PNG image"
+    pub kind: String,
+    /// "image/png"
+    pub form: String,
+    /// The name of its picture. Empty: the one that ShellShip takes for it.
+    pub icon: String,
+}
+
 /// What the clipboard has in a form, by the form's name.
 pub type Forms = Box<dyn Fn(&str) -> Option<String>>;
 
@@ -37,11 +51,15 @@ pub trait System: Send + Sync {
 
     /// The disks: where each is, and its name.
     fn devices(&self) -> Vec<(PathBuf, String)>;
+    /// It can be taken away.
+    fn is_removable(&self, _device: &Path) -> bool {
+        false
+    }
     /// With the program that the system has for it.
     fn open(&self, path: &Path) -> Result<(), String>;
     fn trash(&self, path: &Path) -> Result<(), String>;
-    /// The icon and the kind of a file, as the desktop has them. `local`: it is on this computer. None: ours.
-    fn file_kind(&self, _name: &str, _local: Option<&Path>) -> Option<(String, String)> {
+    /// What the desktop knows of a file with this name. `local`: it is on this computer. None: ours.
+    fn file_kind(&self, _name: &str, _local: Option<&Path>) -> Option<FileKind> {
         None
     }
     /// The programs that can open files with these names, the best first, then all others. None: there are desktop
@@ -50,6 +68,10 @@ pub trait System: Send + Sync {
 
     /// The name of the store for passwords in a sentence: "the keychain".
     fn store(&self) -> &'static str;
+    /// It is there.
+    fn keeps_secrets(&self) -> bool {
+        true
+    }
     fn secret(&self, owner: &Owner) -> Option<String>;
     /// An empty one is removed.
     fn keep_secret(&self, owner: &Owner, secret: &str) -> Result<(), String>;
@@ -68,6 +90,13 @@ pub trait System: Send + Sync {
     fn choose(&self, title: &str, folder: bool, from: Option<&Path>) -> LocalFuture<Option<PathBuf>>;
     /// Let the user choose where a new file goes.
     fn save(&self, title: &str, name: &str) -> LocalFuture<Option<PathBuf>>;
+    /// The same for files of one kind, by its name and its ending, where the window can show those alone.
+    fn choose_kind(&self, title: &str, _kind: (&str, &str)) -> LocalFuture<Option<PathBuf>> {
+        self.choose(title, false, None)
+    }
+    fn save_kind(&self, title: &str, name: &str, _kind: (&str, &str)) -> LocalFuture<Option<PathBuf>> {
+        self.save(title, name)
+    }
 }
 
 static SYSTEM: OnceLock<&'static dyn System> = OnceLock::new();
@@ -81,13 +110,30 @@ pub(crate) fn system() -> &'static dyn System {
     *SYSTEM.get().expect("shellship_ui::start was not called")
 }
 
+/// So many files keep what the desktop said about them.
+const KINDS: usize = 1000;
+
+thread_local! {
+    /// By the path on this computer, or by the name alone. The rows that are on the screen are made again with each key.
+    static KNOWN: RefCell<HashMap<PathBuf, Option<FileKind>>> = RefCell::default();
+}
+
+/// The files, or the pictures of the desktop, can be others now.
+pub(crate) fn forget_kinds() {
+    KNOWN.take();
+}
+
 /// The unit tests have no system.
-pub(crate) fn file_kind(name: &str, folder: Option<&Location>) -> Option<(String, String)> {
-    let local = match folder {
-        Some(Location::Local(dir)) => Some(dir.join(name)),
-        _ => None,
-    };
-    SYSTEM.get()?.file_kind(name, local.as_deref())
+pub(crate) fn file_kind(name: &str, folder: Option<&Location>) -> Option<FileKind> {
+    let system = SYSTEM.get()?;
+    let local = if let Some(Location::Local(dir)) = folder { Some(dir.join(name)) } else { None };
+    let key = local.clone().unwrap_or_else(|| name.into());
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() >= KINDS && !known.contains_key(&key) {
+            known.clear();
+        }
+        known.entry(key).or_insert_with(|| system.file_kind(name, local.as_deref())).clone()
+    })
 }
 
 /// The one text that names an owner, for a store that finds by a name.

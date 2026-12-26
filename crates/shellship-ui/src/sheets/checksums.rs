@@ -8,6 +8,7 @@ use shellship_model::checksums::{Kind, Sheet as Sums};
 
 use crate::app::{SHEETS, app};
 use crate::draw::{Form, Mark};
+use crate::{Front, front, qt};
 use crate::sheet::{At, Col, Line, Row, RowKind, Sheet, View, btn, col, sign};
 
 struct Window {
@@ -27,6 +28,11 @@ pub fn open() {
     }
 }
 
+/// GTK has the sums below the names, so that they are never cut; the others have columns for them.
+fn below_names() -> bool {
+    front() == Front::Gtk
+}
+
 impl Window {
     fn start(&self, kind: Kind) {
         self.sums.calculate(kind, || app().change(SHEETS));
@@ -39,18 +45,19 @@ impl Sheet for Window {
     }
 
     fn view(&self) -> View {
-        let two = self.size() == "checksums-two";
+        let places = self.sums.places();
         let mut columns = vec![col("Name", 1.0)];
-        columns.extend(self.sums.places().into_iter().flatten().map(|p| Col { title: p, part: 2.0, mono: true, ..Col::default() }));
+        columns.extend(places.iter().flatten().map(|p| Col { title: p.clone(), part: 2.0, mono: true, ..Col::default() }));
         let kinds = Kind::ALL.iter().map(|k| (k.label().to_string(), k.label().to_string())).collect();
         let answer = self.sums.compare(&self.expected.borrow());
-        if crate::qt() {
+        // A form with the names of the fields beside them, what they say below the table, and a column for the result.
+        if qt() {
             // As wide as 26 characters; the sums get the rest.
+            let two = places.iter().all(Option::is_some);
             columns[0].part = if two { 0.65 } else { 0.7 };
             if two {
                 columns.push(Col { icon: true, ..col("Result", 0.0) });
             }
-            let kind = Row::new(RowKind::Choice, "kind", if crate::qt() { "&Checksum" } else { "Checksum" }).choices(kinds).value(self.sums.kind().label());
             let mut below = vec![
                 Row::new(RowKind::Note, "status", "").value(self.sums.status()),
                 Row { mono: true, ..Row::new(RowKind::Line, "expected", "Sum to compare with").hint("Paste a sum to compare with").value(self.expected.borrow().as_str()) },
@@ -60,7 +67,7 @@ impl Sheet for Window {
             return View {
                 title: self.sums.title(),
                 form: Some(Form::Fields),
-                rows: vec![kind],
+                rows: vec![Row::new(RowKind::Choice, "kind", "&Checksum").choices(kinds).value(self.sums.kind().label())],
                 below,
                 columns,
                 count: self.sums.rows().len(),
@@ -70,7 +77,7 @@ impl Sheet for Window {
                 ..View::default()
             };
         }
-        View {
+        let v = View {
             title: self.sums.title(),
             rows: vec![
                 Row::new(RowKind::Choice, "kind", "Kind").choices(kinds).value(self.sums.kind().label()),
@@ -83,7 +90,16 @@ impl Sheet for Window {
             left: vec![sign("copy", "copy", "Copy All")],
             right: vec![btn("close", "Close")],
             ..View::default()
+        };
+        if !below_names() {
+            return v;
         }
+        let mut v = View { columns: vec![Col { mono: true, ..col("", 1.0) }], tall: true, right: v.left, left: Vec::new(), ..v };
+        v.rows[0].title.clear();
+        if let [Some(a), Some(b)] = &places {
+            v.heading = format!("First: {a}\nSecond: {b}");
+        }
+        v
     }
 
     fn line(&self, n: usize) -> Line {
@@ -94,9 +110,16 @@ impl Sheet for Window {
             Some(false) => ("warning", Mark::Problem, "Different"),
             None => ("shellship-file", Mark::Usual, ""),
         };
-        let mut cells = vec![r.name.clone()];
-        cells.extend(self.sums.places().iter().zip(&r.sums).filter(|(p, _)| p.is_some()).map(|(_, s)| s.text().to_string()));
-        if crate::qt() {
+        let places = self.sums.places();
+        let sums = places.iter().zip(&r.sums).filter(|(p, _)| p.is_some()).map(|(_, s)| s.text().to_string());
+        if below_names() {
+            let sums = sums.filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+            let icon = if icon == "shellship-file" { "text-x-generic-symbolic" } else { icon };
+            return Line { cells: vec![r.name.clone()], detail: sums, icon: icon.into(), mark, tip: tip.into(), ..Line::blank() };
+        }
+        let mut cells: Vec<_> = std::iter::once(r.name.clone()).chain(sums).collect();
+        // It says it in words.
+        if qt() {
             let (word, icon) = r.same().map_or(("", ""), |same| if same { ("Same", "emblem-ok-symbolic") } else { ("Different", "data-warning") });
             cells.push(word.into());
             return Line { cells, icon: icon.into(), ..Line::blank() };
@@ -123,7 +146,7 @@ impl Sheet for Window {
 
     fn menu(self: Rc<Self>, lines: &[usize]) -> Vec<crate::menu::Item> {
         let Some(line) = lines.first().map(|n| self.line(*n)) else { return Vec::new() };
-        let sums = line.cells.into_iter().skip(1).filter(|c| !c.is_empty()).collect::<Vec<_>>().join("\n");
+        let sums = line.cells.into_iter().skip(1).chain([line.detail]).filter(|c| !c.is_empty()).collect::<Vec<_>>().join("\n");
         vec![crate::menu::Item::new("Copy", move || crate::files::copy_text(&sums))]
     }
 

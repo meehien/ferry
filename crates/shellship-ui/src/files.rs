@@ -13,13 +13,15 @@ use shellship_model::edit::{self, With};
 use shellship_model::exec::{self, spawn_local};
 use shellship_model::fileops::{self, Resolve, Start};
 use shellship_model::jobs::{self, Item, Op};
+use shellship_model::secrets::LocalFuture;
 use shellship_model::vfs::Location;
 
 use crate::app::{PANES, app};
 use crate::draw::{self, Panes};
+use crate::{Front, for_gtk, front};
 use crate::list::Tab;
 use crate::sheet::btn;
-use crate::sheets::ask::{Ask, Field, ask};
+use crate::sheets::ask::{self, Ask, Field, ask};
 use crate::sheets::tool;
 use crate::system::{Offer, system};
 
@@ -32,7 +34,8 @@ pub fn to_other(is_move: bool) {
     let (src, dst) = (app().tab(), app().other().tab());
     let items = src.items();
     if items.is_empty() {
-        return toast(if is_move { "Select files or folders to move first" } else { "Select files or folders to copy first" });
+        // GTK says the same for both.
+        return toast(if is_move && front() != Front::Gtk { "Select files or folders to move first" } else { "Select files or folders to copy first" });
     }
     transfer(items, &dst.loc(), dst.all_names(), is_move, None);
 }
@@ -71,11 +74,18 @@ fn started(start: Start) {
         Start::Ask(q) => q,
     };
     spawn_local(async move {
-        let mut buttons = vec![btn("cancel", "Cancel"), btn("skip", "Skip"), btn("replace", "Replace")];
-        if q.older() {
-            buttons.push(btn("older", "Replace Older"));
+        let older = q.older().then(|| btn("older", "Replace Older"));
+        let mut buttons = vec![btn("cancel", "Cancel"), btn("skip", "Skip")];
+        if front() == Front::Gtk {
+            // What cannot be undone has the colour, and comes last.
+            buttons.push(btn("keep", "Keep Both").usual());
+            buttons.extend(older);
+            buttons.push(btn("replace", "Replace").danger());
+        } else {
+            buttons.push(btn("replace", "Replace"));
+            buttons.extend(older);
+            buttons.push(btn("keep", "Keep Both").primary());
         }
-        buttons.push(btn("keep", "Keep Both").primary());
         let answer = ask(Ask::new(&q.heading, &q.text, buttons).within("Names Already Taken", "question")).await.map(|a| a.button);
         q.answer(match answer.as_deref() {
             Some("skip") => Resolve::Skip,
@@ -108,10 +118,7 @@ pub fn delete(permanent: bool) {
     };
     spawn_local(async move {
         let yes = btn("delete", button).danger().pictured(if trash { "user-trash" } else { "edit-delete" });
-        // A question that needs no more words is the text itself.
-        let (title, text) = if text.is_empty() && !crate::qt() { (button.to_string(), title) } else { (title, text) };
-        let q = Ask::new(&title, &text, vec![btn("cancel", "Cancel"), yes]).within("Delete", "warning");
-        if ask(q).await.is_some_and(|a| a.button == "delete") {
+        if ask(Ask::sure(&title, &text, yes).within("Delete", "warning")).await.is_some_and(|a| a.button == "delete") {
             jobs::add(Op::Delete, items, None, trash);
         }
     });
@@ -262,7 +269,8 @@ pub fn open_with(files: Vec<Location>, with: With) {
 pub fn open_in_default() {
     let all = files(&app().tab());
     if all.is_empty() {
-        return toast("Select a file first");
+        // GTK says the same wherever a file is missing, also below.
+        return toast(for_gtk("Select a file to open", "Select a file first"));
     }
     open_with(all, With::DefaultApp);
 }
@@ -270,7 +278,7 @@ pub fn open_in_default() {
 pub fn edit_selected() {
     let all = files(&app().tab());
     if all.is_empty() {
-        return toast("Select a file to edit");
+        return toast(for_gtk("Select a file to open", "Select a file to edit"));
     }
     open_with(all, With::Editor);
 }
@@ -407,6 +415,7 @@ pub fn copy_as(what: &str) {
         "url" => "URL",
         _ => "Path",
     };
+    // Qt says what was copied, not how many.
     toast(&format!("{word}{} copied", if texts.len() > 1 && !crate::qt() { "s" } else { "" }));
 }
 
@@ -551,17 +560,18 @@ pub fn dropped_files(files: &[PathBuf], x: f32, y: f32, shift: bool) {
 
 /// Let the user choose where a text goes.
 pub fn save_text(title: &'static str, name: &str, text: String) {
-    save_to(title, name, move |file| std::fs::write(file, text).map_err(|e| e.to_string()));
+    // Qt's window has the title for that, and says only why.
+    let failed = move |e| ask::failed(title, &if crate::qt() { e } else { format!("Can't save the file: {e}") });
+    save_in(system().save(title, name), move |file| std::fs::write(file, text).map_err(|e| e.to_string()), failed);
 }
 
-pub fn save_to(title: &'static str, name: &str, write: impl FnOnce(&Path) -> Result<(), String> + 'static) {
-    let file = system().save(title, name);
+/// `file`: what the user chooses. `failed` says what went wrong.
+pub fn save_in(file: LocalFuture<Option<PathBuf>>, write: impl FnOnce(&Path) -> Result<(), String> + 'static, failed: impl FnOnce(String) + 'static) {
     spawn_local(async move {
         if let Some(f) = file.await
             && let Err(e) = write(&f)
         {
-            // Qt's window has the title for that, and says only why.
-            crate::sheets::ask::failed(title, &if crate::qt() { e } else { format!("Can't save the file: {e}") });
+            failed(e);
         }
     });
 }

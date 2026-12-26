@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use shellship_model::browser::{Browser, Event};
@@ -18,8 +18,8 @@ use shellship_model::{fmt, tags};
 use crate::app::{PANES, app};
 use crate::draw::{Colour, Entry};
 use crate::rows::Rows;
-use crate::system;
 use crate::words::DOCUMENT;
+use crate::{Front, for_gtk, front, system};
 
 /// A row: an entry of the folder, or one that the list adds.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,10 +38,57 @@ pub enum State {
 }
 
 /// A folder beside the one of the tab, in the view with columns.
-#[derive(Default)]
 struct Beside {
-    loc: RefCell<Option<Location>>,
+    loc: Location,
+    all: RefCell<Vec<FileEntry>>,
     rows: RefCell<Vec<FileEntry>>,
+}
+
+impl Beside {
+    fn read(loc: Location, tab: &Rc<Tab>) -> Rc<Beside> {
+        let made = Rc::new(Beside { loc, all: RefCell::default(), rows: RefCell::default() });
+        let (weak, tab) = (Rc::downgrade(&made), Rc::downgrade(tab));
+        let loc = made.loc.clone();
+        shellship_model::exec::spawn_local(async move {
+            let all = vfs::list(&loc).await.unwrap_or_default();
+            // It can be beside the list no more.
+            if let (Some(b), Some(t)) = (weak.upgrade(), tab.upgrade()) {
+                b.all.replace(all);
+                b.arrange(&t.view.borrow());
+                app().change(PANES);
+            }
+        });
+        made
+    }
+
+    fn arrange(&self, view: &View) {
+        let mut view = View { group: Group::None, ..view.clone() };
+        // GTK: these are by name, however the files are sorted.
+        if front() == Front::Gtk {
+            view.sort = "name".into();
+            view.descending = false;
+        }
+        let all = self.all.borrow();
+        let rows = arrange(&self.loc, &all, &view, &Narrow::default(), false);
+        let mut rows: Vec<FileEntry> = rows.into_iter().filter_map(|r| if let Shown::Entry(i) = r { Some(all[i].clone()) } else { None }).collect();
+        // Qt's are in the plain order of the names, folders and files alike.
+        if crate::qt() {
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        self.rows.replace(rows);
+    }
+
+    /// `on`: the one that is selected.
+    fn entries(&self, on: Option<&str>) -> Vec<Entry> {
+        // Qt's have one picture for all files.
+        let icon = |e: &FileEntry| if crate::qt() && !e.is_dir { "text-x-generic".into() } else { icon_of(e, Some(&self.loc)) };
+        self.rows.borrow().iter().map(|e| Entry { name: e.name.clone(), icon: icon(e), selected: on == Some(e.name.as_str()), ..Entry::blank() }).collect()
+    }
+}
+
+/// How many of the enclosing folders are beside the list. GTK has a wide view that is scrolled.
+fn parents() -> usize {
+    for_gtk(3, 1)
 }
 
 pub struct Tab {
@@ -68,8 +115,10 @@ pub struct Tab {
     /// Nothing is said about an empty list.
     silent: Cell<bool>,
     ahead: RefCell<TypeAhead>,
-    before: Beside,
-    after: Beside,
+    /// The enclosing folders, the nearest one last.
+    before: RefCell<Vec<Rc<Beside>>>,
+    /// The folder that is selected.
+    after: RefCell<Option<Rc<Beside>>>,
     pub lines: Rc<Rows<Entry>>,
     /// The columns that are shown now, in order.
     pub columns: RefCell<Vec<String>>,
@@ -102,16 +151,27 @@ const ENCLOSING: &str = "Enclosing Folder";
 /// The picture of an entry of `folder`: the desktop's own for a file where it has one.
 #[must_use]
 pub fn icon_of(e: &FileEntry, folder: Option<&Location>) -> String {
-    let desktop = if e.is_dir { None } else { system::file_kind(&e.name, folder) };
-    desktop.map_or_else(|| own_icon(e).into(), |(icon, _)| icon)
+    let known = if e.is_dir { None } else { system::file_kind(&e.name, folder) };
+    match known {
+        Some(k) if !k.icon.is_empty() => k.icon,
+        k => own_icon(e, k.as_ref()).into(),
+    }
 }
 
-#[must_use]
-pub fn own_icon(e: &FileEntry) -> &'static str {
+/// Ours. `known`: what the desktop says about it.
+fn own_icon(e: &FileEntry, known: Option<&system::FileKind>) -> &'static str {
     match () {
         () if e.is_parent_row() => "folder-up",
         () if e.is_dir => "folder",
-        () => shellship_model::filekind::icon(&e.name).unwrap_or(if e.executable() { "shellship-executable" } else { "shellship-file" }),
+        () => shellship_model::filekind::icon(&e.name).unwrap_or_else(|| match known.and_then(|k| k.form.split('/').next()) {
+            Some("image") => "shellship-image",
+            Some("audio") => "shellship-audio",
+            Some("video") => "shellship-video",
+            Some("font") => "shellship-font",
+            Some("text") => "shellship-text",
+            _ if e.executable() => "shellship-executable",
+            _ => "shellship-file",
+        }),
     }
 }
 
@@ -123,12 +183,25 @@ fn extension(e: &FileEntry) -> String {
 #[must_use]
 pub fn kind_of(e: &FileEntry, folder: Option<&Location>) -> String {
     if e.is_dir {
-        return if e.is_parent_row() { ENCLOSING } else { "Folder" }.into();
+        // GTK has the kind that the desktop gives it.
+        return if e.is_parent_row() && front() != Front::Gtk { ENCLOSING } else { "Folder" }.into();
     }
-    if let Some((_, kind)) = system::file_kind(&e.name, folder) {
-        return kind;
+    if let Some(known) = system::file_kind(&e.name, folder) {
+        return known.kind;
     }
-    let what = match own_icon(e) {
+    let what = match own_icon(e, None) {
+        // GTK knows a type without a name of its own by fewer pictures.
+        icon if front() == Front::Gtk => {
+            return match icon {
+                "shellship-config" => "Configuration file",
+                "shellship-code" => "Source code",
+                "shellship-text" => "Text document",
+                "shellship-log" => "Log file",
+                "shellship-executable" => "Program",
+                _ => DOCUMENT,
+            }
+            .into();
+        }
         "shellship-archive" => "archive",
         "shellship-audio" => "audio",
         "shellship-code" => "source code",
@@ -148,6 +221,17 @@ pub fn kind_of(e: &FileEntry, folder: Option<&Location>) -> String {
     };
     let ext = extension(e);
     if what.starts_with(char::is_uppercase) || ext.is_empty() { fmt_first(what) } else { format!("{} {what}", ext.to_uppercase()) }
+}
+
+/// What a file manager says about "..": those of GNOME have a size for it, too, those of KDE only the kind.
+fn up_cells(columns: &[String]) -> Vec<String> {
+    let said: &[&str] = match front() {
+        Front::Gtk => &["size", "kind"],
+        Front::Qt => &["kind"],
+        Front::Desktop => return Vec::new(),
+    };
+    let up = FileEntry::parent_row();
+    columns.iter().map(|c| if said.contains(&c.as_str()) { cell(&up, c, None) } else { String::new() }).collect()
 }
 
 fn fmt_first(s: &str) -> String {
@@ -180,6 +264,8 @@ fn cell(e: &FileEntry, column: &str, folder: Option<&Location>) -> String {
         "owner" => e.owner.clone().unwrap_or_default(),
         "group" => e.group.clone().unwrap_or_default(),
         "owner-group" => owner_group(e),
+        // The others show their dots.
+        "tags" if front() == Front::Gtk => e.tags.join(", "),
         _ => String::new(),
     }
 }
@@ -258,8 +344,8 @@ impl Tab {
                 free: Cell::new(None),
                 silent: Cell::new(false),
                 ahead: RefCell::default(),
-                before: Beside::default(),
-                after: Beside::default(),
+                before: RefCell::default(),
+                after: RefCell::default(),
                 lines: Rows::new(move |n| w.upgrade()?.row(n)),
                 columns: RefCell::default(),
                 name_width: Cell::new(0.0),
@@ -296,6 +382,7 @@ impl Tab {
                 if self.listed.borrow().as_ref() != Some(&self.loc()) {
                     self.narrow.replace(Narrow::default());
                     self.filtering.set(false);
+                    // Qt says nothing about the free space until it is known for the new folder.
                     if crate::qt() {
                         self.free.set(None);
                     }
@@ -341,13 +428,16 @@ impl Tab {
                     self.redraw();
                 }
             }
-            Event::Failed { message, .. } => {
-                self.state.replace(State::Message(message));
-                self.listed.replace(None);
-            }
+            Event::Failed { message, .. } => self.failed(message),
         }
         app().compare();
         app().change(PANES);
+    }
+
+    /// Say this in place of the list.
+    pub fn failed(&self, message: String) {
+        self.state.replace(State::Message(message));
+        self.listed.replace(None);
     }
 
     fn after_listing(self: &Rc<Self>) {
@@ -392,6 +482,7 @@ impl Tab {
             if counts != old.counts(self.loc().server().is_some()) {
                 self.browser.count_sizes(counts, false);
             }
+            self.before.borrow().iter().chain(self.after.borrow().iter()).for_each(|b| b.arrange(&self.view.borrow()));
             self.look_beside();
         }
         app().change(PANES);
@@ -399,8 +490,10 @@ impl Tab {
 
     /// Bring the entries into their order; what is selected stays so.
     pub fn arrange(&self) {
+        system::forget_kinds();
         let name = self.name_at(self.current.get());
-        let parent = settings::peek(|s| s.parent_row) && self.view.borrow().mode != "columns";
+        // GTK shows it above the columns, too.
+        let parent = settings::peek(|s| s.parent_row) && (front() == Front::Gtk || self.view.borrow().mode != "columns");
         let rows = arrange(&self.loc(), &self.browser.entries(), &self.view.borrow(), &self.narrow.borrow(), parent);
         let same = rows.len() == self.rows.borrow().len();
         self.rows.replace(rows);
@@ -451,26 +544,25 @@ impl Tab {
         }
     }
 
-    /// The desktop's lists have no empty kind.
-    fn parent_cells(&self, columns: &[String]) -> Vec<String> {
-        let kind = |c: &String| if c == "kind" { ENCLOSING.into() } else { String::new() };
-        if crate::qt() { columns.iter().map(kind).collect() } else { Vec::new() }
-    }
-
     fn row(&self, n: usize) -> Option<Entry> {
         let rows = self.rows.borrow();
+        // Qt marks no row before the user has chosen one.
         let current = n == self.current.get() && (self.picked.get() || !crate::qt());
         let columns = self.columns.borrow();
         Some(match rows.get(n)? {
             Shown::Header(h) => Entry { name: h.text(), icon: if h.open { "down" } else { "right" }.into(), header: true, open: h.open, current, ..Entry::blank() },
-            Shown::Up => Entry { name: "..".into(), icon: if crate::qt() { "go-up" } else { "folder-up" }.into(), current, selected: crate::qt() && (current || self.picked.get() && n == self.anchor.get()), tip: ENCLOSING.into(), cells: self.parent_cells(&columns), ..Entry::blank() },
+            // GTK: dim and without a tip, as it is always there. Qt: it can be selected as the others.
+            Shown::Up => Entry { name: "..".into(), icon: if crate::qt() { "go-up" } else { "folder-up" }.into(), current, selected: crate::qt() && (current || self.picked.get() && n == self.anchor.get()), dim: front() == Front::Gtk, tip: for_gtk("", ENCLOSING).into(), cells: up_cells(&columns), ..Entry::blank() },
             Shown::Entry(i) => {
                 let (entries, loc) = (self.browser.entries(), self.loc());
                 let e = entries.get(*i)?;
                 let mark = self.marks.borrow().get(&e.name).copied();
                 let long = e.name.chars().count() as f32 * app().screen().metrics().character + 44.0 > self.name_width.get();
+                // GTK shows a name that is cut by itself, so its tips say only what the row does not.
                 let tip = match mark {
+                    Some(m) if front() == Front::Gtk => m.text().into(),
                     Some(m) => format!("{}\n{}", e.name, m.text()),
+                    None if front() == Front::Gtk => if e.is_link { "Symbolic link" } else { "" }.into(),
                     None if long => e.name.clone(),
                     None => String::new(),
                 };
@@ -486,6 +578,7 @@ impl Tab {
                     open: false,
                     selected: self.selected.borrow().contains(&e.name),
                     current,
+                    // Qt's desktops show hidden files as all others.
                     dim: !crate::qt() && e.is_hidden(),
                 }
             }
@@ -534,13 +627,12 @@ impl Tab {
         self.chosen_changed();
     }
 
-    pub fn choose(&self, rows: &[usize]) {
-        self.selected.replace(rows.iter().filter_map(|r| self.name_at(*r)).collect());
-        self.chosen_changed();
-    }
-
     fn chosen_changed(&self) {
         self.redraw();
+        self.other_chosen();
+    }
+
+    fn other_chosen(&self) {
         if self.view.borrow().mode == "columns"
             && let Some(t) = app().tabs().into_iter().find(|t| std::ptr::eq(&**t, self))
         {
@@ -556,6 +648,11 @@ impl Tab {
     }
 
     fn go_to(&self, row: usize, extend: bool) {
+        // One selected row goes to another: only these differ.
+        let one = {
+            let s = self.selected.borrow();
+            if extend || s.len() > 1 { None } else { Some([Some(self.current.get()), Some(self.anchor.get()), s.iter().next().and_then(|n| self.row_of(n)), Some(row)]) }
+        };
         self.current.set(row);
         self.picked.set(true);
         if extend {
@@ -567,7 +664,11 @@ impl Tab {
             self.selected.replace(self.name_at(row).into_iter().collect());
         }
         self.scroll.set(true);
-        self.chosen_changed();
+        match one {
+            Some(rows) => rows.into_iter().flatten().collect::<BTreeSet<_>>().into_iter().for_each(|r| self.lines.changed(r)),
+            None => self.redraw(),
+        }
+        self.other_chosen();
     }
 
     /// Move with the keyboard; from a fresh list the first step selects the first row.
@@ -654,6 +755,27 @@ impl Tab {
         self.set_chosen((0..self.count()).filter_map(|r| self.name_at(r)));
     }
 
+    /// Exactly these rows, as the toolkit's own ways to select say (a frame that is drawn, a screen reader). The keyboard
+    /// stays where it is.
+    pub fn choose(&self, rows: &[usize]) {
+        self.selected.replace(rows.iter().filter_map(|r| self.name_at(*r)).collect());
+        self.chosen_changed();
+    }
+
+    /// The first file, with the keyboard.
+    pub fn first(&self) {
+        if let Some(row) = (0..self.count()).find(|r| self.name_at(*r).is_some()) {
+            self.go_to(row, false);
+        }
+    }
+
+    /// The keyboard goes there, and what is selected stays.
+    pub fn walk(&self, by: isize) {
+        self.current.set(self.current.get().saturating_add_signed(by).min(self.count().saturating_sub(1)));
+        self.scroll.set(true);
+        self.chosen_changed();
+    }
+
     pub fn invert(&self) {
         let old = self.selected.borrow().clone();
         self.set_chosen((0..self.count()).filter_map(|r| self.name_at(r)).filter(|n| !old.contains(n)));
@@ -709,7 +831,7 @@ impl Tab {
 
     // ---- the view with columns ------------------------------------------------------------------
 
-    /// Read the enclosing folder and the selected one, which stand beside this one.
+    /// Read the enclosing folders and the selected one, which stand beside this one.
     fn look_beside(self: &Rc<Self>) {
         if self.view.borrow().mode != "columns" {
             return;
@@ -719,55 +841,38 @@ impl Tab {
             [e] if e.is_dir => Some(here.join(&e.name)),
             _ => None,
         };
-        for (after, wanted) in [(false, here.parent()), (true, one)] {
-            let side = if after { &self.after } else { &self.before };
-            if *side.loc.borrow() == wanted {
-                continue;
-            }
-            side.loc.replace(wanted.clone());
-            side.rows.borrow_mut().clear();
-            let Some(wanted) = wanted else { continue };
-            let weak = Rc::downgrade(self);
-            shellship_model::exec::spawn_local(async move {
-                let list = vfs::list(&wanted).await.unwrap_or_default();
-                let Some(t) = weak.upgrade() else { return };
-                let side = if after { &t.after } else { &t.before };
-                if side.loc.borrow().as_ref() == Some(&wanted) {
-                    let view = View { group: Group::None, ..t.view.borrow().clone() };
-                    let rows = arrange(&wanted, &list, &view, &Narrow::default(), false);
-                    let mut rows: Vec<FileEntry> = rows.into_iter().filter_map(|r| if let Shown::Entry(i) = r { Some(list[i].clone()) } else { None }).collect();
-                    // Qt's columns beside the folder are in the order of the names.
-                    if crate::qt() {
-                        rows.sort_by(|a, b| a.name.cmp(&b.name));
-                    }
-                    side.rows.replace(rows);
-                    app().change(PANES);
-                }
-            });
-        }
+        let known = |loc: Location, there: &[Rc<Beside>]| there.iter().find(|b| b.loc == loc).cloned().unwrap_or_else(|| Beside::read(loc, self));
+        let mut up: Vec<_> = std::iter::successors(here.parent(), Location::parent).take(parents()).map(|loc| known(loc, &self.before.borrow())).collect();
+        up.reverse();
+        self.before.replace(up);
+        let after = one.map(|loc| known(loc, self.after.borrow().as_slice()));
+        self.after.replace(after);
     }
 
+    /// The enclosing folders, the nearest one last, and the folder that is selected.
     #[must_use]
-    pub fn beside(&self, after: bool) -> Vec<Entry> {
+    pub fn beside(&self) -> (Vec<Vec<Entry>>, Vec<Entry>) {
         if self.view.borrow().mode != "columns" {
-            return Vec::new();
+            return Default::default();
         }
-        let here = self.loc().name();
-        let side = if after { &self.after } else { &self.before };
-        let folder = side.loc.borrow();
-        // Qt's have one picture for all files.
-        let icon = |e: &FileEntry| if crate::qt() && !e.is_dir { "text-x-generic".into() } else { icon_of(e, folder.as_ref()) };
-        side.rows.borrow().iter().map(|e| Entry { name: e.name.clone(), icon: icon(e), selected: !after && e.name == here, ..Entry::blank() }).collect()
+        let before = self.before.borrow();
+        let inner = before.iter().skip(1).map(|b| b.loc.name()).chain([self.loc().name()]);
+        (before.iter().zip(inner).map(|(b, on)| b.entries(Some(&on))).collect(), self.after.borrow().iter().flat_map(|b| b.entries(None)).collect())
     }
 
-    pub fn open_beside(&self, after: bool, n: usize) {
-        let side = if after { &self.after } else { &self.before };
-        let Some(dir) = side.loc.borrow().clone() else { return };
+    /// `column`: which of the enclosing folders. None: the one that is selected.
+    pub fn open_beside(&self, column: Option<usize>, n: usize) {
+        let side = match column {
+            Some(c) => self.before.borrow().get(c).cloned(),
+            None => self.after.borrow().clone(),
+        };
+        let Some(side) = side else { return };
         let Some(e) = side.rows.borrow().get(n).cloned() else { return };
-        if !after && e.is_dir {
-            self.browser.navigate(dir.join(&e.name));
+        // GTK: a folder in the selected one is opened as well.
+        if e.is_dir && (column.is_some() || front() == Front::Gtk) {
+            self.browser.navigate(side.loc.join(&e.name));
         } else {
-            self.browser.navigate_selecting(dir, &e.name);
+            self.browser.navigate_selecting(side.loc.clone(), &e.name);
         }
     }
 
@@ -793,7 +898,8 @@ impl Tab {
         if !chosen.is_empty() {
             let known = chosen.iter().filter(|e| !e.is_dir || e.counted).map(|e| e.size).sum::<u64>();
             text += &format!(", {} selected", chosen.len());
-            if chosen.iter().any(|e| !e.is_dir || e.counted) {
+            // GTK leaves out a size of nothing.
+            if for_gtk(known > 0, chosen.iter().any(|e| !e.is_dir || e.counted)) {
                 text += &format!(" ({})", fmt::human_size(known));
             }
         }
@@ -810,17 +916,21 @@ impl Tab {
     /// What an empty list says.
     #[must_use]
     pub fn empty(&self) -> String {
-        if self.silent.get() || !self.is_listed() || self.rows.borrow().iter().any(|r| *r != Shown::Up) {
+        // GTK: only where the parent folder is not shown either.
+        let gtk = front() == Front::Gtk;
+        if self.silent.get() || !self.is_listed() || self.rows.borrow().iter().any(|r| gtk || *r != Shown::Up) {
             return String::new();
         }
+        // It is a title there.
+        let (nothing, empty) = for_gtk(("Nothing Found", "Empty Folder"), ("Nothing found", "Empty folder"));
         // For Qt what a tag leaves out is hidden, too.
         let (narrow, hidden) = if crate::qt() { (!self.narrow.borrow().text.is_empty(), self.browser.entries().len()) } else { (*self.narrow.borrow() != Narrow::default(), self.hidden()) };
         if narrow {
-            return "Nothing found\nEscape shows everything again.".into();
+            return format!("{nothing}\nEscape shows everything again.");
         }
         match hidden {
-            0 => "Empty folder".into(),
-            n => format!("Empty folder\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
+            0 => empty.into(),
+            n => format!("{empty}\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
         }
     }
 }

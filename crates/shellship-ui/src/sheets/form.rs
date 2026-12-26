@@ -72,6 +72,7 @@ impl Sheet for Window {
             title: self.fields.title.clone(),
             text: Some(self.fields.text.clone()).filter(|t| !t.is_empty()),
             rows: rows.collect(),
+            // Qt has the names of the fields beside them.
             form: crate::qt().then_some(Form::Fields),
             right: vec![btn("close", "Cancel"), self.fields.button.clone().when(problem.is_none())],
             bad: true,

@@ -1,755 +1,395 @@
-//! Main window: toolbar, sidebar, two tabbed panes, transfers, activity bar.
-//! Every toolbar button and shortcut is a window action (`win.*`).
+//! The window: what shellship-ui says is given to the parts that draw it.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
+use shellship_ui::draw::{self, Panes};
+use shellship_ui::menu::MenuRequest;
+use shellship_ui::user::{self, Held};
+use shellship_ui::{Metrics, Screen, look};
 
-use crate::layout;
-use crate::pane::{Ctx, Pane};
-use crate::settings::{self, Change, ToolbarStyle};
-use crate::vfs::Location;
-use shellship_model::afterwards::{self, Ended, Then};
-use shellship_model::favorite::Favorite;
-use shellship_model::tablook::{Look, TabOptions};
-use shellship_model::views::Group;
+use crate::bars::Bars;
+use crate::bottom::{Panel, Summed};
+use crate::menu::Menus;
+use crate::pane::{self, Pane};
+use crate::sheet::Sheets;
+use crate::side::Side;
+use crate::{layout, theme};
 
-pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
-    let window = adw::ApplicationWindow::builder()
-        .application(app)
-        .title("ShellShip")
-        .default_width(settings::get().window_size.0)
-        .default_height(settings::get().window_size.1)
-        .maximized(settings::get().window_maximized)
-        // Minimum size, required with breakpoints (see toolbar::install).
-        .width_request(layout::chars(90))
-        .height_request(layout::lines(24))
-        .build();
-
-    let toolbar = adw::ToolbarView::new();
-
-    let toasts = adw::ToastOverlay::new();
-    let ctx = Ctx::new(&toasts);
-    let s = settings::get();
-    crate::fmt::apply(&s);
-    Pane::new(&ctx);
-    Pane::new(&ctx);
-    restore_session(&ctx, &s);
-    ctx.arrange();
-
-    // The sidebar (favorites, servers, devices) is hidden by default: the
-    // window is the two panes. win.show-sidebar (F9) shows it.
-    let sidebar = crate::sidebar::build();
-    sidebar.set_visible(false);
-    let main = gtk::Paned::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .start_child(&sidebar)
-        .end_child(ctx.split())
-        .resize_start_child(false)
-        .shrink_start_child(false)
-        .position(230)
-        .css_classes(["shellship-main"])
-        .build();
-
-    // Panes on top, the transfers panel (hidden until toggled) above the activity bar.
-    let transfers = crate::transfers::dock();
-    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    main.set_vexpand(true);
-    body.append(&main);
-    body.append(&transfers);
-    toasts.set_child(Some(&body));
-    let (content, edges) = crate::toolbar::around(&toasts);
-    toolbar.set_content(Some(&content));
-    crate::toolbar::install(&window, &toolbar, edges);
-    toolbar.add_bottom_bar(&crate::transfers::activity_bar());
-    window.set_content(Some(&toolbar));
-
-    install_actions(app, &window, &ctx, sidebar.upcast_ref(), &transfers);
-    // SAFETY: read back with the same type in open_location.
-    unsafe { window.set_data("shellship-ctx", ctx.clone()) };
-    window.set_icon_name(Some("io.github.meehien.ShellShip"));
-
-    // Backspace goes up a folder; Delete deletes (Shift: permanently). Bubble
-    // phase: text fields get these keys first, and they still work when the
-    // list is hidden (empty folder, error page).
-    let keys = gtk::EventControllerKey::new();
-    let c = ctx.clone();
-    keys.connect_key_pressed(move |_, key, _, mods| {
-        use gtk::gdk::{Key, ModifierType};
-        let plain = mods.difference(ModifierType::SHIFT_MASK).is_empty();
-        match key {
-            Key::BackSpace if mods.is_empty() => {
-                if let Some(t) = c.active_tab() {
-                    t.go_up();
-                }
-            }
-            Key::Delete | Key::KP_Delete if plain => crate::fileops::delete(&c, mods.contains(ModifierType::SHIFT_MASK)),
-            _ => return glib::Propagation::Proceed,
-        }
-        glib::Propagation::Stop
-    });
-    window.add_controller(keys);
-
-    // Reload folders a finished job changed.
-    let c = Rc::downgrade(&ctx);
-    crate::jobs::on_refresh(move |loc| {
-        if let Some(c) = c.upgrade() {
-            c.refresh(loc);
-        }
-    });
-
-    let (w, c) = (window.downgrade(), Rc::downgrade(&ctx));
-    shellship_model::afterwards::listen(move |ended| {
-        if let (Some(w), Some(c)) = (w.upgrade(), c.upgrade()) {
-            all_done(&w, &c, ended);
-        }
-    });
-
-    let c = ctx.clone();
-    // Quitting: ask while transfers run (if wanted), then save the tabs and
-    // close the server connections.
-    let confirmed = Rc::new(std::cell::Cell::new(false));
-    window.connect_close_request(move |w| {
-        let question = crate::jobs::quit_question().filter(|_| settings::get().confirm_quit && !confirmed.get());
-        if let Some((heading, body)) = question {
-            let (w, confirmed) = (w.clone(), confirmed.clone());
-            glib::spawn_future_local(async move {
-                let d = adw::AlertDialog::builder().heading(heading).body(body).build();
-                d.add_responses(&[("cancel", "Keep Running"), ("quit", "Quit")]);
-                d.set_close_response("cancel");
-                if d.choose_future(Some(&w)).await == "quit" {
-                    confirmed.set(true);
-                    w.close();
-                }
-            });
-            return glib::Propagation::Stop;
-        }
-        // The window's size and maximized state, for the next start (either front end).
-        let (width, height) = w.default_size();
-        let maximized = w.is_maximized();
-        settings::update(Change::Session, |s| {
-            s.window_size = (width.clamp(400, 10000), height.clamp(300, 10000));
-            s.window_maximized = maximized;
-        });
-        let session = c.session();
-        let active = c.active_index() as u32;
-        settings::update(Change::Session, |s| {
-            s.session = session;
-            s.active_pane = active;
-        });
-        crate::jobs::quit();
-        crate::conn::close_all();
-        crate::askpass::remove_socket();
-        glib::Propagation::Proceed
-    });
-    let c = ctx.clone();
-    glib::idle_add_local_once(move || c.active_pane().focus());
-    window
+pub struct Window {
+    pub win: adw::ApplicationWindow,
+    /// All of it but the bars. The menus and what is dragged are over it.
+    over: gtk::Overlay,
+    toasts: adw::ToastOverlay,
+    toast: RefCell<Option<adw::Toast>>,
+    ghost: gtk::Label,
+    menus: Rc<Menus>,
+    pub bars: Bars,
+    side: Side,
+    main: gtk::Paned,
+    split: gtk::Paned,
+    panes: [Rc<Pane>; 2],
+    panel: Panel,
+    summed: Summed,
+    sheets: Rc<Sheets>,
+    actions: RefCell<HashMap<String, gio::SimpleAction>>,
+    share: Cell<f32>,
+    /// The parts are given their places: nobody has moved a divider.
+    placing: Cell<bool>,
+    /// Something is drawn when this event is over.
+    due: Cell<bool>,
 }
 
-/// The last transfer has ended.
-fn all_done(window: &adw::ApplicationWindow, ctx: &Rc<Ctx>, ended: &Ended) {
-    if !ended.text.is_empty() && !window.is_active() {
-        let n = gio::Notification::new("ShellShip");
-        n.set_body(Some(&ended.text));
-        if ended.failed {
-            n.set_priority(gio::NotificationPriority::High);
+thread_local! {
+    static WINDOW: RefCell<Option<Rc<Window>>> = const { RefCell::new(None) };
+}
+
+/// It exists from its first use to the end of the program.
+pub fn window() -> Rc<Window> {
+    there().expect("the window")
+}
+
+pub fn there() -> Option<Rc<Window>> {
+    WINDOW.with_borrow(Clone::clone)
+}
+
+impl Window {
+    pub fn start(app: &adw::Application) -> Rc<Window> {
+        let ((width, height), big) = look::window();
+        // The least size, which a window with breakpoints needs.
+        let win = adw::ApplicationWindow::builder().application(app).default_width(width).default_height(height).maximized(big).width_request(layout::chars(90)).height_request(layout::lines(24)).build();
+        let menus: Rc<Menus> = Rc::default();
+        let bars = Bars::new(&menus);
+        win.add_breakpoint(bars.narrow.clone());
+        let side = Side::new();
+        let panes = [0, 1].map(|n| Pane::new(n, &menus));
+        let split = gtk::Paned::builder().start_child(&panes[0].widget).end_child(&panes[1].widget).css_classes(["shellship-panes"]).build();
+        let main = gtk::Paned::builder().start_child(&side.widget).end_child(&split).resize_start_child(false).shrink_start_child(false).vexpand(true).css_classes(["shellship-main"]).build();
+        let (panel, summed) = (Panel::new(), Summed::new());
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        body.append(&main);
+        body.append(&panel.widget);
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&body));
+        toasts.set_hexpand(true);
+        let edges = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        edges.append(&bars.left);
+        edges.append(&toasts);
+        edges.append(&bars.right);
+        let ghost = gtk::Label::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).can_target(false).visible(false).css_classes(["shellship-dragged"]).build();
+        let over = gtk::Overlay::builder().child(&edges).build();
+        over.add_overlay(&ghost);
+        let all = adw::ToolbarView::builder().content(&over).build();
+        all.add_top_bar(&bars.top);
+        all.add_bottom_bar(&bars.bottom);
+        all.add_bottom_bar(&summed.widget);
+        win.set_content(Some(&all));
+        let sheets = Sheets::new(&win, &menus);
+        let w = Rc::new(Window {
+            win,
+            over,
+            toasts,
+            toast: RefCell::default(),
+            ghost,
+            menus,
+            bars,
+            side,
+            main,
+            split,
+            panes,
+            panel,
+            summed,
+            sheets,
+            actions: RefCell::default(),
+            share: Cell::new(0.5),
+            placing: Cell::default(),
+            due: Cell::default(),
+        });
+        WINDOW.set(Some(w.clone()));
+        w.dividers();
+        hear_keys(&w.win);
+        w.win.connect_is_active_notify(|w| if w.is_active() { user::front("") });
+        w.win.connect_close_request(|_| {
+            user::quit();
+            glib::Propagation::Stop
+        });
+        w
+    }
+
+    /// This one, or the one beside it that has the keyboard.
+    pub fn in_front(&self) -> gtk::Window {
+        self.sheets.top().and_then(|w| w.root()).and_downcast().unwrap_or_else(|| self.win.clone().upcast())
+    }
+
+    /// What the user does with the dividers. GTK moves them, and shellship-ui says where they may be.
+    fn dividers(&self) {
+        let last = Cell::new(0);
+        self.split.connect_max_position_notify(|_| window().place_split());
+        self.split.connect_position_notify(move |p| {
+            let w = window();
+            // It moves with the size of the window too.
+            let (most, was) = (p.max_position(), last.replace(p.max_position()));
+            if w.placing.get() || most != was || most == 0 {
+                return;
+            }
+            user::split(0.0, true);
+            user::split(p.position() as f32 - w.share.get() * most as f32, false);
+        });
+        self.main.connect_position_notify(|p| {
+            if !window().placing.get() && p.start_child().is_some_and(|c| c.is_visible()) {
+                let was = window().side.widget.width();
+                user::sidebar_width(0.0, true);
+                user::sidebar_width((p.position() - was) as f32, false);
+            }
+        });
+        let click = gtk::GestureClick::new();
+        click.connect_pressed(|g, times, x, y| {
+            let Some(p) = g.widget().and_downcast::<gtk::Paned>() else { return };
+            let at = if p.orientation() == gtk::Orientation::Vertical { y } else { x };
+            if times == 2 && (at - f64::from(p.position())).abs() <= 6.0 {
+                user::split_reset();
+            }
+        });
+        self.split.add_controller(click);
+    }
+
+    fn place_split(&self) {
+        let to = (self.split.max_position() as f32 * self.share.get()) as i32;
+        if self.split.max_position() > 0 && self.split.position() != to {
+            self.placing.set(true);
+            self.split.set_position(to);
+            self.placing.set(false);
         }
-        if let Some(app) = window.application() {
+    }
+
+    /// The actions as the desktop and the menu of the program see them, with what they are now.
+    fn actions(&self) {
+        let mut there = self.actions.borrow_mut();
+        for a in shellship_ui::actions() {
+            let (name, choice) = a.id.split_once("::").map_or((a.id, None), |(n, c)| (n, Some(c)));
+            let action = there.entry(name.into()).or_insert_with(|| {
+                let made = match (choice, a.on) {
+                    (Some(_), _) => gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &"".to_variant()),
+                    (None, Some(on)) => gio::SimpleAction::new_stateful(name, None, &on.to_variant()),
+                    (None, None) => gio::SimpleAction::new(name, None),
+                };
+                let id = name.to_string();
+                made.connect_activate(move |_, choice| match choice.and_then(|c| c.str()) {
+                    Some(c) => user::run(&format!("{id}::{c}")),
+                    None => user::run(&id),
+                });
+                self.win.add_action(&made);
+                made
+            });
+            match (choice, a.on) {
+                (Some(c), Some(true)) => action.set_state(&c.to_variant()),
+                (None, Some(on)) => action.set_state(&on.to_variant()),
+                _ => {}
+            }
+            if choice.is_none() {
+                action.set_enabled(a.enabled);
+            }
+        }
+    }
+
+    fn draw(&self) {
+        self.due.set(false);
+        shellship_ui::render();
+        self.actions();
+    }
+}
+
+/// The shortcuts of a window. An open menu and what GTK has in it have the keys before.
+pub fn hear_keys(win: &(impl IsA<gtk::Window> + IsA<gtk::Widget>)) {
+    let give = |phase, to: fn(Option<&str>, Held) -> bool| {
+        let keys = gtk::EventControllerKey::builder().propagation_phase(phase).build();
+        keys.connect_key_pressed(move |c, key, _, held| {
+            let focus = c.widget().and_then(|w| w.root()).and_then(|r| r.focus());
+            if let (Some(w), gtk::PropagationPhase::Bubble) = (there(), phase) {
+                w.sheets.flush();
+            }
+            if focus.is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some()) || !to(name(key).as_deref(), these(held)) {
+                return glib::Propagation::Proceed;
+            }
+            glib::Propagation::Stop
+        });
+        win.add_controller(keys);
+    };
+    give(gtk::PropagationPhase::Capture, user::key_first);
+    give(gtk::PropagationPhase::Bubble, user::key_beside);
+}
+
+/// A key for the list that has the keyboard. False: GTK may use it.
+pub fn key(key: gdk::Key, held: gdk::ModifierType) -> bool {
+    user::key(name(key).as_deref(), these(held))
+}
+
+/// The names that the shortcuts have. None: only a modifier, or nothing that is known.
+fn name(key: gdk::Key) -> Option<String> {
+    use gdk::Key;
+    let name = match key {
+        Key::Escape => "Escape",
+        Key::Return | Key::KP_Enter | Key::ISO_Enter => "Return",
+        Key::Tab | Key::KP_Tab => "Tab",
+        Key::ISO_Left_Tab => "Backtab",
+        Key::BackSpace => "Backspace",
+        Key::Delete | Key::KP_Delete => "Del",
+        Key::Insert | Key::KP_Insert => "Insert",
+        Key::Home | Key::KP_Home => "Home",
+        Key::End | Key::KP_End => "End",
+        Key::Page_Up | Key::KP_Page_Up => "PgUp",
+        Key::Page_Down | Key::KP_Page_Down => "PgDown",
+        Key::Up | Key::KP_Up => "Up",
+        Key::Down | Key::KP_Down => "Down",
+        Key::Left | Key::KP_Left => "Left",
+        Key::Right | Key::KP_Right => "Right",
+        Key::space | Key::KP_Space => "Space",
+        Key::Menu => "Menu",
+        Key::Pause => "Pause",
+        _ => {
+            let own = key.name().filter(|n| n.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok()));
+            return own.map(Into::into).or_else(|| key.to_unicode().filter(|c| !c.is_control()).map(String::from));
+        }
+    };
+    Some(name.into())
+}
+
+fn these(held: gdk::ModifierType) -> Held {
+    let has = |m| held.contains(m);
+    Held { ctrl: has(gdk::ModifierType::CONTROL_MASK), alt: has(gdk::ModifierType::ALT_MASK), shift: has(gdk::ModifierType::SHIFT_MASK), meta: has(gdk::ModifierType::SUPER_MASK) || has(gdk::ModifierType::META_MASK) }
+}
+
+impl Screen for Window {
+    fn layout(&self, l: &draw::Layout) {
+        self.placing.set(true);
+        self.side.widget.set_visible(l.sidebar);
+        self.main.set_position(l.sidebar_width as i32);
+        self.split.set_orientation(if l.panes == Panes::Stacked { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        for (n, p) in self.panes.iter().enumerate() {
+            p.widget.set_visible(l.panes != Panes::One || n == l.active);
+        }
+        self.placing.set(false);
+        self.share.set(l.share);
+        self.place_split();
+        self.panel.widget.set_reveal_child(l.bottom);
+    }
+    fn pane(&self, n: usize, p: &draw::Pane, s: &draw::Spot) {
+        self.panes[n].show(p, s);
+    }
+    fn tools(&self, b: &draw::Bars) {
+        self.bars.show(b);
+    }
+    fn places(&self, all: &[draw::Place]) {
+        self.side.show(all);
+    }
+    fn bottom(&self, b: &draw::Bottom) {
+        self.panel.show(b);
+    }
+    fn summary(&self, s: &draw::Summary) {
+        self.summed.show(s);
+    }
+    fn sheets(&self, all: &[Rc<draw::Sheet>]) {
+        self.sheets.show(all);
+    }
+    fn theme(&self, t: &draw::Theme) {
+        theme::apply(t);
+        for p in &self.panes {
+            p.colours(t);
+        }
+    }
+    fn caption(&self, text: &str) {
+        self.win.set_title(Some(text));
+    }
+
+    /// shellship-ui says when its time is over.
+    fn toast(&self, text: &str) {
+        if let Some(t) = self.toast.take() {
+            t.dismiss();
+        }
+        if text.is_empty() {
+            return;
+        }
+        let t = adw::Toast::builder().title(glib::markup_escape_text(text)).timeout(0).build();
+        self.sheets.toasts().unwrap_or_else(|| self.toasts.clone()).add_toast(t.clone());
+        self.toast.replace(Some(t));
+    }
+    fn focus(&self) {
+        if let Some(p) = self.panes.iter().find(|p| p.is_active()) {
+            p.focus();
+        }
+    }
+    fn drag(&self, d: Option<&draw::Drag>) {
+        self.ghost.set_visible(d.is_some());
+        if let Some(d) = d {
+            let (_, top, ..) = place(&self.over, &self.win);
+            self.ghost.set_label(&d.drag_text);
+            self.ghost.set_margin_start((d.drag_x as i32 + layout::units(2)).max(0));
+            self.ghost.set_margin_top((d.drag_y - top) as i32 + layout::units(2));
+        }
+    }
+
+    fn menu(&self, m: MenuRequest) {
+        self.menus.open(&m, &self.sheets.top().unwrap_or_else(|| self.over.clone().upcast()));
+    }
+    fn close_menus(&self) {
+        self.menus.close();
+    }
+    fn open_menu_bar(&self) {
+        self.bars.open_menu();
+    }
+
+    /// Everything that one event changes is drawn once, before the next picture.
+    fn redraw(&self) {
+        if !self.due.replace(true) {
+            glib::source::idle_add_local_full(glib::Priority::HIGH_IDLE, || {
+                window().draw();
+                glib::ControlFlow::Break
+            });
+        }
+    }
+    fn attention(&self, text: &str) {
+        if let Some(app) = self.win.application().filter(|_| !self.win.is_active()) {
+            let n = gio::Notification::new(&glib::application_name().unwrap_or_default());
+            n.set_body(Some(text));
             app.send_notification(Some("transfers"), &n);
         }
     }
-    if ended.then == Then::Disconnect {
-        for s in crate::conn::online() {
-            ctx.disconnect(&s);
-        }
+    fn quit(&self) {
+        self.win.destroy();
+        WINDOW.take();
     }
-    if !ended.then.waits() {
-        return;
+
+    fn metrics(&self) -> Metrics {
+        let (character, line) = layout::measure();
+        Metrics { character: character as f32, letter: character as f32, line: line as f32, unit: layout::units(1) as f32, bar: 0.0, head: 0.0, tile: pane::TILE, title: 0.0 }
     }
-    let (then, w, c) = (ended.then, window.clone(), ctx.clone());
-    glib::spawn_future_local(async move {
-        let (heading, body, now) = then.question(afterwards::SECONDS);
-        let d = adw::AlertDialog::new(Some(&heading), Some(&body));
-        d.add_responses(&[("cancel", "Cancel"), ("now", now)]);
-        d.set_close_response("cancel");
-        let left = std::cell::Cell::new(afterwards::SECONDS);
-        let weak = d.downgrade();
-        let timer = glib::timeout_add_seconds_local(1, move || {
-            let Some(d) = weak.upgrade() else { return glib::ControlFlow::Continue };
-            left.set(left.get().saturating_sub(1));
-            d.set_body(&then.question(left.get()).1);
-            if left.get() == 0 {
-                // As if "now" was pressed.
-                d.emit_by_name::<()>("response", &[&"now"]);
-                d.force_close();
-                return glib::ControlFlow::Continue;
-            }
-            glib::ControlFlow::Continue
-        });
-        let answer = d.choose_future(Some(&w)).await;
-        timer.remove();
-        if answer == "now"
-            && let Err(e) = afterwards::power(then).await
-        {
-            c.toast(&e);
-        }
-    });
-}
-
-/// Tabs from the last run, or the home folder in both panes.
-fn restore_session(ctx: &Rc<Ctx>, s: &settings::Settings) {
-    for i in 0..2 {
-        let pane = ctx.pane(i);
-        let (tabs, selected) = if s.restore_session { s.session.get(i).cloned().unwrap_or_default() } else { Default::default() };
-        if !pane.open_stored(&tabs) {
-            pane.open_tab(Location::home());
-            continue;
-        }
-        if selected < pane.view.n_pages() as u32 {
-            pane.view.set_selected_page(&pane.view.nth_page(selected as i32));
-        }
+    fn room(&self) -> (f32, f32) {
+        let (w, h) = (self.win.width(), self.win.height());
+        if w > 0 { (w as f32, h as f32) } else { (self.win.default_width() as f32, self.win.default_height() as f32) }
     }
-    ctx.activate(s.active_pane as usize);
-}
-
-fn toggle_action(name: &str, initial: bool, on_change: impl Fn(bool) + 'static) -> gio::SimpleAction {
-    let a = gio::SimpleAction::new_stateful(name, None, &initial.to_variant());
-    a.connect_change_state(move |a, v| {
-        if let Some(v) = v.and_then(|v| v.get::<bool>()) {
-            a.set_state(&v.to_variant());
-            on_change(v);
-        }
-    });
-    a
-}
-
-/// A plain action that runs `f` with the window state.
-fn add(window: &adw::ApplicationWindow, ctx: &Rc<Ctx>, name: &str, f: impl Fn(&Rc<Ctx>) + 'static) {
-    let a = gio::SimpleAction::new(name, None);
-    let c = ctx.clone();
-    a.connect_activate(move |_, _| f(&c));
-    window.add_action(&a);
-}
-
-fn with_tab(f: impl Fn(&Rc<crate::pane::Tab>) + 'static) -> impl Fn(&Rc<Ctx>) + 'static {
-    move |c: &Rc<Ctx>| {
-        if let Some(t) = c.active_tab() {
-            f(&t);
-        }
+    /// libadwaita keeps its dialogs inside the window.
+    fn sheet_room(&self) -> (f32, f32) {
+        (self.room().0, f32::from(u16::MAX))
+    }
+    fn area(&self) -> (f32, f32, f32, f32) {
+        place(&self.split, &self.win)
+    }
+    fn is_maximized(&self) -> bool {
+        self.win.is_maximized()
+    }
+    fn is_mac(&self) -> bool {
+        false
+    }
+    fn can_draw(&self, file: &Path) -> bool {
+        gdk::Texture::from_filename(file).is_ok()
     }
 }
 
-fn install_actions(app: &adw::Application, window: &adw::ApplicationWindow, ctx: &Rc<Ctx>, sidebar: &gtk::Widget, transfers: &gtk::Revealer) {
-    let s = sidebar.clone();
-    window.add_action(&toggle_action("show-sidebar", false, move |v| s.set_visible(v)));
-    let t = transfers.clone();
-    // Shown at once when the last run left some.
-    let left = !crate::jobs::jobs().is_empty();
-    transfers.set_reveal_child(left);
-    window.add_action(&toggle_action("show-transfers", left, move |v| t.set_reveal_child(v)));
-    let c = ctx.clone();
-    let hidden = toggle_action("show-hidden", true, move |on| c.change_view(|v| v.show_hidden = on));
-    window.add_action(&hidden);
-    // How the active tab's folder is shown (shellship_model::views).
-    let choice = |name: &str, change: fn(&Rc<Ctx>, &str)| {
-        let a = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &"".to_variant());
-        let c = ctx.clone();
-        a.connect_change_state(move |_, v| {
-            if let Some(v) = v.and_then(|v| v.str()) {
-                change(&c, v);
-            }
-        });
-        window.add_action(&a);
-        a
-    };
-    let mode = choice("view-mode", |c, id| c.change_view(|v| v.mode = id.into()));
-    let group = choice("group-by", |c, id| c.change_view(|v| v.group = Group::parse(id)));
-    let sort = choice("sort-by", |c, id| {
-        if let Some(t) = c.active_tab() {
-            t.sort_by(id, t.view().descending);
-        }
-    });
-    let order = choice("sort-order", |c, id| {
-        if let Some(t) = c.active_tab() {
-            t.sort_by(&t.view().sort, id == "descending");
-        }
-    });
-    let pinned = toggle_action("pin-tab", false, {
-        let c = ctx.clone();
-        move |on| {
-            if let Some(t) = c.active_tab() {
-                t.set_tab_look(Look { pinned: on, ..t.tab_look() });
-            }
-        }
-    });
-    window.add_action(&pinned);
-    // What the search field has.
-    let narrow = gio::SimpleAction::new_stateful("narrow", Some(glib::VariantTy::STRING), &"".to_variant());
-    let c = ctx.clone();
-    narrow.connect_change_state(move |_, v| {
-        if let (Some(t), Some(text)) = (c.active_tab(), v.and_then(|v| v.str())) {
-            t.set_filter(text);
-        }
-    });
-    window.add_action(&narrow);
-    let weak = Rc::downgrade(ctx);
-    ctx.follow(move |v, tab| {
-        if let Some(t) = weak.upgrade().and_then(|c| c.active_tab()) {
-            narrow.set_state(&t.filter().to_variant());
-        }
-        pinned.set_state(&tab.pinned.to_variant());
-        hidden.set_state(&v.show_hidden.to_variant());
-        for (a, now) in [(&mode, v.mode.as_str()), (&group, v.group.id()), (&sort, &v.sort), (&order, if v.descending { "descending" } else { "ascending" })] {
-            a.set_state(&now.to_variant());
-        }
-    });
-    let w = window.clone();
-    add(window, ctx, "view-options", with_tab(move |t| crate::viewoptions::dialog(t).present(Some(&w))));
-
-    let status = toggle_action("show-status-bar", settings::get().status_bar, |on| {
-        if settings::get().status_bar != on {
-            settings::update(Change::Layout, |s| s.status_bar = on);
-        }
-    });
-    window.add_action(&status);
-
-    // Where the panes are.
-    let layout = choice("panes", |_, id| {
-        if settings::get().panes != id {
-            settings::update(Change::Layout, |s| s.panes = id.into());
-        }
-    });
-    layout.set_state(&settings::get().panes.to_variant());
-    settings::listen(move |change| {
-        if change == Change::Layout {
-            layout.set_state(&settings::get().panes.to_variant());
-            status.set_state(&settings::get().status_bar.to_variant());
-        }
-        true
-    });
-    add(window, ctx, "swap-panes", |c| c.swap());
-    let c = ctx.clone();
-    window.add_action(&toggle_action("mark-differences", false, move |on| c.mark_differences(on)));
-    add(window, ctx, "filter", with_tab(|t| t.toggle_filter()));
-
-    // Toolbar label style, shared by the right-click menu and the settings.
-    let style = gio::SimpleAction::new_stateful("toolbar-style", Some(glib::VariantTy::STRING), &settings::get().toolbar.style.id().to_variant());
-    style.connect_change_state(|a, v| {
-        if let Some(id) = v.and_then(|v| v.str().map(String::from)) {
-            a.set_state(&id.to_variant());
-            let want = ToolbarStyle::parse(&id);
-            if settings::get().toolbar.style != want {
-                settings::update(Change::Toolbar, |s| s.toolbar.set_style(want));
-            }
-        }
-    });
-    let weak = style.downgrade();
-    settings::listen(move |change| {
-        let Some(a) = weak.upgrade() else { return false };
-        if change == Change::Toolbar {
-            a.set_state(&settings::get().toolbar.style.id().to_variant());
-        }
-        true
-    });
-    window.add_action(&style);
-
-    // Which bars there are, and where the toolbar is.
-    let on = |id: &'static str, option: &'static str| {
-        let now = move || shellship_model::options::get(option).unwrap_or_default();
-        let a = toggle_action(id, now() == "true", move |on| drop(shellship_model::options::set(option, if on { "true" } else { "false" })));
-        window.add_action(&a);
-        let weak = a.downgrade();
-        settings::listen(move |change| {
-            let Some(a) = weak.upgrade() else { return false };
-            if change == Change::Toolbar {
-                a.set_state(&(now() == "true").to_variant());
-            }
-            true
-        });
-    };
-    on("show-toolbar", "toolbar-shown");
-    on("show-menu-bar", "gtk-menu-bar");
-    let place = gio::SimpleAction::new_stateful("toolbar-position", Some(glib::VariantTy::STRING), &settings::get().toolbar.position.to_variant());
-    place.connect_change_state(|_, v| {
-        if let Some(id) = v.and_then(|v| v.str()) {
-            settings::update(Change::Toolbar, |s| {
-                s.toolbar.position = id.into();
-                s.toolbar.visible = true;
-            });
-        }
-    });
-    let weak = place.downgrade();
-    settings::listen(move |change| {
-        let Some(a) = weak.upgrade() else { return false };
-        if change == Change::Toolbar {
-            a.set_state(&settings::get().toolbar.position.to_variant());
-        }
-        true
-    });
-    window.add_action(&place);
-
-    // Navigation.
-    add(window, ctx, "back", with_tab(|t| t.go_back()));
-    add(window, ctx, "forward", with_tab(|t| t.go_forward()));
-    add(window, ctx, "go-up", with_tab(|t| t.go_up()));
-    add(window, ctx, "reload", with_tab(|t| t.reload_now()));
-    add(window, ctx, "go-home", with_tab(|t| t.navigate(Location::home())));
-    add(window, ctx, "close-tab", |c| c.active_pane().close_current());
-    add(window, ctx, "close-other-tabs", |c| c.active_pane().close_others());
-    for name in ["new-tab", "duplicate-tab"] {
-        add(window, ctx, name, |c| {
-            if let Some(t) = c.active_tab() {
-                let loc = t.loc.borrow().clone();
-                c.active_pane().open_tab_as(Look { pinned: false, ..t.tab_look() }, loc);
-            }
-        });
-    }
-    add(window, ctx, "tab-options", |c| {
-        if let Some(t) = c.active_tab() {
-            let loc = t.loc.borrow().clone();
-            crate::toolwin::present(c, TabOptions::open(&loc, t.tab_look(), move |look| t.set_tab_look(look)));
-        }
-    });
-    add(window, ctx, "tab-to-other", |c| {
-        if let Some(t) = c.active_tab() {
-            let loc = t.loc.borrow().clone();
-            c.other().open_tab(loc);
-        }
-    });
-    // The selected folders, or this one.
-    add(window, ctx, "open-in-new-tab", |c| {
-        for to in folders(c) {
-            c.active_pane().open_tab(to);
-        }
-    });
-    add(window, ctx, "open-in-other", |c| {
-        let mut all = folders(c).into_iter();
-        if let (Some(to), Some(t)) = (all.next(), c.other().current()) {
-            t.navigate(to);
-        }
-        for to in all {
-            c.other().open_tab(to);
-        }
-    });
-    // Also a favorite with a folder for each pane. From the tab bar's "+": always a new tab.
-    for (name, new_tab) in [("open-location", false), ("open-location-tab", true)] {
-        let open = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
-        let c = ctx.clone();
-        open.connect_activate(move |_, v| {
-            if let Some(id) = v.and_then(|v| v.str()) {
-                c.go_to(id, new_tab);
-            }
-        });
-        window.add_action(&open);
-    }
-
-    // Servers.
-    let w = window.clone();
-    add(window, ctx, "connect", move |c| crate::connect::quick(c).present(Some(&w)));
-    let w = window.clone();
-    add(window, ctx, "manage-connections", move |c| crate::connect::dialog(c, None).present(Some(&w)));
-    let w = window.clone();
-    add(window, ctx, "connection-settings", move |c| match c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
-        Some(s) => crate::connect::dialog(c, Some(&s.label())).present(Some(&w)),
-        None => c.toast("This tab is not on a server"),
-    });
-    let w = window.clone();
-    add(window, ctx, "server-information", move |c| match c.active_tab().and_then(|t| t.loc.borrow().server().cloned()) {
-        Some(s) => crate::serverinfo::dialog(s).present(Some(&w)),
-        None => c.toast("This tab is not on a server"),
-    });
-    let edit = gio::SimpleAction::new("edit-connection", Some(glib::VariantTy::STRING));
-    let (w, c) = (window.clone(), ctx.clone());
-    edit.connect_activate(move |_, v| {
-        if let Some(label) = v.and_then(|v| v.str()) {
-            crate::connect::dialog(&c, Some(label)).present(Some(&w));
-        }
-    });
-    window.add_action(&edit);
-    add(window, ctx, "disconnect", |c| {
-        let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
-        match server {
-            Some(s) => c.disconnect(&s),
-            None => c.toast("This tab is not on a server"),
-        }
-    });
-
-    // Favorites.
-    add(window, ctx, "add-favorite", |c| {
-        let shown = |n: usize| c.pane(n).current().map(|t| t.loc.borrow().clone());
-        if let (Some(l), Some(r)) = (shown(0), shown(1)) {
-            crate::toolwin::present(c, Favorite::add([&l, &r], c.active_index()));
-        }
-    });
-    for (name, edit) in [("remove-favorite", false), ("edit-favorite", true)] {
-        let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
-        let c = ctx.clone();
-        a.connect_activate(move |_, v| {
-            let Some(id) = v.and_then(|v| v.str()) else { return };
-            if !edit {
-                crate::favorites::remove(id);
-            } else if let Some(f) = Favorite::edit(id) {
-                crate::toolwin::present(&c, f);
-            }
-        });
-        window.add_action(&a);
-    }
-
-    // Dialogs.
-    let w = window.clone();
-    add(window, ctx, "preferences", move |ctx| crate::prefs::dialog(ctx, None).present(Some(&w)));
-    let w = window.clone();
-    add(window, ctx, "edit-commands", move |ctx| crate::prefs::dialog(ctx, Some("commands")).present(Some(&w)));
-    let command = gio::SimpleAction::new("run-command", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    command.connect_activate(move |_, v| {
-        if let Some(id) = v.and_then(|v| v.str()) {
-            crate::edit::run_command(&c, id);
-        }
-    });
-    window.add_action(&command);
-    let w = window.clone();
-    add(window, ctx, "customize-toolbar", move |_| crate::toolbar::customize_dialog().present(Some(&w)));
-    let w = window.clone();
-    add(window, ctx, "about", move |_| {
-        use shellship_model::about;
-        adw::AboutDialog::builder()
-            .application_name("ShellShip")
-            .application_icon("io.github.meehien.ShellShip")
-            .version(about::VERSION)
-            .comments(about::WHAT)
-            .developer_name(about::AUTHOR)
-            .copyright(about::COPYRIGHT)
-            .website(about::HOME)
-            .license_type(gtk::License::Gpl30)
-            .build()
-            .present(Some(&w));
-    });
-
-    // File operations.
-    add(window, ctx, "copy-to-other", |c| crate::fileops::copy_to_other(c, false));
-    add(window, ctx, "copy-with-options", crate::fileops::copy_with_options);
-    add(window, ctx, "move-to-other", |c| crate::fileops::copy_to_other(c, true));
-    add(window, ctx, "copy-to", |c| crate::fileops::copy_to(c, false));
-    add(window, ctx, "move-to", |c| crate::fileops::copy_to(c, true));
-    add(window, ctx, "open-with", crate::fileops::open_with);
-    add(window, ctx, "delete", |c| crate::fileops::delete(c, false));
-    add(window, ctx, "new-folder", crate::fileops::new_folder);
-    add(window, ctx, "rename", crate::fileops::rename);
-    add(window, ctx, "duplicate", crate::fileops::duplicate);
-    add(window, ctx, "new-file", crate::fileops::new_file);
-    add(window, ctx, "new-folder-with", crate::fileops::new_folder_with);
-    add(window, ctx, "new-link", crate::fileops::new_link);
-    add(window, ctx, "change-link", crate::fileops::change_link);
-    add(window, ctx, "show-original", crate::fileops::show_original);
-    add(window, ctx, "find", |c| {
-        if let Some(t) = c.active_tab() {
-            crate::toolwin::present(c, shellship_model::finder::Finder::open(&t.loc.borrow()));
-        }
-    });
-    add(window, ctx, "compare", crate::fileops::compare);
-    add(window, ctx, "compress", crate::fileops::compress);
-    add(window, ctx, "extract", crate::fileops::extract);
-    add(window, ctx, "clipboard-copy", |c| crate::fileops::to_clipboard(c, false));
-    add(window, ctx, "clipboard-cut", |c| crate::fileops::to_clipboard(c, true));
-    add(window, ctx, "clipboard-paste", crate::fileops::paste);
-
-    // Terminal and editor.
-    add(window, ctx, "terminal", |c| {
-        let Some(t) = c.active_tab() else { return };
-        let loc = t.loc.borrow().clone();
-        if let Err(e) = crate::terminal::open(&loc) {
-            c.toast(&e);
-        }
-    });
-    for (name, with) in [("edit", crate::edit::With::Editor), ("open-default", crate::edit::With::DefaultApp)] {
-        add(window, ctx, name, move |c| {
-            let Some(t) = c.active_tab() else { return };
-            let files: Vec<_> = t.selected_entries().into_iter().filter(|e| !e.is_dir).collect();
-            if files.is_empty() {
-                c.toast("Select a file to open");
-                return;
-            }
-            let dir = t.loc.borrow().clone();
-            crate::edit::open(c, files.iter().map(|f| dir.join(&f.name)).collect(), with.clone());
-        });
-    }
-    add(window, ctx, "open-vscode", |c| {
-        if let Some(t) = c.active_tab() {
-            let loc = t.loc.borrow().clone();
-            crate::edit::open_folder_in_vscode(c, &loc);
-        }
-    });
-
-    // SSH keys.
-    for what in ["ssh-keys", "new-key", "import-key", "known-hosts"] {
-        let w = window.clone();
-        add(window, ctx, what, move |c| {
-            let server = c.active_tab().and_then(|t| t.loc.borrow().server().cloned());
-            crate::keysui::dialog(server, what).present(Some(&w));
-        });
-    }
-    let w = window.clone();
-    add(window, ctx, "key-settings", move |ctx| crate::prefs::dialog(ctx, Some("keys")).present(Some(&w)));
-
-    // M5: compare and sync, info, and helpers for the context menu.
-    add(window, ctx, "sync", |c| {
-        let (Some(l), Some(r), Some(t)) = (c.pane(0).current(), c.pane(1).current(), c.active_tab()) else { return };
-        let selected = t.selected_entries().into_iter().map(|e| e.name).collect();
-        let (l, r) = (l.loc.borrow().clone(), r.loc.borrow().clone());
-        crate::toolwin::present(c, shellship_model::sync::Sync::open(&l, &r, selected));
-    });
-    add(window, ctx, "saved", |c| crate::toolwin::present(c, shellship_model::saved::Saved::open()));
-    add(window, ctx, "get-info", crate::info::dialog);
-    add(window, ctx, "checksums", crate::checksums::dialog);
-    add(window, ctx, "open-selected", with_tab(|t| t.open_selected()));
-    add(window, ctx, "copy-path", |c| {
-        let Some(t) = c.active_tab() else { return };
-        let dir = t.loc.borrow().clone();
-        let sel = t.selected_entries();
-        let text = if sel.is_empty() { dir.display() } else { sel.iter().map(|e| dir.join(&e.name).display()).collect::<Vec<_>>().join("\n") };
-        gtk::gdk::Display::default().expect("display").clipboard().set_text(&text);
-        c.toast(if sel.len() > 1 { "Paths copied" } else { "Path copied" });
-    });
-    add(window, ctx, "copy-name", |c| {
-        let Some(t) = c.active_tab() else { return };
-        let mut names: Vec<_> = t.selected_entries().into_iter().map(|e| e.name).collect();
-        if names.is_empty() {
-            names.push(t.loc.borrow().name());
-        }
-        gtk::gdk::Display::default().expect("display").clipboard().set_text(&names.join("\n"));
-        c.toast(if names.len() > 1 { "Names copied" } else { "Name copied" });
-    });
-    add(window, ctx, "copy-url", |c| {
-        let Some(t) = c.active_tab() else { return };
-        let dir = t.loc.borrow().clone();
-        let mut urls: Vec<_> = t.selected_entries().iter().map(|e| dir.join(&e.name).uri()).collect();
-        if urls.is_empty() {
-            urls.push(dir.uri());
-        }
-        gtk::gdk::Display::default().expect("display").clipboard().set_text(&urls.join("\n"));
-        c.toast(if urls.len() > 1 { "URLs copied" } else { "URL copied" });
-    });
-    let c = ctx.clone();
-    window.add_action(&toggle_action("sync-browsing", false, move |v| {
-        c.sync_browsing.set(v);
-        c.toast(if v { "Sync Browsing on: entering a folder in one pane enters it in the other" } else { "Sync Browsing off" });
-    }));
-    // Tags.
-    let toggle_tag = gio::SimpleAction::new("toggle-tag", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    toggle_tag.connect_activate(move |_, v| {
-        let (Some(tag), Some(t)) = (v.and_then(|v| v.str().map(String::from)), c.active_tab()) else { return };
-        let dir = t.loc.borrow().clone();
-        let Location::Local(base) = dir else {
-            c.toast("Tags are for local files (servers keep no tags over SFTP)");
-            return;
-        };
-        let paths: Vec<std::path::PathBuf> = t.selected_entries().iter().map(|e| base.join(&e.name)).collect();
-        match crate::tags::toggle(&paths, &tag) {
-            Ok(_) => t.reload(),
-            Err(e) => c.toast(&format!("Can't tag: {e}")),
-        }
-    });
-    window.add_action(&toggle_tag);
-    let filter_tag = gio::SimpleAction::new("filter-tag", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    filter_tag.connect_activate(move |_, v| {
-        let tag = v.and_then(|v| v.str().map(String::from));
-        let same = c.active_tab().is_some_and(|t| t.narrow.borrow().tag == tag);
-        let label = tag.as_deref().and_then(|t| crate::tags::COLOURS.iter().find(|(id, _)| *id == t)).map(|(_, l)| *l).unwrap_or("");
-        if same || tag.is_none() {
-            c.set_tag_filter(None);
-            c.toast("Showing all items");
-        } else {
-            c.set_tag_filter(tag.clone());
-            c.toast(&format!("Showing only items tagged {label}. Click the tag again to show all."));
-        }
-    });
-    window.add_action(&filter_tag);
-
-    // Preview, Quick Open, Select by Pattern, workspaces.
-    add(window, ctx, "preview", crate::preview::preview);
-    add(window, ctx, "quick-open", |c| crate::quickopen::open(c, ""));
-    add(window, ctx, "focus-pane", with_tab(|t| t.focus()));
-    let named = gio::SimpleAction::new("find-named", Some(glib::VariantTy::STRING));
-    let c = ctx.clone();
-    named.connect_activate(move |_, v| {
-        if let (Some(t), Some(name)) = (c.active_tab(), v.and_then(|v| v.str())) {
-            crate::toolwin::present(&c, shellship_model::finder::Finder::named(&t.loc.borrow(), name));
-        }
-    });
-    window.add_action(&named);
-    add(window, ctx, "quick-select", crate::quickopen::quick_select);
-    add(window, ctx, "select-all", with_tab(|t| t.select_all()));
-    add(window, ctx, "delete-permanently", |c| crate::fileops::delete(c, true));
-    add(window, ctx, "select-invert", with_tab(|t| t.invert_selection()));
-    add(window, ctx, "workspaces", crate::workspaces::dialog);
-    let w = window.clone();
-    add(window, ctx, "show-log", move |_| crate::logwin::show(&w));
-    let w = window.clone();
-    add(window, ctx, "quit", move |_| w.close());
-    let w = window.clone();
-    add(window, ctx, "shortcuts", move |c| crate::shortcuts::dialog(c).present(Some(&w)));
-
-
-    crate::actions::follow_keys(app);
-    crate::commands::install_shortcuts(app);
-}
-
-/// The selected folders of the active tab, or its own.
-fn folders(ctx: &Rc<Ctx>) -> Vec<Location> {
-    let Some(t) = ctx.active_tab() else { return Vec::new() };
-    let here = t.loc.borrow().clone();
-    let all: Vec<Location> = t.selected_entries().iter().filter(|e| e.is_dir).map(|e| here.join(&e.name)).collect();
-    if all.is_empty() { vec![here] } else { all }
-}
-
-/// What divides the two panes.
-pub fn panes() -> gtk::Paned {
-    let split = gtk::Paned::builder().resize_start_child(true).resize_end_child(true).css_classes(["shellship-panes"]).build();
-    equal_split(&split);
-    split
-}
-
-/// Two equal panes are the default view: split 50/50 once the window has its
-/// size, re-centre on a double-click on the divider, and snap to the middle
-/// when dragged near it. The same when they come to be one above the other.
-fn equal_split(split: &gtk::Paned) {
-    let done = Rc::new(std::cell::Cell::new(None));
-    split.connect_notify_local(Some("max-position"), move |p, _| {
-        if done.get() != Some(p.orientation()) && p.max_position() > 0 {
-            done.set(Some(p.orientation()));
-            p.set_position(p.max_position() / 2);
-        }
-    });
-    let click = gtk::GestureClick::new();
-    click.connect_pressed(|gesture, n, x, y| {
-        let Some(p) = gesture.widget().and_downcast::<gtk::Paned>() else { return };
-        // Only the handle area: within a few pixels of the current position.
-        let at = if p.orientation() == gtk::Orientation::Vertical { y } else { x };
-        if n == 2 && (at - p.position() as f64).abs() <= 6.0 {
-            p.set_position(p.max_position() / 2);
-        }
-    });
-    split.add_controller(click);
-    // Dragged near the middle: snap to it.
-    split.connect_position_notify(|p| {
-        let mid = p.max_position() / 2;
-        if p.max_position() > 0 && p.position() != mid && (p.position() - mid).abs() < 28 {
-            p.set_position(mid);
-        }
-    });
-}
-
-
-/// Open `loc` in a new tab of the active pane (command line, D-Bus, Open With).
-pub fn open_location(window: &adw::ApplicationWindow, loc: Location) {
-    // SAFETY: set in build() with this type.
-    if let Some(ctx) = unsafe { window.data::<Rc<Ctx>>("shellship-ctx") } {
-        let ctx = unsafe { ctx.as_ref() }.clone();
-        ctx.active_pane().open_tab(loc);
-    }
+/// Where it is in the window: x, y, width and height.
+fn place(w: &impl IsA<gtk::Widget>, win: &adw::ApplicationWindow) -> (f32, f32, f32, f32) {
+    w.compute_bounds(win).map_or((0.0, 0.0, 0.0, 0.0), |b| (b.x(), b.y(), b.width(), b.height()))
 }

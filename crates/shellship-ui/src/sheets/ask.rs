@@ -5,11 +5,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use shellship_model::exec::after;
+use shellship_model::exec;
 use tokio::sync::oneshot;
 
 use crate::app::{SHEETS, app};
 use crate::draw::BtnKind;
+use crate::desktop;
 use crate::sheet::{At, Btn, Row, RowKind, Sheet, View, btn};
 
 /// What is wrong with the text, if that is to be said, and whether it will do.
@@ -29,25 +30,32 @@ pub struct Ask {
     pub text: String,
     /// To be read letter by letter and copied.
     pub code: String,
+    /// More of it, for those who want to see it.
+    pub more: String,
     pub icon: &'static str,
     /// What its window is called where a question has one of its own; the title is said in it. None: the title is that name.
     window: Option<String>,
     /// There: the title is said like the rest.
     short: bool,
-    /// There: Return gives the answer that changes nothing.
-    calm: bool,
-    /// There: it keeps nobody from what the text asks for, and goes by itself.
+    /// It keeps nobody from what the text asks for, and goes by itself.
     passes: bool,
     pub field: Option<Field>,
     pub tick: Option<(String, bool)>,
-    /// The one that Enter presses is "primary" or "danger".
+    /// The one that Enter presses is "usual", "primary" or "danger".
     pub buttons: Vec<Btn>,
 }
 
 impl Ask {
     #[must_use]
     pub fn new(title: &str, text: &str, buttons: Vec<Btn>) -> Ask {
-        Ask { title: title.into(), text: text.into(), code: String::new(), icon: "", window: None, short: false, calm: false, passes: false, field: None, tick: None, buttons }
+        Ask { title: title.into(), text: text.into(), code: String::new(), more: String::new(), icon: "", window: None, short: false, passes: false, field: None, tick: None, buttons }
+    }
+
+    /// Yes or no. A question that needs no more words is the text itself. GTK and Qt have it as the heading.
+    #[must_use]
+    pub fn sure(title: &str, text: &str, yes: Btn) -> Ask {
+        let (title, text) = if text.is_empty() && desktop() { (yes.label.to_string(), title) } else { (title.to_string(), text) };
+        Ask::new(&title, text, vec![btn("cancel", "Cancel"), yes])
     }
 
     /// Qt has questions in windows of their own, with a name and a picture.
@@ -66,12 +74,13 @@ impl Ask {
     }
     #[must_use]
     pub fn passing(mut self) -> Ask {
-        self.passes = self.window.is_some();
+        self.passes = true;
         self
     }
+    /// Qt: Return gives the answer that changes nothing.
     #[must_use]
     pub fn calm(mut self) -> Ask {
-        self.calm = self.window.is_some();
+        self.buttons[0].usual |= crate::qt();
         self
     }
 }
@@ -94,7 +103,8 @@ impl Sheet for Question {
     }
 
     fn beside(&self) -> bool {
-        self.ask.borrow().passes
+        // In GTK it is a dialog as the others.
+        self.ask.borrow().passes && crate::qt()
     }
 
     fn view(&self) -> View {
@@ -110,8 +120,8 @@ impl Sheet for Question {
             r.part = f.part;
             rows.push(r);
         }
-        if !q.code.is_empty() {
-            rows.push(Row::new(RowKind::Code, "code", &q.title).value(q.code.as_str()));
+        if !q.code.is_empty() || !q.more.is_empty() {
+            rows.push(Row { detail: q.more.clone(), ..Row::new(RowKind::Code, "code", &q.title).value(q.code.as_str()) });
         }
         if let Some((label, on)) = &q.tick {
             rows.push(Row::new(RowKind::Tick, "tick", label).on(*on));
@@ -123,7 +133,6 @@ impl Sheet for Question {
             Some(w) if q.short => (w.clone(), String::new(), if *w == q.title { q.text.clone() } else { format!("{}\n\n{}", q.title, q.text).trim().to_string() }),
             Some(w) => (w.clone(), q.title.clone(), q.text.clone()),
         };
-        let usual = |(n, b): (usize, &Btn)| if n == 0 && q.calm { b.clone().primary() } else { b.clone().when(b.enabled && (good || !strong(b))) };
         View {
             title,
             heading,
@@ -132,7 +141,7 @@ impl Sheet for Question {
             rows,
             bad: problem.is_some(),
             status: problem.unwrap_or_default(),
-            right: q.buttons.iter().enumerate().map(usual).collect(),
+            right: q.buttons.iter().map(|b| b.clone().when(b.enabled && (good || !strong(b)))).collect(),
             ..View::default()
         }
     }
@@ -179,22 +188,19 @@ pub async fn ask(q: Ask) -> Option<Answer> {
     let sheet = Rc::new(Question { ask: RefCell::new(q), tell: RefCell::new(Some(tell)) });
     if passes {
         let gone = Rc::downgrade(&sheet);
-        after(Duration::from_secs(20), move || if let Some(s) = gone.upgrade() { app().sheets.close_this(&s) });
+        exec::after(Duration::from_secs(20), move || if let Some(s) = gone.upgrade() { app().sheets.close_this(&s) });
     }
     let open = app().sheets.open(sheet);
     if focus {
         open.focus("text");
     }
-    drop(open);
     hear.await.ok()
 }
 
 /// Yes or no. `window` and `icon`: see [`Ask::within`].
 pub async fn sure((window, icon): (&str, &'static str), title: &str, text: &str, yes: Btn) -> bool {
     let id = yes.id.to_string();
-    // A question that needs no more words is the text itself.
-    let (title, text) = if text.is_empty() && !crate::qt() { (yes.label.to_string(), title) } else { (title.to_string(), text) };
-    ask(Ask::new(&title, text, vec![btn("cancel", "Cancel"), yes]).within(window, icon).short().calm()).await.is_some_and(|a| a.button == id)
+    ask(Ask::sure(title, text, yes).within(window, icon).short().calm()).await.is_some_and(|a| a.button == id)
 }
 
 impl Btn {
@@ -214,7 +220,7 @@ pub fn failed(what: &str, why: &str) {
         return app().toast(why);
     }
     let q = Ask::new(why, "", vec![btn("ok", "OK").primary()]).within(what, "warning").short();
-    shellship_model::exec::spawn_local(async move {
+    exec::spawn_local(async move {
         ask(q).await;
     });
 }
@@ -223,7 +229,7 @@ pub fn failed(what: &str, why: &str) {
 #[cfg(feature = "shots")]
 pub fn say(title: &str, text: &str) {
     let q = Ask::new(title, text, vec![btn("ok", "OK").primary()]);
-    shellship_model::exec::spawn_local(async move {
+    exec::spawn_local(async move {
         ask(q).await;
     });
 }

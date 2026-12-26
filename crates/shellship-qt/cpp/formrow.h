@@ -62,6 +62,7 @@ private:
     void code(const bridge::Row &row);
     void note(const bridge::Row &row);
     void buttons(const bridge::Row &row);
+    void stated(const bridge::Row &row);
     void item(const bridge::Row &row);
     void cells(const bridge::Row &row);
     void signs(const bridge::Row &row);

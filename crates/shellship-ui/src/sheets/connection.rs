@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use shellship_model::conn::Status;
 use shellship_model::exec::spawn_local;
 use shellship_model::settings;
 use shellship_model::sites::{self, Editor, Line, Saved};
@@ -11,9 +12,10 @@ use shellship_model::vfs::Location;
 use shellship_model::{conn, siteimport};
 
 use crate::app::{SHEETS, SIDE, app};
+use crate::{Front, desktop, for_gtk, front, qt};
 use crate::menu::Item;
 use crate::system::system;
-use crate::draw::Fold;
+use crate::draw::{Fold, Stand};
 use crate::sheet::{At, Row, Sheet, Side, View, btn, sign};
 use crate::sheets::ask::{Ask, ask, sure};
 
@@ -71,9 +73,14 @@ impl Sheet for Quick {
     fn size(&self) -> &'static str {
         "answer"
     }
+    fn stand(&self) -> Option<Stand> {
+        Some(Stand::Page)
+    }
     fn view(&self) -> View {
         View {
             title: "Connect to Server".into(),
+            // GTK: each form can go back to a default.
+            resets: front() == Front::Gtk,
             rows: Row::options(&self.editor.borrow_mut().draft().quick_rows()),
             status: self.wrong.borrow().clone(),
             bad: true,
@@ -174,7 +181,8 @@ impl Window {
             && let Some(done) = self.keep(true)
         {
             self.said.take();
-            if !crate::qt() {
+            // In Qt the window shows it by itself.
+            if !qt() {
                 app().toast(&format!("Saved {}", sites::title(&done.server)));
             }
             app().change(SHEETS | SIDE);
@@ -203,7 +211,7 @@ impl Window {
             let Some(file) = system().choose("Import Connections", folder, Some(&*sessions).filter(|d| folder && d.is_dir())).await else { return };
             self.said.replace(match siteimport::import(&file) {
                 // Qt's version shows it as it shows what is wrong.
-                Ok(text) => (text, crate::qt()),
+                Ok(text) => (text, qt()),
                 Err(text) => (text, true),
             });
             app().change(SHEETS | SIDE);
@@ -226,11 +234,13 @@ impl Sheet for Window {
             .map(|l| {
                 let row = Side { title: l.title, depth: l.depth as i32, ..Side::blank() };
                 let Some(s) = l.site else { return Side { fold: if l.open { Fold::Open } else { Fold::Closed }, ..row } };
+                let is = conn::status(&s.server);
                 Side {
                     icon: s.sign.icon.clone(),
                     colour: crate::bars::tint(&s.sign),
                     on: shown.as_ref() == Some(&s.label),
-                    sign: if conn::peek(&s.server).is_some() { "connect" } else { "" }.into(),
+                    sign: if is == Status::Online { "connect" } else { "" }.into(),
+                    connecting: is == Status::Connecting,
                     pinned: s.pinned,
                     tip: sites::tip(&s),
                     ..row
@@ -245,10 +255,16 @@ impl Sheet for Window {
             resets: true,
             title: "Connections".into(),
             side: Some(side),
-            side_width: if crate::qt() { 32.0 } else { 34.0 },
+            // In letters; those of Qt's lists stand closer.
+            side_width: if qt() { 32.0 } else { 34.0 },
             side_tree: true,
             side_find: Some(("Search connections".into(), search)),
-            side_buttons: vec![btn("new", "New").icon("add").pictured("list-add"), btn("import", if crate::qt() { "Import" } else { "Import…" }).pictured("document-import").opens()],
+            // GTK: a title bar has pictures.
+            side_buttons: if front() == Front::Gtk {
+                vec![sign("new", "add", "New Connection"), sign("import", "document-open-symbolic", "Import from WinSCP, PuTTY or FileZilla…")]
+            } else {
+                vec![btn("new", "New").icon("add").pictured("list-add"), btn("import", if qt() { "Import" } else { "Import…" }).pictured("document-import").opens()]
+            },
             heading: d.title(),
             rows: Row::options(&d.rows()),
             status,
@@ -266,9 +282,6 @@ impl Sheet for Window {
     }
     fn typed(self: Rc<Self>, id: &str, value: &str) {
         self.set(id, value);
-    }
-    fn reset(self: Rc<Self>, id: &str) {
-        self.set(id, "");
     }
     fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
         let (row, me, id) = (self.editor.borrow_mut().draft().row_of(id), self.clone(), id.to_string());
@@ -326,7 +339,8 @@ impl Sheet for Window {
             "import" => {
                 let (a, b) = (self.clone(), self.clone());
                 let mut m = vec![Item::new("From a File of WinSCP, PuTTY or FileZilla…", move || a.clone().import(false))];
-                if crate::qt() || putty_sessions().is_dir() {
+                // Qt always offers it, and says what is missing.
+                if qt() || putty_sessions().is_dir() {
                     m.push(Item::new("From PuTTY’s Sessions Folder…", move || b.clone().import(true)));
                 }
                 crate::menu::open(m, at, 0.0, 0.0);
@@ -360,8 +374,10 @@ impl Sheet for Window {
             return true;
         }
         spawn_local(async move {
-            let stay = btn("cancel", if crate::qt() { "Keep Editing" } else { "Cancel" });
-            let q = Ask::new("Discard changes?", "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
+            // GTK and Qt: words for what the button does, and GNOME writes headings with capitals.
+            let stay = btn("cancel", if desktop() { "Cancel" } else { "Keep Editing" });
+            let title = for_gtk("Discard Changes?", "Discard changes?");
+            let q = Ask::new(title, "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
             if ask(q.within("Discard Changes", "question").short().calm()).await.is_some_and(|a| a.button == "discard") {
                 self.may_go.set(true);
                 app().sheets.close_this(&self);

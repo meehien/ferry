@@ -228,7 +228,7 @@ impl Screen for Window {
         }
     }
 
-    fn attention(&self, _text: &str) {
+    fn attention(&self, _: &str) {
         self.ui.window().with_winit_window(|w| {
             if !w.has_focus() {
                 w.request_user_attention(Some(UserAttentionType::Informational));
@@ -344,13 +344,12 @@ fn pane(old: &ui::Pane, p: &draw::Pane) -> ui::Pane {
         name_width: p.name_width,
         state: match p.state { PaneState::List => "", PaneState::Loading => "loading", PaneState::Message => "message" }.into(),
         message: p.message.as_str().into(),
-        retry: p.retry,
         empty: p.empty.as_str().into(),
         editing: p.editing,
         path: p.path.as_str().into(),
         filtering: p.filtering,
         filter: p.filter.as_str().into(),
-        before: beside(&old.before, &p.before),
+        before: beside(&old.before, p.before.last().map_or(&[], Vec::as_slice)),
         after: beside(&old.after, &p.after),
         drop: p.drop,
     }

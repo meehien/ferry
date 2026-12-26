@@ -86,7 +86,6 @@ pub enum Check {
 
 #[repr(C)]
 pub struct Btn {
-    pub choice: Text,
     pub id: Text,
     pub label: Text,
     pub icon: Text,
@@ -95,6 +94,7 @@ pub struct Btn {
     pub tip: Text,
     pub on: bool,
     pub opens: bool,
+    pub usual: bool,
 }
 
 #[repr(C)]
@@ -157,12 +157,11 @@ pub struct Pane {
     pub status_bar: bool,
     pub state: PaneState,
     pub message: Text,
-    pub retry: bool,
     pub empty: Text,
     pub path: Text,
     pub filtering: bool,
     pub filter: Text,
-    pub before: List<Entry>,
+    pub before: List<List<Entry>>,
     pub after: List<Entry>,
 }
 
@@ -209,6 +208,7 @@ pub struct Row {
     pub colours: List<Colour>,
     pub wide: bool,
     pub lines: List<Line>,
+    pub tools: List<Tool>,
 }
 
 #[repr(C)]
@@ -359,10 +359,19 @@ pub struct Panel {
 }
 
 #[repr(C)]
+pub struct Then {
+    pub label: Text,
+    pub choices: List<Text>,
+    pub chosen: usize,
+    pub tip: Text,
+}
+
+#[repr(C)]
 pub struct Bottom {
     pub panels: List<Panel>,
     pub panel: usize,
     pub panel_buttons: List<Btn>,
+    pub then: *const Then,
     pub jobs: List<Job>,
     pub log: u64,
     pub panel_empty: Text,
@@ -488,6 +497,13 @@ impl Give for Option<draw::Find> {
     }
 }
 
+impl Give for Option<draw::Then> {
+    type C = *const Then;
+    fn give(&self, h: &Hold) -> *const Then {
+        self.as_ref().map_or(std::ptr::null(), |t| h.one(t.give(h)))
+    }
+}
+
 impl Give for Option<Vec<draw::Side>> {
     type C = List<Side>;
     fn give(&self, h: &Hold) -> List<Side> {
@@ -560,18 +576,18 @@ macro_rules! same {
 }
 
 same! {
-    Btn { choice, id, label, icon, enabled, kind, tip, on, opens }
+    Btn { id, label, icon, enabled, kind, tip, on, opens, usual }
     Tab { title, icon, tip, pinned, colour, on }
     Crumb { text, tip, last }
     Column { id, title, width, right, mono, tags, sort, icon }
     Entry { name, icon, cells, tags, sign, sign_colour, tip, header, open, selected, current, dim }
     Pane {
-        tabs, crumbs, columns, rows, active, mode, row_height, icon_size, zebra, status_bar, state, message, retry, empty, path,
+        tabs, crumbs, columns, rows, active, mode, row_height, icon_size, zebra, status_bar, state, message, empty, path,
         filtering, filter, before, after,
     }
     Spot { status, scroll_tick, scroll_row, top_tick }
     Cell { label, on, part, tip }
-    Row { id, kind, title, help, value, hint, detail, icon, choices, choice, on, enabled, changed, bad, unit, colour, cells, buttons, part, among, range, mono, colours, wide, lines }
+    Row { id, kind, title, help, value, hint, detail, icon, choices, choice, on, enabled, changed, bad, unit, colour, cells, buttons, part, among, range, mono, colours, wide, lines, tools }
     Line { cells, detail, icon, colour, mark, check, tip, selected, current, header }
     Side { title, detail, icon, header, colour, on, sign, tip, depth, fold, pinned }
     Find { hint, text }
@@ -584,7 +600,8 @@ same! {
     Place { title, detail, icon, header, colour, tint, on }
     Job { title, icon, status, fraction, busy, bar, bad, buttons }
     Panel { title }
-    Bottom { panels, panel, panel_buttons, jobs, log, panel_empty }
+    Then { label, choices, chosen, tip }
+    Bottom { panels, panel, panel_buttons, then, jobs, log, panel_empty }
     Summary { shown, summary, keeping, keeping_bad }
     Layout { sidebar, sidebar_width, panes, active, share, bottom, bottom_height }
     Theme {

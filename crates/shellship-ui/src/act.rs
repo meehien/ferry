@@ -16,6 +16,12 @@ use crate::app::{JOBS, LAYOUT, PANES, SIDE, TOOLS, app};
 use crate::files;
 use crate::menu::{GroupStyle, Item, in_groups};
 use crate::sheets::{self, tool};
+use crate::{Front, for_gtk, front};
+
+/// Whether the menus are in a bar. In the version for GTK they are at the end of the title bar if the user has not chosen that.
+pub fn menu_bar() -> bool {
+    settings::peek(|s| if front() == Front::Gtk { s.toolbar.gtk_menu_bar } else { s.toolbar.menu_bar })
+}
 
 /// Do an action by its name.
 pub fn run(id: &str) {
@@ -100,6 +106,8 @@ pub fn run(id: &str) {
             a.bottom.toggle(0);
             a.change(JOBS);
         }
+        // GTK and Qt: in a window of its own, where its text can be selected.
+        "show-log" if !crate::desktop() => sheets::log::open(),
         "show-log" => {
             a.bottom.toggle(1);
             a.change(JOBS);
@@ -131,7 +139,8 @@ pub fn run(id: &str) {
         "sync-browsing" => {
             let on = !a.sync_browsing.get();
             a.sync_browsing.set(on);
-            a.toast(if on { "Sync Browsing on: steps repeat in the other pane" } else { "Sync Browsing off" });
+            // GNOME says what will happen as a sentence.
+            a.toast(if on { for_gtk("Sync Browsing on: entering a folder in one pane enters it in the other", "Sync Browsing on: steps repeat in the other pane") } else { "Sync Browsing off" });
             a.change(TOOLS);
         }
         "connect" => sheets::connection::quick(),
@@ -163,8 +172,8 @@ pub fn run(id: &str) {
         "workspaces" => sheets::small::workspaces(),
         "edit-commands" => sheets::settings::open("commands"),
         "show-menu-bar" => {
-            let on = !settings::peek(|s| s.toolbar.menu_bar);
-            settings::update(Change::Toolbar, |s| options::show_bars(s, None, Some(on)));
+            let on = !menu_bar();
+            settings::update(Change::Toolbar, |s| if front() == Front::Gtk { s.toolbar.gtk_menu_bar = on } else { options::show_bars(s, None, Some(on)) });
             if !on {
                 a.toast(&format!("The menus are at the end of the toolbar now{}", with_keys("show-menu-bar")));
             }
@@ -172,11 +181,14 @@ pub fn run(id: &str) {
         "show-toolbar" => {
             let on = !settings::peek(|s| s.toolbar.visible);
             settings::update(Change::Toolbar, |s| options::show_bars(s, Some(on), None));
+            // Qt says how it comes back.
             if !on && crate::qt() {
                 a.toast("Toolbar hidden: Settings › Show Toolbar shows it again");
             }
         }
         "show-status-bar" => settings::update(Change::Layout, |s| s.status_bar = !s.status_bar),
+        // GTK has it in a window of its own, too; the others only in the settings.
+        "customize-toolbar" if front() == Front::Gtk => sheets::toolbar::open(),
         "customize-toolbar" => sheets::settings::open("toolbar"),
         "preferences" => sheets::settings::open(""),
         "shortcuts" => sheets::small::shortcuts(),
@@ -215,9 +227,11 @@ pub fn state(id: &str) -> (bool, Option<bool>) {
         "mark-differences" => a.marking(),
         "sync-browsing" => a.sync_browsing.get(),
         "filter" => t.filtering.get(),
-        "show-menu-bar" => bar(|b| b.menu_bar),
+        "show-menu-bar" => menu_bar(),
         "show-toolbar" => bar(|b| b.visible),
         "show-status-bar" => settings::peek(|s| s.status_bar),
+        // The GTK version keeps them as they are, whatever the history holds.
+        "back" | "forward" | "go-up" if front() == Front::Gtk => return (true, None),
         "back" => return (t.browser.can_go_back(), None),
         "forward" => return (t.browser.can_go_forward(), None),
         "go-up" => return (t.loc().parent().is_some(), None),
@@ -330,7 +344,8 @@ fn tag_menu() -> Vec<Item> {
 
 fn toggle_tag(id: &str) {
     let t = app().tab();
-    let Location::Local(dir) = t.loc() else { return app().toast("Tags are for local files") };
+    // GTK also says why.
+    let Location::Local(dir) = t.loc() else { return app().toast(for_gtk("Tags are for local files (servers keep no tags over SFTP)", "Tags are for local files")) };
     let paths: Vec<_> = t.chosen().iter().map(|e| dir.join(&e.name)).collect();
     match tags::toggle(&paths, id) {
         Ok(_) => t.browser.reload(),
@@ -386,7 +401,7 @@ pub fn context_menu(on_item: bool, at: (f32, f32)) {
     } else {
         let mut m = entries(actions::folder_menu());
         // A way back while a bar is hidden.
-        let (bar, tools) = settings::peek(|s| (s.toolbar.menu_bar || a.screen().is_mac(), s.toolbar.visible));
+        let (bar, tools) = (menu_bar() || front() == Front::Gtk || a.screen().is_mac(), settings::peek(|s| s.toolbar.visible));
         if !bar || !tools {
             m.push(Item::line());
         }
@@ -411,18 +426,25 @@ pub fn head_menu(id: &str, at: (f32, f32)) {
         let loc = loc.clone();
         move || views::update(Some(&loc), |v| f(&mut v.columns))
     };
-    let mut m = vec![Item::heading(if remote { "Columns on Servers" } else { "Columns in Local Folders" })];
+    let mut places = Vec::new();
+    if id != "name" && !id.is_empty() {
+        for (label, step) in [("Move Left", -1), ("Move Right", 1)] {
+            let id = id.to_string();
+            places.push(Item::new(label, change(Box::new(move |l| l.move_shown(&id, remote, step)))));
+        }
+    }
+    // GTK has one short title, as it has one list.
+    let gtk = front() == Front::Gtk;
+    let title = if gtk { "Show Columns" } else if remote { "Columns on Servers" } else { "Columns in Local Folders" };
+    // GTK begins with its place.
+    let mut m = if gtk { std::mem::take(&mut places) } else { Vec::new() };
+    m.push(Item::heading(title));
     for (c, label) in ColumnLayout::of(remote).filter(|(c, _)| *c != "name") {
         let on = now.shows(c, remote);
         m.push(Item::new(*label, change(Box::new(move |l| l.set_shown(c, remote, !on)))).on(on));
     }
     m.push(Item::line());
-    if id != "name" && !id.is_empty() {
-        for (label, step) in [("Move Left", -1), ("Move Right", 1)] {
-            let id = id.to_string();
-            m.push(Item::new(label, change(Box::new(move |l| l.move_shown(&id, remote, step)))));
-        }
-    }
+    m.extend(places);
     let (loc, side) = (t.loc(), usize::from(!Rc::ptr_eq(&t, &app().panes()[0].tab())));
     m.push(Item::new("Reset Columns", move || views::reset_columns(Some(&loc), Some(side))));
     crate::menu::open(m, at, 0.0, 0.0);

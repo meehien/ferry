@@ -55,6 +55,13 @@ BottomPanel::BottomPanel(QWidget *parent) : QWidget(parent) {
     m_title->setFont(f);
     bar->addWidget(m_title);
     bar->addStretch(1);
+    m_then = new Chooser(this);
+    m_then->setObjectName(QStringLiteral("then"));
+    m_then->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_thenLabel = new QLabel(this);
+    m_thenLabel->setBuddy(m_then);
+    bar->addWidget(m_thenLabel);
+    bar->addWidget(m_then);
     m_buttons = new QHBoxLayout();
     bar->addLayout(m_buttons);
     layout->addLayout(bar);
@@ -84,6 +91,15 @@ BottomPanel::BottomPanel(QWidget *parent) : QWidget(parent) {
 void BottomPanel::show(const bridge::Bottom &b) {
     if (b.panel < b.panels.size)
         m_title->setText(b.panels[b.panel].title);
+    m_then->setVisible(b.then);
+    m_thenLabel->setVisible(b.then);
+    if (b.then) {
+        m_thenLabel->setText(QString(b.then->label) + QLatin1Char(':'));
+        if (const QString chosen = b.then->choices[b.then->chosen]; m_then->currentText() != chosen) {
+            m_then->clear();
+            m_then->addItem(chosen);
+        }
+    }
     showButtons(b.panel_buttons);
 
     const int count = int(b.jobs.size);
@@ -105,36 +121,16 @@ void BottomPanel::showButtons(const bridge::List<bridge::Btn> &all) {
         m_ids = ids;
         clear(m_buttons);
         for (const bridge::Btn &b : all) {
-            if (!b.choice.empty()) {
-                auto *c = new Chooser(this);
-                c->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-                auto *label = new QLabel(b.label, this);
-                label->setBuddy(c);
-                m_buttons->addWidget(label);
-                m_buttons->addWidget(c);
-                c->setObjectName(b.id);
-            } else {
-                auto *w = new QPushButton(this);
-                w->setFlat(true);
-                w->setObjectName(b.id);
-                Button::tells(w, [](const QByteArray &id, bridge::At at) { bridge::user_panel_button(id, at); });
-                m_buttons->addWidget(w);
-            }
+            auto *w = new QPushButton(this);
+            w->setFlat(true);
+            w->setObjectName(b.id);
+            Button::tells(w, [](const QByteArray &id, bridge::At at) { bridge::user_panel_button(id, at); });
+            m_buttons->addWidget(w);
         }
     }
-    for (int i = 0; i < m_buttons->count(); ++i) {
-        QWidget *w = m_buttons->itemAt(i)->widget();
-        for (const bridge::Btn &b : all) {
-            if (w->objectName() != QString(b.id))
-                continue;
-            if (auto *button = qobject_cast<QPushButton *>(w))
-                Button::set(button, b);
-            else if (auto *c = qobject_cast<QComboBox *>(w); c && c->currentText() != QString(b.choice)) {
-                c->clear();
-                c->addItem(b.choice);
-            }
-        }
-    }
+    int n = 0;
+    for (const bridge::Btn &b : all)
+        Button::set(qobject_cast<QPushButton *>(m_buttons->itemAt(n++)->widget()), b);
 }
 
 void BottomPanel::showJob(QTreeWidgetItem *row, const bridge::Job &j) {

@@ -46,6 +46,14 @@ macro_rules! drawn {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
+pub enum Tone {
+    Neutral,
+    Good,
+    Warning,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum BtnKind {
     Plain,
     /// Return presses it.
@@ -56,11 +64,14 @@ pub enum BtnKind {
 
 drawn! {
     Btn {
-        /// What is chosen in the menu that it opens: it looks like the field of a choice, with its label in front.
-        choice: String, id: String, label: String, icon: String, enabled: bool, kind: BtnKind, tip: String, on: bool,
+        id: String, label: String, icon: String, enabled: bool, kind: BtnKind, tip: String, on: bool,
         /// A menu opens under it.
         opens: bool,
+        /// Return presses it whatever its kind is.
+        usual: bool,
     }
+    /// A word about a row, on a ground of its own.
+    Badge { label: String, tone: Tone, tip: String }
 }
 
 // ---- panes -----------------------------------------------------------------------------------------
@@ -91,6 +102,17 @@ impl ViewMode {
     }
 }
 
+/// Of a transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Waiting,
+    Running,
+    Paused,
+    Done,
+    Failed,
+    Stopped,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub enum PaneState {
@@ -119,13 +141,15 @@ drawn! {
         active: bool,
         mode: ViewMode,
         row_height: f32, icon_size: f32, zebra: bool, status_bar: bool, name_width: f32,
-        state: PaneState, message: String, retry: bool,
+        state: PaneState, message: String,
+        /// For a page with the message: its picture, and all that can be done about it.
+        message_icon: String, ways: Vec<Btn>,
         /// Said in the middle of a list without files.
         empty: String,
         editing: bool, path: String,
         filtering: bool, filter: String,
-        /// The folders at both sides in the view of columns.
-        before: Vec<Entry>, after: Vec<Entry>,
+        /// In the view of columns: the enclosing folders, the nearest one last, and the folder that is selected.
+        before: Vec<Vec<Entry>>, after: Vec<Entry>,
         /// Files are over it that it takes.
         drop: bool,
     }
@@ -173,10 +197,32 @@ pub enum RowKind {
     /// A small table: `lines`, with `choices` as its heads, and the buttons for the chosen one. What is done with a line is
     /// told with its number behind the id: "select", "open", "check".
     List,
-    /// `lines` as items that wrap like words and are dragged among the rows with the same word; `on`: in an order. Told as
-    /// with a list: "open", "more".
+    /// `tools` that wrap like words. With `hint`, said while it is empty, they are a part of the toolbar and take the ones that
+    /// are dragged to them; without it they are all that there are.
     Chips,
     Note,
+}
+
+/// What a window inside the window is for, where a toolkit has a form for that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum Stand {
+    /// Something to look at or to set: it is only closed.
+    Page,
+    /// The same, with its buttons in the title bar.
+    Reader,
+    /// Something is done with what is filled in.
+    Task,
+    /// The same, with settings only.
+    Form,
+    /// A few words, and answers.
+    Question,
+    /// A field, and what it finds.
+    Palette,
+    /// Something to choose, at the button that asks for it.
+    Popover,
+    /// The program about itself.
+    About,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,24 +243,36 @@ pub enum Fold {
 }
 
 drawn! {
-    Cell { label: String, on: bool, part: bool, tip: String }
+    Cell { label: String, on: bool, part: bool, tip: String, enabled: bool }
+    /// The colours of a theme.
+    Look {
+        accent: Colour, window: Colour, toolbar: Colour, text: Colour, secondary: Colour, list: Colour, alternate: Colour,
+        inactive_selection: Colour, bars: Colour, lines: Colour, folder: Colour,
+    }
     /// A row of a form.
     Row {
         id: String, kind: RowKind, title: String, help: String, value: String, hint: String, detail: String, icon: String,
-        choices: Vec<String>, choice: String, on: bool, enabled: bool, changed: bool, bad: bool,
-        unit: String, colour: Option<Colour>, cells: Vec<Cell>, buttons: Vec<Btn>,
+        choices: Vec<String>, choice: String, on: bool, enabled: bool, changed: bool, bad: bool, warns: bool,
+        unit: String,
+        /// The least and the most that a number can be, and the step.
+        range: (u32, u32, u32),
+        colour: Option<Colour>, cells: Vec<Cell>, buttons: Vec<Btn>, badges: Vec<Badge>,
+        /// The colours that each choice stands for, for a small picture of the window; two are one beside the other.
+        looks: Vec<Vec<Look>>,
+        /// Of `Chips`.
+        tools: Vec<Tool>,
         /// So many bytes of a name are selected at first (0: all of it).
         part: usize,
         /// It is moved among the rows with the same word.
         among: String,
-        /// The least and the most that a number can be, and the step.
-        range: (u32, u32, u32),
         mono: bool,
         /// Of the choices, when they are colours. One that covers nothing: it has none.
         colours: Vec<Colour>,
         /// The control needs the whole width: it is below the title.
         wide: bool,
         lines: Vec<Line>,
+        /// Of the sign in a field for a file.
+        tip: String,
     }
     /// A line of a table or of the log.
     Line {
@@ -227,13 +285,17 @@ drawn! {
     Side {
         title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, on: bool, sign: String, tip: String,
         depth: i32, fold: Fold, pinned: bool,
+        /// The server is being connected; `sign` says that it is.
+        connecting: bool,
     }
     /// A field for a search: what it says when it is empty, and its text.
     Find { hint: String, text: String }
     Sheet {
         stand: Stand,
-        /// The main window stays in use beside it.
+        /// In a window of its own, and the main one stays in use beside it.
         beside: bool,
+        /// The one of these that this sheet is inside; empty: the main window.
+        over: String,
         id: String, title: String, width: f32, height: f32, info: String,
         side: Option<Vec<Side>>, side_width: f32, side_tree: bool,
         /// The list at the side is a row of tabs above the rest.
@@ -275,24 +337,6 @@ pub enum ToolKind {
     Space,
     /// Room that grows.
     Flexible,
-}
-
-/// What a window inside the window is for, where a toolkit has a form for that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(C)]
-pub enum Stand {
-    /// Something to look at or to set: it is only closed.
-    Page,
-    /// The same, with its buttons in the title bar.
-    Reader,
-    /// Something is done with what is filled in.
-    Task,
-    /// A few words, and answers.
-    Question,
-    /// A field, and what it finds.
-    Palette,
-    /// The program about itself.
-    About,
 }
 
 /// How the rows of a form stand.
@@ -370,22 +414,40 @@ drawn! {
         /// The text of the search field: what the list in front is narrowed to.
         narrowed: String,
     }
-    /// A line of the sidebar. `tint`: of its picture, `colour`: of the spot in its place.
-    Place { title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, tint: Option<Colour>, on: bool, server: bool, connected: bool }
+    /// A line of the sidebar. `tint`: of its picture, `colour`: of the spot in its place, `aside`: at its end.
+    Place {
+        title: String, detail: String, aside: String, icon: String, header: bool, colour: Option<Colour>, tint: Option<Colour>,
+        on: bool, server: bool, connected: bool, connecting: bool,
+    }
     /// A transfer. `bar`: `fraction` of it is done; `busy`: nobody knows how much.
-    Job { title: String, icon: String, status: String, fraction: f32, busy: bool, bar: bool, bad: bool, buttons: Vec<Btn> }
+    /// `route`: where it goes, for a line of its own below the title.
+    Job {
+        title: String, route: String, icon: String, status: String, stage: Stage,
+        fraction: f32, busy: bool, bar: bool, bad: bool, buttons: Vec<Btn>,
+    }
     Panel { title: String, closes: bool }
+    /// What happens when all transfers are done, as a choice.
+    Then { label: String, choices: Vec<String>, chosen: usize, tip: String }
     /// The panel at the bottom.
     Bottom {
         panels: Vec<Panel>, panel: usize, panel_buttons: Vec<Btn>,
+        /// Before the buttons. None: one of them opens a menu for it.
+        then: Option<Then>,
         jobs: Vec<Job>, log: Rc<Rows<Line>>, panel_empty: String,
+        /// How many transfers there are of each kind, and how they are done.
+        about: String, foot: String,
         /// Changes when the end of the log has to come into view.
         log_tick: i32,
     }
     /// The line at the bottom of the window.
     Summary {
-        shown: bool,
         summary: String, summary_part: Option<f32>, keeping: String, keeping_bad: bool,
+        /// Its picture while nothing runs, how far the first transfer is, and what waits or went wrong.
+        icon: String, status: String, queue: String,
+        /// Something runs now. `pause`: there is something to pause or to resume.
+        busy: bool, pause: Option<Btn>,
+        /// Hidden by the user it still says what runs and what went wrong.
+        shown: bool,
     }
     Layout {
         sidebar: bool, sidebar_width: f32,
@@ -418,7 +480,7 @@ drawn! {
 
 impl Btn {
     pub(crate) fn blank() -> Btn {
-        Btn { choice: String::new(), id: String::new(), label: String::new(), icon: String::new(), enabled: true, kind: BtnKind::Plain, tip: String::new(), on: false, opens: false }
+        Btn { id: String::new(), label: String::new(), icon: String::new(), enabled: true, kind: BtnKind::Plain, tip: String::new(), on: false, opens: false, usual: false }
     }
 }
 
@@ -455,7 +517,7 @@ impl Line {
 
 impl Side {
     pub(crate) fn blank() -> Side {
-        Side { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, on: false, sign: String::new(), tip: String::new(), depth: 0, fold: Fold::None, pinned: false }
+        Side { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, on: false, sign: String::new(), tip: String::new(), depth: 0, fold: Fold::None, pinned: false, connecting: false }
     }
 }
 
@@ -467,7 +529,7 @@ impl Tool {
 
 impl Place {
     pub(crate) fn blank() -> Place {
-        Place { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, tint: None, on: false, server: false, connected: false }
+        Place { title: String::new(), detail: String::new(), aside: String::new(), icon: String::new(), header: false, colour: None, tint: None, on: false, server: false, connected: false, connecting: false }
     }
 }
 

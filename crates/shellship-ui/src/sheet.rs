@@ -11,6 +11,7 @@ use shellship_model::theme;
 
 use crate::app::{SHEETS, app};
 use crate::draw::{self, BtnKind, Colour, Column, Form, Stand};
+use crate::for_gtk;
 use crate::menu::Item;
 use crate::rows::Rows;
 
@@ -34,14 +35,22 @@ pub struct Row {
     pub changed: bool,
     pub bad: bool,
     pub unit: String,
+    /// The least and the most that a number can be, and the step.
+    pub range: (u32, u32, u32),
     pub cells: Vec<Tick>,
     pub buttons: Vec<Btn>,
+    /// In a note: not wrong, but good to know.
+    pub warns: bool,
+    pub badges: Vec<draw::Badge>,
+    pub tip: String,
+    /// The colours that each choice stands for, twice where it is one of two.
+    pub looks: Vec<Vec<draw::Look>>,
+    /// Items of the toolbar, to be dragged to their places.
+    pub tools: Vec<draw::Tool>,
     /// So many bytes of the value are selected at first (0: all).
     pub part: usize,
     /// The rows with the same word can be put into another order.
     pub among: String,
-    /// The least and the most that a number can be, and the step.
-    pub range: (u32, u32, u32),
     /// Every letter is as wide as the others.
     pub mono: bool,
     /// Of a list.
@@ -67,11 +76,16 @@ impl Row {
             changed: false,
             bad: false,
             unit: none(),
+            range: (0, 0, 0),
             cells: Vec::new(),
             buttons: Vec::new(),
+            warns: false,
+            badges: Vec::new(),
+            tip: String::new(),
+            looks: Vec::new(),
+            tools: Vec::new(),
             part: 0,
             among: none(),
-            range: (0, 0, 0),
             mono: false,
             lines: Vec::new(),
         }
@@ -147,9 +161,13 @@ impl Row {
                     row.value.clear();
                 }
             }
-            Shape::File { hint, .. } => row.hint = hint.clone(),
+            Shape::File { hint, folder, keys } => {
+                row.hint = hint.clone();
+                row.tip = if *keys { "Choose…" } else if *folder { "Choose Folder…" } else { "Choose File…" }.into();
+            }
             Shape::Colour => {
                 row.hint = "#rrggbb".into();
+                // Qt has them as a list.
                 if crate::qt() {
                     let own = r.id.strip_prefix("colour:");
                     row.choices = theme::choices(own.unwrap_or("accent"));
@@ -238,6 +256,11 @@ impl Btn {
         self
     }
     #[must_use]
+    pub(crate) fn usual(mut self) -> Btn {
+        self.usual = true;
+        self
+    }
+    #[must_use]
     pub(crate) fn primary(mut self) -> Btn {
         self.kind = BtnKind::Primary;
         self
@@ -320,10 +343,14 @@ pub trait Sheet {
     /// Its size, see shellship-model's layout.rs.
     fn size(&self) -> &'static str;
     fn view(&self) -> View;
+    /// What it is for, where its size does not say it.
+    fn stand(&self) -> Option<Stand> {
+        None
+    }
     fn line(&self, _n: usize) -> Line {
         Line::blank()
     }
-    /// The main window stays in use.
+    /// It is a window of its own, and the main one stays in use.
     fn beside(&self) -> bool {
         false
     }
@@ -336,7 +363,9 @@ pub trait Sheet {
     fn set(self: Rc<Self>, _id: &str, _value: &str) {}
     /// It is being typed.
     fn typed(self: Rc<Self>, _id: &str, _value: &str) {}
-    fn reset(self: Rc<Self>, _id: &str) {}
+    fn reset(self: Rc<Self>, id: &str) {
+        self.set(id, "");
+    }
     /// A button of a row.
     fn press(self: Rc<Self>, _id: &str, _button: &str, _at: At) {}
     /// A row was dropped on another one, or behind it.
@@ -371,6 +400,9 @@ pub trait Sheet {
 pub struct Open {
     pub id: u64,
     pub sheet: Rc<dyn Sheet>,
+    /// It is a window of its own, or inside of one, or (None) inside the main window.
+    own: bool,
+    over: Option<u64>,
     selected: Rc<RefCell<BTreeSet<usize>>>,
     current: Rc<Cell<usize>>,
     anchor: Cell<usize>,
@@ -382,11 +414,12 @@ pub struct Open {
     /// A shortcut is being recorded for this row.
     pub recording: RefCell<Option<String>>,
     focus: RefCell<(i32, String)>,
-    scroll: Cell<(i32, i32)>,
+    scroll: Cell<i32>,
 }
 
 impl Open {
-    fn new(id: u64, sheet: Rc<dyn Sheet>) -> Rc<Open> {
+    fn new(id: u64, sheet: Rc<dyn Sheet>, over: Option<u64>) -> Rc<Open> {
+        let own = sheet.beside();
         let (selected, current) = (Rc::new(RefCell::new(BTreeSet::new())), Rc::new(Cell::new(0)));
         let (s, sel, cur) = (Rc::downgrade(&sheet), selected.clone(), current.clone());
         let lines = Rows::new(move |n| {
@@ -394,7 +427,7 @@ impl Open {
             let selected = sel.borrow();
             Some(Line { selected: selected.contains(&n), current: cur.get() == n && selected.len() > 1, ..line })
         });
-        Rc::new(Open { id, sheet, selected, current, anchor: Cell::new(0), lines, count: Cell::new(0), last: RefCell::default(), choices: RefCell::default(), recording: RefCell::default(), focus: RefCell::default(), scroll: Cell::default() })
+        Rc::new(Open { id, sheet, own, over: over.filter(|_| !own), selected, current, anchor: Cell::new(0), lines, count: Cell::new(0), last: RefCell::default(), choices: RefCell::default(), recording: RefCell::default(), focus: RefCell::default(), scroll: Cell::default() })
     }
 
     pub fn chosen(&self) -> Vec<usize> {
@@ -413,7 +446,7 @@ impl Open {
         if let Some(first) = self.selected.borrow().first() {
             self.current.set(*first);
             self.anchor.set(*first);
-            self.scroll.set((self.scroll.get().0 + 1, *first as i32));
+            self.scroll.set(self.scroll.get() + 1);
         }
         // It may not have been drawn yet.
         self.count.set(self.sheet.view().count);
@@ -466,7 +499,7 @@ impl Open {
             to = next;
         }
         self.pressed(to, false, shift);
-        self.scroll.set((self.scroll.get().0 + 1, to as i32));
+        self.scroll.set(self.scroll.get() + 1);
         app().change(SHEETS);
     }
 
@@ -509,11 +542,13 @@ impl Open {
 
     /// The button that Enter presses.
     pub fn default_button(&self) -> Option<String> {
-        self.of_last(|s| s.right.iter().find(|b| matches!(b.kind, BtnKind::Primary | BtnKind::Danger) && b.enabled).map(|b| b.id.clone())).flatten()
+        let strong = |b: &Btn| matches!(b.kind, BtnKind::Primary | BtnKind::Danger);
+        self.of_last(|s| s.right.iter().find(|b| b.usual).or_else(|| s.right.iter().find(|b| strong(b))).filter(|b| b.enabled).map(|b| b.id.clone())).flatten()
     }
 
     /// As it has to be drawn.
     fn show(&self, room: (f32, f32)) -> Rc<draw::Sheet> {
+        let room = if self.own { (f32::from(u16::MAX), f32::from(u16::MAX)) } else { room };
         let v = self.sheet.view();
         let m = app().screen().metrics();
         let size = shellship_model::layout::window(self.sheet.size(), m.character as i32, m.line as i32, (room.0 as i32, room.1 as i32));
@@ -533,11 +568,12 @@ impl Open {
         let find = |f: Find| f.map(|(hint, text)| draw::Find { hint, text });
         let focus = self.focus.borrow();
         let s = Rc::new(draw::Sheet {
-            stand: stand(self.sheet.size(), &v),
-            beside: self.sheet.beside(),
+            beside: self.own,
+            over: self.over.map(|o| o.to_string()).unwrap_or_default(),
             log: v.log,
             tabs: v.tabs,
             id: self.id.to_string(),
+            stand: self.sheet.stand().unwrap_or_else(|| stand(self.sheet.size(), &v)),
             title: v.title,
             width,
             height: size.1 as f32,
@@ -570,8 +606,8 @@ impl Open {
             busy: v.busy,
             left: v.left,
             right: v.right,
-            scroll_tick: self.scroll.get().0,
-            scroll_line: self.scroll.get().1,
+            scroll_tick: self.scroll.get(),
+            scroll_line: self.current.get() as i32,
             focus_tick: focus.0,
             focus: focus.1.clone(),
         });
@@ -585,12 +621,29 @@ impl Open {
     }
 }
 
+fn stand(size: &str, v: &View) -> Stand {
+    match size {
+        "quick-open" => Stand::Palette,
+        // GTK opens it at its button.
+        "icons" => for_gtk(Stand::Popover, Stand::Page),
+        "answer" if v.icon == "shellship" => Stand::About,
+        "answer" => Stand::Question,
+        "form" => Stand::Form,
+        // GTK: its groups are as wide as those of the settings.
+        "command" => for_gtk(Stand::Form, Stand::Task),
+        "tool-form" | "tool-list" | "sync" | "saved" => Stand::Task,
+        "preview" | "errors" | "checksums" | "checksums-two" | "info" | "shortcuts" | "server" => Stand::Reader,
+        _ => Stand::Page,
+    }
+}
+
 fn row(r: Row, recording: Option<&str>) -> draw::Row {
     let colours = if r.kind == RowKind::Colour { r.choices.iter().map(|(v, _)| Colour::parse(v).unwrap_or(Colour { r: 0, g: 0, b: 0, a: 0 })).collect() } else { Vec::new() };
     // Command lines are long.
     let wide = r.kind == RowKind::Example || r.id.ends_with("command") || r.id == "editor" || r.id == "leave-out";
     let choice = match r.choices.iter().find(|(v, _)| *v == r.value) {
         Some((_, label)) => label.clone(),
+        // Qt's list has one more line for it.
         None if r.kind == RowKind::Colour && crate::qt() => format!("Custom ({})", r.value),
         None => r.value.clone(),
     };
@@ -611,26 +664,20 @@ fn row(r: Row, recording: Option<&str>) -> draw::Row {
         changed: r.changed,
         bad: r.bad,
         unit: r.unit,
+        range: r.range,
         part: r.part,
         among: r.among,
-        range: r.range,
         mono: r.mono,
         colours,
         wide,
         cells: r.cells,
         buttons: r.buttons,
         lines: r.lines,
-    }
-}
-
-fn stand(size: &str, v: &View) -> Stand {
-    match size {
-        "quick-open" => Stand::Palette,
-        "answer" if v.icon == "shellship" => Stand::About,
-        "answer" => Stand::Question,
-        "form" | "command" | "tool-form" | "tool-list" | "sync" | "saved" => Stand::Task,
-        "preview" | "errors" | "checksums" | "checksums-two" | "info" | "shortcuts" | "server" => Stand::Reader,
-        _ => Stand::Page,
+        warns: r.warns,
+        badges: r.badges,
+        tip: r.tip,
+        looks: r.looks,
+        tools: r.tools,
     }
 }
 
@@ -639,41 +686,50 @@ fn stand(size: &str, v: &View) -> Stand {
 pub struct Stack {
     open: RefCell<Vec<Rc<Open>>>,
     next: Cell<u64>,
-    /// The one that has the keyboard, where they are windows of their own.
-    front: Cell<u64>,
+    /// The window of its own that has the keyboard. None: the main one.
+    active: Cell<Option<u64>>,
 }
 
 impl Stack {
     pub fn open(&self, sheet: Rc<dyn Sheet>) -> Rc<Open> {
         self.next.set(self.next.get() + 1);
-        let o = Open::new(self.next.get(), sheet);
-        self.front.set(o.id);
+        // A question that stays beside the window goes by itself: nothing is inside it.
+        let over = self.active.get().filter(|id| self.open.borrow().iter().any(|o| o.id == *id && o.sheet.size() != "answer"));
+        let o = Open::new(self.next.get(), sheet, over);
+        self.active.set(if o.own { Some(o.id) } else { o.over });
         self.open.borrow_mut().push(o.clone());
         app().screen().close_menus();
         app().change(SHEETS);
         o
     }
 
-    /// The one in use: the last one that keeps the main window from being used, or one beside it that has the keyboard.
+    /// The one that has the keyboard: the last one in the window that has it, or that window.
     pub fn top(&self) -> Option<Rc<Open>> {
-        let open = self.open.borrow();
-        let beside = open.iter().find(|o| o.id == self.front.get() && o.sheet.beside());
-        beside.or_else(|| open.iter().rfind(|o| !o.sheet.beside())).cloned()
+        let (open, on) = (self.open.borrow(), self.active.get());
+        open.iter().rev().find(|o| !o.own && o.over == on).or_else(|| open.iter().find(|o| Some(o.id) == on)).cloned()
     }
 
-    /// The main window can be used.
+    /// Nothing is over the main window.
     pub fn is_empty(&self) -> bool {
-        self.open.borrow().iter().all(|o| o.sheet.beside())
+        self.open.borrow().iter().all(|o| o.own || o.over.is_some())
     }
 
-    /// The window that has the keyboard now; "": the main one.
-    pub fn front(&self, id: &str) {
-        self.front.set(id.parse().unwrap_or(0));
+    pub fn is_any(&self) -> bool {
+        !self.open.borrow().is_empty()
     }
 
-    /// The first one of this kind and size.
-    pub fn sized(&self, size: &str) -> Option<Rc<Open>> {
-        self.open.borrow().iter().find(|o| o.sheet.size() == size).cloned()
+    /// This one has the keyboard now ("": the main window).
+    pub(crate) fn activate(&self, id: &str) {
+        self.active.set(self.with_id(id).and_then(|o| if o.own { Some(o.id) } else { o.over }));
+    }
+
+    /// The window of its own with this size comes to the front, if there is one.
+    pub fn raise(&self, size: &str) -> bool {
+        let own = self.open.borrow().iter().find(|o| o.own && o.sheet.size() == size).cloned();
+        own.inspect(|o| {
+            self.active.set(Some(o.id));
+            o.focus("");
+        }).is_some()
     }
 
     /// The one that shows `sheet`.
@@ -694,9 +750,14 @@ impl Stack {
             at.map(|at| open.remove(at))
         };
         if let Some(gone) = gone {
+            if gone.own {
+                self.active.set(None);
+                let inside: Vec<_> = self.open.borrow().iter().filter(|o| o.over == Some(gone.id)).cloned().collect();
+                inside.iter().for_each(|o| self.close(o));
+            }
             gone.sheet.closed();
             app().screen().close_menus();
-            if self.is_empty() {
+            if self.top().is_none() {
                 app().focus();
             }
             app().change(SHEETS);

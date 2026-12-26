@@ -14,6 +14,7 @@ use crate::app::{PANES, app};
 use crate::list::{State, Tab};
 use crate::draw::{self, Colour, PaneState, Sort, ViewMode};
 use crate::system::system;
+use crate::{Front, desktop, for_gtk, front};
 
 #[derive(Default)]
 pub struct Pane {
@@ -38,7 +39,15 @@ fn text_size() -> f32 {
 const NAME: f32 = 16.0;
 
 fn usual_width(id: &str) -> f32 {
-    app().screen().metrics().letter * match id {
+    let gtk = front() == Front::Gtk;
+    // The others make them for a font of 13 pixels.
+    let large = if gtk { 1.0 } else { (text_size() / 13.0).max(1.0) };
+    app().screen().metrics().letter * large * match id {
+        // What the columns of a file manager of GNOME have.
+        "tags" if gtk => 12.0,
+        "permissions" if gtk => 14.0,
+        "kind" if gtk => 16.0,
+        "modified" | "created" | "accessed" if gtk => 18.0,
         "octal" => 8.0,
         "extension" => 10.0,
         "size" | "owner" | "group" | "tags" => 11.0,
@@ -51,6 +60,7 @@ fn usual_width(id: &str) -> f32 {
 /// The icons make the height of a row where the toolkit's own style draws the lists.
 fn icon_size(d: settings::Density) -> f32 {
     match d {
+        // Qt's desktops have larger icons where there is room.
         _ if !crate::qt() => 16.0,
         settings::Density::Compact => 16.0,
         settings::Density::Regular => 22.0,
@@ -177,7 +187,9 @@ impl Pane {
     #[must_use]
     pub fn per_line(&self) -> isize {
         let m = app().screen().metrics();
-        (((self.size.get().0 - m.bar) / m.tile).floor() as isize).max(1)
+        // GTK: its list has a space around the icons.
+        let around = crate::for_gtk(16.0, m.bar);
+        (((self.size.get().0 - around) / m.tile).floor() as isize).max(1)
     }
 
     /// The line before column `at` was dragged by so much; at the end the widths are kept.
@@ -238,7 +250,7 @@ impl Pane {
         let mut out = Vec::new();
         for id in std::iter::once("name".to_string()).chain(c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote))) {
             let now = self.widening.borrow().get(&id).copied();
-            let width = now.unwrap_or_else(|| widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).max(arrange::COLUMN_LEAST as f32);
+            let width = now.unwrap_or_else(|| widths.get(&id).map_or_else(|| usual_width(&id), |w| *w as f32)).max(arrange::COLUMN_LEAST as f32);
             // Those at the end give way first.
             if id != "name" {
                 if left - width < NAME * m.letter {
@@ -283,10 +295,10 @@ impl Pane {
             let look = t.look().at(&loc);
             draw::Tab {
                 title: look.title(&loc),
-                // Qt's desktop has a picture of a computer and of a server; a colour is only for the own ones.
+                // GTK and Qt have pictures of a computer and of a server for one with nothing of its own.
                 icon: match loc.server() {
-                    _ if !crate::qt() || !look.icon.is_empty() || !look.colour.is_empty() => look.picture(&loc),
-                    Some(_) => "network-server".into(),
+                    _ if desktop() || !look.icon.is_empty() || look.rgb().is_some() => look.picture(&loc),
+                    Some(_) => for_gtk("network-server-symbolic", "network-server").into(),
                     None => "computer-symbolic".into(),
                 },
                 tip: loc.display(),
@@ -299,16 +311,17 @@ impl Pane {
         let crumbs = loc.crumbs();
         let last = crumbs.len().saturating_sub(1);
         let crumbs = crumbs.into_iter().enumerate().map(|(i, (text, to))| draw::Crumb {
-            // The login folder of a server has no path before it answers; the tab has the server's name.
-            text: if crate::qt() && to.path_string().is_empty() { "~".into() } else { text }, 
+            // The login folder of a server has no path before it answers. Qt's tab has the server's name.
+            text: if crate::qt() && to.path_string().is_empty() { "~".into() } else { text },
             tip: to.display(),
             last: i == last,
         });
-        let (state, message) = match &*t.state.borrow() {
-            State::List => (PaneState::List, String::new()),
-            State::Loading => (PaneState::Loading, String::new()),
-            State::Message(m) => (PaneState::Message, m.clone()),
+        let (state, (icon, message, ways)) = match &*t.state.borrow() {
+            State::List => (PaneState::List, Default::default()),
+            State::Loading => (PaneState::Loading, Default::default()),
+            State::Message(m) => (PaneState::Message, crate::failed::page(&t, m)),
         };
+        let (before, after) = t.beside();
         let p = Rc::new(draw::Pane {
             tabs: tabs.collect(),
             crumbs: crumbs.collect(),
@@ -316,21 +329,23 @@ impl Pane {
             rows: t.lines.clone(),
             active,
             mode: ViewMode::of(&view.mode),
-            row_height: view.density.height_for(text_size()),
+            // GTK draws its rows with room of their own around the text.
+            row_height: for_gtk(view.density.row_height() as f32, view.density.height_for(text_size())),
             icon_size: icon_size(view.density),
             zebra: settings::peek(|s| s.zebra),
             status_bar: settings::peek(|s| s.status_bar),
             name_width: t.name_width.get(),
             state,
             message,
-            retry: true,
+            message_icon: icon.into(),
+            ways,
             empty: t.empty(),
             editing: t.editing.get(),
             path: loc.path_string(),
             filtering: t.filtering.get(),
             filter: t.narrow.borrow().text.clone(),
-            before: t.beside(false),
-            after: t.beside(true),
+            before,
+            after,
             drop,
         });
         self.last.replace(Some(p.clone()));

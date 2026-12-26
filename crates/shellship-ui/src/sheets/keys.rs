@@ -15,6 +15,8 @@ use shellship_model::vfs::Server;
 
 use crate::app::{SHEETS, app};
 use crate::menu::Item;
+use crate::draw::{Badge, Tone};
+use crate::{Front, desktop, for_gtk, front, qt};
 use crate::sheet::{At, Col, Line, Row, RowKind, Sheet, Side, View, btn, col, sign};
 use crate::sheets::ask::{failed, sure};
 use crate::sheets::form::{Check, Fields, Values, fill, get};
@@ -45,7 +47,9 @@ pub fn open(what: &'static str) {
     let o = super::show(w.clone(), "");
     let me = w.clone();
     w.read(move || {
-        o.select(first());
+        if !in_rows() {
+            o.select(first());
+        }
         match what {
             "new-key" => me.new_key(),
             "import-key" => me.choose_import(),
@@ -53,6 +57,11 @@ pub fn open(what: &'static str) {
             _ => {}
         }
     });
+}
+
+/// GTK shows the keys as rows with their buttons, as settings; the others have a table.
+fn in_rows() -> bool {
+    for_gtk(true, false)
 }
 
 fn owner(key: &Path) -> Owner {
@@ -65,7 +74,7 @@ fn toast(text: &str) {
 
 /// What is chosen in a fresh list: Qt's begins with nothing.
 fn first() -> std::ops::Range<usize> {
-    0..usize::from(!crate::qt())
+    0..usize::from(!qt())
 }
 
 impl Window {
@@ -82,7 +91,13 @@ impl Window {
             .await;
             me.used.replace(all.iter().map(offer::offered_to).collect());
             let locked: Vec<PathBuf> = all.iter().filter(|k| k.encrypted == Some(true)).map(|k| k.private.clone()).collect();
+            let was = me.key_now().map(|k| k.id());
             me.keys.replace(all);
+            if in_rows() && !me.hosts_page.get() {
+                let all = me.keys.borrow();
+                let again = all.iter().position(|k| Some(k.id()) == was);
+                me.chosen.set(again.or((!all.is_empty()).then_some(0)));
+            }
             me.agent.replace(agent);
             me.hosts.replace(hosts);
             me.busy.set(false);
@@ -126,6 +141,61 @@ impl Window {
         self.hosts.borrow().iter().filter(has).cloned().collect()
     }
 
+    fn status(&self, k: &Key) -> String {
+        let agent = self.is_loaded(k).then_some("In agent");
+        let saved = self.saved.borrow().contains(&k.private).then_some("Passphrase saved");
+        [agent, Some(k.protection()), saved].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+
+    /// The same in a row of GTK, where a saved passphrase says enough about the protection.
+    fn badges(&self, k: &Key) -> Vec<Badge> {
+        let badge = |label: &str, tone, tip: &str| Badge { label: label.into(), tone, tip: tip.into() };
+        let protection = match () {
+            () if self.saved.borrow().contains(&k.private) => badge("Passphrase saved", Tone::Good, "The passphrase is in the keyring"),
+            () if k.encrypted == Some(false) => badge(k.protection(), Tone::Warning, ""),
+            () => badge(k.protection(), if k.in_store { Tone::Good } else { Tone::Neutral }, ""),
+        };
+        self.is_loaded(k).then(|| badge("In agent", Tone::Good, "")).into_iter().chain([protection]).collect()
+    }
+
+    fn key_rows(&self) -> Vec<Row> {
+        let mut rows = vec![Row::heading("Your Keys")];
+        let (keys, used) = (self.keys.borrow(), self.used.borrow());
+        for (n, k) in keys.iter().enumerate() {
+            let what = [keys::type_label(&k.kind), &k.comment].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+            let to = used.get(n).filter(|u| !u.is_empty()).map(|u| format!("\nOffered to: {u}")).unwrap_or_default();
+            let mut r = Row::new(RowKind::Item, &n.to_string(), &k.name()).on(self.chosen.get() == Some(n)).buttons(vec![btn("open", "")]);
+            (r.icon, r.badges, r.detail) = (for_gtk("shellship-key-symbolic", "key").into(), self.badges(k), format!("{what}\n{}{to}", k.fingerprint));
+            rows.push(r);
+        }
+        if keys.is_empty() && !self.busy.get() {
+            rows.push(Row::new(RowKind::Note, "", "No keys yet"));
+        }
+        let agent = match self.agent.borrow().as_ref().map(Vec::len) {
+            None => "Not running".to_string(),
+            Some(1) => "Running · 1 key loaded".into(),
+            Some(n) => format!("Running · {n} keys loaded"),
+        };
+        let mut state = Row::new(RowKind::Item, "", "ssh-agent");
+        state.detail = agent;
+        rows.extend([Row::heading("SSH Agent"), state]);
+        rows
+    }
+
+    fn host_rows(&self) -> Vec<Row> {
+        let all = self.hosts.borrow().len();
+        let mut rows = vec![Row::heading(&format!("Known Hosts ({all})"))];
+        rows.extend(self.found().iter().enumerate().map(|(n, h)| {
+            let mut r = Row::new(RowKind::Item, &n.to_string(), &host_name(h)).buttons(vec![sign("forget", "trash", "Forget this key")]);
+            r.detail = format!("{} · {}", host_kind(h), h.fingerprint);
+            r
+        }));
+        if rows.len() == 1 {
+            rows.push(Row::new(RowKind::Item, "none", if all == 0 { "No known hosts yet" } else { "No matches" }));
+        }
+        rows
+    }
+
     fn key_menu(self: &Rc<Self>) -> Vec<Item> {
         let Some(k) = self.key_now() else { return Vec::new() };
         let item = |label: &str, f: fn(&Rc<Window>, Key)| {
@@ -135,9 +205,10 @@ impl Window {
         let mut m = Vec::new();
         let private = k.encrypted.is_some();
         // Qt's menu has these for every key: grey when there is no private key for them.
-        if private || crate::qt() {
+        if private || qt() {
             let locked = k.encrypted == Some(true);
-            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(private && self.agent.borrow().is_some()).pictured("dialog-password"));
+            // GTK says in a toast that the agent does not run.
+            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(private && (in_rows() || self.agent.borrow().is_some())).pictured("dialog-password"));
             if !k.in_store {
                 m.push(item(if locked { "Change Passphrase…" } else { "Set Passphrase…" }, Window::passphrase).when(private).pictured("document-encrypt"));
             }
@@ -157,7 +228,7 @@ impl Window {
             item(&format!("{MOVE_TO_TRASH}…"), Window::trash)
         };
         // What removes it stands alone in Qt's menu.
-        match (crate::qt(), k.encrypted) {
+        match (qt(), k.encrypted) {
             (true, _) => m.push(Item::line()),
             (false, Some(_)) => m.insert(m.len() - usize::from(k.in_store || k.is_usable() && !k.own), Item::line()),
             (false, None) => {}
@@ -176,7 +247,8 @@ impl Window {
 
     fn forget(self: &Rc<Self>, k: Key) {
         self.work(async move {
-            rt::blocking(move || system().keep_secret(&owner(&k.private), "")).await?;
+            // GTK says it in a toast, which has no title.
+            rt::blocking(move || system().keep_secret(&owner(&k.private), "")).await.map_err(|e| for_gtk(format!("Keyring: {e}"), e))?;
             Ok("Saved passphrase forgotten".into())
         });
     }
@@ -197,7 +269,7 @@ impl Window {
                     break;
                 }
             }
-            me.work(async move { rt::blocking(move || system().keep_secret(&owner(&k.private), &wrong)).await.map(|()| "Passphrase saved".into()) });
+            me.work(async move { keep_passphrase(k.private, wrong).await.map(|()| "Passphrase saved".into()) });
         });
     }
 
@@ -205,8 +277,9 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let old = k.encrypted == Some(true);
-            let title = if crate::qt() { "Passphrase".into() } else { format!("Passphrase of {}", k.name()) };
-            let Some((old, new)) = new_password(&title, "", "Change", old.then_some("Current passphrase"), true).await else { return };
+            // Qt: the name of the window is short.
+            let title = if qt() { "Passphrase".into() } else { format!("Passphrase of {}", k.name()) };
+            let Some((old, new)) = new_password(&title, "", "Change", old, For::Key).await else { return };
             me.work(async move {
                 rt::blocking(move || {
                     keys::change_passphrase(&k.private, &old, &new).map_err(|e| format!("Not changed: {e}"))?;
@@ -244,8 +317,9 @@ impl Window {
     fn export(self: &Rc<Self>, k: Key) {
         let me = self.clone();
         spawn_local(async move {
-            let title = if crate::qt() { "Export Private Key".into() } else { format!("Export {}", k.name()) };
-            let Some((_, pass)) = new_password(&title, "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
+            // Qt: the name of the window is short.
+            let title = if qt() { "Export Private Key".into() } else { format!("Export {}", k.name()) };
+            let Some((_, pass)) = new_password(&title, "The file gets its own passphrase.", "Choose File…", false, For::File).await else { return };
             let Some(path) = system().save("Export Private Key", "exported_key").await else { return };
             let text = format!("Exported to {}", path.display());
             me.work(async move { keystore::export(k.id(), path, pass).await.map(|()| text) });
@@ -290,18 +364,22 @@ impl Window {
                     let Some(now) = fill(f, v, "pass").await else { return };
                     v = now;
                 }
-                match keystore::import(path.clone(), get(&v, "pass").into(), get(&v, "save") == "true").await {
+                // GTK saves the passphrase below, where a failure doesn't look like one of the import.
+                match keystore::import(path.clone(), get(&v, "pass").into(), !in_rows() && get(&v, "save") == "true").await {
                     Ok(new) => break new,
                     Err(e) if locked => problem = e,
                     Err(e) => return failed(IMPORT, &e),
                 }
             };
-            toast(&format!("Imported {name}"));
+            let kept = if in_rows() && locked && get(&v, "save") == "true" { keep_passphrase(new.clone(), get(&v, "pass").into()).await } else { Ok(()) };
+            toast(&kept.err().unwrap_or_else(|| format!("Imported {name}")));
             let w = me.clone();
             me.read(move || {
                 let at = w.keys.borrow().iter().position(|k| k.private == new);
-                if let (Some(at), Some(o)) = (at, app().sheets.of(&w)) {
-                    o.select([at]);
+                match (at, app().sheets.of(&w)) {
+                    (at, _) if in_rows() => w.chosen.set(at),
+                    (Some(at), Some(o)) => o.select([at]),
+                    _ => {}
                 }
             });
         });
@@ -327,14 +405,26 @@ impl Window {
             }
             let names: Vec<(String, String)> = servers.iter().map(|s| (s.label(), s.label())).collect();
             let first = names.first().map(|n| n.0.clone()).unwrap_or_default();
-            let kind = if names.is_empty() { RowKind::Text } else { RowKind::Combo };
-            let title = if crate::qt() { "Install on a Server".into() } else { format!("Install {} on a Server", k.name()) };
+            // GTK: a choice of those that are known, and an entry.
+            let kind = if names.is_empty() || in_rows() { RowKind::Text } else { RowKind::Combo };
+            // Qt: the name of the window is short.
+            let title = if qt() { "Install on a Server".into() } else { format!("Install {} on a Server", k.name()) };
             // The name of Qt's window says what the field is.
-            let field = if crate::qt() { "" } else { "Server" };
-            let mut f = Fields::new(&title, "Install", move |_| vec![Row::new(kind, "server", field).hint("alias, host or user@host[:port]").choices(names.clone())]);
+            let field = if qt() { "" } else { "Server" };
+            let mut f = Fields::new(&title, "Install", move |_| {
+                let known = Row::new(RowKind::Choice, "known", "Known servers").choices(names.clone());
+                let server = Row::new(kind, "server", field).hint("alias, host or user@host[:port]").choices(names.clone());
+                Some(known).filter(|_| in_rows() && names.len() > 1).into_iter().chain([server]).collect()
+            });
             f.wide = true;
-            f.check = Box::new(|v| Server::parse(get(v, "server")).is_none().then(String::new));
-            let Some(server) = fill(f, Values::from([("server", first)]), "server").await.and_then(|v| Server::parse(get(&v, "server"))) else { return };
+            f.check = Box::new(|v| (!in_rows() && Server::parse(get(v, "server")).is_none()).then(String::new));
+            f.changed = Box::new(|id, v| {
+                if id == "known" {
+                    v.insert("server", get(v, "known").into());
+                }
+            });
+            let Some(v) = fill(f, Values::from([("known", first.clone()), ("server", first)]), "server").await else { return };
+            let Some(server) = Server::parse(get(&v, "server")) else { return toast("Enter a server") };
             toast(&format!("Installing on {}…", server.label()));
             toast(&match keys::install(&server, &k).await {
                 Ok(()) => format!("Installed {} on {}", k.name(), server.label()),
@@ -359,8 +449,14 @@ impl Window {
                 }
                 rows.push(Row::new(RowKind::Text, "comment", "Comment"));
                 if own {
-                    rows.push(Row::new(RowKind::Password, "first", "Passphrase").hint("recommended"));
-                    rows.push(if crate::qt() { Row::new(RowKind::Password, "again", "").hint("again") } else { Row::new(RowKind::Password, "again", "Again") });
+                    // Beside each other in Qt, and with the hint alone in GTK.
+                    let (hint, name, again) = match front() {
+                        Front::Gtk => ("Passphrase (recommended)", "", "Passphrase again"),
+                        Front::Qt => ("recommended", "", "again"),
+                        Front::Desktop => ("recommended", "Again", ""),
+                    };
+                    rows.push(Row::new(RowKind::Password, "first", "Passphrase").hint(hint));
+                    rows.push(Row::new(RowKind::Password, "again", name).hint(again));
                 }
                 rows
             });
@@ -407,7 +503,8 @@ impl Window {
             let name = host_name(&h);
             let text = "The next connection will show its key again and ask whether to trust it.";
             if sure((FORGET_HOST, "question"), &format!("Forget the key of {name}?"), text, btn("forget", "Forget").danger().or_yes()).await {
-                me.work_on(FORGET_HOST, async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| if crate::qt() { String::new() } else { format!("Forgot {name}") }) });
+                // Qt's list shows it.
+                me.work_on(FORGET_HOST, async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| if qt() { String::new() } else { format!("Forgot {name}") }) });
             }
         });
     }
@@ -415,6 +512,10 @@ impl Window {
 
 fn host_name(h: &KnownHost) -> String {
     h.hosts.clone().unwrap_or_else(|| "Hashed host name".into())
+}
+
+fn host_kind(h: &KnownHost) -> String {
+    h.marker.iter().map(String::as_str).chain([keys::type_label(&h.kind)]).collect::<Vec<_>>().join(" · ")
 }
 
 fn free_name(base: &str) -> String {
@@ -433,35 +534,56 @@ fn not_again(id: &'static str, wrong: String, text: &str) -> Check {
     })
 }
 
+/// The passphrase of a key in the keyring.
+async fn keep_passphrase(key: PathBuf, secret: String) -> Result<(), String> {
+    // GTK says it in a toast, which has no title.
+    rt::blocking(move || system().keep_secret(&owner(&key), &secret)).await.map_err(|e| for_gtk(format!("The passphrase can't be saved: {e}"), e))
+}
+
+/// What a new password is for: a key, a file that leaves the program, the key store, or the key store again.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Key,
+    File,
+    Store,
+    StoreAgain,
+}
+
+impl For {
+    /// The present one, the new one with its hint, and that again. GTK shows the names as hints in the fields; those
+    /// of Qt are short, beside them.
+    fn fields(self, old: bool) -> [&'static str; 4] {
+        match (front(), self) {
+            (Front::Gtk, For::Key) => ["Current passphrase", "New passphrase, empty for none", "", "New passphrase again"],
+            (Front::Gtk, For::File) => ["", "Passphrase (recommended)", "", "Again"],
+            (Front::Gtk, For::StoreAgain) => ["Current master password", "New master password", "", "Again"],
+            (Front::Qt, For::Key) if old => ["Current", "New", "empty for none", "Again"],
+            (Front::Qt, For::Key | For::File) => ["", "Passphrase", "recommended", "Again"],
+            (Front::Qt, For::StoreAgain) => ["Current", "New", "", "Again"],
+            (Front::Desktop, For::Key | For::File) => ["Current passphrase", "New passphrase", "empty for none", "Again"],
+            (_, For::Store | For::StoreAgain) => ["Current password", "Master password", "", "Again"],
+        }
+    }
+}
+
 /// Ask for a new password twice, and maybe for the present one: (present, new).
-async fn new_password(title: &str, text: &str, button: &str, old: Option<&'static str>, may_be_empty: bool) -> Option<(String, String)> {
-    // The titles of Qt's fields are short, beside them.
-    let (old, now) = match (crate::qt(), old.is_some(), may_be_empty) {
-        (true, true, _) => (Some("Current"), "New"),
-        (true, false, true) => (None, "Passphrase"),
-        (_, _, true) => (old, "New passphrase"),
-        (_, _, false) => (old, "Master password"),
-    };
-    let hint = match () {
-        () if !may_be_empty => "",
-        () if now == "Passphrase" => "recommended",
-        () => "empty for none",
-    };
+async fn new_password(title: &str, text: &str, button: &str, old: bool, what: For) -> Option<(String, String)> {
+    let [present, new, hint, again] = what.fields(old);
     let mut f = Fields::new(title, button, move |_| {
-        let mut rows: Vec<Row> = old.map(|t| Row::new(RowKind::Password, "old", t)).into_iter().collect();
-        rows.push(Row::new(RowKind::Password, "new", now).hint(hint));
-        rows.push(Row::new(RowKind::Password, "again", "Again"));
+        let named = |id, name, hint| Row::new(RowKind::Password, id, for_gtk("", name)).hint(for_gtk(name, hint));
+        let mut rows = vec![named("old", present, ""), named("new", new, hint), named("again", again, "")];
+        rows.drain(..usize::from(!old));
         rows
     });
     f.text = text.into();
     f.check = Box::new(move |v| match (get(v, "new"), get(v, "again")) {
-        ("", "") if !may_be_empty => Some(String::new()),
+        ("", "") if matches!(what, For::Store | For::StoreAgain) => Some(String::new()),
         // Nothing is wrong while the second one is typed.
-        (new, again) if new != again => Some(if new.starts_with(again) { "" } else { "They differ" }.into()),
+        (new, again) if new != again => Some(if in_rows() || new.starts_with(again) { "" } else { "They differ" }.into()),
         _ => None,
     });
     let first = Values::from([("old", String::new()), ("new", String::new()), ("again", String::new())]);
-    let v = fill(f, first, if old.is_some() { "old" } else { "new" }).await?;
+    let v = fill(f, first, if old { "old" } else { "new" }).await?;
     Some((get(&v, "old").into(), get(&v, "new").into()))
 }
 
@@ -471,10 +593,12 @@ async fn new_password(title: &str, text: &str, button: &str, old: Option<&'stati
 #[must_use]
 pub fn store_rows() -> Vec<Row> {
     let buttons = keystore::controls().into_iter().map(|(id, label)| btn(id, label)).collect();
-    if crate::qt() {
-        return vec![Row { detail: keystore::describe(), ..Row::new(RowKind::Buttons, "store", "Encrypted key store").help(keystore::HINT).buttons(buttons) }];
+    let state = |id: &str| Row::new(RowKind::Value, id, "Encrypted key store").value(keystore::describe()).help(keystore::HINT);
+    // Windows and macOS: the buttons have a line of their own, the rows there have little room.
+    if desktop() {
+        return vec![state(""), Row::new(RowKind::Buttons, "store", "").buttons(buttons)];
     }
-    vec![Row::new(RowKind::Value, "", "Encrypted key store").value(keystore::describe()).help(keystore::HINT), Row::new(RowKind::Buttons, "store", "").buttons(buttons)]
+    vec![state("store").buttons(buttons)]
 }
 
 /// One of them was pressed.
@@ -482,11 +606,11 @@ pub fn change_store(button: &str) {
     let button = button.to_string();
     spawn_local(async move {
         let done = match &*button {
-            "set-up" => match new_password("Set Up the Key Store", &keystore::set_up(), "Set Up", None, false).await {
+            "set-up" => match new_password("Set Up the Key Store", &keystore::set_up(), "Set Up", false, For::Store).await {
                 Some((_, new)) => keystore::create(new).await.map(|()| "The key store is ready"),
                 None => return,
             },
-            "password" => match new_password("Change Master Password", "", "Change", Some("Current password"), false).await {
+            "password" => match new_password("Change Master Password", "", "Change", true, For::StoreAgain).await {
                 Some((old, new)) => keystore::change_password(old, new).await.map(|()| "Master password changed"),
                 None => return,
             },
@@ -516,8 +640,9 @@ impl Sheet for Window {
         let page = |title: &str, icon: &str, on: bool| Side { title: title.into(), icon: icon.into(), on, ..Side::blank() };
         let v = View {
             title: "SSH Keys".into(),
-            side: Some(vec![page("Keys", if crate::qt() { "dialog-password" } else { "key" }, !hosts), page("Known Hosts", if crate::qt() { "network-server" } else { "server" }, hosts)]),
-            tabs: crate::qt(),
+            // Qt has the pictures of its desktop, and tabs instead of a list at the side.
+            side: Some(vec![page("Keys", if qt() { "dialog-password" } else { "key" }, !hosts), page("Known Hosts", if qt() { "network-server" } else { "server" }, hosts)]),
+            tabs: qt(),
             side_width: 20.0,
             busy: self.busy.get(),
             right: vec![btn("close", "Close")],
@@ -526,17 +651,25 @@ impl Sheet for Window {
         let one = self.chosen.get().is_some();
         if hosts {
             let (all, found) = (self.hosts.borrow().len(), self.found().len());
-            let parts = if crate::qt() { [1.0, 0.0, 1.0] } else { [1.3, 0.7, 2.0] };
+            let find = Some(("Filter by host or fingerprint".into(), self.filter.borrow().clone()));
+            if in_rows() {
+                return View { find, rows: self.host_rows(), right: Vec::new(), ..v };
+            }
+            // Qt has a column as wide as its texts.
+            let parts = if qt() { [1.0, 0.0, 1.0] } else { [1.3, 0.7, 2.0] };
             let none = if all == 0 { "No known hosts yet" } else if found == 0 { "No matches" } else { "" };
             return View {
-                find: Some(("Filter by host or fingerprint".into(), self.filter.borrow().clone())),
-                columns: vec![col("Host", parts[0]), col("Type", parts[1]), Col { mono: !crate::qt(), ..col("Fingerprint", parts[2]) }],
+                find,
+                columns: vec![col("Host", parts[0]), col("Type", parts[1]), Col { mono: !qt(), ..col("Fingerprint", parts[2]) }],
                 count: found,
                 empty: if all == 0 { none } else { "" }.into(),
-                status: if crate::qt() { "" } else { none }.into(),
+                status: if qt() { "" } else { none }.into(),
                 left: vec![btn("forget", "Forget This Key…").when(one && found > 0).pictured("edit-delete")],
                 ..v
             };
+        }
+        if in_rows() {
+            return View { rows: self.key_rows(), left: vec![btn("import", "Import…"), btn("new", "New Key…"), btn("more", "More").opens().when(one)], ..v };
         }
         let count = self.keys.borrow().len();
         let agent = match self.agent.borrow().as_ref().map(Vec::len) {
@@ -545,7 +678,7 @@ impl Sheet for Window {
             Some(n) => format!("ssh-agent has {n} keys"),
         };
         let tools = vec![btn("import", "Import…").pictured("document-import"), btn("new", "New Key…").pictured("list-add"), sign("more", "more", "More").opens().when(one).worded("overflow-menu")];
-        if crate::qt() {
+        if qt() {
             // Who gets it is among the details of the key.
             return View { columns: vec![col("Key", 1.0), col("Status", 0.0)], count, tall: true, empty: if self.busy.get() { String::new() } else { "No keys yet".into() }, status: agent, left: tools, ..v };
         }
@@ -566,37 +699,34 @@ impl Sheet for Window {
     fn line(&self, n: usize) -> Line {
         if self.hosts_page.get() {
             let Some(h) = self.found().into_iter().nth(n) else { return Line::blank() };
-            let kind = h.marker.iter().map(String::as_str).chain([keys::type_label(&h.kind)]).collect::<Vec<_>>().join(" · ");
-            let icon = if crate::qt() { "network-server" } else { "" };
-            return Line { tip: h.fingerprint.clone(), cells: vec![host_name(&h), kind, h.fingerprint], icon: icon.into(), ..Line::blank() };
+            // Qt's lists have a picture in every line.
+            let icon = if qt() { "network-server" } else { "" };
+            return Line { tip: h.fingerprint.clone(), cells: vec![host_name(&h), host_kind(&h), h.fingerprint], icon: icon.into(), ..Line::blank() };
         }
         let all = self.keys.borrow();
         let Some(k) = all.get(n) else { return Line::blank() };
-        let mut status = Vec::new();
-        if self.is_loaded(k) {
-            status.push("In agent");
-        }
-        status.push(k.protection());
-        if self.saved.borrow().contains(&k.private) {
-            status.push("Passphrase saved");
-        }
+        let status = self.status(k);
         let about: Vec<&str> = [keys::type_label(&k.kind), &k.comment, &k.fingerprint].into_iter().filter(|t| !t.is_empty()).collect();
         let used = self.used.borrow().get(n).cloned().unwrap_or_default();
-        if crate::qt() {
+        // Qt has two columns: the rest is below the name.
+        if qt() {
             let (first, last) = about.split_at(about.len() - usize::from(!k.fingerprint.is_empty()));
             let mut detail: Vec<String> = [first.join(" · "), last.concat()].into_iter().filter(|t| !t.is_empty()).collect();
             if !used.is_empty() {
                 detail.push(format!("Offered to: {used}"));
             }
-            return Line { cells: vec![k.name(), status.join(" · ")], detail: detail.join("\n"), icon: "dialog-password".into(), tip: k.private.display().to_string(), ..Line::blank() };
+            return Line { cells: vec![k.name(), status], detail: detail.join("\n"), icon: "dialog-password".into(), tip: k.private.display().to_string(), ..Line::blank() };
         }
-        Line { cells: vec![k.name(), status.join(" · "), used], detail: about.join(" · "), icon: "key".into(), tip: k.fingerprint.clone(), ..Line::blank() }
+        Line { cells: vec![k.name(), status, used], detail: about.join(" · "), icon: "key".into(), tip: k.fingerprint.clone(), ..Line::blank() }
     }
 
     fn side(self: Rc<Self>, n: usize) {
         self.hosts_page.set(n == 1);
-        self.chosen.set(None);
-        if let Some(o) = app().sheets.of(&self) {
+        // The first key is open in GTK, as its buttons are in its row.
+        self.chosen.set((in_rows() && n == 0 && !self.keys.borrow().is_empty()).then_some(0));
+        if in_rows() {
+            app().change(SHEETS);
+        } else if let Some(o) = app().sheets.of(&self) {
             o.select(first());
         }
     }
@@ -607,6 +737,14 @@ impl Sheet for Window {
     fn selected(self: Rc<Self>, lines: &[usize]) {
         self.chosen.set(lines.first().copied());
     }
+    fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
+        self.chosen.set(id.parse().ok());
+        if button == "open" {
+            app().change(SHEETS);
+        } else {
+            self.button(button, at);
+        }
+    }
     fn menu(self: Rc<Self>, lines: &[usize]) -> Vec<Item> {
         if lines.is_empty() {
             return Vec::new();
@@ -616,9 +754,22 @@ impl Sheet for Window {
             Item::new(label, move || me.clone().button(id, (0.0, 0.0)))
         };
         if self.hosts_page.get() {
+            // A row of GTK has its button.
+            if in_rows() {
+                return Vec::new();
+            }
             return vec![item("forget", "Forget This Key…")];
         }
         let usable = self.key_now().is_some_and(|k| k.is_usable());
+        if in_rows() {
+            let all = self.key_now().is_some_and(|k| offer::for_all(&k.private));
+            let mut m = vec![item("copy", "Copy Public Key"), item("install", "Install on Server…"), Item::line()];
+            if usable {
+                m.extend([item("all", if all { "Offer Only Where Chosen" } else { "Offer to All Connections" }), Item::line()]);
+            }
+            m.extend(self.key_menu());
+            return m;
+        }
         let mut m = vec![item("all", "Offer to All Connections").when(usable).on(self.key_now().is_some_and(|k| offer::for_all(&k.private))), Item::line(), item("copy", "Copy Public Key").pictured("edit-copy"), item("install", "Install on Server…").pictured("network-server"), Item::line()];
         m.extend(self.key_menu());
         m

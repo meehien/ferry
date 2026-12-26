@@ -14,10 +14,7 @@ path = "src/main.rs"
 [dependencies]
 gtk = { version = "0.11", package = "gtk4", features = ["v4_20"] }
 adw = { version = "0.9", package = "libadwaita", features = ["v1_7", "gtk_v4_20"] }
-shellship-core = { path = "../shellship-core" }
-shellship-model = { path = "../shellship-model" }
-anyhow.workspace = true
-tokio.workspace = true
+shellship-ui = { path = "../shellship-ui" }
 
 [build-dependencies]
 glib-build-tools = "0.21.0"

@@ -9,7 +9,7 @@ use shellship_model::actions;
 use shellship_model::afterwards::{self, Then};
 use shellship_model::conn::{self, Status};
 use shellship_model::favorite::Favorite;
-use shellship_model::jobs::{self, Job, State};
+use shellship_model::jobs::{self, Job, Op, State};
 use shellship_model::log::{self, Kind};
 use shellship_model::settings::{self, ToolbarStyle, Zone};
 use shellship_model::signs::{self, Sign};
@@ -18,8 +18,9 @@ use shellship_model::toolbar::{self, Kind as Shape, MenuLine};
 use shellship_model::{places, tags};
 
 use crate::act;
+use crate::{Front, desktop, for_gtk, front};
 use crate::app::{JOBS, LAYOUT, SIDE, TOOLS, app};
-use crate::draw::{self, Btn, Colour, Line, Mark, Place, Tool, ToolKind, ToolsAt};
+use crate::draw::{self, Btn, Colour, Line, Mark, Place, Stage, Tool, ToolKind, ToolsAt};
 use crate::host::Printed;
 use crate::look;
 use crate::menu::{self, Item, keys};
@@ -113,7 +114,7 @@ pub fn tool_pressed(id: &str, x: f32, y: f32) {
     match id {
         "menu" => menu::open_live(|| act::entries(actions::main_menu()), (x, y), 30.0),
         "connections" => menu::open_live(|| act::entries(actions::connections_button()), (x, y), 30.0),
-        "favorites" => menu::open_live(favorites, (x, y), 30.0),
+        "favorites" => menu::open_places(favorites, (x, y), 30.0),
         _ => act::run(id),
     }
 }
@@ -126,7 +127,7 @@ pub fn favorites() -> Vec<Item> {
         .map(|p| {
             let (a, b, c) = (p.id(), p.id(), p.id());
             let (icon, colour) = picture(&p);
-            Item::new(p.name, move || app().go_to(&a, false)).picture(&icon, colour).edits(move || edit_favorite(&b), move || places::remove(&c))
+            Item::new(p.name, move || app().go_to(&a, false)).detail(p.detail).picture(&icon, colour).edits(move || edit_favorite(&b), move || places::remove(&c))
         })
         .collect();
     all.push(Item::line());
@@ -155,6 +156,7 @@ pub(crate) fn tint(sign: &Sign) -> Option<Colour> {
 
 /// The icon of a favorite, and its colour.
 fn picture(p: &places::Place) -> (String, Option<Colour>) {
+    // The desktops of Qt have one for a pair.
     let usual = if crate::qt() && p.right.is_some() { "view-split-left-right".into() } else { look::of(p.icon) };
     (if p.sign.icon.is_empty() { usual.into() } else { p.sign.icon.clone() }, tint(&p.sign))
 }
@@ -186,7 +188,7 @@ impl Bars {
         let all = toolbar::items();
         draw::Bars {
             blend: l.blend,
-            menu_bar: l.menu_bar && !app().screen().is_mac(),
+            menu_bar: crate::act::menu_bar() && !app().screen().is_mac(),
             menu_titles: menu::bar().into_iter().map(|(t, _)| t.to_string()).collect(),
             tools: l.visible,
             tools_at: ToolsAt::of(l.position.as_str()),
@@ -208,7 +210,8 @@ impl Bars {
             rows.push(Place { title: text.into(), header: true, ..Place::blank() });
         };
         let here = app().tab();
-        title(&mut spots, &mut rows, "Places");
+        // GTK calls them as its menus do.
+        title(&mut spots, &mut rows, for_gtk("Favorites", "Places"));
         for p in places::places() {
             let (id, (icon, tint)) = (p.id(), picture(&p));
             rows.push(Place { title: p.name, detail: p.detail, icon, tint, ..Place::blank() });
@@ -221,22 +224,34 @@ impl Bars {
         for s in servers {
             let sign = signs::of_server(&s);
             let tint = tint(&sign);
-            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, server: true, connected: !crate::qt() && conn::status(&s) == Status::Online, ..Place::blank() });
+            // Qt does not show it there.
+            let status = (!crate::qt()).then(|| conn::status(&s));
+            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, server: true, connected: status == Some(Status::Online), connecting: status == Some(Status::Connecting), ..Place::blank() });
             spots.push(Spot::Server(s));
         }
         title(&mut spots, &mut rows, "Devices");
         for (path, name) in system().devices() {
-            let whole = path.parent().is_none();
-            // Qt has the pictures of the desktop for them.
-            let icon = if !crate::qt() { "drive" } else if whole { "drive-harddisk-root" } else { "drive-harddisk" };
+            // GTK and Qt have the pictures of the desktop for them.
+            let icon = match front() {
+                Front::Gtk if system().is_removable(&path) => "drive-removable-media-symbolic",
+                Front::Gtk => "drive-harddisk-symbolic",
+                Front::Qt if path.parent().is_none() => "drive-harddisk-root",
+                Front::Qt => "drive-harddisk",
+                Front::Desktop => "drive",
+            };
+            // GNOME says where it is as its files do.
+            let detail = for_gtk(places::tilde(&path), path.display().to_string());
             let title = if name.is_empty() { crate::words::FILE_SYSTEM.into() } else { name };
-            rows.push(Place { title, detail: path.display().to_string(), icon: icon.into(), ..Place::blank() });
+            rows.push(Place { title, aside: detail.clone(), detail, icon: icon.into(), ..Place::blank() });
             spots.push(Spot::Place(Location::Local(path).encode(), false));
         }
         title(&mut spots, &mut rows, "Tags");
         let now = here.narrow.borrow().tag.clone();
         for (id, label) in tags::COLOURS {
-            rows.push(Place { title: (*label).into(), colour: Some(crate::list::tag_colour(id)), on: !crate::qt() && now.as_deref() == Some(id), ..Place::blank() });
+            // GTK has a tip for it.
+            let detail = if front() == Front::Gtk { format!("Show only items tagged {label}") } else { String::new() };
+            // Qt says it in the pane alone.
+            rows.push(Place { title: (*label).into(), detail, colour: Some(crate::list::tag_colour(id)), on: !crate::qt() && now.as_deref() == Some(id), ..Place::blank() });
             spots.push(Spot::Tag(id));
         }
         self.spots.replace(spots);
@@ -273,15 +288,16 @@ impl Bars {
             Some(Spot::Server(s)) => {
                 let (label, off) = (s.label(), s.clone());
                 let mut m = vec![Item::new("Edit Connection…", move || crate::sheets::connection::open(Some(&label))).pictured("document-edit")];
-                if !crate::qt() && conn::status(&s) == Status::Online {
+                // GTK and Qt have it in the menu of the pane and of the window.
+                if desktop() && conn::status(&s) == Status::Online {
                     m.push(Item::new("Disconnect", move || app().disconnect(&off)));
                 }
                 m
             }
             _ => return,
         };
-        // Qt's has only what a click with a key can't do.
-        if !crate::qt() {
+        // Those of GTK and Qt have only what a click with a key can't do.
+        if desktop() {
             if !menu.is_empty() {
                 menu.insert(0, Item::line());
             }
@@ -320,9 +336,6 @@ impl Bottom {
 
     /// Show or hide one of its parts.
     pub fn toggle(&self, n: usize) {
-        if n == 1 && crate::qt() {
-            return crate::sheets::log::open();
-        }
         let there = self.shown.get() && self.at.get() == n;
         self.shown.set(!there);
         self.select(n);
@@ -344,9 +357,6 @@ impl Bottom {
     }
 
     pub fn add_output(&self, p: &Rc<Printed>) {
-        if crate::qt() {
-            return crate::sheets::log::output(p);
-        }
         self.outputs.borrow_mut().push(p.clone());
         self.open(1 + self.outputs.borrow().len());
     }
@@ -399,7 +409,6 @@ impl Bottom {
 
     /// There is something new in a log.
     pub fn more_log(&self, kind: Kind) {
-        crate::sheets::log::more();
         if self.at.get() != 1 || kind != self.kind.get() {
             return;
         }
@@ -417,6 +426,14 @@ impl Bottom {
         app().change(JOBS);
     }
 
+    /// What happens when all are done, by its place in the choice.
+    pub fn then(&self, n: usize) {
+        if let Some(t) = Then::ALL.get(n) {
+            afterwards::choose(*t);
+            app().change(JOBS);
+        }
+    }
+
     pub fn button(&self, id: &str, at: (f32, f32)) {
         match id {
             "then" => {
@@ -430,8 +447,8 @@ impl Bottom {
             "pause" => {
                 if jobs::jobs().iter().any(|j| *j.state.borrow() == State::Running) { jobs::pause_all() } else { jobs::resume_all() }
             }
+            "log" => act::run("show-log"),
             "clear" => jobs::clear_finished(),
-            "log" => crate::sheets::log::open(),
             "kind0" | "kind1" => {
                 self.kind.set(Kind::ALL[usize::from(id == "kind1")].0);
                 self.read_again();
@@ -498,12 +515,13 @@ impl Bottom {
             return (summary, None);
         }
         let mut panels = vec![panel("Transfers", false)];
-        if !crate::qt() {
+        if self.has_log() {
             panels.push(panel("Log", false));
         }
         panels.extend(self.outputs.borrow().iter().map(|o| panel(&o.title, true)));
         let none = match self.at.get() {
-            0 if all.is_empty() => "No transfers",
+            // GNOME says it as a whole sentence would.
+            0 if all.is_empty() => for_gtk("No transfers yet", "No transfers"),
             1 if self.text.borrow().is_empty() => self.kind.get().empty(),
             _ => "",
         };
@@ -511,13 +529,26 @@ impl Bottom {
             panels,
             panel: self.at.get(),
             panel_buttons: self.buttons(&all),
+            then: (!desktop() && self.at.get() == 0).then(|| draw::Then {
+                label: "When all are done".into(),
+                choices: Then::ALL.map(|t| t.label().to_string()).into(),
+                chosen: Then::ALL.iter().position(|t| *t == afterwards::next()).unwrap_or(0),
+                tip: "For this time only".into(),
+            }),
             jobs: all.iter().map(job).collect(),
             log: self.lines.clone(),
             panel_empty: none.into(),
+            about: if self.at.get() == 0 { about(&all) } else { String::new() },
+            foot: if self.at.get() == 0 { foot() } else { String::new() },
             log_tick: self.tick.get(),
         };
         self.shown_jobs.replace(all);
         (summary, Some(bottom))
+    }
+
+    /// GTK and Qt: it has a window of its own, as what a command prints.
+    fn has_log(&self) -> bool {
+        desktop()
     }
 
     fn buttons(&self, all: &[Rc<Job>]) -> Vec<Btn> {
@@ -527,14 +558,22 @@ impl Bottom {
                 let is = |s: State| all.iter().any(|j| *j.state.borrow() == s);
                 let resume = !is(State::Running) && is(State::Paused);
                 let then = afterwards::next();
-                let (when, own) = ("When all are done:", crate::qt());
-                let mut b = vec![if own { Btn { choice: then.label().into(), ..btn("then", when) } } else { btn("then", &format!("{when} {}", then.label())) }];
-                if own {
-                    b.push(Btn { tip: keys(&actions::tip("Log", "show-log")), icon: "list".into(), ..btn("log", "Log") });
-                }
+                // GTK and Qt keep them usable, and have a choice for what comes then.
+                let own = !desktop();
+                let mut b = if own {
+                    vec![Btn { tip: menu::tip("Log", "show-log"), ..text("log", "Log", for_gtk("shellship-log-symbolic", "list")) }]
+                } else {
+                    vec![btn("then", &format!("When all are done: {}", then.label())).opens()]
+                };
+                // The desktops have pictures of their own for this.
+                let clear = match front() {
+                    Front::Gtk => "edit-clear-all-symbolic",
+                    Front::Qt => "clear-history",
+                    Front::Desktop => "check",
+                };
                 b.extend([
                     text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(own || is(State::Running) || is(State::Paused) || is(State::Queued)),
-                    text("clear", "Clear Finished", if own { "clear-history" } else { "check" }).when(own || all.iter().any(|j| j.state.borrow().finished())),
+                    text("clear", "Clear Finished", clear).when(own || all.iter().any(|j| j.state.borrow().finished())),
                 ]);
                 b
             }
@@ -555,30 +594,88 @@ impl Bottom {
     }
 }
 
+fn count(all: &[Rc<Job>], f: fn(&State) -> bool) -> usize {
+    all.iter().filter(|j| f(&j.state.borrow())).count()
+}
+
+fn about(all: &[Rc<Job>]) -> String {
+    let n = |f| count(all, f);
+    let (running, paused) = (n(|s| *s == State::Running), n(|s| *s == State::Paused));
+    let (waiting, failed) = (n(|s| *s == State::Queued), n(|s| matches!(s, State::Failed(_))));
+    if all.is_empty() { "Nothing running".into() } else { format!("{running} running · {paused} paused · {waiting} waiting · {failed} failed") }
+}
+
+/// How transfers are done, as set.
+fn foot() -> String {
+    settings::peek(|s| {
+        let (n, by) = (s.transfers_at_once, if s.tar_folders { "tar stream" } else { "SFTP" });
+        format!("{n} transfer{} at a time · retry dropped connections {} times · folders by {by}", if n == 1 { "" } else { "s" }, s.transfer_retries)
+    })
+}
+
+/// The line at the bottom of the window in GTK, which is about the first transfer.
+fn first(all: &[Rc<Job>], s: &mut draw::Summary) {
+    let active: Vec<_> = all.iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Paused)).collect();
+    let (waiting, failed) = (count(all, |s| *s == State::Queued), count(all, |s| matches!(s, State::Failed(_))));
+    s.queue = [(waiting, "queued"), (failed, "failed")].iter().filter(|w| w.0 > 0).map(|(n, w)| format!("{n} {w}")).collect::<Vec<_>>().join(" · ");
+    s.icon = "check".into();
+    let Some(j) = active.first() else {
+        let last = all.iter().find(|j| j.state.borrow().finished());
+        s.summary = last.map_or("No transfers".into(), |j| format!("{} · {}", j.title(), jobs::status(j)));
+        if last.is_some_and(|j| matches!(*j.state.borrow(), State::Failed(_))) {
+            s.icon = "error".into();
+        }
+        return;
+    };
+    let verb = match j.op {
+        Op::Delete => "Deleting",
+        Op::Move => "Moving",
+        Op::Copy => "Copying",
+        Op::Properties => "Changing permissions of",
+        Op::Compress => "Compressing",
+        Op::Extract => "Extracting",
+    };
+    let running = active.iter().any(|j| *j.state.borrow() == State::Running);
+    s.summary = format!("{verb} {}", j.title());
+    s.busy = *j.state.borrow() == State::Running;
+    s.summary_part = jobs::fraction(j).or(j.waits().then_some(0.0)).map(|p| p as f32);
+    s.status = jobs::status(j);
+    if active.len() > 1 {
+        s.status.push_str(&format!("  ·  {} more", active.len() - 1));
+    }
+    s.pause = Some(sign("pause", if running { "pause" } else { "play" }, "Pause or resume all transfers"));
+}
+
 /// The line at the bottom of the window.
 fn summary(all: &[Rc<Job>]) -> draw::Summary {
     let (keeping, keeping_bad) = shellship_model::keeping::summary();
-    let is = |f: fn(&State) -> bool| all.iter().filter(|j| f(&j.state.borrow())).count();
+    let is = |f| count(all, f);
     let (busy, paused) = (is(|s| matches!(s, State::Running | State::Queued)), is(|s| *s == State::Paused));
     let failed = is(|s| matches!(s, State::Failed(_)));
     let part = all.iter().find(|j| *j.state.borrow() == State::Running).and_then(|j| jobs::fraction(j));
     let words = [(busy, if busy == 1 { "transfer" } else { "transfers" }), (paused, "paused"), (failed, "failed")];
     let text: Vec<String> = words.iter().filter(|w| w.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
-    let text = if crate::qt() { summary_qt(all, paused) } else { text.join(", ") };
     // Hidden by the user it still says what runs and what went wrong.
     let shown = settings::peek(|s| s.status_bar) || !text.is_empty() || !keeping.is_empty();
-    // The button that opens the panel is always there.
-    let text = if crate::qt() && text.is_empty() { "No transfers".into() } else { text };
-    draw::Summary { shown, summary: text, summary_part: part.map(|p| p as f32), keeping, keeping_bad }
+    let part = part.map(|p| p as f32);
+    let mut s = draw::Summary { shown, summary: text.join(", "), summary_part: part, keeping, keeping_bad, icon: String::new(), status: String::new(), queue: String::new(), busy: part.is_some(), pause: None };
+    // GTK shows the first job with its buttons, Qt how many there are and how far; Windows and macOS have only the text above.
+    match front() {
+        Front::Gtk => first(all, &mut s),
+        Front::Qt => s.summary = left(all, paused),
+        Front::Desktop => {}
+    }
+    s
 }
 
-/// Qt's version counts what is not finished, and says how much of all of it is done.
-fn summary_qt(all: &[Rc<Job>], paused: usize) -> String {
+/// The same in Qt, which counts what is not finished and says how much of all of it is done.
+fn left(all: &[Rc<Job>], paused: usize) -> String {
     let left: Vec<_> = all.iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Queued) || (*j.state.borrow() == State::Paused && !j.waits())).collect();
     let parts: Vec<f64> = left.iter().filter_map(|j| jobs::fraction(j)).collect();
     let mut text = match left.len() {
         0 if paused > 0 => format!("{paused} paused"),
-        0 => String::new(),
+        // It is a button there, which opens the panel.
+        0 => "No transfers".into(),
         1 => "1 transfer".into(),
         n => format!("{n} transfers"),
     };
@@ -597,8 +694,10 @@ fn job(j: &Rc<Job>) -> draw::Job {
     let waits = j.waits();
     let mut b = Vec::new();
     if matches!(state, State::Failed(_)) && j.errors.borrow().len() > 1 {
-        b.push(sign("errors", "list", "Show All Errors"));
+        // GNOME writes tips as sentences, here and below.
+        b.push(sign("errors", "list", for_gtk("Show all errors", "Show All Errors")));
     }
+    let (queue, list) = for_gtk(("Remove from the queue", "Remove from the list"), ("Remove from List", "Remove from List"));
     let more = |b: &mut Vec<Btn>| {
         if !jobs::menu(j).is_empty() {
             b.push(sign("more", "more", "Order and Speed"));
@@ -615,29 +714,45 @@ fn job(j: &Rc<Job>) -> draw::Job {
         State::Paused => {
             b.push(sign("resume", "play", "Resume"));
             more(&mut b);
-            b.push(if waits { sign("remove", "close", "Remove from List") } else { sign("stop", "stop", "Stop") });
+            b.push(if waits { sign("remove", "close", queue) } else { sign("stop", "stop", "Stop") });
         }
         State::Queued => {
-            b.extend([sign("start", "play", "Start Now"), sign("pause", "pause", "Pause")]);
+            b.extend([sign("start", "play", for_gtk("Start now", "Start Now")), sign("pause", "pause", "Pause")]);
             more(&mut b);
-            b.push(sign("remove", "close", "Remove from List"));
+            b.push(sign("remove", "close", queue));
         }
-        State::Done => b.push(sign("remove", "close", "Remove from List")),
-        State::Failed(_) | State::Stopped => b.extend([sign("retry", "reload", "Retry"), sign("remove", "close", "Remove from List")]),
+        State::Done => b.push(sign("remove", "close", list)),
+        State::Failed(_) | State::Stopped => b.extend([sign("retry", "reload", "Retry"), sign("remove", "close", list)]),
     }
+    // Qt's bar stays, and is full then.
     let part = if crate::qt() && state == State::Done { Some(1.0) } else { jobs::fraction(j) };
-    let route = if crate::qt() { String::new() } else { j.route() };
+    let (mut title, mut route) = (format!("{}{}", j.verb(), j.title()), j.route());
+    // GTK has room for it below the title; Qt says it nowhere.
+    if desktop() && !route.is_empty() {
+        title = format!("{title}  {}", std::mem::take(&mut route));
+    }
     draw::Job {
-        title: format!("{}{}{}{route}", j.verb(), j.title(), if route.is_empty() { "" } else { "  " }),
+        title,
+        route,
+        stage: match state {
+            State::Queued => Stage::Waiting,
+            State::Running => Stage::Running,
+            State::Paused => Stage::Paused,
+            State::Done => Stage::Done,
+            State::Failed(_) => Stage::Failed,
+            State::Stopped => Stage::Stopped,
+        },
         icon: match &state {
+            // Qt's shows what is done, and its text how it ended.
             State::Done if !crate::qt() => "check".into(),
-            State::Failed(_) if !crate::qt() => "warning".into(),
+            State::Failed(_) if !crate::qt() => for_gtk("error", "warning").into(),
             State::Stopped if !crate::qt() => "stop".into(),
             _ => look::of(j.icon()).into(),
         },
         status: jobs::status(j),
         fraction: part.unwrap_or(0.0) as f32,
         busy: part.is_none() && state == State::Running,
+        // Qt's lines are all as high as the others.
         bar: (crate::qt() || matches!(state, State::Running | State::Paused)) && !waits,
         bad: matches!(state, State::Failed(_)),
         buttons: b,

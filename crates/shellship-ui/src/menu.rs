@@ -76,6 +76,8 @@ pub struct Item {
     /// The name of its action, or of what it opens: for a version that has a picture before each.
     pub id: &'static str,
     pub label: String,
+    /// Where it leads, for a version that shows the favorites as a list ([`MenuRequest::places`]).
+    pub detail: String,
     pub keys: String,
     pub enabled: bool,
     /// It is chosen or not; None: it is not for choosing.
@@ -108,7 +110,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { id: "", label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
+        Item { id: "", label: label.into(), detail: String::new(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
     }
     pub(crate) fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -147,6 +149,10 @@ impl Item {
     pub(crate) fn pictured(self, icon: &str) -> Item {
         if crate::qt() { self.picture(icon, None) } else { self }
     }
+    pub(crate) fn detail(mut self, detail: String) -> Item {
+        self.detail = detail;
+        self
+    }
     pub(crate) fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() + 'static) -> Item {
         self.edits = Some(Edits { edit: Rc::new(edit), remove: Rc::new(remove) });
         self
@@ -159,7 +165,8 @@ impl Item {
         self.keys = self::keys(keys);
         self
     }
-    fn is_heading(&self) -> bool {
+    #[must_use]
+    pub fn is_heading(&self) -> bool {
         matches!(self.what, What::Heading)
     }
     /// It can be chosen.
@@ -194,6 +201,8 @@ pub struct MenuRequest {
     pub items: Source,
     /// The entries can change while it is open: ask again after one of the buttons in an entry.
     pub live: bool,
+    /// The favorites, a line, and the entry that adds one.
+    pub places: bool,
     /// In the window. Below something that begins `above` this place.
     pub at: (f32, f32),
     pub above: f32,
@@ -206,12 +215,17 @@ pub(crate) fn open(items: Vec<Item>, at: (f32, f32), above: f32, width: f32) {
     if items.is_empty() {
         return app().screen().close_menus();
     }
-    app().screen().menu(MenuRequest { items: Rc::new(move || items.clone()), live: false, at, above, width });
+    app().screen().menu(MenuRequest { items: Rc::new(move || items.clone()), live: false, places: false, at, above, width });
 }
 
 /// One whose entries can change while it is open.
 pub(crate) fn open_live(source: impl Fn() -> Vec<Item> + 'static, at: (f32, f32), above: f32) {
-    app().screen().menu(MenuRequest { items: Rc::new(source), live: true, at, above, width: 0.0 });
+    app().screen().menu(MenuRequest { items: Rc::new(source), live: true, places: false, at, above, width: 0.0 });
+}
+
+/// The favorites.
+pub(crate) fn open_places(source: impl Fn() -> Vec<Item> + 'static, at: (f32, f32), above: f32) {
+    app().screen().menu(MenuRequest { items: Rc::new(source), live: true, places: true, at, above, width: 0.0 });
 }
 
 /// The menus of the menu bar.
@@ -230,6 +244,12 @@ pub fn bar_without(leave: &[&str]) -> Vec<(&'static str, Source)> {
 fn subs(all: Vec<Entry>) -> Vec<(&'static str, Source)> {
     let sub = |e: Entry| if let Entry::Sub(title, inside) = e { Some((title, Rc::new(move || crate::act::entries(inside.clone())) as Source)) } else { None };
     all.into_iter().filter_map(sub).collect()
+}
+
+/// What a button does, with the shortcut of its action.
+#[must_use]
+pub fn tip(text: &str, action: &str) -> String {
+    keys(&actions::tip(text, action))
 }
 
 #[cfg(test)]

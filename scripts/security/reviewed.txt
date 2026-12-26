@@ -1,19 +1,11 @@
-crates/shellship-app/src/favorites.rs	unsafe: 3
-crates/shellship-app/src/keyring.rs	eprintln!("shellship: keyring lookup: {e}");
-crates/shellship-app/src/keysui.rs	b.set_popover(menu.map(|m| gtk::PopoverMenu::from_model_full(&m, gtk::PopoverMenuFlags::NESTED)).as_ref());
-crates/shellship-app/src/main.rs	None => eprintln!("shellship: can't open {}", f.uri()),
-crates/shellship-app/src/main.rs	let err = std::process::Command::new(&qt).args(std::env::args_os().skip(1)).exec();
-crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {err}; using the GTK front end", qt.display());
-crates/shellship-app/src/menus.rs	let popover = gtk::PopoverMenu::from_model_full(menu, gtk::PopoverMenuFlags::NESTED);
-crates/shellship-app/src/menus.rs	unsafe: 9
-crates/shellship-app/src/optrows.rs	adw::PreferencesRow::builder().title(title).use_markup(false).activatable(false).focusable(false).child(&all).build()
-crates/shellship-app/src/pane.rs	let popover = gtk::PopoverMenu::from_model_full(&m(), gtk::PopoverMenuFlags::NESTED);
-crates/shellship-app/src/pane.rs	unsafe: 2
-crates/shellship-app/src/sidebar.rs	unsafe: 9
-crates/shellship-app/src/toolbar.rs	let popover = gtk::PopoverMenu::from_model_full(&crate::actions::menu(entries), gtk::PopoverMenuFlags::NESTED);
-crates/shellship-app/src/toolbar.rs	let bar = gtk::PopoverMenuBar::from_model(Some(&crate::actions::menu(shellship_model::actions::menu_bar())));
-crates/shellship-app/src/transfers.rs	b.set_popover(Some(&gtk::PopoverMenu::from_model(Some(&menu))));
-crates/shellship-app/src/window.rs	unsafe: 3
+crates/shellship-app/src/bars.rs	let widgets = together.iter().map(|t| self.tool(t, way, bars));
+crates/shellship-app/src/bars.rs	self.menus.button(&b, |at| user::tool("menu", at));
+crates/shellship-app/src/main.rs	let e = std::process::Command::new(&other).args(std::env::args_os().skip(1)).exec();
+crates/shellship-app/src/main.rs	eprintln!("shellship: cannot start {}: {e}; using the GTK version", other.display());
+crates/shellship-app/src/menu.rs	let menu = gtk::PopoverMenu::from_model_full(&made.model(&m.items), gtk::PopoverMenuFlags::NESTED);
+crates/shellship-app/src/menu.rs	unsafe: 10
+crates/shellship-app/src/rows.rs	let row = adw::PreferencesRow::builder().title(&r.title).use_markup(false).activatable(false).focusable(false).child(&all).build();
+crates/shellship-app/src/system.rs	keyring::get(owner).inspect_err(|e| eprintln!("shellship: keyring: {e}")).ok().flatten()
 crates/shellship-cli/src/main.rs	eprintln!("login {:.2} s", start.elapsed().as_secs_f64());
 crates/shellship-cli/src/main.rs	eprintln!();
 crates/shellship-cli/src/main.rs	eprintln!("{:.1} MiB were there from an earlier transfer", mib(there));
@@ -78,36 +70,19 @@ crates/shellship-core/src/transfer.rs	match crate::os::create(&file, crate::os::
 crates/shellship-core/src/transfer.rs	shell.put(&file, size, o.rules.file_mode.unwrap_or(meta.mode()), mtime_of(&meta, o), remote, o.temporary, progress).await?;
 crates/shellship-core/src/transfer.rs	let (up, h) = Upload::begin(s, pool, remote, old.cloned(), meta.mode(), o).await?;
 crates/shellship-desktop/build.rs	println!("cargo:rerun-if-changed={file}");
-crates/shellship-desktop/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> ui::Tool {
-crates/shellship-desktop/src/bars.rs	Shape::Favorites => out.push(ui::Tool { shown: text, ..tool("favorites", &p.label, p.icon, &p.tip) }),
-crates/shellship-desktop/src/bars.rs	Shape::Connections => out.push(ui::Tool { shown: text, ..tool("connections", &p.label, p.icon, &p.tip) }),
-crates/shellship-desktop/src/bars.rs	Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
-crates/shellship-desktop/src/files.rs	if sure(&title, &text, btn("delete", button).danger()).await {
-crates/shellship-desktop/src/host.rs	let q = Ask::new(&format!("“{name}” Changed on {server}"), text, vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()]);
-crates/shellship-desktop/src/sheet.rs	pub fn danger(mut self) -> Btn {
-crates/shellship-desktop/src/sheet.rs	self.kind = "danger".into();
-crates/shellship-desktop/src/sheet.rs	self.last.borrow().right.iter().find(|b| (b.kind == "primary" || b.kind == "danger") && b.enabled).map(|b| b.id.to_string())
-crates/shellship-desktop/src/sheets/ask.rs	let strong = |b: &Btn| b.kind == "primary" || b.kind == "danger";
-crates/shellship-desktop/src/sheets/connection.rs	!settings::peek(|s| s.confirm_remove) || sure(&format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
-crates/shellship-desktop/src/sheets/connection.rs	if sure("Discard changes?", "Changes to a connection are not saved.", btn("discard", "Discard").danger()).await {
-crates/shellship-desktop/src/sheets/ended.rs	View { title, text: Some(text), right: vec![btn("cancel", "Cancel"), btn("now", now).danger()], ..View::default() }
-crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger()).await {
-crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger()).await {
-crates/shellship-desktop/src/sheets/keys.rs	if sure(&format!("Forget the key of {name}?"), "The next connection will show its key again and ask whether to trust it.", btn("forget", "Forget").danger()).await {
-crates/shellship-desktop/src/sheets/settings.rs	if sure(&format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
-crates/shellship-desktop/src/sheets/small.rs	if sure(&title, &text, btn("apply", "Apply to All").danger()).await {
+crates/shellship-desktop/src/screen.rs	kind: match b.kind { BtnKind::Plain => "", BtnKind::Primary => "primary", BtnKind::Danger => "danger" }.into(),
+crates/shellship-desktop/src/screen.rs	fn tool(t: &draw::Tool) -> ui::Tool {
 crates/shellship-desktop/src/shots.rs	println!("{}", file.display());
 crates/shellship-desktop/src/stage.rs	std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
 crates/shellship-desktop/src/stage.rs	let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
 crates/shellship-desktop/src/stage.rs	let _ = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", passphrase, "-C", "me@computer", "-f"]).arg(home.join(".ssh").join(name)).stdin(std::process::Stdio::null()).status();
-crates/shellship-desktop/src/stage.rs	let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::process::id()));
+crates/shellship-desktop/src/stage.rs	let home = std::env::temp_dir().join(format!("shellship-stage-{}", std::env::var("SHELLSHIP_STAGE").unwrap_or_else(|_| std::process::id().to_string())));
 crates/shellship-desktop/src/stage.rs	unsafe: 1
 crates/shellship-desktop/src/system/mac_window.rs	unsafe: 20
 crates/shellship-desktop/src/system/macos.rs	let out = Command::new("/usr/bin/open").arg(path).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
 crates/shellship-desktop/src/system/macos.rs	Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).stdin(Stdio::null()).output().is_ok_and(|o| o.stdout.starts_with(b"Dark"))
 crates/shellship-desktop/src/system/macos.rs	let _ = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).status();
 crates/shellship-desktop/src/system/macos.rs	unsafe: 1
-crates/shellship-desktop/src/system/mod.rs	let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
 crates/shellship-desktop/src/system/other.rs	eprintln!("{text}");
 crates/shellship-desktop/src/system/windows.rs	unsafe: 22
 crates/shellship-model/src/afterwards.rs	let out = crate::rt::blocking(move || crate::util::tool(program).args(args).stdin(std::process::Stdio::null()).output()).await;
@@ -145,30 +120,40 @@ crates/shellship-model/src/terminal_relay.rs	eprintln!("{message}");
 crates/shellship-model/src/terminal_relay.rs	eprintln!("Press Enter to close.");
 crates/shellship-model/src/terminal_relay.rs	match std::process::Command::new(program).args(parts).current_dir(dir).status() {
 crates/shellship-model/src/terminal_relay.rs	Err(e) => return eprintln!("shellship: terminal socket {}: {e}", path.display()),
-crates/shellship-qt/cpp/dialogs.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/dialogs.cpp	n->setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/look.cpp	QIcon tool(const QByteArray &name) {
-crates/shellship-qt/cpp/mainwindow.cpp	box.setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/mainwindow.cpp	b->setIcon(look::tool(icon));
-crates/shellship-qt/cpp/mainwindow.cpp	b->setIcon(look::tool(it->icon));
-crates/shellship-qt/cpp/mainwindow.cpp	e->addAction(look::tool(it->icon), QLineEdit::LeadingPosition);
-crates/shellship-qt/cpp/mainwindow.cpp	m_menuButton->setIcon(look::tool("menu"));
-crates/shellship-qt/cpp/messagebox.cpp	setTextFormat(Qt::RichText);
-crates/shellship-qt/cpp/toolbar.cpp	return look::tool(it.icon);
-crates/shellship-qt/cpp/transfers.cpp	title->setTextFormat(Qt::RichText);
-crates/shellship-qt/src/actions.rs	unsafe: 12
-crates/shellship-qt/src/commands.rs	unsafe: 28
+crates/shellship-qt/build.rs	println!("cargo:rerun-if-changed=../shellship-ui/src/words.rs");
+crates/shellship-qt/build.rs	println!("cargo:rerun-if-changed={s}");
+crates/shellship-qt/cpp/chips.cpp	return look::tool(t.icon);
+crates/shellship-qt/cpp/look.cpp	QIcon tool(const QString &name) { return desktopTools ? button(name) : QIcon(new Lines(name.toLatin1())); }
+crates/shellship-qt/cpp/sheet.cpp	setTextFormat(s.heading.empty() ? Qt::PlainText : Qt::RichText);
+crates/shellship-qt/cpp/sheet.cpp	m_heading->setTextFormat(named ? Qt::RichText : Qt::PlainText);
+crates/shellship-qt/cpp/sheet.cpp	m_none->setTextFormat(sign ? Qt::RichText : Qt::PlainText);
+crates/shellship-qt/cpp/toolbar.cpp	e->addAction(look::tool(t.icon), QLineEdit::LeadingPosition);
+crates/shellship-qt/cpp/toolbar.cpp	w->setIcon(look::tool(part.icon));
+crates/shellship-qt/cpp/toolbar.cpp	b->setIcon(look::tool(p.icon));
+crates/shellship-qt/src/bridge.rs	unsafe: 2
 crates/shellship-qt/src/exec.rs	unsafe: 2
-crates/shellship-qt/src/ffi.rs	unsafe: 68
-crates/shellship-qt/src/keys.rs	unsafe: 56
-crates/shellship-qt/src/layout.rs	unsafe: 6
-crates/shellship-qt/src/log.rs	unsafe: 18
-crates/shellship-qt/src/more.rs	unsafe: 80
-crates/shellship-qt/src/ops.rs	unsafe: 131
-crates/shellship-qt/src/options.rs	unsafe: 86
-crates/shellship-qt/src/sums.rs	unsafe: 18
-crates/shellship-qt/src/tabs.rs	unsafe: 30
-crates/shellship-qt/src/toolbar.rs	unsafe: 39
-crates/shellship-qt/src/tools.rs	unsafe: 58
-crates/shellship-qt/src/views.rs	unsafe: 26
-crates/shellship-qt/src/watch.rs	unsafe: 7
+crates/shellship-qt/src/lists.rs	unsafe: 3
+crates/shellship-qt/src/menus.rs	unsafe: 4
+crates/shellship-qt/src/start.rs	unsafe: 16
+crates/shellship-qt/src/system.rs	unsafe: 4
+crates/shellship-qt/src/user.rs	unsafe: 64
+crates/shellship-ui/src/bars.rs	fn tool(id: &str, label: &str, icon: &str, tip: &str) -> Tool {
+crates/shellship-ui/src/bars.rs	Shape::Favorites => out.push(Tool { shown: text, opens: true, ..tool("favorites", &p.label, p.icon, &p.tip) }),
+crates/shellship-ui/src/bars.rs	Shape::Connections => out.push(Tool { shown: text, opens: true, ..tool("connections", &p.label, p.icon, &p.tip) }),
+crates/shellship-ui/src/bars.rs	let t = tool(id, label, id, &with_keys(label, id));
+crates/shellship-ui/src/failed.rs	b.push(btn("forget", "Forget Old Key…").danger());
+crates/shellship-ui/src/failed.rs	if !sure(("Forget Old Key", "warning"), &title, text, btn("forget", "Forget and Reconnect").danger()).await {
+crates/shellship-ui/src/files.rs	buttons.push(btn("replace", "Replace").danger());
+crates/shellship-ui/src/files.rs	let yes = btn("delete", button).danger().pictured(if trash { "user-trash" } else { "edit-delete" });
+crates/shellship-ui/src/host.rs	let buttons = vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()];
+crates/shellship-ui/src/sheet.rs	pub(crate) fn danger(mut self) -> Btn {
+crates/shellship-ui/src/sheets/connection.rs	!settings::peek(|s| s.confirm_remove) || sure(("Delete Connection", "warning"), &format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
+crates/shellship-ui/src/sheets/connection.rs	let q = Ask::new(title, "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
+crates/shellship-ui/src/sheets/ended.rs	View { title, text: Some(text), right: vec![cancel, now.danger()], ..View::default() }
+crates/shellship-ui/src/sheets/keys.rs	if sure((MOVE_TO_TRASH, "question"), &format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger().or_yes()).await {
+crates/shellship-ui/src/sheets/keys.rs	if sure(("Delete Key", "question"), &format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger().or_yes()).await {
+crates/shellship-ui/src/sheets/keys.rs	if sure((FORGET_HOST, "question"), &format!("Forget the key of {name}?"), text, btn("forget", "Forget").danger().or_yes()).await {
+crates/shellship-ui/src/sheets/settings.rs	if sure(("Import Settings", "warning"), &question, &text, btn("import", "Import").danger()).await {
+crates/shellship-ui/src/sheets/small.rs	if sure(("View Options", "question"), &title, &text, btn("apply", "Apply to All").danger()).await {
+crates/shellship-ui/src/sheets/small.rs	let sure = if qt() { !settings::peek(|s| s.confirm_remove) || sure(("Delete Workspace", "question"), &question, "", btn("delete", "Delete").danger().or_yes()).await } else { super::connection::may_remove(&name, "").await };
+crates/shellship-ui/src/user.rs	fn tool(id: &str, at: At) {

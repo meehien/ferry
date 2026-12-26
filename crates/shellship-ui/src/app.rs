@@ -22,6 +22,7 @@ use crate::pane::Pane;
 use crate::screen::Screen;
 use crate::sheet::Stack;
 use crate::system::system;
+use crate::{Front, desktop, front};
 
 pub const PANES: u32 = 1;
 pub const TOOLS: u32 = 2;
@@ -116,8 +117,12 @@ pub(crate) fn is_there() -> bool {
 impl App {
     /// Its panes come with [`App::open`].
     pub(crate) fn start(screen: Rc<dyn Screen>) -> Rc<App> {
-        // Qt's are what its lists ask for.
-        let (sidebar, bottom) = if crate::qt() { (256.0, 233.0) } else { (210.0, 200.0) };
+        // What the lists of each toolkit ask for.
+        let (sidebar, bottom) = match front() {
+            Front::Qt => (256.0, 233.0),
+            Front::Gtk => (230.0, 200.0),
+            Front::Desktop => (210.0, 200.0),
+        };
         let sizes = Sizes { sidebar, share: 0.5, bottom };
         let app = Rc::new(App {
             screen,
@@ -197,8 +202,8 @@ impl App {
 
     pub fn swap(&self) {
         self.panes.borrow_mut().swap(0, 1);
-        // Qt's window goes on with the same folder, at its other side.
-        if crate::qt() {
+        // GTK and Qt go on with the same folder, at its other side.
+        if !desktop() {
             self.active.set(1 - self.active.get());
         }
         self.compare();
@@ -287,6 +292,11 @@ impl App {
 
     pub fn disconnect(&self, server: &Server) {
         conn::disconnect(server);
+        // The version for GTK has a page that offers to connect again.
+        if front() == Front::Gtk {
+            let tabs = self.panes().iter().flat_map(|p| p.tabs.borrow().clone()).collect::<Vec<_>>();
+            tabs.iter().filter(|t| t.loc().server() == Some(server)).for_each(|t| t.failed(format!("Disconnected from {}.", server.label())));
+        }
         self.change(PANES | SIDE);
     }
 
@@ -296,7 +306,7 @@ impl App {
         {
             self.toast(&text);
         }
-        self.change(PANES | SIDE);
+        self.change(PANES | SIDE | SHEETS);
     }
 
     // ---- the parts of the window ------------------------------------------------------------------
@@ -349,6 +359,7 @@ impl App {
         self.toast.replace((n, text.into()));
         self.change(LAYOUT);
         // Long texts stay longer; in the status bar all stay as long as the desktop's do.
+        // Qt's have the time that its desktop gives to them.
         let time = Duration::from_millis(if crate::qt() { 6000 } else { 2500 + 40 * text.chars().count() as u64 });
         shellship_model::exec::after(time, move || app().end_toast(Some(n)));
     }
@@ -368,6 +379,10 @@ impl App {
     }
 
     pub fn show_output(&self, p: &Rc<Printed>) {
+        // GTK and Qt: in a window.
+        if !desktop() {
+            return crate::sheets::output::open(p);
+        }
         self.bottom.add_output(p);
         self.change(JOBS | TOOLS);
     }
@@ -378,7 +393,10 @@ impl App {
 
     pub fn settings_changed(&self, c: Change) {
         match c {
-            Change::Theme => self.change(THEME | PANES),
+            Change::Theme => {
+                crate::system::forget_kinds();
+                self.change(THEME | PANES);
+            }
             Change::Toolbar => self.change(THEME | TOOLS | PANES),
             Change::Commands | Change::Keys => self.change(TOOLS | PANES),
             // The tabs have the colours of the connections.
@@ -395,7 +413,9 @@ impl App {
             Change::Transfers | Change::Editing => self.change(JOBS),
             Change::Session => {}
         }
-        self.change(SHEETS);
+        if self.sheets.is_any() {
+            self.change(SHEETS);
+        }
     }
 
     // ---- drawing ----------------------------------------------------------------------------------
@@ -455,8 +475,8 @@ impl App {
                 let new = (p.show(n == active, over == Some(n)), p.spot());
                 drawn.panes[n].show(new, |(p, s)| screen.pane(n, p, s));
             }
-            // Qt does not say the folder.
-            let folder = if crate::qt() { String::new() } else { format!("{} — ", self.tab().loc().display()) };
+            // GTK and Qt have the folder in the tab alone.
+            let folder = if desktop() { format!("{} — ", self.tab().loc().display()) } else { String::new() };
             drawn.caption.show(folder + "ShellShip", |c| screen.caption(c));
         }
         if self.focus.take() {

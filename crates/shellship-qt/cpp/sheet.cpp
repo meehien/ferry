@@ -232,7 +232,7 @@ QuestionBox::QuestionBox(const bridge::Sheet &s, QWidget *parent) : Heard(s, par
         const ButtonRole role = out ? RejectRole : b.kind == bridge::BtnKind::Danger ? DestructiveRole : b.kind == bridge::BtnKind::Primary ? AcceptRole : ActionRole;
         QPushButton *mine = addButton(b.label, role);
         m_buttons.insert(b.id.bytes(), mine);
-        if (!usual && b.kind != bridge::BtnKind::Plain)
+        if (b.usual || (!usual && b.kind != bridge::BtnKind::Plain))
             usual = mine;
     }
     setDefaultButton(usual);
@@ -608,7 +608,7 @@ void SheetWindow::showTree(const bridge::List<bridge::Side> &all) {
         i->setIcon(1, x.sign.empty() ? QIcon() : look::button(x.sign));
         i->setToolTip(1, x.sign.empty() ? QString() : word::CONNECTED);
         i->setIcon(2, x.pinned ? QIcon::fromTheme(QStringLiteral("window-pin")) : QIcon());
-        i->setToolTip(2, x.pinned ? word::PINNED : QString());
+        i->setToolTip(2, x.pinned ? word::PINNED_TO_MENU : QString());
         connected = connected || !x.sign.empty();
         pinned = pinned || x.pinned;
         // Not what the user folded in a list that a search shows whole.
@@ -680,8 +680,8 @@ void SheetWindow::showTexts(const bridge::Sheet &s) {
             m_page->setPlainText(s.text);
     }
     if (m_log) {
-        m_none->setText(s.text);
-        m_none->setVisible(!s.text.empty());
+        m_none->setText(s.empty);
+        m_none->setVisible(!s.empty.empty());
     } else if (!s.table && !s.empty.empty()) {
         showNone(s);
     } else if (m_none) {

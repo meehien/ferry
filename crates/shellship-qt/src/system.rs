@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 
-use shellship_ui::system::{Forms, LocalFuture, Offer, Owner, Program, System};
+use shellship_ui::system::{FileKind, Forms, LocalFuture, Offer, Owner, Program, System};
 
 use crate::bridge::{List, Pair, Text};
 use crate::host;
@@ -67,12 +67,12 @@ impl System for Desktop {
         NAME.get_or_init(|| given(|to, take| (host().mono)(to, take)).unwrap_or_default())
     }
 
-    fn file_kind(&self, name: &str, local: Option<&Path>) -> Option<(String, String)> {
+    fn file_kind(&self, name: &str, local: Option<&Path>) -> Option<FileKind> {
         extern "C" fn take(to: *mut c_void, kind: Pair) {
             // SAFETY: `to` is the pointer below, which lives during the call.
-            unsafe { *to.cast::<Option<(String, String)>>() = Some((kind.name.str(), kind.value.str())) };
+            unsafe { *to.cast::<Option<FileKind>>() = Some(FileKind { icon: kind.name.str(), kind: kind.value.str(), form: String::new() }) };
         }
-        let mut kind: Option<(String, String)> = None;
+        let mut kind: Option<FileKind> = None;
         (host().file_kind)(Text::new(name.as_bytes()), local.map_or(Text::NONE, path), (&raw mut kind).cast(), take);
         kind
     }
@@ -96,7 +96,10 @@ impl System for Desktop {
     }
 
     fn store(&self) -> &'static str {
-        if (host().keeps_secrets)() { shellship_ui::words::PASSWORD_STORE } else { "" }
+        shellship_ui::words::PASSWORD_STORE
+    }
+    fn keeps_secrets(&self) -> bool {
+        (host().keeps_secrets)()
     }
     fn secret(&self, of: &Owner) -> Option<String> {
         let of = owner(of);

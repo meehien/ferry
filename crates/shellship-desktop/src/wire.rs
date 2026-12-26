@@ -94,7 +94,7 @@ fn panes(a: &ui::Act) {
     a.on_release(|p, row, ctrl, shift| user::release(n(p), n(row), ctrl, shift));
     a.on_open(|p, row| user::open(n(p), n(row)));
     a.on_menu(|p, row, x, y| user::menu(n(p), at(row), (x, y)));
-    a.on_side_row(|p, after, i, twice| user::side_row(n(p), after, n(i), twice));
+    a.on_side_row(|p, after, i, twice| user::side_row(n(p), (!after).then_some(0), n(i), twice));
     a.on_drag(|p, row, x, y, shift| user::drag(n(p), at(row), (x, y), shift));
     a.on_drop(|x, y, shift| user::drop((x, y), shift));
     a.on_back(|p| user::back(n(p)));

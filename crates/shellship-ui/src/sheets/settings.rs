@@ -1,6 +1,6 @@
 //! Settings: pages at the side, a search over all of them, and the options as
-//! shellship-model describes them. The colours, the columns, the toolbar and the
-//! lists of commands are made here. Every change is active and saved at once.
+//! shellship-model describes them. The colours, the columns and the lists of
+//! commands are made here. Every change is active and saved at once.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,18 +8,18 @@ use std::rc::Rc;
 use shellship_model::commands::{self, List};
 use shellship_model::exec::spawn_local;
 use shellship_model::options;
-use shellship_model::settings::{self, Change, ColumnLayout, ToolbarLayout, Zone};
+use shellship_model::settings::{self, ColumnLayout};
 use shellship_model::theme;
-use shellship_model::toolbar::{self, Payload};
 use shellship_model::views;
 
 use crate::app::{SHEETS, app};
-use crate::front;
+use crate::draw::{Colour, Look};
+use crate::{Front, for_gtk, front, qt};
 use crate::menu::Item;
 use crate::system::system;
-use crate::sheet::{At, Btn, Row, RowKind, Sheet, Side, View, btn, sign};
+use crate::sheet::{At, Btn, Row, RowKind, Sheet, Side, Tick, View, btn, sign};
 use crate::sheets::ask::{Ask, ask, failed, sure};
-use crate::sheets::lists::{self, Lists};
+use crate::sheets::lists::Lists;
 
 struct Window {
     page: Cell<usize>,
@@ -39,7 +39,7 @@ fn moves(first: bool, last: bool) -> [Btn; 2] {
 }
 
 /// The title of rows that can be put into another order.
-fn begin(title: &str, among: &str) -> Row {
+pub(super) fn begin(title: &str, among: &str) -> Row {
     Row { id: "begin:".to_string() + among, ..Row::heading(title) }.among(among)
 }
 
@@ -60,45 +60,121 @@ fn colours() -> Vec<Row> {
     let preset = theme::active_preset(&s);
     let now = theme::colors_of(&s, preset);
     let edits = s.colors.get(preset.id);
-    let reset = Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All Colors").pictured("edit-undo").when(edits.is_some() || crate::qt())]);
+    let gtk = front() == Front::Gtk;
+    let reset = Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All Colors").pictured("edit-undo").when(edits.is_some() || qt())]);
     // The colours themselves are among the options of Qt's version; those of the desktop are not ours to change.
-    if crate::qt() {
+    if qt() {
         return if s.qt_theme == "desktop" { Vec::new() } else { vec![reset] };
     }
     let mut out = Vec::new();
     let mut last = "";
     for (key, label, group) in theme::KEYS {
+        let hex = now[key].hex();
+        let accent = *key == "accent";
+        let mut r = Row::new(RowKind::Colour, &format!("colour:{key}"), label).value(&*hex);
         if *group != last {
+            // GTK: the colours are those of the theme that is named below the first title, with the way back beside it.
+            let first = last == "Accent";
             last = group;
-            out.push(Row::heading(&if *key == "accent" { "Colors".into() } else { format!("{group} Colors") }));
+            out.push(Row::heading(&match (accent, gtk) {
+                (true, true) => String::new(),
+                (true, false) => "Colors".into(),
+                (false, true) => format!("{group} colors"),
+                (false, false) => format!("{group} Colors"),
+            }));
+            if let Some(h) = out.last_mut().filter(|_| gtk && first) {
+                h.detail = preset.name.into();
+                out.push(Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All")]));
+            }
         }
-        let mut r = Row::new(RowKind::Colour, &format!("colour:{key}"), label).value(now[key].hex()).choices(theme::choices(key));
+        if gtk && accent {
+            r.title = "Accent color".into();
+            r.hint = if r.buttons.iter().any(|b| b.on) { "Custom color" } else { "Custom color (in use)" }.into();
+            r.buttons = theme::choices(key).into_iter().map(|(c, name)| Btn { on: c == hex, ..sign(&c, "", &name) }).collect();
+        } else {
+            r.choices = theme::choices(key);
+        }
         r.changed = edits.is_some_and(|e| e.contains_key(*key));
         out.push(r);
     }
-    out.push(reset);
+    if !gtk {
+        out.push(reset);
+    }
     out
+}
+
+/// GTK: the themes are pictures, and the accent colour comes right after them.
+fn appearance(mut rows: Vec<Row>) -> Vec<Row> {
+    let s = settings::get();
+    let look = |id: &str| {
+        let all = theme::colors_of(&s, theme::preset(id));
+        let c = |key: &str| {
+            let v = |v: f32| (v * 255.0).round() as u8;
+            let c = all[key];
+            Colour { r: v(c.0), g: v(c.1), b: v(c.2), a: 255 }
+        };
+        Look {
+            accent: c("accent"),
+            window: c("window"),
+            toolbar: c("toolbar"),
+            text: c("text"),
+            secondary: c("secondary"),
+            list: c("list"),
+            alternate: c("alternate"),
+            inactive_selection: c("inactive-selection"),
+            bars: c("bars"),
+            lines: c("lines"),
+            folder: c("folder"),
+        }
+    };
+    if let Some(r) = rows.iter_mut().find(|r| r.id == "theme") {
+        r.looks = r.choices.iter().map(|(id, _)| if id == "system" { vec![look("shellship-dark"), look("light")] } else { vec![look(id)] }).collect();
+    }
+    let mut colours = colours();
+    let rest = colours.split_off(2);
+    rows.splice(2..2, colours);
+    rows.extend(rest);
+    rows
 }
 
 // ---- columns -----------------------------------------------------------------------------------------
 
 fn columns() -> Vec<Row> {
     let c = settings::peek(|s| s.view.columns.clone());
+    if front() == Front::Gtk {
+        return columns_in_order(&c);
+    }
     let mut out = Vec::new();
     for (remote, title) in [(false, "In Local Folders"), (true, "On Servers")] {
         let place = if remote { "server" } else { "local" };
         out.push(begin(title, &format!("columns:{place}")));
         let shown = shown_columns(&c, remote);
         for (i, id) in shown.iter().enumerate() {
-            let label = ColumnLayout::ALL.iter().find(|(k, _)| k == id).map_or(id.as_str(), |(_, t)| t);
             let mut b = moves(i == 0, i + 1 == shown.len()).to_vec();
             b.push(sign("hide", "close", "Hide"));
-            out.push(Row::new(RowKind::Item, &format!("column:{place}:{id}"), label).buttons(b).among(format!("columns:{place}")));
+            out.push(Row::new(RowKind::Item, &format!("column:{place}:{id}"), column_name(id)).buttons(b).among(format!("columns:{place}")));
         }
         out.push(Row::new(RowKind::Buttons, &format!("columns:{place}"), "").among(format!("columns:{place}")).buttons(vec![btn("add", "Add Column…").when(shown.len() + 1 < ColumnLayout::of(remote).count())]));
     }
     out.push(Row::new(RowKind::Buttons, "columns", "").buttons(vec![btn("reset", "Reset Columns").when(c != ColumnLayout::default())]));
     out
+}
+
+/// GTK: all in one list, with boxes to tick for both kinds of folders.
+fn columns_in_order(c: &ColumnLayout) -> Vec<Row> {
+    let order = c.full_order();
+    let mut out = vec![Row::heading("List View Columns"), Row::new(RowKind::Buttons, "columns", "").buttons(vec![btn("reset", "Reset")])];
+    out.extend(order.iter().enumerate().map(|(i, id)| {
+        let box_of = |label: &str, remote| Tick { label: label.into(), on: c.shows(id, remote), part: false, tip: String::new(), enabled: id != "name" };
+        let mut r = Row::new(RowKind::Item, &format!("column:all:{id}"), column_name(id));
+        r.cells = vec![box_of("Local", false), box_of("Servers", true)];
+        r.buttons(vec![sign("up", "up", "Move left").when(i > 0), sign("down", "down", "Move right").when(i + 1 < order.len())])
+    }));
+    out
+}
+
+fn column_name(id: &str) -> &str {
+    ColumnLayout::ALL.iter().find(|(k, _)| *k == id).map_or(id, |(_, t)| t)
 }
 
 fn shown_columns(c: &ColumnLayout, remote: bool) -> Vec<String> {
@@ -107,78 +183,6 @@ fn shown_columns(c: &ColumnLayout, remote: bool) -> Vec<String> {
 
 pub(super) fn change_columns(f: impl FnOnce(&mut ColumnLayout)) {
     views::update(None, |v| f(&mut v.columns));
-}
-
-// ---- the toolbar ---------------------------------------------------------------------------------------
-
-const ZONES: [(Zone, &str); 3] = [(Zone::Start, "Items at the Left"), (Zone::Center, "Items in the Middle"), (Zone::End, "Items at the Right")];
-
-fn tools() -> Vec<Row> {
-    let l = settings::peek(|s| s.toolbar.clone());
-    let all = toolbar::items();
-    let mut out = Vec::new();
-    for (zone, title) in ZONES {
-        out.push(Row { id: format!("begin:tools:{}", zone.id()), ..begin(title, "tools") });
-        let ids = l.zone(zone);
-        for (i, p) in ids.iter().enumerate().filter_map(|(i, id)| Some((i, all.iter().find(|p| p.id == *id)?))) {
-            let b = vec![sign("more", "more", "More"), sign("hide", "close", "Remove from Toolbar")];
-            let mut r = Row::new(RowKind::Item, &format!("tool:{}:{i}", zone.id()), &p.label).buttons(b).among("tools");
-            r.icon = p.icon.into();
-            out.push(r);
-        }
-        out.push(Row::new(RowKind::Buttons, &format!("tools:{}", zone.id()), "").among("tools").buttons(vec![btn("add", "Add Item…")]));
-    }
-    out.push(Row::new(RowKind::Buttons, "tools", "").buttons(vec![btn("reset", "Restore Default Items")]));
-    out
-}
-
-/// The items of the toolbar are read from the settings too, so `f` runs before those change.
-pub(super) fn change_tools(f: impl FnOnce(&mut ToolbarLayout)) {
-    let mut tools = settings::peek(|s| s.toolbar.clone());
-    f(&mut tools);
-    settings::update(Change::Toolbar, |s| s.toolbar = tools);
-}
-
-/// To put something on the toolbar that is not there.
-fn new_tools(zone: Zone) -> Vec<Item> {
-    let l = settings::peek(|s| s.toolbar.clone());
-    let there = toolbar::items().into_iter().filter(|p| toolbar::repeatable(&p.id) || !l.contains(&p.id));
-    there
-        .map(|p| {
-            let id = p.id.clone();
-            Item::new(p.label, move || change_tools(|l| toolbar::apply_drop(l, Payload::New(id.clone()), Some((zone, usize::MAX)))))
-        })
-        .collect()
-}
-
-fn tool_menu(zone: Zone, at: usize) -> Vec<Item> {
-    let l = settings::peek(|s| s.toolbar.clone());
-    let Some(id) = l.zone(zone).get(at).cloned() else { return Vec::new() };
-    let mut m: Vec<Item> = [("Move Up", at.checked_sub(1)), ("Move Down", Some(at + 1).filter(|n| *n < l.zone(zone).len()))]
-        .into_iter()
-        .map(|(label, to)| Item::new(label, move || change_tools(|l| if let Some(to) = to { l.zone_mut(zone).swap(at, to) })).when(to.is_some()))
-        .collect();
-    m.push(Item::line());
-    if toolbar::items().iter().any(|p| p.id == id && p.has_text()) {
-        let now = l.labels.get(&id).copied();
-        for (label, to) in [("Text as Set for the Whole Toolbar", None), ("Show Text", Some(true)), ("Hide Text", Some(false))] {
-            let id = id.clone();
-            let set = move || {
-                change_tools(|l| match to {
-                    Some(on) => drop(l.labels.insert(id.clone(), on)),
-                    None => drop(l.labels.remove(&id)),
-                });
-            };
-            m.push(Item::new(label, set).radio(now == to));
-        }
-        m.push(Item::line());
-    }
-    for (to, label) in [(Zone::Start, "Move to the Left"), (Zone::Center, "Move to the Middle"), (Zone::End, "Move to the Right")] {
-        if to != zone {
-            m.push(Item::new(label, move || change_tools(|l| toolbar::apply_drop(l, Payload::Placed(zone, at), Some((to, usize::MAX))))));
-        }
-    }
-    m
 }
 
 // ---- lists of commands -----------------------------------------------------------------------------------
@@ -190,42 +194,73 @@ fn command_list(list: List) -> Vec<Row> {
     };
     let all = commands::all(list);
     let among = format!("commands:{name}");
+    let gtk = front() == Front::Gtk;
     let mut out = vec![begin(title, &among)];
     for (i, e) in all.iter().enumerate() {
-        let mut b = vec![sign("edit", "edit", "Edit…")];
+        // GTK: the row itself opens the form.
+        let mut b = vec![if gtk { sign("open", "", "") } else { sign("edit", "edit", "Edit…") }];
         b.extend(moves(i == 0, i + 1 == all.len()));
         b.push(sign("remove", "trash", "Delete"));
-        let mut r = Row::new(RowKind::Item, &format!("command:{name}:{}", e.id), &e.title).value(crate::menu::keys(&e.shortcut)).buttons(b).among(&*among);
-        r.detail.clone_from(&e.line);
+        let mut r = Row::new(RowKind::Item, &format!("command:{name}:{}", e.id), &e.title).buttons(b).among(&*among);
+        if !gtk {
+            r.value = crate::menu::keys(&e.shortcut);
+        }
+        r.detail = if gtk && !e.shortcut.is_empty() { format!("{}  ·  {}", e.line, e.shortcut) } else { e.line.clone() };
         out.push(r);
     }
-    out.push(Row::new(RowKind::Buttons, &among, "").among(&*among).buttons(vec![btn("add", add)]));
+    // GTK: a sign beside the title, and a word where nothing is below it.
+    if gtk && all.is_empty() {
+        out.push(Row::new(RowKind::Item, "", "None yet"));
+    }
+    let add = if gtk { sign("add", "add", add.trim_end_matches('…')) } else { btn("add", add) };
+    out.push(Row::new(RowKind::Buttons, &among, "").among(&*among).buttons(vec![add]));
     out
 }
 
 // ---- all settings ------------------------------------------------------------------------------------------
 
+/// The files with settings.
+const OURS: (&str, &str) = ("ShellShip settings", "ini");
+
 fn export() {
-    crate::files::save_to("Export Settings", "shellship-settings.ini", |file| {
+    let file = system().save_kind("Export Settings", "shellship-settings.ini", OURS);
+    let write = |file: &std::path::Path| {
         settings::export(file)?;
-        if !crate::qt() {
+        // Qt says only what went wrong.
+        if !qt() {
             app().toast(&format!("Saved to {}", file.display()));
         }
         Ok(())
-    });
+    };
+    // GTK gives the reason alone.
+    crate::files::save_in(file, write, |e| app().toast(&for_gtk(e.clone(), format!("Can't save the file: {e}"))));
 }
 
 /// `me`: it begins again.
 fn import(me: Rc<Window>) {
     spawn_local(async move {
-        let Some(file) = system().choose("Import Settings", false, None).await else { return };
+        let Some(file) = system().choose_kind("Import Settings", OURS).await else { return };
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let text = "The file also sets the editor, the terminal and your own commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini.";
-        if sure(("Import Settings", "warning"), &format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
+        let mut question = format!("Replace all settings with those in “{name}”?");
+        let mut text = text.to_string();
+        // GTK has a short title, and says all in the text.
+        if front() == Front::Gtk {
+            question = "Import Settings?".into();
+            text = format!("All settings are replaced with those in “{name}”. {text}");
+        }
+        if sure(("Import Settings", "warning"), &question, &text, btn("import", "Import").danger()).await {
             match settings::import(&file) {
                 Err(e) => failed("Import Settings", &e),
-                Ok(()) if crate::qt() => me.page.set(0),
-                Ok(()) => app().toast("The settings were imported"),
+                // All rows have other values now: GTK makes them anew, Qt begins with the first page.
+                Ok(()) => match front() {
+                    Front::Gtk => {
+                        app().sheets.close_top();
+                        open("");
+                    }
+                    Front::Qt => me.page.set(0),
+                    Front::Desktop => app().toast("The settings were imported"),
+                },
             }
             app().change(SHEETS);
         }
@@ -241,15 +276,22 @@ fn page_rows(id: &str, lists: &Lists) -> Vec<Row> {
             rows.push(Row::heading("All Settings"));
             rows.push(Row::new(RowKind::Buttons, "all", "").buttons(vec![btn("export", "Export…").pictured("document-export"), btn("import", "Import…").pictured("document-import")]).help("With favorites and connections, without passwords and keys"));
         }
+        "appearance" if front() == Front::Gtk => return appearance(rows),
         "appearance" => rows.extend(colours()),
         // Below the heading.
         "keys" => drop(rows.splice(1..1, super::keys::store_rows())),
-        "columns" if crate::qt() => rows = lists.columns(),
-        "toolbar" if crate::qt() => drop(rows.splice(..0, lists::tools())),
-        "editing" if crate::qt() => rows.push(lists.commands(List::Editors)),
-        "commands" if crate::qt() => rows.push(lists.commands(List::Commands)),
+        // Qt has tables with buttons for these lists, which stand on pages of their own.
+        "columns" if qt() => rows = lists.columns(),
+        "editing" if qt() => rows.push(lists.commands(List::Editors)),
+        "commands" if qt() => rows.push(lists.commands(List::Commands)),
         "columns" => rows.extend(columns()),
-        "toolbar" => rows.extend(tools()),
+        // Qt has them above the options.
+        "toolbar" if qt() => drop(rows.splice(..0, super::toolbar::rows())),
+        "toolbar" => {
+            // GTK has them all in one picture of the toolbar.
+            rows.extend(for_gtk(Some(Row::heading("Items")), None));
+            rows.extend(super::toolbar::rows());
+        }
         "editing" => rows.extend(command_list(List::Editors)),
         "commands" => rows.extend(command_list(List::Commands)),
         _ => {}
@@ -273,13 +315,15 @@ fn found(text: &str) -> Vec<Row> {
         rows.push(Row::heading("Pages"));
         let mut all: Vec<_> = pages.iter().map(|p| btn(p.id, p.title).icon(&page_icon(p))).collect();
         // Qt's version has them below each other.
-        let line = if crate::qt() { 1 } else { all.len() };
+        let line = if qt() { 1 } else { all.len() };
         while !all.is_empty() {
             rows.push(Row::new(RowKind::Buttons, "pages", "").buttons(all.drain(..line).collect()));
         }
     }
-    if rows.is_empty() {
-        rows.push(Row::new(RowKind::Note, "", "").value(format!("Nothing found for “{}”", text.trim())));
+    if rows.is_empty() && front() == Front::Gtk {
+        rows.push(Row { detail: format!("No setting has “{}”", text.trim()), ..Row::heading("Nothing Found") });
+    } else if rows.is_empty() {
+        rows.push(Row::new(RowKind::Note, "", &format!("Nothing found for “{}”", text.trim())));
     }
     rows
 }
@@ -294,7 +338,8 @@ impl Window {
     fn with_keys(self: Rc<Self>, id: String, keys: Option<String>) {
         spawn_local(async move {
             if let Some((title, text)) = options::takes_from(&id, keys.as_deref())
-                && ask(Ask::new(&title, &text, vec![btn("cancel", "Cancel"), btn("use", "Use Here").primary()]).within("Keyboard Shortcut", "question").short()).await.is_none_or(|a| a.button != "use")
+                // GTK: Return gives it, without the colour.
+                && ask(Ask::new(&title, &text, vec![btn("cancel", "Cancel"), for_gtk(btn("use", "Use Here").usual(), btn("use", "Use Here").primary())]).within("Keyboard Shortcut", "question").short()).await.is_none_or(|a| a.button != "use")
             {
                 return;
             }
@@ -307,7 +352,8 @@ impl Window {
 }
 
 fn page_icon(p: &options::Page) -> String {
-    crate::look::of(if crate::qt() { p.icons.1 } else { p.icons.0 }).into()
+    // Qt has the pictures of its desktop.
+    crate::look::of(if qt() { p.icons.1 } else { p.icons.0 }).into()
 }
 
 impl Sheet for Window {
@@ -324,12 +370,14 @@ impl Sheet for Window {
             resets: true,
             title: "Settings".into(),
             side: Some(side.collect()),
-            side_width: if crate::qt() { 26.0 } else { 28.0 },
+            // In letters; those of Qt's lists stand closer.
+            side_width: if qt() { 26.0 } else { 28.0 },
             side_find: Some(("Search settings".into(), search.clone())),
             // Qt's version says it only at the side.
-            heading: if crate::qt() { String::new() } else if looking { "Search".into() } else { page.title.into() },
+            heading: if qt() { String::new() } else if looking { "Search".into() } else { page.title.into() },
             rows: if looking { found(&search) } else { page_rows(page.id, &self.lists) },
-            halves: crate::qt() && !looking && page.id == "columns",
+            // Qt has the two lists beside each other.
+            halves: qt() && !looking && page.id == "columns",
             bad: true,
             status: self.problem.borrow().clone(),
             right: vec![btn("close", "Close")],
@@ -360,12 +408,11 @@ impl Sheet for Window {
     }
 
     fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
-        if self.lists.press(id, button, at) {
+        if self.lists.press(id, button) {
             return app().change(SHEETS);
         }
         let menu = |m: Vec<Item>| crate::menu::open(m, at, 0.0, 0.0);
         let parts: Vec<&str> = id.splitn(3, ':').collect();
-        let zone = || Zone::parse(parts.get(1).copied().unwrap_or_default()).unwrap_or(Zone::Start);
         let step = if button == "up" { -1 } else { 1 };
         match (parts[0], button) {
             ("all", "export") => export(),
@@ -385,22 +432,27 @@ impl Sheet for Window {
             }
             ("column", what) if parts.len() == 3 => {
                 let (remote, id) = (parts[1] == "server", parts[2]);
-                change_columns(|c| if what == "hide" { c.set_shown(id, remote, false) } else { c.move_shown(id, remote, step) });
+                change_columns(|c| match what {
+                    "hide" => c.set_shown(id, remote, false),
+                    _ if parts[1] != "all" => c.move_shown(id, remote, step),
+                    "up" | "down" => {
+                        let mut order = c.full_order();
+                        let at = order.iter().position(|o| o == id);
+                        if let Some((at, to)) = at.and_then(|n| Some((n, n.checked_add_signed(step).filter(|to| *to < order.len())?))) {
+                            order.swap(at, to);
+                            c.order = order;
+                        }
+                    }
+                    // One of its boxes.
+                    n => c.set_shown(id, n == "1", !c.shows(id, n == "1")),
+                });
             }
-            ("tools", "reset") => change_tools(|l| *l = l.with_usual_items()),
-            ("tools", _) => menu(new_tools(zone())),
-            ("tool", what) if parts.len() == 3 => {
-                let (z, at) = (zone(), parts[2].parse::<usize>().unwrap_or(0));
-                match what {
-                    "more" => menu(tool_menu(z, at)),
-                    _ => change_tools(|l| toolbar::apply_drop(l, Payload::Placed(z, at), None)),
-                }
-            }
+            ("tools" | "tool" | "new", _) => super::toolbar::press(&parts, button, at),
             ("commands", _) => super::command::open(List::parse(parts[1]), None),
             ("command", what) if parts.len() == 3 => {
                 let (list, id) = (List::parse(parts[1]), parts[2]);
                 match what {
-                    "edit" => super::command::open(list, Some(id)),
+                    "edit" | "open" => super::command::open(list, Some(id)),
                     "remove" => commands::remove(list, id),
                     _ => commands::shift(list, id, step),
                 }
@@ -414,23 +466,12 @@ impl Sheet for Window {
     }
 
     fn moved(self: Rc<Self>, row: &str, to: &str, behind: bool) {
-        if lists::moved(row, to) {
-            return app().change(SHEETS);
-        }
         // "begin:" and the others of the list are its ends.
         let (from, to): (Vec<&str>, Vec<&str>) = (row.splitn(3, ':').collect(), to.trim_start_matches("begin:").splitn(3, ':').collect());
         let [kind, place, id] = from[..] else { return };
         let there = to.get(2).copied();
         match kind {
-            "tool" => {
-                let (Some(z), Some(into)) = (Zone::parse(place), to.get(1).and_then(|z| Zone::parse(z))) else { return };
-                let at = match there.and_then(|n| n.parse::<usize>().ok()) {
-                    Some(n) => n + usize::from(behind),
-                    None if behind => 0,
-                    None => usize::MAX,
-                };
-                change_tools(|l| toolbar::apply_drop(l, Payload::Placed(z, id.parse().unwrap_or(usize::MAX)), Some((into, at))));
-            }
+            "tool" | "new" => super::toolbar::moved(&from, &to, behind),
             "column" => change_columns(|c| {
                 let (remote, all) = (place == "server", shown_columns(c, place == "server"));
                 let of = |id: &str| all.iter().position(|x| x == id);

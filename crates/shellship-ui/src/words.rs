@@ -19,6 +19,18 @@ words! {
     MORE_BUTTONS = "More Buttons";
     TRANSFERS = "Transfers";
     SAVED = "Saved Syncs and Searches";
+    PIN = "Pin";
+    UNPIN = "Unpin";
+    EDIT_FAVORITE = "Edit Favorite";
+    REMOVE_FAVORITE = "Remove from Favorites";
+    /// Beside the name of the program in a shell.
+    CONNECT_HELP = "Open the Connect to Server dialog";
+    /// The device with the whole system
+    FILE_SYSTEM = "File System";
+    /// In a notice of the desktop
+    SHOW_WINDOW = "Show ShellShip";
+    /// Where passwords are kept, as in "Remember in the keyring".
+    PASSWORD_STORE = "the keyring";
 
     // ---- a pane
     NEW_TAB = "New Tab";
@@ -27,6 +39,12 @@ words! {
     PATH = "Path";
     TRY_AGAIN = "Try Again";
     FILTER_NAMES = "Filter names";
+    FILTER_HINT = "Text in the name, or a pattern like *.log";
+    SHOW_EVERYTHING = "Show everything again (Escape)";
+    PINNED = "Pinned";
+    LOADING = "Loading…";
+    /// The kind of a file that the desktop does not know
+    DOCUMENT = "Document";
 
     // ---- a window inside the window
     CLOSE = "Close";
@@ -40,10 +58,24 @@ words! {
     /// Before the title of a row.
     CHOOSE_WHAT = "Choose ";
     CHOICES = "Choices";
+    DETAILS = "Details";
     CHOOSE_COLOR = "Choose a Color";
+    CUSTOM_COLOR = "Custom…";
     PRESS_KEYS = "Press the new keys";
+    /// The same on a button of GTK.
+    PRESS_THE_KEYS = "Press the keys…";
+    /// The same in a field of Qt.
+    PRESS_SHORTCUT = "Press shortcut";
     NO_KEYS = "No Keys";
     NONE = "None";
+    RESET = "Reset to the default";
+    RESET_COLOR = "Back to the theme’s color";
+    NO_SHORTCUT = "No shortcut";
+    PICK = "Choose";
+    REMOVE_TOOL = "Remove from the toolbar";
+    /// Of a connection in the list of all.
+    CONNECTED = "Connected";
+    PINNED_TO_MENU = "Pinned to the menu";
 
     // ---- the menu bar that macOS has for every program
     ABOUT = "About ShellShip";
@@ -55,28 +87,4 @@ words! {
     WINDOW = "Window";
     ZOOM = "Zoom";
     FULL_SCREEN = "Enter Full Screen";
-
-    // ---- the Qt version
-    LOADING = "Loading…";
-    FILTER_HINT = "Text in the name, or a pattern like *.log";
-    SHOW_EVERYTHING = "Show everything again (Escape)";
-    EDIT_FAVORITE = "Edit Favorite";
-    REMOVE_FAVORITE = "Remove from Favorites";
-    PIN = "Pin";
-    UNPIN = "Unpin";
-    RESET = "Reset to the default";
-    CUSTOM_COLOR = "Custom…";
-    NO_SHORTCUT = "No shortcut";
-    PRESS_SHORTCUT = "Press shortcut";
-    /// Of a connection in the list of all.
-    CONNECTED = "Connected";
-    PINNED = "Pinned to the menu";
-    /// The device with the whole system
-    FILE_SYSTEM = "File System";
-    /// The kind of a file that the desktop does not know
-    DOCUMENT = "Document";
-    /// In a notice of the desktop
-    SHOW_WINDOW = "Show ShellShip";
-    /// Where passwords are kept, as in "Remember in the keyring".
-    PASSWORD_STORE = "the keyring";
 }

@@ -1,5 +1,5 @@
-//! The log, and what a command prints, as windows beside the main one. Only the version for Qt has them there; the
-//! others show both in the panel at the bottom.
+//! The log in a window of its own beside the main one: the transfers and the connections, see shellship_model::log. The
+//! version for Windows and macOS shows it in the panel at the bottom.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,153 +8,98 @@ use shellship_model::log::{self, Kind};
 use shellship_model::options;
 
 use crate::app::{SHEETS, app};
-use crate::host::Printed;
-use crate::sheet::{At, Line, Row, Sheet, Side, View, btn};
-use crate::sheets::ask::failed;
+use crate::draw::Mark;
+use crate::sheet::{At, Line, Row, Sheet, Side, View, btn, sign};
+use crate::sheets::ask::{self, Ask, ask};
+use crate::{files, for_gtk, qt};
 
 struct Log {
-    page: Cell<usize>,
-    lines: RefCell<Vec<(String, bool)>>,
-    /// The last line of the log that is in `lines`.
-    last: Cell<u64>,
+    kind: Cell<Kind>,
+    lines: RefCell<Vec<log::Line>>,
 }
 
-const SIZE: &str = "log";
+const FAILED: &str = "The Log Was Not Saved";
 
-/// The one that is open comes to the front.
 pub fn open() {
-    if let Some(o) = app().sheets.sized(SIZE) {
-        return o.focus("");
+    if app().sheets.raise("log") {
+        return;
     }
-    let l = Rc::new(Log { page: Cell::new(0), lines: RefCell::default(), last: Cell::new(0) });
-    l.more();
-    app().sheets.open(l);
+    let me = Rc::new(Log { kind: Cell::new(Kind::Transfers), lines: RefCell::default() });
+    for (kind, _) in Kind::ALL {
+        let weak = Rc::downgrade(&me);
+        log::follow(kind, move || {
+            app().change(SHEETS);
+            weak.strong_count() > 0
+        });
+    }
+    super::show(me, "");
 }
 
-/// There is something new in a log.
-pub fn more() {
-    if app().sheets.sized(SIZE).is_some() {
-        app().change(SHEETS);
+/// GTK's window has no line for messages.
+fn failed(e: String) {
+    if qt() {
+        return ask::failed("Save the Log", &e);
     }
-}
-
-impl Log {
-    fn kind(&self) -> Kind {
-        Kind::ALL[self.page.get()].0
-    }
-
-    fn more(&self) {
-        let new = log::lines(self.kind(), self.last.get());
-        if let Some(l) = new.last() {
-            self.last.set(l.number);
-        }
-        self.lines.borrow_mut().extend(new.into_iter().map(|l| (l.text, l.error)));
-    }
-
-    fn again(&self) {
-        self.lines.borrow_mut().clear();
-        self.last.set(0);
-    }
-
-    fn text(&self) -> String {
-        self.lines.borrow().iter().map(|(l, _)| format!("{l}\n")).collect()
-    }
+    shellship_model::exec::spawn_local(async move {
+        ask(Ask::new(FAILED, &e, vec![btn("close", "Close")])).await;
+    });
 }
 
 impl Sheet for Log {
     fn size(&self) -> &'static str {
-        SIZE
+        "log"
     }
     fn beside(&self) -> bool {
         true
     }
     fn view(&self) -> View {
-        self.more();
-        let page = self.page.get();
-        let rows = if self.kind() == Kind::Connections { options::row_of("log-level").iter().map(Row::option).collect() } else { Vec::new() };
-        let count = self.lines.borrow().len();
+        let kind = self.kind.get();
+        let mut lines = self.lines.borrow_mut();
+        let last = lines.last().map_or(0, |l| l.number);
+        lines.extend(log::lines(kind, last));
         View {
             title: "Log".into(),
             tabs: true,
-            side: Some(Kind::ALL.iter().enumerate().map(|(i, (_, label))| Side { title: (*label).into(), on: i == page, ..Side::blank() }).collect()),
-            rows,
+            // GTK's list at the side has pictures.
+            side: Some(Kind::ALL.iter().map(|(k, title)| Side { title: (*title).into(), icon: for_gtk(if *k == Kind::Transfers { "transfers" } else { "server" }, "").into(), on: *k == kind, ..Side::blank() }).collect()),
+            rows: options::row_of("log-level").filter(|_| kind == Kind::Connections).iter().map(Row::option).collect(),
             log: true,
-            count,
-            text: (count == 0).then(|| self.kind().empty().into()),
-            left: vec![btn("copy", "Copy All").icon("copy"), btn("save", "Save As…").icon("save"), btn("clear", "Clear").icon("clear-history")],
+            count: lines.len(),
+            empty: kind.empty().into(),
+            // GTK has it in a tip, where the others have it in words, too.
+            left: vec![sign("copy", "copy", "Copy All").worded("copy"), sign("save", "save", for_gtk("Save…", "Save As…")).worded("save"), sign("clear", "edit-clear-all-symbolic", "Clear").worded("clear-history")],
             right: vec![btn("close", "Close")],
             ..View::default()
         }
     }
     fn line(&self, n: usize) -> Line {
-        line(self.lines.borrow().get(n))
+        self.lines.borrow().get(n).map_or_else(Line::blank, |l| Line { detail: l.text.clone(), mark: if l.error { Mark::Problem } else { Mark::Usual }, ..Line::blank() })
     }
     fn side(self: Rc<Self>, n: usize) {
-        self.page.set(n);
-        self.again();
+        self.kind.set(Kind::ALL[n.min(1)].0);
+        self.lines.take();
+        app().change(SHEETS);
     }
     fn set(self: Rc<Self>, id: &str, value: &str) {
         if let Err(e) = options::set(id, value) {
-            failed("The Log Was Not Saved", &e);
+            ask::failed(FAILED, &e);
         }
+        app().change(SHEETS);
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
+        let kind = self.kind.get();
         match id {
-            "copy" => crate::files::copy_text(&self.text()),
-            "save" => crate::files::save_text("Save the Log", if self.kind() == Kind::Connections { "shellship-connections.log" } else { "shellship-transfers.log" }, self.text()),
+            "copy" => files::copy_text(&log::text(kind)),
+            "save" => {
+                let name = if kind == Kind::Transfers { "shellship-transfers.log" } else { "shellship-connections.log" };
+                files::save_in(crate::system::system().save("Save the Log", name), move |f| log::save(kind, f), failed);
+            }
             "clear" => {
-                log::clear(self.kind());
-                self.again();
+                log::clear(kind);
+                self.lines.take();
             }
             _ => app().sheets.close_this(&self),
         }
-    }
-}
-
-fn line(l: Option<&(String, bool)>) -> Line {
-    let Some((text, bad)) = l else { return Line::blank() };
-    Line { detail: text.clone(), mark: if *bad { crate::draw::Mark::Problem } else { crate::draw::Mark::Usual }, ..Line::blank() }
-}
-
-/// What a command prints.
-struct Output(Rc<Printed>);
-
-pub fn output(p: &Rc<Printed>) {
-    app().sheets.open(Rc::new(Output(p.clone())));
-}
-
-impl Sheet for Output {
-    fn size(&self) -> &'static str {
-        "output"
-    }
-    fn beside(&self) -> bool {
-        true
-    }
-    fn view(&self) -> View {
-        let running = self.0.running.get();
-        View {
-            title: self.0.title.clone(),
-            log: true,
-            count: self.0.text.borrow().lines().count(),
-            status: if running { "Running…" } else { "" }.into(),
-            left: vec![btn("copy", "Copy All").icon("copy")],
-            right: vec![if running { btn("stop", "Stop").icon("stop") } else { btn("close", "Close") }],
-            ..View::default()
-        }
-    }
-    fn line(&self, n: usize) -> Line {
-        Line { detail: self.0.text.borrow().lines().nth(n).unwrap_or_default().into(), ..Line::blank() }
-    }
-    fn button(self: Rc<Self>, id: &str, _at: At) {
-        match id {
-            "copy" => crate::files::copy_text(&self.0.text.borrow()),
-            "stop" => (self.0.stop)(),
-            _ => app().sheets.close_this(&self),
-        }
-    }
-    fn closed(&self) {
-        if self.0.running.get() {
-            (self.0.stop)();
-        }
+        app().change(SHEETS);
     }
 }

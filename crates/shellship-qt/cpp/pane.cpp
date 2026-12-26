@@ -471,9 +471,9 @@ void Pane::makeViews() {
     m_message->setAlignment(Qt::AlignCenter);
     m_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
     in->addWidget(m_message);
-    m_retry = new QPushButton(look::button(QStringLiteral("reload")), word::TRY_AGAIN, page);
-    connect(m_retry, &QPushButton::clicked, this, [this] { bridge::user_retry(m_side); });
-    in->addWidget(m_retry, 0, Qt::AlignHCenter);
+    auto *again = new QPushButton(look::button(QStringLiteral("reload")), word::TRY_AGAIN, page);
+    connect(again, &QPushButton::clicked, this, [this] { bridge::user_retry(m_side); });
+    in->addWidget(again, 0, Qt::AlignHCenter);
     in->addStretch(1);
     m_pages->addWidget(page);
     static_cast<QVBoxLayout *>(layout())->addWidget(m_pages, 1);
@@ -540,7 +540,7 @@ void Pane::show(const bridge::Pane &p, const bridge::Spot &s) {
         break;
     case bridge::ViewMode::Columns:
         m_views->setCurrentWidget(m_middle->parentWidget());
-        m_before->setFiles(p.before);
+        m_before->setFiles(p.before.size ? p.before[p.before.size - 1] : bridge::List<bridge::Entry>{});
         m_after->setFiles(p.after);
         break;
     }
@@ -574,7 +574,6 @@ void Pane::show(const bridge::Pane &p, const bridge::Spot &s) {
         break;
     }
     m_message->setText(p.message);
-    m_retry->setVisible(p.retry);
     m_empty->setText(p.empty);
     m_empty->setVisible(!p.empty.empty());
     m_empty->raise();

@@ -157,7 +157,7 @@ fn texts_for_the_user() {
     const WRONG: &[(&str, &str)] = &[("colour", "color"), ("grey", "gray"), ("centre", "center"), ("favourite", "favorite"), ("behaviour", "behavior"), ("licence", "license"), ("...", "…"), (" ,", ","), ("  ", "one space")];
     let mut faults = Vec::new();
     let mut count = 0;
-    for folder in ["shellship-model/src", "shellship-app/src", "shellship-qt/src", "shellship-qt/cpp", "shellship-desktop/src", "shellship-desktop/ui"] {
+    for folder in ["shellship-model/src", "shellship-ui/src", "shellship-app/src", "shellship-qt/src", "shellship-qt/cpp", "shellship-desktop/src", "shellship-desktop/ui"] {
         for (file, source) in files(folder, &["rs", "cpp", "h", "slint"]) {
             for (line, t) in parts(&source).texts {
                 // A sentence or a title, and no name, pattern, command or style.

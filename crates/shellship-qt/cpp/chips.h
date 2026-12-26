@@ -9,7 +9,7 @@ class Chips : public QListWidget {
 public:
     // `row`: its id. `among`: the lists that share their items. `ordered`: a dropped one gets a place in it.
     Chips(QByteArray row, const QByteArray &among, bool ordered, QWidget *parent);
-    void show(const bridge::List<bridge::Line> &lines);
+    void show(const bridge::List<bridge::Tool> &tools);
 
 protected:
     QStringList mimeTypes() const override;
@@ -23,7 +23,7 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
-    QByteArray id(int index) const { return m_row + ':' + QByteArray::number(index); }
+    QByteArray id(const QListWidgetItem *i) const { return i->data(Qt::UserRole).toByteArray(); }
     // All of them show.
     void fit();
     // Before the first item whose center is right of the pointer.

@@ -103,7 +103,7 @@ pub extern "C" fn user_menu(p: usize, row: isize, at: At) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn user_side_row(p: usize, after: bool, row: usize, twice: bool) {
-    user::side_row(p, after, row, twice);
+    user::side_row(p, (!after).then_some(0), row, twice);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn user_lift(p: usize, row: usize) {

@@ -69,6 +69,8 @@ headerbar {
     box-shadow: inset 0 -1px var(--headerbar-border-color);
 }
 headerbar.shellship-slim { min-height: 36px; }
+/* libadwaita lets it stand 6 px out of the bar, above and below. */
+headerbar windowtitle { margin: -1px 0; min-height: 0; }
 .shellship-tools {
     padding: 6px;
     background-color: var(--headerbar-bg-color);
@@ -113,10 +115,12 @@ menubutton.shellship-action { padding: 0; }
     margin: 1px 0;
 }
 .shellship-sidebar row:hover { background-color: var(--shellship-hover); }
-.shellship-sidebar row:selected { background-color: var(--shellship-tint-strong); color: var(--window-fg-color); }
 .shellship-sidebar row.section { min-height: 22px; margin-top: 12px; }
 .shellship-sidebar row.section:hover { background: none; }
+.shellship-question { padding: 32px 24px 24px; min-width: 252px; }
+.shellship-answer { padding: 10px 20px; }
 .section-title {
+    text-transform: uppercase;
     font-size: 0.74em;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -129,13 +133,6 @@ menubutton.shellship-action { padding: 0; }
 .status-dot.connecting { background-color: var(--shellship-connecting); }
 .status-dot.offline { background-color: transparent; box-shadow: inset 0 0 0 1px var(--shellship-faint); }
 .tag-dot { min-width: 9px; min-height: 9px; border-radius: 99px; }
-.tag-dot.red { background-color: #f0565b; }
-.tag-dot.blue { background-color: #4d8ff7; }
-.tag-dot.green { background-color: #3cc76b; }
-.tag-dot.orange { background-color: #f28c28; }
-.tag-dot.yellow { background-color: #e8c33a; }
-.tag-dot.purple { background-color: #a66ee0; }
-.tag-dot.grey { background-color: #8e8e93; }
 .shellship-tags .tag-dot { min-width: 8px; min-height: 8px; box-shadow: 0 0 0 1px var(--view-bg-color); }
 
 /* ---- panes ---------------------------------------------------------------- */
@@ -154,7 +151,7 @@ paned.shellship-main > separator { min-width: 1px; background-color: var(--shell
 .shellship-pane tabbar tabbox > tabboxchild { margin: 0; }
 /* A button like the others: as high as the one for a new tab, and as round. */
 .shellship-pane tabbar tab { min-height: 28px; padding: 0 5px 0 7px; border-radius: 5px; margin: 0 3px 0 0; font-size: 0.92em; background-color: var(--shellship-hover); }
-.shellship-pane tabbar tab .tab-indicator { min-width: 20px; min-height: 20px; padding: 0; margin: 0; }
+.shellship-pane tabbar tab .tab-indicator { min-width: 20px; min-height: 20px; padding: 0; margin: 0; opacity: 0.5; }
 /* 5px to the edges of the tab, so its highlight stays clear of the line. */
 .shellship-pane tabbar tab .tab-close-button { min-width: 18px; min-height: 18px; padding: 0; margin: 0; border-radius: 3px; }
 .shellship-pane tabbar.one-tab tab .tab-close-button { min-width: 2px; opacity: 0; -gtk-icon-size: 0; }
@@ -219,10 +216,6 @@ columnview .mono { font-family: monospace; font-size: 0.9em; }
 
 /* Mark Differences. */
 label.marked { font-weight: 600; }
-label.marked.only { color: #57ab5a; }
-label.marked.newer { color: #539bf5; }
-label.marked.older { color: #e0823d; }
-label.marked.size { color: #d4a72c; }
 row:selected label.marked, child:selected label.marked { color: inherit; }
 
 .shellship-filter > revealer > box { padding: 4px 8px; background-color: var(--shellship-bar); border-bottom: 1px solid var(--shellship-line); }
@@ -286,13 +279,26 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 .shellship-theme-card { padding: 0; border-radius: 9px; }
 .shellship-theme-card:checked { box-shadow: 0 0 0 2px var(--accent-bg-color); }
 
-/* ---- connections --------------------------------------------------------- */
-.shellship-connections > row { min-height: 26px; padding: 0 8px; margin: 0 6px; border-radius: 6px; }
-.shellship-connections .group label { font-weight: 600; }
-.shellship-connections .pin { color: var(--shellship-icon); }
-.shellship-connections .status-dot.offline { box-shadow: none; }
+/* What was found: a name, and where it is. */
+.shellship-found scrolledwindow columnview { background: none; }
+.shellship-found columnview > listview { padding: 5px 5px 0; }
+.shellship-found columnview > listview > row { border-radius: 6px; }
+.shellship-found columnview > listview > row > cell { padding: 4px 9px; }
+.shellship-found columnview > listview > row:nth-child(even),
+.shellship-sums columnview > listview > row:nth-child(even) { background-color: transparent; }
+.shellship-found columnview > listview > row:selected { background-color: var(--shellship-tint-strong); color: inherit; }
+.shellship-sums { border-radius: 12px; background-color: var(--card-bg-color); box-shadow: 0 0 0 1px rgb(0 0 6 / 3%), 0 1px 3px 1px rgb(0 0 6 / 7%), 0 2px 6px 2px rgb(0 0 6 / 3%); }
+.shellship-sums scrolledwindow columnview { background: none; }
+row.shellship-note { padding: 0; }
+.shellship-sum entry { font-family: var(--monospace-font-family); font-size: var(--monospace-font-size); }
 
-.shellship-above-buttons > toast { margin-bottom: 58px; }
+/* ---- what is dragged, beside the pointer ----------------------------------- */
+.shellship-dragged { padding: 4px 9px; border-radius: 6px; background-color: var(--popover-bg-color); color: var(--popover-fg-color); box-shadow: 0 1px 5px 1px rgb(0 0 6 / 20%); }
+
+/* ---- a tree at the side of a window ---------------------------------------- */
+.shellship-tree > row { min-height: 26px; padding: 0 8px; margin: 0 6px; border-radius: 6px; }
+.shellship-tree .group label { font-weight: 600; }
+.shellship-tree .pin { color: var(--shellship-icon); }
 
 /* ---- customize toolbar ---------------------------------------------------- */
 .shellship-tb-preview {
@@ -342,15 +348,13 @@ row:selected label.marked, child:selected label.marked { color: inherit; }
 .shellship-tb-separator-chip { min-width: 1px; min-height: 22px; background-color: var(--shellship-faint); margin: 0 12px; }
 
 /* ---- drag and drop ------------------------------------------------------------ */
-.shellship-pane stack:drop(active) { box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
-.transfers row.stopped .status { color: var(--shellship-secondary); }
+.shellship-pane stack.drop { box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 
-/* ---- SSH keys ------------------------------------------------------------------ */
-.shellship-keys > row:selected { background-color: var(--shellship-tint-strong); color: inherit; }
-.shellship-badge { font-size: 0.75em; font-weight: 600; padding: 2px 7px; border-radius: 99px; margin: 0 2px; }
-.shellship-badge.neutral { background-color: var(--shellship-chip); color: var(--shellship-chip-fg); }
-.shellship-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
-.shellship-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--shellship-connecting); }
+.shellship-before { box-shadow: inset 0 2px var(--accent-bg-color); }
+.shellship-behind { box-shadow: inset 0 -2px var(--accent-bg-color); }
+
+/* ---- the row that is open or chosen -------------------------------------------- */
+row.chosen { background-color: var(--shellship-tint-strong); color: inherit; }
 
 /* ---- icon and column views ----------------------------------------------------- */
 gridview.shellship-grid { background-color: var(--view-bg-color); padding: 8px; }
@@ -369,7 +373,7 @@ listview.shellship-column > row:selected { background-color: var(--shellship-ina
 /* ---- menus and popovers ----------------------------------------------------- */
 /* As VS Code draws its menus: 8 px corners, 6 px item highlights, 4 px inset,
    no outline, only a shadow (libadwaita: 15 px, 9 px and a 1 px ring).
-   The content is clipped to the same curve. The arrow is removed in menus.rs. */
+   The content is clipped to the same curve. The arrow is removed in menu.rs. */
 popover > contents {
     border-radius: 8px;
     border: none;
@@ -387,9 +391,9 @@ popover.menu separator { margin: 4px 0; }
 .shellship-sites .line { border-radius: 6px; }
 .shellship-sites .line:hover, .shellship-sites .line:focus-within { background-color: var(--shellship-hover); }
 .shellship-sites .line > button:first-child { background: none; }
-.shellship-sites .line > button.pin { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
-.shellship-sites .line:hover > button.pin, .shellship-sites .line:focus-within > button.pin, .shellship-sites .line.pinned > button.pin { opacity: 1; }
-.shellship-sites .line:not(.pinned) > button.pin { color: var(--shellship-faint); }
+.shellship-sites .line button.pin { min-width: 24px; min-height: 24px; padding: 0; margin: 4px; opacity: 0; }
+.shellship-sites .line:hover button.pin, .shellship-sites .line:focus-within button.pin, .shellship-sites .line.pinned button.pin { opacity: 1; }
+.shellship-sites .line:not(.pinned) button.pin { color: var(--shellship-faint); }
 .shellship-sites .heading { font-weight: 600; padding: 4px 12px; }
 .shellship-sites .group + .group { margin-top: 6px; }
 .shellship-sites.shaded .heading { background-color: alpha(currentColor, 0.1); border-radius: 6px; }
@@ -404,3 +408,9 @@ popover.menu separator { margin: 4px 0; }
 /* The sign with something to know (layout::hint). */
 .shellship-hint { opacity: 0.45; }
 .shellship-hint:hover { opacity: 0.9; }
+
+/* ---- a word about a thing ------------------------------------------------------ */
+.shellship-badge { font-size: 0.75em; font-weight: 600; padding: 2px 7px; border-radius: 99px; margin: 0 2px; }
+.shellship-badge.neutral { background-color: var(--shellship-chip); color: var(--shellship-chip-fg); }
+.shellship-badge.accent { background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent); color: var(--accent-color); }
+.shellship-badge.warning { background-color: rgb(232 177 58 / 22%); color: var(--shellship-connecting); }

@@ -97,13 +97,8 @@ impl<T: Clone + PartialEq + 'static> Rows<T> {
         if n >= self.count.get() {
             return;
         }
-        let old = self.given.borrow().get(&n).cloned();
-        let same = match old {
-            Some(Some(old)) => (self.make)(n).is_some_and(|new| new == old),
-            Some(None) => false,
-            // Nobody has it, unless there were too many to keep.
-            None => false,
-        };
+        // What was too many to keep is told, too.
+        let same = self.given.borrow().get(&n).cloned().flatten().is_some_and(|old| (self.make)(n) == Some(old));
         if !same {
             self.given.borrow_mut().remove(&n);
             self.tell(Changed::Row(n));

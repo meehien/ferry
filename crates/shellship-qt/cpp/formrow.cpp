@@ -120,7 +120,7 @@ void FormRow::build(const bridge::Row &row, bool first) {
     case bridge::RowKind::Tick:
         return check(row, true);
     case bridge::RowKind::Value:
-        return text(row, false);
+        return row.buttons.size ? stated(row) : text(row, false);
     case bridge::RowKind::Buttons:
         return buttons(row);
     case bridge::RowKind::Item:
@@ -512,16 +512,18 @@ void FormRow::note(const bridge::Row &) {
 void FormRow::buttons(const bridge::Row &row) {
     auto *l = new QHBoxLayout();
     l->setSpacing(ui::unit());
-    if (row.title.empty()) {
-        m_layout->setContentsMargins(0, 0, 0, 0);
-        m_layout->addLayout(l);
-        if (!row.help.empty())
-            l->addWidget(ui::hint(row.help, this));
-        l->addStretch(1);
-        m_set = [this, l](const bridge::Row &r) { showButtons(r.buttons, l); };
-        return;
-    }
-    // At the right of what they are for, and of how that is now.
+    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->addLayout(l);
+    if (!row.help.empty())
+        l->addWidget(ui::hint(row.help, this));
+    l->addStretch(1);
+    m_set = [this, l](const bridge::Row &r) { showButtons(r.buttons, l); };
+}
+
+// The buttons at the right of what they are for, and of how that is now.
+void FormRow::stated(const bridge::Row &row) {
+    auto *l = new QHBoxLayout();
+    l->setSpacing(ui::unit());
     auto *all = new QHBoxLayout();
     all->setSpacing(2 * ui::unit());
     m_layout->addLayout(all);
@@ -538,7 +540,7 @@ void FormRow::buttons(const bridge::Row &row) {
     all->addLayout(texts, 1);
     all->addLayout(l);
     m_set = [this, l, now](const bridge::Row &r) {
-        now->setText(r.detail);
+        now->setText(r.value);
         showButtons(r.buttons, l);
     };
 }
@@ -651,7 +653,7 @@ void FormRow::chips(const bridge::Row &row) {
     auto *head = new QHBoxLayout();
     head->setSpacing(ui::unit());
     m_layout->addLayout(head);
-    auto *c = new Chips(m_id, row.among.bytes(), row.on, this);
+    auto *c = new Chips(m_id, row.among.bytes(), !row.hint.empty(), this);
     c->setAccessibleName(row.title);
     if (!row.buttons.size) {
         auto *title = new QLabel(row.title, this);
@@ -666,12 +668,12 @@ void FormRow::chips(const bridge::Row &row) {
         head->addLayout(l);
         m_layout->addWidget(c);
         m_set = [this, c, l](const bridge::Row &r) {
-            c->show(r.lines);
+            c->show(r.tools);
             showButtons(r.buttons, l);
         };
         return;
     }
-    m_set = [c](const bridge::Row &r) { c->show(r.lines); };
+    m_set = [c](const bridge::Row &r) { c->show(r.tools); };
 }
 
 void FormRow::item(const bridge::Row &) {

@@ -16,6 +16,7 @@ mod act;
 mod app;
 mod bars;
 pub mod draw;
+mod failed;
 mod files;
 mod heard;
 mod host;
@@ -51,6 +52,16 @@ pub(crate) fn qt() -> bool {
     front() == Front::Qt
 }
 
+/// The version for Windows and macOS. GTK and Qt share what a desktop of Linux wants.
+pub(crate) fn desktop() -> bool {
+    front() == Front::Desktop
+}
+
+/// The first one for the version with GTK, whose words and ways are GNOME's.
+pub(crate) fn for_gtk<T>(this: T, others: T) -> T {
+    if front() == Front::Gtk { this } else { others }
+}
+
 /// The program was started by ssh to ask for a password: answer, and end with this code. Call it before all others.
 #[must_use]
 pub fn answer_ssh() -> Option<i32> {
@@ -84,9 +95,20 @@ pub fn start(screen: Rc<dyn Screen>, system: &'static dyn System, front: Front, 
     a.render();
 }
 
-/// What the program was called for while it runs already.
-pub fn open(open: impl IntoIterator<Item = OsString>) {
-    app().open(open.into_iter().filter_map(|o| place(&o)).collect());
+/// These folders and addresses, each in a tab of the active pane: another start of the program gives them to this one.
+pub fn open(all: impl IntoIterator<Item = OsString>) {
+    for l in all.into_iter().filter_map(|o| place(&o)) {
+        app().pane().open(l);
+    }
+}
+
+/// The program of the version that the user or the desktop prefers to the one of GTK, if it is installed.
+#[must_use]
+pub fn preferred() -> Option<std::path::PathBuf> {
+    use shellship_model::frontend::{FrontEnd, current};
+    const QT: &str = "shellship-qt";
+    let beside = || std::env::current_exe().ok()?.parent().map(|d| d.join(QT)).filter(|p| p.is_file());
+    (current() == FrontEnd::Qt).then(|| beside().or_else(|| shellship_model::util::find_program(QT))).flatten()
 }
 
 fn place(text: &OsString) -> Option<Location> {

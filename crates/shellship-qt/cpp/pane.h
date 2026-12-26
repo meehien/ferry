@@ -83,7 +83,6 @@ private:
     RowsModel *m_rows, *m_before, *m_after;
     RowDelegate *m_delegate;
     QLabel *m_empty, *m_message, *m_status;
-    QPushButton *m_retry;
     QRubberBand *m_drop;
     // The place in each list that was shown.
     QHash<quint64, int> m_places;

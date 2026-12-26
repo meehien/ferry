@@ -1,9 +1,12 @@
-//! ShellShip's icons (icons.rs of shellship-model) as widgets: lines in the colour of the text around them, sharp at any size.
+//! ShellShip's icons as widgets: lines in the colour of the text around them, sharp at any size.
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, graphene, gsk};
-use shellship_model::signs::Sign;
+use shellship_ui::draw::Colour;
+use shellship_ui::look;
+
+use crate::theme;
 
 /// The usual size of an icon on a button.
 pub const SIZE: i32 = 18;
@@ -35,7 +38,7 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let (me, size) = (self.obj(), self.size.get() as f32);
             let Some(path) = &*self.path.borrow() else { return };
-            let stroke = gsk::Stroke::new(shellship_model::icons::WIDTH as f32);
+            let stroke = gsk::Stroke::new(look::WIDTH);
             stroke.set_line_cap(gsk::LineCap::Round);
             stroke.set_line_join(gsk::LineJoin::Round);
             snapshot.save();
@@ -56,38 +59,61 @@ glib::wrapper! {
 pub fn small(name: &str, size: i32) -> gtk::Widget {
     let w: LineIcon = glib::Object::builder().property("halign", gtk::Align::Center).property("valign", gtk::Align::Center).build();
     w.imp().size.set(size);
-    w.imp().path.replace(shellship_model::icons::path(name).and_then(|d| gsk::Path::parse(d).ok()));
+    w.imp().path.replace(look::path(name).and_then(|d| gsk::Path::parse(d).ok()));
     w.upcast()
 }
 
-/// The icon of a connection or favorite, in its colour. `usual`: the one of the desktop when it has none.
-pub fn sign(sign: &Sign, usual: &str, size: i32) -> gtk::Widget {
-    let w: gtk::Widget = if sign.icon.is_empty() { gtk::Image::from_icon_name(usual).upcast() } else { small(&sign.icon, size) };
-    if !sign.colour.is_empty() {
-        w.add_css_class(&format!("tint-{}", sign.colour));
+/// What a picture is called in the icon theme, if it is one of those there.
+fn in_theme(name: &str) -> Option<&str> {
+    (name.ends_with("-symbolic") || look::FILES.contains(&name)).then_some(name)
+}
+
+/// The desktop's picture for one of ShellShip's.
+fn of_desktop(name: &str) -> Option<&'static str> {
+    DESKTOP.iter().find(|d| d.0 == name).map(|d| d.1)
+}
+
+/// The picture of a file, a place, a tab or a job: one of the desktop where it has it.
+pub fn image(name: &str, colour: Option<Colour>, size: i32) -> gtk::Widget {
+    let w: gtk::Widget = if name == "folder" {
+        gtk::Image::builder().icon_name(theme::folder_icon()).pixel_size(size).build().upcast()
+    } else if let Some(own) = in_theme(name) {
+        gtk::Image::builder().icon_name(own).pixel_size(size).build().upcast()
+    } else {
+        small(name, size)
+    };
+    if let Some(c) = colour {
+        w.add_css_class(&theme::tint(c));
     }
     w
 }
 
-/// The same as a file, for what only takes these (the tabs). `text`: the colour of an icon that has none.
-pub fn file(sign: &Sign, text: &str) -> Option<gio::Icon> {
-    let colour = sign.rgb().unwrap_or(text);
+/// The picture of a button of a window, as the desktop draws it.
+pub fn sign(name: &str) -> gtk::Image {
+    gtk::Image::from_icon_name(in_theme(name).or_else(|| of_desktop(name)).unwrap_or(name))
+}
+
+/// The same as a file, for what only takes these (the tabs).
+pub fn file(name: &str, colour: Colour) -> Option<gio::Icon> {
+    if let Some(own) = in_theme(name) {
+        return Some(gio::ThemedIcon::new(own).upcast());
+    }
+    let colour = format!("#{:02x}{:02x}{:02x}", colour.r, colour.g, colour.b);
     let dir = glib::user_cache_dir().join("shellship").join("icons");
-    let path = dir.join(format!("sign-{}-{}.svg", sign.icon, colour.trim_start_matches('#')));
+    let path = dir.join(format!("sign-{name}-{}.svg", colour.trim_start_matches('#')));
     if !path.exists() {
         std::fs::create_dir_all(&dir).ok()?;
-        std::fs::write(&path, shellship_model::icons::svg(&sign.icon, colour)?).ok()?;
+        std::fs::write(&path, look::svg(name, &colour)?).ok()?;
     }
     Some(gio::FileIcon::new(&gio::File::for_path(path)).upcast())
 }
 
-/// An icon by its name in icons.rs: ShellShip's, or the desktop's one for it when the user prefers these.
+/// An icon of the toolbar: ShellShip's, or the desktop's one for it when the user prefers these.
 pub fn icon(name: &str) -> gtk::Widget {
-    let of_desktop = shellship_model::settings::peek(|s| s.toolbar.desktop_icons).then(|| DESKTOP.iter().find(|d| d.0 == name)).flatten();
-    if let Some((_, desktop)) = of_desktop {
-        return gtk::Image::from_icon_name(desktop).upcast();
+    match in_theme(name).or_else(|| of_desktop(name).filter(|_| look::desktop_icons())) {
+        Some(d) => gtk::Image::from_icon_name(d).upcast(),
+        None => small(name, SIZE),
     }
-    small(name, SIZE)
 }
 
 const DESKTOP: &[(&str, &str)] = &[
@@ -101,7 +127,7 @@ const DESKTOP: &[(&str, &str)] = &[
     ("search", "system-search-symbolic"),
     ("star", "starred-symbolic"),
     ("connect", "network-server-symbolic"),
-    ("server", "network-workgroup-symbolic"),
+    ("server", "network-server-symbolic"),
     ("disconnect", "media-eject-symbolic"),
     ("terminal", "utilities-terminal-symbolic"),
     ("edit-file", "document-edit-symbolic"),
@@ -118,29 +144,44 @@ const DESKTOP: &[(&str, &str)] = &[
     ("swap", "object-flip-horizontal-symbolic"),
     ("filter", "edit-find-symbolic"),
     ("reload", "view-refresh-symbolic"),
-    ("add", "tab-new-symbolic"),
+    ("add", "list-add-symbolic"),
     ("transfers", "shellship-activities-symbolic"),
     ("key", "shellship-key-symbolic"),
     ("settings", "emblem-system-symbolic"),
     ("run", "system-run-symbolic"),
     ("menu", "open-menu-symbolic"),
+    ("play", "media-playback-start-symbolic"),
+    ("pause", "media-playback-pause-symbolic"),
+    ("stop", "process-stop-symbolic"),
+    ("close", "window-close-symbolic"),
+    ("check", "shellship-done-symbolic"),
+    ("error", "shellship-failed-symbolic"),
+    ("warning", "dialog-warning-symbolic"),
+    ("save", "document-save-symbolic"),
+    ("more", "view-more-symbolic"),
+    ("list", "view-list-symbolic"),
+    ("edit", "document-edit-symbolic"),
+    ("minus", "list-remove-symbolic"),
+    ("up", "go-up-symbolic"),
+    ("down", "go-down-symbolic"),
+    ("reset", "edit-undo-symbolic"),
+    ("pin", "view-pin-symbolic"),
+    ("question", "dialog-question-symbolic"),
 ];
 
 #[cfg(test)]
 mod tests {
+    use shellship_ui::look;
+
     #[test]
     fn each_has_one_of_the_desktop() {
-        let unknown: Vec<_> = super::DESKTOP.iter().filter(|(n, _)| shellship_model::icons::path(n).is_none()).collect();
+        let unknown: Vec<_> = super::DESKTOP.iter().filter(|(n, _)| look::path(n).is_none()).collect();
         assert!(unknown.is_empty(), "{unknown:?}");
-        for i in shellship_model::toolbar::items() {
-            let drawn = ["space", "flex-space", "separator"].contains(&i.icon);
-            assert!(drawn || super::DESKTOP.iter().any(|(n, _)| *n == i.icon), "{}", i.icon);
-        }
     }
 
     #[test]
     fn all_can_be_drawn() {
-        for (name, lines) in shellship_model::icons::LINES {
+        for (name, lines) in look::LINES {
             assert!(gtk::gsk::Path::parse(lines).is_ok(), "{name}");
         }
     }

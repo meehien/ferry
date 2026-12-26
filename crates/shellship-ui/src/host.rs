@@ -15,7 +15,8 @@ use shellship_model::rt;
 use shellship_model::secrets::{LocalFuture, Owner, SecretStore};
 use shellship_model::vfs::Location;
 
-use crate::app::app;
+use crate::{Front, desktop, front};
+use crate::app::{SHEETS, app};
 use crate::sheet::btn;
 use crate::sheets::ask::{Ask, Field, ask};
 use crate::system::system;
@@ -48,9 +49,15 @@ pub struct Questions;
 
 impl Prompts for Questions {
     fn notice(&self, host: &str, text: &str) {
-        let (host, text) = (host.to_string(), text.to_string());
+        // GNOME has no color on a button that only closes.
+        let ok = btn("ok", "OK");
+        let mut q = Ask::new(host, text, vec![if front() == Front::Gtk { ok } else { ok.primary() }]).within(host, "information").short();
+        if !desktop() {
+            // ssh does not say when it is over.
+            q = q.passing();
+        }
         exec::spawn_local(async move {
-            ask(Ask::new(&host, &text, vec![btn("ok", "OK").primary()]).within(&host, "information").short().passing()).await;
+            ask(q).await;
         });
     }
 
@@ -61,14 +68,18 @@ impl Prompts for Questions {
     fn host_key(&self, host: String, text: String) -> LocalFuture<bool> {
         Box::pin(async move {
             let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains("continue connecting")).collect();
-            let mut words = "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator.".to_string();
-            if crate::qt() {
-                // The rest is behind a button there.
-                let finger = lines.iter().find(|l| l.contains("fingerprint is")).map_or("", |l| l.trim_end_matches('.'));
-                words = format!("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file.\n\n{finger}");
-            }
-            let mut q = Ask::new(&format!("Trust {host}?"), &words, vec![btn("cancel", "Cancel"), btn("trust", "Trust and Connect").primary()]).within("Unknown Server", "question").calm();
+            // GTK and Qt have room for what comes of it.
+            let text = if desktop() { "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator." } else { "ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file." };
+            let mut q = Ask::new(&format!("Trust {host}?"), text, vec![btn("cancel", "Cancel"), btn("trust", "Trust and Connect").primary()]).within("Unknown Server", "question");
             q.code = lines.join("\n");
+            if !desktop() {
+                // What is to be compared alone, and nothing is trusted by a Return too many.
+                q.more = std::mem::take(&mut q.code);
+                let finger = lines.iter().find(|l| l.contains("fingerprint is")).map_or("", |l| l.trim_end_matches('.'));
+                // Qt: a part of the text.
+                if crate::qt() { q.text += &format!("\n\n{finger}") } else { q.code = finger.into() }
+                q.buttons[0].usual = true;
+            }
             ask(q).await.is_some_and(|a| a.button == "trust")
         })
     }
@@ -85,10 +96,10 @@ impl Prompts for Questions {
             };
             let mut q = Ask::new(&title, prompt.trim().trim_end_matches(':').trim(), vec![btn("cancel", "Cancel"), btn("ok", if store { "Unlock" } else { "Connect" }).primary()]).within(&title, "");
             q.field = Some(Field { secret: true, ..Field::default() });
-            let place = system().store();
-            if can_remember && !place.is_empty() {
-                let servers = if crate::qt() { " (all servers)" } else { "" };
-                q.tick = Some((if for_key { format!("Remember for this key in {place}{servers}") } else { format!("Remember in {place}") }, false));
+            if can_remember && rt::blocking(|| system().keeps_secrets()).await {
+                let place = system().store();
+                // Only for a key it is not plain that it is asked for once.
+                q.tick = Some((if for_key { format!("Remember for this key in {place}{}", if desktop() { "" } else { " (all servers)" }) } else { format!("Remember in {place}") }, false));
             }
             ask(q).await.filter(|a| a.button == "ok").map(|a| (a.text, a.on))
         })
@@ -115,11 +126,8 @@ impl EditUi for Hands {
 
     fn ask_changed(&self, name: String, server: String) -> LocalFuture<Changed> {
         Box::pin(async move {
-            let text = if crate::qt() {
-                "Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?"
-            } else {
-                "Someone changed the copy on the server after you opened it."
-            };
+            // GTK and Qt have room for what the answers do.
+            let text = if desktop() { "Someone changed the copy on the server after you opened it." } else { "Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?" };
             let buttons = vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()];
             let q = Ask::new(&format!("“{name}” Changed on {server}"), text, buttons).within("File Changed on Server", "warning");
             match ask(q).await.map(|a| a.button).as_deref() {
@@ -164,40 +172,69 @@ impl CommandUi for Hands {
     }
 }
 
-/// What a command prints: a part of the panel at the bottom.
+/// What a command prints: a part of the panel at the bottom, or in a window.
 pub struct Printed {
     pub title: String,
     pub text: RefCell<String>,
     pub running: Cell<bool>,
+    /// It was told to end.
+    pub stopped: Cell<bool>,
+    /// How it ended.
+    pub end: RefCell<String>,
     pub stop: Box<dyn Fn()>,
 }
 
 impl Printed {
     fn new(title: &str, stop: Box<dyn Fn()>) -> Rc<Printed> {
-        Rc::new(Printed { title: title.into(), text: RefCell::default(), running: Cell::new(true), stop })
+        Rc::new(Printed { title: title.into(), text: RefCell::default(), running: Cell::new(true), stopped: Cell::new(false), end: RefCell::default(), stop })
+    }
+
+    pub fn end(&self) {
+        self.stopped.set(true);
+        (self.stop)();
+        app().change(SHEETS);
+    }
+
+    fn changed(self: &Rc<Self>) {
+        // GTK and Qt show it in a window.
+        if desktop() { app().printed(self) } else { app().change(SHEETS) }
     }
 }
+
+/// So much of what a command prints stays in its window.
+const KEPT: usize = 2_000_000;
 
 struct Writer(Weak<Printed>);
 
 impl Output for Writer {
     fn add(&self, text: &str) {
         if let Some(p) = self.0.upgrade() {
-            p.text.borrow_mut().push_str(text);
-            app().printed(&p);
+            let mut t = p.text.borrow_mut();
+            t.push_str(&text.replace('\0', "␀"));
+            // GTK's view of a text becomes slow with more.
+            if front() == Front::Gtk && t.len() > KEPT {
+                // Whole lines, and not again with the next one.
+                let from = t.ceil_char_boundary(t.len() - KEPT / 4 * 3);
+                let from = t[from..].find('\n').map_or(from, |n| from + n + 1);
+                t.drain(..from);
+            }
+            drop(t);
+            p.changed();
         }
     }
     fn finished(&self, how: &str) {
         if let Some(p) = self.0.upgrade() {
-            {
+            // GTK says it at the bottom of the window.
+            if front() != Front::Gtk {
                 let mut t = p.text.borrow_mut();
                 if !t.is_empty() && !t.ends_with('\n') {
                     t.push('\n');
                 }
                 t.push_str(how);
             }
+            p.end.replace(how.into());
             p.running.set(false);
-            app().printed(&p);
+            p.changed();
         }
     }
 }

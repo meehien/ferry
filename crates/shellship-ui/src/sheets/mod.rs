@@ -11,9 +11,11 @@ pub mod info;
 pub mod keys;
 mod lists;
 pub mod log;
+pub mod output;
 pub mod settings;
 pub mod small;
 pub mod tool;
+pub mod toolbar;
 
 use std::path::Path;
 use std::rc::Rc;
