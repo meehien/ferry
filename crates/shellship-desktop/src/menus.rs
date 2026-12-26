@@ -258,7 +258,7 @@ impl Menus {
                 self.away.stop();
                 self.go(level, n);
             }
-            _ => {}
+            Some(What::Line | What::Gap | What::Heading) | None => {}
         }
     }
 
@@ -335,7 +335,7 @@ impl Menus {
                     self.pick(level, n);
                 }
             }
-            "F2" | "Delete" => {
+            "F2" | "Del" => {
                 let current = self.levels.borrow().get(level).and_then(|l| l.current);
                 if let Some(n) = current {
                     self.press(level, n, if key == "F2" { "edit" } else { "remove" });

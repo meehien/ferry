@@ -43,6 +43,7 @@ impl GroupStyle {
 
 /// The place of an entry in its group, and how the group is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Group {
     pub style: GroupStyle,
     pub first: bool,
@@ -87,10 +88,12 @@ pub struct Item {
 
 /// An entry that can be pinned: whether it is, and the way to change that.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Pin(pub bool, pub Rc<dyn Fn()>);
 
 /// The buttons of an entry that can be edited and removed.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Edits {
     pub edit: Rc<dyn Fn()>,
     pub remove: Rc<dyn Fn()>,

@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { C, M, Dbg, Icons, Tip, Label, Picture, TipOn } from "theme.slint";
+import { C, M, W, Dbg, Icons, Tip, Label, Picture, TipOn } from "theme.slint";
 import { Button, Divider, Press, Bar } from "widgets.slint";
 import { Btn, Pane, Spot, Tab, Crumb, Column, Entry, Sheet, Row, Cell, Line, Side, Menu, MenuEntry, Tool, Place, Job, Panel } from "types.slint";
 import { Act } from "act.slint";
@@ -9,7 +9,7 @@ import { Grip, WindowButtons } from "top.slint";
 import { PaneView } from "pane.slint";
 import { SheetView } from "sheet.slint";
 
-export { C, M, Dbg, Icons, Tip, Act }
+export { C, M, W, Dbg, Icons, Tip, Act }
 
 export component AppWindow inherits Window {
     title: caption;
@@ -219,7 +219,7 @@ export component AppWindow inherits Window {
                         accessible-role: button;
                         accessible-label: root.keeping;
                         accessible-action-default => { Act.run("saved"); }
-                        kt := Press { keys: false; tip: "Saved Syncs and Searches"; clicked => { Act.run("saved"); } }
+                        kt := Press { keys: false; tip: W.saved; clicked => { Act.run("saved"); } }
                         HorizontalLayout {
                             padding-left: M.unit;
                             padding-right: M.unit;
@@ -232,7 +232,7 @@ export component AppWindow inherits Window {
                         accessible-role: button;
                         accessible-label: root.summary;
                         accessible-action-default => { Act.run("show-transfers"); }
-                        Press { keys: false; tip: "Transfers"; clicked => { Act.run("show-transfers"); } }
+                        Press { keys: false; tip: W.transfers; clicked => { Act.run("show-transfers"); } }
                         HorizontalLayout {
                             padding-left: M.unit;
                             padding-right: M.unit;

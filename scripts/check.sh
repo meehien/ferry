@@ -38,17 +38,20 @@ crate() { (cd "crates/$1" && "${@:2}"); }
 static=$(build -p shellship-model --test from_source --test same_in_all_front_ends) || { cat "$LOGS/build"; exit 1; }
 interface=$(build -p shellship-desktop --test interface | grep /interface-) || { cat "$LOGS/build"; exit 1; }
 for t in $static; do run "source: $(basename "${t%-*}" | tr _ ' ')" '[0-9]+ passed' crate shellship-model "$t"; done
+architecture=$(build -p shellship-ui --test architecture) || { cat "$LOGS/build"; exit 1; }
+run "source: one interface, and the versions only draw it" '[0-9]+ passed' crate shellship-ui "$architecture"
 run "source: the interface of Windows and macOS" '[0-9]+ passed' crate shellship-desktop "$interface"
 run "source: nothing new that needs a security review" '^PASS' scripts/security-check.sh reviewed
 results
 if [ "${1:-}" != static ]; then
-    units=$(build -p shellship-core -p shellship-model --lib) || { cat "$LOGS/build"; exit 1; }
-    windows=$(build -p shellship-desktop --features shots --test everything --test layout --test clicks) || { cat "$LOGS/build"; exit 1; }
+    units=$(build -p shellship-core -p shellship-model -p shellship-ui --lib) || { cat "$LOGS/build"; exit 1; }
+    windows=$(build -p shellship-desktop --features shots --test everything --test layout --test clicks --test reference) || { cat "$LOGS/build"; exit 1; }
     for t in $units; do name=$(basename "${t%-*}"); run "unit tests: $name" '[0-9]+ passed' crate "${name//_/-}" "$t"; done
     for t in $windows; do
         case $t in
             *everything-*) run "window: everything is pressed" '^[0-9]+ elements, actions and shortcuts' crate shellship-desktop "$t" --nocapture ;;
             *layout-*) run "window: the layout of everything" '^[0-9]+ texts at [0-9]+ sizes' crate shellship-desktop "$t" --nocapture ;;
+            *reference-*) run "window: every one looks as it did" '^[0-9]+ windows, [0-9]+ elements' crate shellship-desktop "$t" --nocapture ;;
             *clicks-*) run "window: what the pointer and the keys do" '[0-9]+ passed' crate shellship-desktop "$t" ;;
         esac
     done
@@ -57,7 +60,9 @@ fi
 if [ "${1:-}" = all ]; then
     for version in "gtk ${SHELLSHIP:-}" "qt ${SHELLSHIP_QT:-}"; do
         read -r kind program <<< "$version"
-        if [ -x "$program" ]; then scripts/press-everything.sh "$kind" "$program" || failed=1
+        if [ -x "$program" ]; then
+            scripts/reference.sh "$kind" "$program" || failed=1
+            scripts/press-everything.sh "$kind" "$program" || failed=1
         else echo "FAIL  $kind: there is no program to press, see \$SHELLSHIP and \$SHELLSHIP_QT"; failed=1; fi
     done
     scripts/security-check.sh || failed=1

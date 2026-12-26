@@ -12,7 +12,7 @@ kind=$1 program=$(readlink -f "$2") here=$(cd "$(dirname "$0")" && pwd)
 # The folder that this is started in can be one that nobody may not read.
 cd /
 # The reference has the same name of the folder each time, because its width is written down.
-if [ -n "${REFERENCE:-}" ]; then T=/tmp/shellship-reference; mkdir -m 755 "$T" || exit 1; else T=$(mktemp -d /tmp/shellship-press.XXXXXX) || exit 1; fi
+if [ -n "${REFERENCE:-}" ]; then exec 8> /tmp/shellship-reference.lock; flock 8; T=/tmp/shellship-reference; mkdir -m 755 "$T" || exit 1; else T=$(mktemp -d /tmp/shellship-press.XXXXXX) || exit 1; fi
 X=
 clean_up() {
     if [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP"; cp "$T/report" "$T/log" "$KEEP/" 2>/dev/null; fi

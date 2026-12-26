@@ -1,5 +1,5 @@
 // The title bar, where ShellShip draws it: what moves the window, and the buttons of the window.
-import { C, M, Picture } from "theme.slint";
+import { C, M, W, Picture } from "theme.slint";
 import { Act } from "act.slint";
 
 // An empty place of a bar: it moves the window, and a double click makes it large.
@@ -37,7 +37,7 @@ export component MacButtons inherits Rectangle {
         width: 24px;
         height: 24px;
         accessible-role: button;
-        accessible-label: "Close (Esc)";
+        accessible-label: W.close-with-key;
         accessible-action-default => { root.clicked(); }
         Rectangle { width: 12px; height: 12px; border-radius: 6px; background: ta.pressed ? C.mac-close-pressed : C.mac-close; }
         if ta.has-hover: Picture { name: "close"; size: 10px; tone: C.on-mac-close; }
@@ -52,8 +52,8 @@ export component WindowButtons inherits Rectangle {
     in property <bool> zoom-hover;
     width: 3 * 46px;
     HorizontalLayout {
-        WindowButton { sign: "window-minimize"; label: "Minimize"; clicked => { Act.window-button(0); } }
+        WindowButton { sign: "window-minimize"; label: W.minimize; clicked => { Act.window-button(0); } }
         WindowButton { sign: root.filled ? "window-restore" : "window-maximize"; label: root.filled ? "Restore" : "Maximize"; under-pointer: root.zoom-hover; clicked => { Act.window-button(1); } }
-        WindowButton { sign: "window-close"; label: "Close ShellShip"; closes: true; clicked => { Act.window-button(2); } }
+        WindowButton { sign: "window-close"; label: W.close-window; closes: true; clicked => { Act.window-button(2); } }
     }
 }

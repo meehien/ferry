@@ -68,6 +68,36 @@ export global M {
 // Switched on by the layout test: every Label then says whether its text is cut.
 export global Dbg { in property <bool> on; }
 
+// The fixed words, from shellship-ui (words.rs).
+export global W {
+    in property <string> close-window;
+    in property <string> minimize;
+    in property <string> menu;
+    in property <string> more-buttons;
+    in property <string> transfers;
+    in property <string> saved;
+    in property <string> new-tab;
+    in property <string> folders-above;
+    in property <string> edit-path;
+    in property <string> path;
+    in property <string> try-again;
+    in property <string> filter-names;
+    in property <string> close;
+    in property <string> close-with-key;
+    in property <string> about-this;
+    in property <string> clear;
+    in property <string> back-to-default;
+    in property <string> less;
+    in property <string> more;
+    in property <string> choose;
+    in property <string> choose-what;
+    in property <string> choices;
+    in property <string> choose-color;
+    in property <string> press-keys;
+    in property <string> no-keys;
+    in property <string> none;
+}
+
 export global Icons {
     // The picture of a name in so many pixels; the colour is for those that follow the theme.
     pure callback get(string, color, int) -> image;

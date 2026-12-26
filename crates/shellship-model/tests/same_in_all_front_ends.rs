@@ -7,7 +7,7 @@ use std::path::Path;
 use shellship_model::actions;
 use shellship_model::options::{self, FrontEnd, PAGES};
 
-const ALL: [(FrontEnd, &str); 3] = [(FrontEnd::Gtk, "shellship-app/src"), (FrontEnd::Qt, "shellship-qt/cpp"), (FrontEnd::Desktop, "shellship-desktop/src")];
+const ALL: [FrontEnd; 3] = [FrontEnd::Gtk, FrontEnd::Qt, FrontEnd::Desktop];
 
 /// Option, the one that has it or not, and why.
 const DIFFERENT: &[(&str, &[FrontEnd], &str)] = &[
@@ -23,11 +23,11 @@ const DIFFERENT: &[(&str, &[FrontEnd], &str)] = &[
 #[test]
 fn options() {
     let of = |front| PAGES.iter().filter(|p| p.id != "shortcuts").flat_map(|p| options::rows(p.id, front)).map(|r| r.id).collect::<BTreeSet<_>>();
-    let sets = ALL.map(|(front, _)| (front, of(front)));
+    let sets = ALL.map(|front| (front, of(front)));
     let every: BTreeSet<_> = sets.iter().flat_map(|(_, s)| s).collect();
     for id in every {
         let here: Vec<_> = sets.iter().filter(|(_, s)| s.contains(id)).map(|(f, _)| *f).collect();
-        let wanted = DIFFERENT.iter().find(|d| d.0 == id).map_or(ALL.map(|a| a.0).to_vec(), |d| d.1.to_vec());
+        let wanted = DIFFERENT.iter().find(|d| d.0 == id).map_or(ALL.to_vec(), |d| d.1.to_vec());
         assert_eq!(here, wanted, "{id}");
     }
 }
@@ -40,19 +40,16 @@ fn sources(folder: &Path) -> String {
     std::fs::read_dir(folder).unwrap().map(read).collect()
 }
 
-/// Each action has its name in the code that does it.
+/// Each action has its name in the code that does it, which is the same for all of them.
 #[test]
 fn actions_are_done() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let code = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("shellship-ui/src"));
     let mut missing = Vec::new();
-    for (front, folder) in ALL {
-        let code = sources(&crates.join(folder));
-        for a in actions::ACTIONS.iter().filter(|a| actions::is_in(front, a.id)) {
-            // "view-mode::list" is the action view-mode with a value.
-            let name = a.id.split("::").next().unwrap();
-            if !code.contains(&format!("\"{name}\"")) && !code.contains(&format!("\"{}\"", a.id)) {
-                missing.push((folder, a.id));
-            }
+    for a in actions::ACTIONS.iter().filter(|a| ALL.iter().any(|front| actions::is_in(*front, a.id))) {
+        // "view-mode::list" is the action view-mode with a value.
+        let name = a.id.split("::").next().unwrap();
+        if !code.contains(&format!("\"{name}\"")) && !code.contains(&format!("\"{}\"", a.id)) {
+            missing.push(a.id);
         }
     }
     assert!(missing.is_empty(), "{missing:?}");

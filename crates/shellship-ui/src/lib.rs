@@ -29,6 +29,7 @@ mod sheet;
 mod sheets;
 pub mod system;
 pub mod user;
+pub mod words;
 
 pub use screen::{Metrics, Screen};
 pub use shellship_model::exec::Executor;

@@ -1,5 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
-import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { C, M, W, Label, Picture, TipOn } from "theme.slint";
 import { Press, Button, LineButton, Field, Spinner } from "widgets.slint";
 import { Pane, Spot, Tab, Entry, Column, Crumb } from "types.slint";
 import { Act } from "act.slint";
@@ -72,7 +72,7 @@ component TabHead inherits Rectangle {
                 width: 14px;
                 height: M.control;
                 Picture { visible: button.opacity == 0; name: t.icon; size: 14px; tone: root.tone; }
-                button := LineButton { tip: "Close"; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
+                button := LineButton { tip: W.close; opacity: ta.has-hover || self.hover ? 1 : 0; clicked => { Act.tab-close(pane, n); } }
             }
         }
         Label { text: t.title; color: t.off ? C.faint : t.on ? C.text : C.secondary; overflow: elide; may-elide: true; horizontal-stretch: 1; min-width: 0; }
@@ -81,7 +81,7 @@ component TabHead inherits Rectangle {
     if root.closes && !M.mac: LineButton {
         x: parent.width - self.width;
         visible: t.on || !root.tight;
-        tip: "Close";
+        tip: W.close;
         opacity: t.on || ta.has-hover || self.hover ? 1 : 0;
         clicked => { Act.tab-close(pane, n); }
     }
@@ -325,7 +325,7 @@ export component PaneView inherits Rectangle {
                         kind: "flat";
                         enabled: true;
                         keys: false;
-                        tip: "New Tab";
+                        tip: W.new-tab;
                         opened(x, y) => { Act.tab-add(root.n, x, y); }
                     }
                 }
@@ -346,7 +346,7 @@ export component PaneView inherits Rectangle {
                 // The folders above, when they have no room.
                 if long: VerticalLayout {
                     alignment: center;
-                    LineButton { size: 22px; sign: "more"; tip: "Folders Above"; clicked => { Act.crumbs(root.n, self.absolute-position.x, self.absolute-position.y + self.height); } }
+                    LineButton { size: 22px; sign: "more"; tip: W.folders-above; clicked => { Act.crumbs(root.n, self.absolute-position.x, self.absolute-position.y + self.height); } }
                 }
                 way := Flickable {
                     horizontal-stretch: 1;
@@ -388,14 +388,14 @@ export component PaneView inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
-                    LineButton { size: 22px; sign: "edit"; tip: "Edit Path"; clicked => { Act.path-edit(root.n, true); } }
+                    LineButton { size: 22px; sign: "edit"; tip: W.edit-path; clicked => { Act.path-edit(root.n, true); } }
                 }
             }
             if p.editing: Field {
                 x: M.unit;
                 width: parent.width - 2 * M.unit;
                 value: p.path;
-                label: "Path";
+                label: W.path;
                 init => { self.take(); }
                 accepted(t) => { Act.path-go(root.n, t); }
                 key(e) => {
@@ -514,7 +514,7 @@ export component PaneView inherits Rectangle {
                 padding: 4 * M.unit;
                 spacing: 2 * M.unit;
                 Label { text: p.message; horizontal-alignment: center; wrap: word-wrap; }
-                HorizontalLayout { alignment: center; Button { text: "Try Again"; icon: "reload"; enabled: true; clicked => { Act.retry(root.n); } } }
+                HorizontalLayout { alignment: center; Button { text: W.try-again; icon: "reload"; enabled: true; clicked => { Act.retry(root.n); } } }
             }
             // Dropping puts the files here.
             if p.drop: Rectangle { border-width: 2px; border-color: C.accent-text; background: C.accent.transparentize(0.88); }
@@ -527,7 +527,7 @@ export component PaneView inherits Rectangle {
                 spacing: 4px;
                 Field {
                     value: p.filter;
-                    hint: "Filter names";
+                    hint: W.filter-names;
                     icon: "search";
                     clear: true;
                     init => { self.take-end(); }

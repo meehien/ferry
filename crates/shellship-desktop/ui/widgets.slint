@@ -1,4 +1,4 @@
-import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { C, M, W, Label, Picture, TipOn } from "theme.slint";
 import { Btn } from "types.slint";
 import { Act } from "act.slint";
 
@@ -331,7 +331,7 @@ export component Field inherits Rectangle {
     if clear && text != "": LineButton {
         x: parent.width - self.width;
         line: root.height;
-        tip: "Clear";
+        tip: W.clear;
         clicked => { root.text = ""; root.edited(""); root.commit(""); }
     }
     // The program's value replaces the text while nobody types.
@@ -344,7 +344,7 @@ export component Info inherits Rectangle {
     width: 24px;
     height: 24px;
     accessible-role: image;
-    accessible-label: "About this";
+    accessible-label: W.about-this;
     accessible-description: text;
     Picture { name: "info"; size: 14px; tone: ta.has-hover ? C.text : C.faint; }
     ta := TouchArea { }

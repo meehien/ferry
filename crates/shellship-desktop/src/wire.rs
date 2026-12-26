@@ -2,6 +2,7 @@
 //! Only the title bar and the open menus are the business of this version.
 
 use shellship_ui::user::{self, Held};
+use shellship_ui::words;
 use slint::ComponentHandle;
 use slint::platform::Key;
 
@@ -20,6 +21,34 @@ pub fn connect(ui: &ui::AppWindow) {
     let icons = ui.global::<ui::Icons>();
     icons.on_get(|name, folder, side| icons::get(&name, folder, side));
     icons.on_plain(|name| icons::plain(&name));
+
+    let w = ui.global::<ui::W>();
+    w.set_close_window(words::CLOSE_WINDOW.into());
+    w.set_minimize(words::MINIMIZE.into());
+    w.set_menu(words::MENU.into());
+    w.set_more_buttons(words::MORE_BUTTONS.into());
+    w.set_transfers(words::TRANSFERS.into());
+    w.set_saved(words::SAVED.into());
+    w.set_new_tab(words::NEW_TAB.into());
+    w.set_folders_above(words::FOLDERS_ABOVE.into());
+    w.set_edit_path(words::EDIT_PATH.into());
+    w.set_path(words::PATH.into());
+    w.set_try_again(words::TRY_AGAIN.into());
+    w.set_filter_names(words::FILTER_NAMES.into());
+    w.set_close(words::CLOSE.into());
+    w.set_close_with_key(words::CLOSE_WITH_KEY.into());
+    w.set_about_this(words::ABOUT_THIS.into());
+    w.set_clear(words::CLEAR.into());
+    w.set_back_to_default(words::BACK_TO_DEFAULT.into());
+    w.set_less(words::LESS.into());
+    w.set_more(words::MORE.into());
+    w.set_choose(words::CHOOSE.into());
+    w.set_choose_what(words::CHOOSE_WHAT.into());
+    w.set_choices(words::CHOICES.into());
+    w.set_choose_color(words::CHOOSE_COLOR.into());
+    w.set_press_keys(words::PRESS_KEYS.into());
+    w.set_no_keys(words::NO_KEYS.into());
+    w.set_none(words::NONE.into());
 
     let a = ui.global::<ui::Act>();
     a.on_run(|id| user::run(&id));

@@ -9,7 +9,7 @@ use block2::RcBlock;
 
 use shellship_ui::draw::Colour;
 use shellship_ui::menu::{self, GroupStyle, Item, Source, What};
-use shellship_ui::user;
+use shellship_ui::{user, words};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::encode::{Encode, Encoding};
@@ -249,19 +249,19 @@ pub fn menus() {
     let line = || NSMenuItem::separatorItem(mtm);
     let system = |label: &str, action: Sel, keys: &str| plain(label, Some(action), keys, mtm);
     menu("ShellShip", vec![
-        act("About ShellShip", "about", true),
+        act(words::ABOUT, "about", true),
         line(),
-        act("Settings…", "preferences", true),
+        act(words::SETTINGS, "preferences", true),
         line(),
-        system("Hide ShellShip", sel!(hide:), "⌘H"),
-        system("Hide Others", sel!(hideOtherApplications:), "⌘⌥H"),
-        system("Show All", sel!(unhideAllApplications:), ""),
+        system(words::HIDE, sel!(hide:), "⌘H"),
+        system(words::HIDE_OTHERS, sel!(hideOtherApplications:), "⌘⌥H"),
+        system(words::SHOW_ALL, sel!(unhideAllApplications:), ""),
         line(),
-        act("Quit ShellShip", "quit", false),
+        act(words::QUIT, "quit", false),
     ]);
     for (title, inside) in menu::bar_without(ELSEWHERE) {
         if title == "Help" {
-            let windows = menu("Window", vec![system("Minimize", sel!(performMiniaturize:), "⌘M"), system("Zoom", sel!(performZoom:), ""), system("Enter Full Screen", sel!(toggleFullScreen:), "⌃⌘F")]);
+            let windows = menu(words::WINDOW, vec![system(words::MINIMIZE, sel!(performMiniaturize:), "⌘M"), system(words::ZOOM, sel!(performZoom:), ""), system(words::FULL_SCREEN, sel!(toggleFullScreen:), "⌃⌘F")]);
             program.setWindowsMenu(Some(&windows));
         }
         // Its entries are read when it opens.
@@ -377,7 +377,7 @@ pub fn zoomed(window: &Window) -> bool {
     let wish = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleActionOnDoubleClick")).map(|s| s.to_string());
     match wish.as_deref() {
         Some("None") => {}
-        Some("Minimize") => w.performMiniaturize(None),
+        Some(words::MINIMIZE) => w.performMiniaturize(None),
         _ => w.performZoom(None),
     }
     true

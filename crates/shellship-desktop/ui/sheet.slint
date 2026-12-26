@@ -1,5 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
-import { C, M, Label, Picture, TipOn } from "theme.slint";
+import { C, M, W, Label, Picture, TipOn } from "theme.slint";
 import { Press, LineButton, Button, Switch, Check, Select, Field, Info, Spinner, Tick } from "widgets.slint";
 import { Sheet, Row, Line, Side, Column, Btn } from "types.slint";
 import { Act } from "act.slint";
@@ -96,7 +96,7 @@ component FormRow inherits Rectangle {
             // Before the control, so that all controls end at the same edge.
             if resets: VerticalLayout {
                 alignment: center;
-                Button { icon: "reset"; kind: "flat"; enabled: r.changed; opacity: r.changed ? 1 : 0; tip: "Back to the Default"; clicked => { Act.row-default(r.id); } }
+                Button { icon: "reset"; kind: "flat"; enabled: r.changed; opacity: r.changed ? 1 : 0; tip: W.back-to-default; clicked => { Act.row-default(r.id); } }
             }
             if r.kind != "switch": HorizontalLayout {
                 width: control-width;
@@ -125,15 +125,15 @@ component FormRow inherits Rectangle {
                     }
                 }
                 if r.kind == "number" && r.unit != "": Label { text: r.unit; color: C.secondary; }
-                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "minus"; enabled: r.enabled; tip: "Less"; clicked => { Act.row-button(r.id, "less", 0, 0); } } }
-                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "add"; enabled: r.enabled; tip: "More"; clicked => { Act.row-button(r.id, "more", 0, 0); } } }
-                if r.kind == "file": VerticalLayout { alignment: center; Button { text: "Choose…"; enabled: r.enabled; opened(x, y) => { Act.row-button(r.id, "choose", x, y); } } }
-                if r.kind == "combo": VerticalLayout { alignment: center; Button { icon: "down"; enabled: r.enabled; tip: "Choices"; opened(x, y) => { Act.row-choose(r.id, x, y, 200px); } } }
+                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "minus"; enabled: r.enabled; tip: W.less; clicked => { Act.row-button(r.id, "less", 0, 0); } } }
+                if r.kind == "number": VerticalLayout { alignment: center; Button { icon: "add"; enabled: r.enabled; tip: W.more; clicked => { Act.row-button(r.id, "more", 0, 0); } } }
+                if r.kind == "file": VerticalLayout { alignment: center; Button { text: W.choose; enabled: r.enabled; opened(x, y) => { Act.row-button(r.id, "choose", x, y); } } }
+                if r.kind == "combo": VerticalLayout { alignment: center; Button { icon: "down"; enabled: r.enabled; tip: W.choices; opened(x, y) => { Act.row-choose(r.id, x, y, 200px); } } }
                 if r.kind == "keys": VerticalLayout {
                     alignment: center;
-                    Button { text: r.on ? "Press the new keys" : r.value == "" ? "None" : r.value; enabled: r.enabled; on: r.on; clicked => { Act.row-button(r.id, "keys", 0, 0); } }
+                    Button { text: r.on ? W.press-keys : r.value == "" ? W.none : r.value; enabled: r.enabled; on: r.on; clicked => { Act.row-button(r.id, "keys", 0, 0); } }
                 }
-                if r.kind == "keys" && r.value != "" && !r.on: VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: r.enabled; tip: "No Keys"; clicked => { Act.row(sheet, r.id, ""); } } }
+                if r.kind == "keys" && r.value != "" && !r.on: VerticalLayout { alignment: center; Button { icon: "close"; kind: "flat"; enabled: r.enabled; tip: W.no-keys; clicked => { Act.row(sheet, r.id, ""); } } }
                 if r.kind == "icon": VerticalLayout {
                     alignment: center;
                     Button { icon: r.icon; text: r.hint; enabled: r.enabled; opened(x, y) => { Act.row-button(r.id, "choose", x, y); } }
@@ -149,11 +149,11 @@ component FormRow inherits Rectangle {
                         border-color: C.border;
                         background: r.colour;
                         accessible-role: button;
-                        accessible-label: "Choose " + r.title;
+                        accessible-label: W.choose-what + r.title;
                         accessible-enabled: r.enabled;
                         accessible-action-default => { self.choose(); }
                         function choose() { Act.row-choose(r.id, self.absolute-position.x, self.absolute-position.y + self.height + 2px, 200px); }
-                        Press { enabled: r.enabled; tip: "Choose a Color"; clicked => { parent.choose(); } }
+                        Press { enabled: r.enabled; tip: W.choose-color; clicked => { parent.choose(); } }
                     }
                 }
                 if r.kind == "colour": VerticalLayout { alignment: center; Field { value: r.value; hint: "#rrggbb"; enabled: r.enabled; mono: true; label: r.title; commit(t) => { Act.row(sheet, r.id, t); } } }
@@ -434,7 +434,7 @@ export component SheetView inherits Rectangle {
             if s.info != "": VerticalLayout { alignment: center; Info { text: s.info; } }
             Rectangle { horizontal-stretch: 1; }
             if s.busy: VerticalLayout { alignment: center; Spinner { } }
-            if !M.mac: VerticalLayout { alignment: center; LineButton { line: head.height; size: M.control; tip: "Close (Esc)"; clicked => { Act.close(); } } }
+            if !M.mac: VerticalLayout { alignment: center; LineButton { line: head.height; size: M.control; tip: W.close-with-key; clicked => { Act.close(); } } }
         }
         Rectangle { y: parent.height - 1px; height: 1px; background: C.border; }
     }
