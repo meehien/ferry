@@ -7,7 +7,8 @@ use std::rc::Rc;
 use tokio::sync::oneshot;
 
 use crate::app::{SHEETS, app};
-use crate::sheet::{At, Row, Sheet, View, btn};
+use crate::draw::Form;
+use crate::sheet::{At, Btn, Row, Sheet, View, btn};
 
 /// By the ids of the rows.
 pub type Values = BTreeMap<&'static str, String>;
@@ -26,12 +27,14 @@ pub struct Fields {
     pub check: Check,
     /// Further changes after one of these.
     pub changed: Follow,
-    pub button: String,
+    pub button: Btn,
+    /// It has texts that need more room.
+    pub wide: bool,
 }
 
 impl Fields {
     pub fn new(title: &str, button: &str, rows: impl Fn(&Values) -> Vec<Row> + 'static) -> Fields {
-        Fields { title: title.into(), text: String::new(), rows: Box::new(rows), check: Box::new(|_| None), changed: Box::new(|_, _| {}), button: button.into() }
+        Fields { title: title.into(), text: String::new(), rows: Box::new(rows), check: Box::new(|_| None), changed: Box::new(|_, _| {}), button: btn("ok", button).primary(), wide: false }
     }
 }
 
@@ -55,7 +58,7 @@ pub async fn fill(fields: Fields, first: Values, focus: &str) -> Option<Values> 
 
 impl Sheet for Window {
     fn size(&self) -> &'static str {
-        "answer"
+        if self.fields.wide && crate::qt() { "form" } else { "answer" }
     }
 
     fn view(&self) -> View {
@@ -69,7 +72,8 @@ impl Sheet for Window {
             title: self.fields.title.clone(),
             text: Some(self.fields.text.clone()).filter(|t| !t.is_empty()),
             rows: rows.collect(),
-            right: vec![btn("close", "Cancel"), btn("ok", &self.fields.button).primary().when(problem.is_none())],
+            form: crate::qt().then_some(Form::Fields),
+            right: vec![btn("close", "Cancel"), self.fields.button.clone().when(problem.is_none())],
             bad: true,
             status: problem.unwrap_or_default(),
             ..View::default()

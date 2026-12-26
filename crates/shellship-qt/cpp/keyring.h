@@ -9,17 +9,14 @@
 
 #include <functional>
 
+#include "bridge.h"
+
 namespace keyring {
 
 bool available();
-// `attributes`: "key\x1fvalue" pairs joined by "\x1e". Answers with shellship_secret_reply(req, …).
-void lookup(quint64 req, const QString &attributes);
-void store(quint64 req, const QString &label, const QString &attributes, const QString &secret);
-// Whether a secret with these attributes is saved; forget them all (the count removed).
-void has(const QString &attributes, std::function<void(bool)> done);
-void forget(const QString &attributes, std::function<void(int)> done);
-// The attributes of a key file's saved passphrase (as shellship_model::secrets::Owner::Key).
-QString keyAttributes(const QString &path);
+// Both answer with bridge::answered(req, …). `attributes` are valid during the call.
+void lookup(uint64_t req, bridge::List<bridge::Pair> attributes);
+void store(uint64_t req, const QString &label, bridge::List<bridge::Pair> attributes, const QString &secret);
 
 } // namespace keyring
 

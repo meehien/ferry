@@ -7,7 +7,7 @@ use shellship_model::settings;
 use shellship_model::shortcut::Shortcut;
 use shellship_model::vfs::Location;
 
-use crate::app::{PANES, SHEETS, app};
+use crate::app::{PANES, SHEETS, SIDE, app};
 use crate::draw::{Colour, Panes, ViewMode};
 use crate::menu::{self, Item};
 use crate::sheet::{Open, Sheet};
@@ -46,6 +46,11 @@ user! {
     /// The pane was pressed anywhere.
     fn touch(p: usize) {
         enter_pane(p);
+    }
+
+    /// The toolkit gave the keyboard to something in this pane.
+    fn focused(p: usize) {
+        app().activate(p);
     }
 
     fn tab(p: usize, i: usize) {
@@ -179,6 +184,11 @@ user! {
         app().tab().pressed(row, ctrl, shift);
     }
 
+    /// These rows and no others, as with a frame that is drawn around them.
+    fn choose(p: usize, rows: &[usize]) {
+        app().panes()[p].tab().choose(rows);
+    }
+
     fn release(p: usize, row: usize, ctrl: bool, shift: bool) {
         app().panes()[p].tab().released(row, ctrl, shift);
     }
@@ -214,13 +224,18 @@ user! {
         files::dragged(p, row, at.0, at.1, shift);
     }
 
+    /// The same where the toolkit drags: `row` is on its way until this returns.
+    fn lift(p: usize, row: usize) {
+        files::lift(p, row);
+    }
+
     fn drop(at: At, shift: bool) {
         files::dropped(at.0, at.1, shift);
     }
 
-    /// Files of another program were dropped on the window.
-    fn drop_files(all: &[std::path::PathBuf], at: At) {
-        files::dropped_files(all, at.0, at.1);
+    /// Files of another program were dropped on the window. With Shift they are moved.
+    fn drop_files(all: &[std::path::PathBuf], at: At, shift: bool) {
+        files::dropped_files(all, at.0, at.1, shift);
     }
 
     fn back(p: usize) {
@@ -293,7 +308,10 @@ user! {
     /// A line of the sidebar.
     fn place(i: usize, new_tab: bool) {
         app().bars.place(i, new_tab);
-        app().focus();
+        // Qt's sidebar has the keyboard after a click, as all lists of its desktop.
+        if !crate::qt() {
+            app().focus();
+        }
     }
 
     fn place_menu(i: usize, at: At) {
@@ -367,9 +385,23 @@ user! {
         }
     }
 
+    /// This window has the keyboard now, or the main one (""), where they are windows of their own.
+    fn front(sheet: &str) {
+        app().sheets.front(sheet);
+    }
+
     /// It is being typed.
     fn row_typed(id: &str, value: &str) {
         top(|_, s| s.typed(id, value));
+    }
+
+    /// Choice `n` of a row, from a list that the toolkit shows.
+    fn row_pick(id: &str, n: usize) {
+        top(|o, s| {
+            if let Some((value, _)) = o.choices_of(id).0.get(n) {
+                s.set(id, value);
+            }
+        });
     }
 
     /// Back to the default.
@@ -619,6 +651,9 @@ fn list_key(key: &str, held: Held) -> bool {
     let mode = ViewMode::of(&t.view.borrow().mode);
     let line = if mode == ViewMode::Icons { a.pane().per_line() } else { 1 };
     match key {
+        // Where there is no other line of icons, Qt stays.
+        "Up" if crate::qt() && line > 1 && t.current() < line as usize => {}
+        "Down" if crate::qt() && line > 1 && t.current() + line as usize >= t.count() => {}
         "Up" => t.step(-line, held.shift),
         "Down" => t.step(line, held.shift),
         "Left" if mode == ViewMode::Icons => t.step(-1, held.shift),
@@ -635,6 +670,10 @@ fn list_key(key: &str, held: Held) -> bool {
         "End" => t.step(FAR, held.shift),
         "Tab" | "Backtab" => a.activate(1 - a.active()),
         "Escape" if t.filtering.get() || !t.narrow.borrow().text.is_empty() => t.end_filter(),
+        "Escape" if t.narrow.borrow().tag.is_some() => {
+            t.set_tag(None);
+            a.change(SIDE);
+        }
         "Escape" => a.end_toast(None),
         "Menu" => list_menu(),
         "F10" if held.shift => list_menu(),

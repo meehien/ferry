@@ -10,7 +10,8 @@ pub use shellship_core::ssh::shell_quote;
 pub use shellship_model::clipboard::OWN;
 pub use shellship_model::places::home;
 pub use shellship_model::platform::App as Program;
-pub use shellship_model::secrets::LocalFuture;
+pub use shellship_model::rt::blocking;
+pub use shellship_model::secrets::{LocalFuture, Owner};
 use shellship_model::vfs::Location;
 
 /// Files or folders for the clipboard.
@@ -39,15 +40,19 @@ pub trait System: Send + Sync {
     /// With the program that the system has for it.
     fn open(&self, path: &Path) -> Result<(), String>;
     fn trash(&self, path: &Path) -> Result<(), String>;
+    /// The icon and the kind of a file, as the desktop has them. `local`: it is on this computer. None: ours.
+    fn file_kind(&self, _name: &str, _local: Option<&Path>) -> Option<(String, String)> {
+        None
+    }
     /// The programs that can open files with these names, the best first, then all others. None: there are desktop
     /// entries, which are read here.
     fn programs(&self, names: &[String]) -> Option<Vec<Program>>;
 
     /// The name of the store for passwords in a sentence: "the keychain".
     fn store(&self) -> &'static str;
-    fn secret(&self, account: &str) -> Option<String>;
+    fn secret(&self, owner: &Owner) -> Option<String>;
     /// An empty one is removed.
-    fn keep_secret(&self, account: &str, secret: &str) -> Result<(), String>;
+    fn keep_secret(&self, owner: &Owner, secret: &str) -> Result<(), String>;
 
     fn copy_text(&self, text: &str);
     /// False: another program has the clipboard.
@@ -76,6 +81,24 @@ pub(crate) fn system() -> &'static dyn System {
     *SYSTEM.get().expect("shellship_ui::start was not called")
 }
 
+/// The unit tests have no system.
+pub(crate) fn file_kind(name: &str, folder: Option<&Location>) -> Option<(String, String)> {
+    let local = match folder {
+        Some(Location::Local(dir)) => Some(dir.join(name)),
+        _ => None,
+    };
+    SYSTEM.get()?.file_kind(name, local.as_deref())
+}
+
+/// The one text that names an owner, for a store that finds by a name.
+#[must_use]
+pub fn account(owner: &Owner) -> String {
+    match owner {
+        Owner::Host { host, prompt } => format!("{host} | {}", prompt.trim().trim_end_matches(':')),
+        Owner::Key(path) => format!("key | {path}"),
+    }
+}
+
 /// The address of a file on this computer, for the form "text/uri-list" of the clipboard.
 #[must_use]
 pub fn uri(file: &Path) -> String {
@@ -85,11 +108,6 @@ pub fn uri(file: &Path) -> String {
 /// "user@computer", as ssh-keygen writes it into a new key.
 #[must_use]
 pub(crate) fn who() -> String {
-    let of = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()));
-    let user = of(["USER", "USERNAME"]).unwrap_or_else(|| "shellship".into());
-    let computer = of(["COMPUTERNAME", "HOSTNAME"]).or_else(|| {
-        let out = shellship_model::util::tool("hostname").stdin(std::process::Stdio::null()).output().ok()?;
-        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|h| !h.is_empty())
-    });
-    computer.map_or_else(|| user.clone(), |c| format!("{user}@{}", c.to_lowercase()))
+    let user = ["USER", "USERNAME"].iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()));
+    format!("{}@{}", user.as_deref().unwrap_or("shellship"), shellship_core::os::computer_name().to_lowercase())
 }

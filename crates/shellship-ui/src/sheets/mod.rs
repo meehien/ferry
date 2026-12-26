@@ -9,6 +9,8 @@ pub mod form;
 pub mod icons;
 pub mod info;
 pub mod keys;
+mod lists;
+pub mod log;
 pub mod settings;
 pub mod small;
 pub mod tool;

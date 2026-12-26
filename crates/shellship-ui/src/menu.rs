@@ -23,6 +23,7 @@ pub enum What {
 
 /// How a menu shows the groups of its entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum GroupStyle {
     /// Their names are on a ground of their own.
     Shaded,
@@ -44,6 +45,7 @@ impl GroupStyle {
 /// The place of an entry in its group, and how the group is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[repr(C)]
 pub struct Group {
     pub style: GroupStyle,
     pub first: bool,
@@ -71,6 +73,8 @@ pub(crate) fn in_groups(items: Vec<Item>, style: GroupStyle) -> Vec<Item> {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Item {
+    /// The name of its action, or of what it opens: for a version that has a picture before each.
+    pub id: &'static str,
     pub label: String,
     pub keys: String,
     pub enabled: bool,
@@ -104,7 +108,7 @@ impl Item {
         Item::with(label, What::Do(Rc::new(f)))
     }
     fn with(label: impl Into<String>, what: What) -> Item {
-        Item { label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
+        Item { id: "", label: label.into(), keys: String::new(), enabled: true, on: None, radio: false, dot: None, picture: None, what, edits: None, pin: None, group: None }
     }
     pub(crate) fn sub(label: impl Into<String>, f: impl Fn() -> Vec<Item> + 'static) -> Item {
         Item::with(label, What::Sub(Rc::new(f)))
@@ -114,6 +118,10 @@ impl Item {
     }
     pub(crate) fn heading(label: impl Into<String>) -> Item {
         Item { enabled: false, ..Item::with(label, What::Heading) }
+    }
+    pub(crate) fn id(mut self, id: &'static str) -> Item {
+        self.id = id;
+        self
     }
     pub(crate) fn on(mut self, on: bool) -> Item {
         self.on = Some(on);
@@ -134,6 +142,10 @@ impl Item {
     pub(crate) fn picture(mut self, icon: &str, colour: Option<Colour>) -> Item {
         self.picture = Some((icon.into(), colour));
         self
+    }
+    /// Qt's menus have pictures, by the names that all desktops know.
+    pub(crate) fn pictured(self, icon: &str) -> Item {
+        if crate::qt() { self.picture(icon, None) } else { self }
     }
     pub(crate) fn edits(mut self, edit: impl Fn() + 'static, remove: impl Fn() + 'static) -> Item {
         self.edits = Some(Edits { edit: Rc::new(edit), remove: Rc::new(remove) });

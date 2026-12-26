@@ -1,15 +1,30 @@
 #include "buttonmenu.h"
 
+#include <QActionGroup>
+#include <QApplication>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 
-#include "bridge.h"
 #include "layout.h"
+#include "look.h"
 
 namespace {
-constexpr const char *Favorite = "favorite", *Site = "site", *Pinned = "pinned";
+constexpr const char *Edits = "edits", *Removes = "removes", *Pins = "pins", *Pinned = "pinned";
+
+// The name that ShellShipStyle has for it.
+QString groupName(bridge::GroupStyle style) {
+    switch (style) {
+    case bridge::GroupStyle::Shaded:
+        return QStringLiteral("shaded");
+    case bridge::GroupStyle::Tree:
+        return QStringLiteral("tree");
+    case bridge::GroupStyle::Blocks:
+        return QStringLiteral("blocks");
+    }
+    return {};
+}
 
 // The highlight of a button: 2px around its icon.
 int box() { return ui::icon() + 2; }
@@ -21,26 +36,104 @@ QString ButtonMenu::withRoom(const QString &text, int buttons) const {
     return text + QLatin1Char('\t') + QString(buttons * (box() + ui::unit() / 2) / blank + 1, QLatin1Char(' '));
 }
 
-QAction *ButtonMenu::addFavorite(const QIcon &icon, const QString &text, const QString &id) {
-    QAction *a = addAction(icon, withRoom(text, 2));
-    a->setProperty(Favorite, id);
-    return a;
+ButtonMenu::ButtonMenu(uint64_t source, QWidget *parent) : QMenu(parent), m_source(source) {
+    connect(this, &QMenu::aboutToShow, this, &ButtonMenu::fill);
 }
 
-QAction *ButtonMenu::addSite(QAction *before, const QIcon &icon, const QString &text, const QString &label, bool pinned) {
-    auto *a = new QAction(icon, withRoom(text, 1), this);
-    a->setProperty(Site, label);
-    a->setProperty(Pinned, pinned);
-    insertAction(before, a);
-    return a;
+ButtonMenu::~ButtonMenu() {
+    giveUp();
+    bridge::menu_gone({&m_source, 1});
+}
+
+void ButtonMenu::giveUp() {
+    clear();
+    for (ButtonMenu *m : findChildren<ButtonMenu *>(Qt::FindDirectChildrenOnly))
+        m->deleteLater();
+    bridge::menu_gone({m_kept.constData(), uintptr_t(m_kept.size())});
+    m_kept.clear();
+}
+
+void ButtonMenu::fill() {
+    giveUp();
+    bridge::menu_items(m_source, this, [](void *to, const bridge::Item *item) { static_cast<ButtonMenu *>(to)->add(*item); });
+}
+
+void ButtonMenu::add(const bridge::Item &item) {
+    QString label = item.label;
+    label.replace(QLatin1Char('&'), QLatin1String("&&"));
+    const auto entry = [&] {
+        const int own = (item.edit != 0) + (item.remove != 0) + (item.pin != 0);
+        const QString keys = item.keys;
+        auto *a = new QAction(own ? withRoom(label, own) : keys.isEmpty() ? label : label + QLatin1Char('\t') + keys, this);
+        a->setIcon(item.dot         ? look::dot(look::colour(item.dot))
+                   : item.picture.size ? look::named(item.picture, look::colour(item.picture_colour))
+                                    : look::action(item.id));
+        a->setEnabled(item.enabled);
+        for (const auto &[name, id] : {std::pair(Edits, item.edit), std::pair(Removes, item.remove), std::pair(Pins, item.pin)})
+            if (id != 0) {
+                a->setProperty(name, qulonglong(id));
+                m_kept << id;
+            }
+        a->setProperty(Pinned, item.pinned);
+        if (item.on != bridge::Check::None) {
+            a->setCheckable(true);
+            if (item.radio) {
+                // One group between two lines.
+                QActionGroup *group = actions().isEmpty() ? nullptr : actions().last()->actionGroup();
+                (group ? group : new QActionGroup(this))->addAction(a);
+            }
+            a->setChecked(item.on == bridge::Check::On);
+        }
+        addAction(a);
+        return a;
+    };
+    QAction *a = nullptr;
+    switch (item.kind) {
+    case bridge::ItemKind::Do: {
+        a = entry();
+        const uint64_t what = item.what;
+        m_kept << what;
+        // After the menu has gone.
+        connect(a, &QAction::triggered, this, [what] { bridge::menu_use(what); });
+        break;
+    }
+    case bridge::ItemKind::Sub: {
+        a = entry();
+        a->setMenu(new ButtonMenu(item.what, this));
+        break;
+    }
+    case bridge::ItemKind::Line:
+        addSeparator();
+        return;
+    case bridge::ItemKind::Gap:
+        // The style draws the groups apart.
+        return;
+    case bridge::ItemKind::Heading:
+        if (!item.group) {
+            addSection(label);
+            return;
+        }
+        a = addAction(label);
+        a->setEnabled(false);
+        a->setProperty("heading", true);
+        break;
+    }
+    if (item.group) {
+        a->setProperty("group", groupName(item.group->style));
+        a->setProperty("first", item.group->first);
+        a->setProperty("last", item.group->last);
+    }
 }
 
 QList<ButtonMenu::Button> ButtonMenu::buttons(const QAction *a) {
-    if (!a)
-        return {};
-    if (a->property(Favorite).isValid())
-        return {Remove, Edit};
-    return a->property(Site).isValid() ? QList<Button>{Pin} : QList<Button>{};
+    QList<Button> all;
+    if (a && a->property(Removes).isValid())
+        all << Remove;
+    if (a && a->property(Edits).isValid())
+        all << Edit;
+    if (a && a->property(Pins).isValid())
+        all << Pin;
+    return all;
 }
 
 // What lights up: 4px less at both ends.
@@ -97,9 +190,9 @@ void ButtonMenu::mouseMoveEvent(QMouseEvent *event) {
     if (a)
         update(actionGeometry(a));
     const Button b = at(event->position().toPoint());
-    setToolTip(b == Edit     ? tr("Edit Favorite")
-               : b == Remove ? tr("Remove from Favorites")
-               : b == Pin    ? (a && a->property(Pinned).toBool() ? tr("Unpin") : tr("Pin"))
+    setToolTip(b == Edit     ? word::EDIT_FAVORITE
+               : b == Remove ? word::REMOVE_FAVORITE
+               : b == Pin    ? (a && a->property(Pinned).toBool() ? word::UNPIN : word::PIN)
                              : QString());
 }
 
@@ -126,21 +219,16 @@ void ButtonMenu::keyPressEvent(QKeyEvent *event) {
 }
 
 void ButtonMenu::use(QAction *a, Button b) {
+    const uint64_t id = a->property(b == Edit ? Edits : b == Remove ? Removes : Pins).toULongLong();
     if (b == Edit) {
-        const QString id = a->property(Favorite).toString();
-        close();
-        // After the menu has gone.
-        QMetaObject::invokeMethod(this, [this, id] { emit editRequested(id); }, Qt::QueuedConnection);
+        // All of them, from the last one on.
+        while (auto *open = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
+            open->close();
+        // The menu that is gone gives its numbers up later.
+        bridge::menu_use(id);
         return;
     }
-    if (b == Remove) {
-        shellship_remove_favorite(a->property(Favorite).toString().toUtf8().constData());
-    } else {
-        const bool on = !a->property(Pinned).toBool();
-        shellship_site_pin(a->property(Site).toString().toUtf8().constData(), on);
-        a->setProperty(Pinned, on);
-        update();
-    }
-    // Later: the entry can go with it.
-    QMetaObject::invokeMethod(this, &ButtonMenu::changed, Qt::QueuedConnection);
+    bridge::menu_use(id);
+    // Later: this is called by one of the entries.
+    QMetaObject::invokeMethod(this, &ButtonMenu::fill, Qt::QueuedConnection);
 }

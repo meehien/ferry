@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use shellship_ui::System;
-use shellship_ui::system::{Forms, LocalFuture, Offer, Program};
+use shellship_ui::system::{Forms, LocalFuture, Offer, Owner, Program, account};
 
 #[cfg(windows)]
 #[path = "windows.rs"]
@@ -48,11 +48,11 @@ impl System for Desktop {
     fn store(&self) -> &'static str {
         STORE
     }
-    fn secret(&self, account: &str) -> Option<String> {
-        own::secret(account)
+    fn secret(&self, owner: &Owner) -> Option<String> {
+        own::secret(&account(owner))
     }
-    fn keep_secret(&self, account: &str, secret: &str) -> Result<(), String> {
-        own::keep_secret(account, secret)
+    fn keep_secret(&self, owner: &Owner, secret: &str) -> Result<(), String> {
+        own::keep_secret(&account(owner), secret)
     }
 
     fn copy_text(&self, text: &str) {

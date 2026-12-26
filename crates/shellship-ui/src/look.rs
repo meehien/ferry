@@ -1,10 +1,14 @@
 //! What a drawing part has to know of the model: the pictures that are lines, the colour of folders, and what became of
 //! the settings that the system's own parts of a window follow.
 
+use std::borrow::Cow;
+
 use shellship_model::settings;
 use shellship_model::theme::{self, Rgb};
 
+pub use shellship_model::arrange::{new_tab, program_icon};
 pub use shellship_model::icons::{LINES, path, svg};
+pub use shellship_model::layout::{highest, unit};
 
 /// The pictures of files, which have colours of their own. Each version has them as files.
 pub const FILES: &[&str] = &[
@@ -31,6 +35,15 @@ pub fn window() -> ((i32, i32), bool) {
     settings::peek(|s| (s.window_size, s.window_maximized))
 }
 
+/// All that Qt knows of the place of its window, for the next time.
+#[must_use]
+pub fn place() -> String {
+    settings::peek(|s| s.qt_geometry.clone())
+}
+pub fn keep_place(place: String) {
+    settings::update(settings::Change::Session, |s| s.qt_geometry = place);
+}
+
 /// What the system draws in the way that the settings say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -52,7 +65,14 @@ pub fn listen(f: impl Fn(Change) + 'static) {
 
 /// The icon of a place, of a job or of a page of the settings, which the model names as the desktops do.
 #[must_use]
-pub(crate) fn of(desktop: &str) -> &'static str {
+pub(crate) fn of(desktop: &str) -> Cow<'static, str> {
+    if crate::qt() {
+        return desktop.to_string().into();
+    }
+    own(desktop).into()
+}
+
+fn own(desktop: &str) -> &'static str {
     match desktop {
         "user-home-symbolic" => "home",
         "user-desktop-symbolic" => "desktop",
@@ -91,11 +111,11 @@ mod tests {
     #[test]
     fn every_place_has_a_picture() {
         for desktop in ["user-home", "folder", "folder-remote", "view-dual", "network-server", "dialog-password", "computer", "user-trash", "drive-harddisk"] {
-            let name = of(&format!("{desktop}-symbolic"));
+            let name = own(&format!("{desktop}-symbolic"));
             assert!(path(name).is_some(), "{desktop}: {name}");
         }
         for p in shellship_model::options::PAGES {
-            assert!(p.id == "files" || of(p.icons.0) != "folder-line", "{}", p.icons.0);
+            assert!(p.id == "files" || own(p.icons.0) != "folder-line", "{}", p.icons.0);
         }
     }
 }

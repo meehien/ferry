@@ -116,7 +116,9 @@ pub(crate) fn is_there() -> bool {
 impl App {
     /// Its panes come with [`App::open`].
     pub(crate) fn start(screen: Rc<dyn Screen>) -> Rc<App> {
-        let sizes = Sizes { sidebar: 210.0, share: 0.5, bottom: 200.0 };
+        // Qt's are what its lists ask for.
+        let (sidebar, bottom) = if crate::qt() { (256.0, 233.0) } else { (210.0, 200.0) };
+        let sizes = Sizes { sidebar, share: 0.5, bottom };
         let app = Rc::new(App {
             screen,
             drawn: Drawn::default(),
@@ -195,6 +197,10 @@ impl App {
 
     pub fn swap(&self) {
         self.panes.borrow_mut().swap(0, 1);
+        // Qt's window goes on with the same folder, at its other side.
+        if crate::qt() {
+            self.active.set(1 - self.active.get());
+        }
         self.compare();
         self.change(PANES);
     }
@@ -213,6 +219,10 @@ impl App {
             t.browser.navigate(loc);
         } else {
             self.pane().open(loc);
+            // In Qt a new tab takes the keyboard, wherever it was.
+            if crate::qt() {
+                self.focus();
+            }
         }
     }
 
@@ -338,8 +348,8 @@ impl App {
         let n = self.toast.borrow().0 + 1;
         self.toast.replace((n, text.into()));
         self.change(LAYOUT);
-        // Long texts stay longer.
-        let time = Duration::from_millis(2500 + 40 * text.chars().count() as u64);
+        // Long texts stay longer; in the status bar all stay as long as the desktop's do.
+        let time = Duration::from_millis(if crate::qt() { 6000 } else { 2500 + 40 * text.chars().count() as u64 });
         shellship_model::exec::after(time, move || app().end_toast(Some(n)));
     }
     /// None: the user pressed it.
@@ -369,10 +379,11 @@ impl App {
     pub fn settings_changed(&self, c: Change) {
         match c {
             Change::Theme => self.change(THEME | PANES),
-            Change::Toolbar | Change::Commands | Change::Keys => self.change(TOOLS | PANES),
+            Change::Toolbar => self.change(THEME | TOOLS | PANES),
+            Change::Commands | Change::Keys => self.change(TOOLS | PANES),
             // The tabs have the colours of the connections.
             Change::Favorites => self.change(SIDE | TOOLS | PANES),
-            Change::Layout => self.change(LAYOUT | PANES | TOOLS),
+            Change::Layout => self.change(LAYOUT | PANES | TOOLS | JOBS),
             Change::Views => self.tabs().iter().for_each(|t| t.reload_view()),
             Change::Browsing => {
                 settings::peek(shellship_model::fmt::apply);
@@ -384,9 +395,7 @@ impl App {
             Change::Transfers | Change::Editing => self.change(JOBS),
             Change::Session => {}
         }
-        if !self.sheets.is_empty() {
-            self.change(SHEETS);
-        }
+        self.change(SHEETS);
     }
 
     // ---- drawing ----------------------------------------------------------------------------------
@@ -446,7 +455,9 @@ impl App {
                 let new = (p.show(n == active, over == Some(n)), p.spot());
                 drawn.panes[n].show(new, |(p, s)| screen.pane(n, p, s));
             }
-            drawn.caption.show(format!("{} — ShellShip", self.tab().loc().display()), |c| screen.caption(c));
+            // Qt does not say the folder.
+            let folder = if crate::qt() { String::new() } else { format!("{} — ", self.tab().loc().display()) };
+            drawn.caption.show(folder + "ShellShip", |c| screen.caption(c));
         }
         if self.focus.take() {
             screen.focus();
@@ -465,8 +476,7 @@ impl App {
             }
         }
         if has(SHEETS) {
-            let (w, h) = screen.room();
-            screen.sheets(&self.sheets.show((w, h - screen.metrics().title)));
+            screen.sheets(&self.sheets.show(screen.sheet_room()));
         }
     }
 
@@ -502,7 +512,13 @@ fn theme() -> draw::Theme {
     let s = settings::get();
     let (dark, palette) = theme::palette(&s);
     let all: std::collections::HashMap<&str, String> = theme::variables(&s).into_iter().collect();
-    let of = |name: &str| all.get(name).and_then(|c| Colour::parse(c));
+    // The colours of the desktop, and only the highlight is the user's.
+    let desktop = crate::qt() && s.qt_theme == "desktop";
+    let of = |name: &str| match name {
+        "--accent-bg-color" if desktop => Colour::parse(&s.highlight),
+        _ if desktop => None,
+        _ => all.get(name).and_then(|c| Colour::parse(c)),
+    };
     let (font, small) = system().text_sizes();
     let style = shellship_model::tablook::style();
     draw::Theme {
@@ -531,7 +547,7 @@ fn theme() -> draw::Theme {
         tab: of("--shellship-tab-selected"),
         panel: of("--shellship-panel"),
         trough: of("--shellship-trough"),
-        folder: Colour::parse(&palette["folder"].hex()),
+        folder: Colour::parse(&palette["folder"].hex()).filter(|_| !desktop),
         font,
         small,
         list_text: s.list_text as f32 / 100.0,
@@ -539,5 +555,6 @@ fn theme() -> draw::Theme {
         wide_tabs: theme::wide_tabs(&s),
         tab_bar: style.bar,
         tab_tint: style.tint,
+        desktop_icons: s.toolbar.desktop_icons,
     }
 }

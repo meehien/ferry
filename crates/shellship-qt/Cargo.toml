@@ -1,6 +1,6 @@
 [package]
 name = "shellship-qt"
-description = "ShellShip's Qt front end: the Rust half, shellship-model behind a C interface (cpp/bridge.h) for the Qt Widgets application in cpp/"
+description = "ShellShip's Qt front end: shellship-ui behind a C interface (src/bridge.rs) for the Qt Widgets half in cpp/"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ rust-version.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
-shellship-core = { path = "../shellship-core" }
-shellship-model = { path = "../shellship-model" }
-tokio.workspace = true
-libc = "0.2"
+shellship-ui = { path = "../shellship-ui" }
+
+[build-dependencies]
+cbindgen = { version = "0.29", default-features = false }

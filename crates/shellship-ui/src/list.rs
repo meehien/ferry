@@ -18,6 +18,8 @@ use shellship_model::{fmt, tags};
 use crate::app::{PANES, app};
 use crate::draw::{Colour, Entry};
 use crate::rows::Rows;
+use crate::system;
+use crate::words::DOCUMENT;
 
 /// A row: an entry of the folder, or one that the list adds.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +56,8 @@ pub struct Tab {
     rows: RefCell<Vec<Shown>>,
     selected: RefCell<HashSet<String>>,
     current: Cell<usize>,
+    /// The current row was chosen, and is not only where a fresh list begins.
+    picked: Cell<bool>,
     anchor: Cell<usize>,
     marks: RefCell<HashMap<String, Mark>>,
     /// Where it was before the last step.
@@ -61,6 +65,8 @@ pub struct Tab {
     /// The folder that is in the rows.
     listed: RefCell<Option<Location>>,
     free: Cell<Option<u64>>,
+    /// Nothing is said about an empty list.
+    silent: Cell<bool>,
     ahead: RefCell<TypeAhead>,
     before: Beside,
     after: Beside,
@@ -90,8 +96,18 @@ fn mark_colour(m: Mark) -> Option<Colour> {
     })
 }
 
+/// What the row of the parent folder says.
+const ENCLOSING: &str = "Enclosing Folder";
+
+/// The picture of an entry of `folder`: the desktop's own for a file where it has one.
 #[must_use]
-pub fn icon_of(e: &FileEntry) -> &'static str {
+pub fn icon_of(e: &FileEntry, folder: Option<&Location>) -> String {
+    let desktop = if e.is_dir { None } else { system::file_kind(&e.name, folder) };
+    desktop.map_or_else(|| own_icon(e).into(), |(icon, _)| icon)
+}
+
+#[must_use]
+pub fn own_icon(e: &FileEntry) -> &'static str {
     match () {
         () if e.is_parent_row() => "folder-up",
         () if e.is_dir => "folder",
@@ -105,11 +121,14 @@ fn extension(e: &FileEntry) -> String {
 
 /// "PNG image", "Folder".
 #[must_use]
-pub fn kind_of(e: &FileEntry) -> String {
+pub fn kind_of(e: &FileEntry, folder: Option<&Location>) -> String {
     if e.is_dir {
-        return "Folder".into();
+        return if e.is_parent_row() { ENCLOSING } else { "Folder" }.into();
     }
-    let what = match icon_of(e) {
+    if let Some((_, kind)) = system::file_kind(&e.name, folder) {
+        return kind;
+    }
+    let what = match own_icon(e) {
         "shellship-archive" => "archive",
         "shellship-audio" => "audio",
         "shellship-code" => "source code",
@@ -125,7 +144,7 @@ pub fn kind_of(e: &FileEntry) -> String {
         "shellship-spreadsheet" => "spreadsheet",
         "shellship-text" => "Text document",
         "shellship-video" => "video",
-        _ => "Document",
+        _ => DOCUMENT,
     };
     let ext = extension(e);
     if what.starts_with(char::is_uppercase) || ext.is_empty() { fmt_first(what) } else { format!("{} {what}", ext.to_uppercase()) }
@@ -148,13 +167,13 @@ fn octal(e: &FileEntry) -> String {
 }
 
 /// The text of a column.
-fn cell(e: &FileEntry, column: &str) -> String {
+fn cell(e: &FileEntry, column: &str, folder: Option<&Location>) -> String {
     match column {
         "size" => e.size_text(),
         "modified" => fmt::time(e.mtime),
         "created" => fmt::time(e.created),
         "accessed" => fmt::time(e.accessed),
-        "kind" => kind_of(e),
+        "kind" => kind_of(e, folder),
         "extension" => extension(e),
         "permissions" => e.perms(),
         "octal" => octal(e),
@@ -187,7 +206,7 @@ fn arrange(loc: &Location, entries: &[FileEntry], view: &View, narrow: &Narrow, 
     let closed: HashSet<u32> = headers.iter().filter(|h| !h.open).map(|h| h.place).collect();
     let mut order: Vec<(u32, usize)> = seen.into_iter().map(|i| (if view.group == Group::None { 0 } else { groups.place(&entries[i]) }, i)).filter(|(p, _)| !closed.contains(p) || headers.is_empty()).collect();
     // These are made of the entry, once and not for each comparison.
-    let made: Vec<String> = if ["kind", "extension", "owner-group"].contains(&view.sort.as_str()) { entries.iter().map(|e| cell(e, &view.sort)).collect() } else { Vec::new() };
+    let made: Vec<String> = if ["kind", "extension", "owner-group"].contains(&view.sort.as_str()) { entries.iter().map(|e| cell(e, &view.sort, Some(loc))).collect() } else { Vec::new() };
     order.sort_by(|(pa, a), (pb, b)| {
         let texts = made.get(*a).cmp(&made.get(*b));
         let (a, b) = (&entries[*a], &entries[*b]);
@@ -227,14 +246,17 @@ impl Tab {
                 narrow: RefCell::default(),
                 filtering: Cell::new(false),
                 editing: Cell::new(false),
-                state: RefCell::new(State::Loading),
+                // Qt's new tab is an empty list until loading takes a moment.
+                state: RefCell::new(if crate::qt() { State::List } else { State::Loading }),
                 rows: RefCell::default(),
                 selected: RefCell::default(),
                 current: Cell::new(0),
+                picked: Cell::new(false),
                 anchor: Cell::new(0),
                 marks: RefCell::default(),
                 listed: RefCell::default(),
                 free: Cell::new(None),
+                silent: Cell::new(false),
                 ahead: RefCell::default(),
                 before: Beside::default(),
                 after: Beside::default(),
@@ -274,6 +296,9 @@ impl Tab {
                 if self.listed.borrow().as_ref() != Some(&self.loc()) {
                     self.narrow.replace(Narrow::default());
                     self.filtering.set(false);
+                    if crate::qt() {
+                        self.free.set(None);
+                    }
                 }
                 self.reload_view();
                 let from = self.was.replace(self.loc());
@@ -288,9 +313,11 @@ impl Tab {
                 let here = self.loc();
                 let same = self.listed.replace(Some(here.clone())).as_ref() == Some(&here);
                 self.state.replace(State::List);
+                self.silent.set(false);
                 if !same {
                     self.selected.borrow_mut().clear();
                     self.current.set(0);
+                    self.picked.set(false);
                     self.anchor.set(0);
                 }
                 self.arrange();
@@ -303,6 +330,7 @@ impl Tab {
                 self.count_free();
             }
             Event::Changed => {
+                self.silent.set(false);
                 self.arrange();
                 self.after_listing();
             }
@@ -332,7 +360,9 @@ impl Tab {
         shellship_model::exec::spawn_local(async move {
             let free = vfs::free_space(&loc).await;
             if let Some(t) = weak.upgrade().filter(|t| t.loc() == loc) {
-                t.free.set(free);
+                if t.free.replace(free) != free {
+                    t.silent.set(false);
+                }
                 app().change(PANES);
             }
         });
@@ -350,6 +380,13 @@ impl Tab {
         let view = self.own.borrow().view(&self.loc());
         let counts = view.counts(self.loc().server().is_some());
         let old = self.view.replace(view);
+        let new = self.view.borrow().clone();
+        // Qt's other kind of list covers the words about an empty folder, until something else in it is different.
+        if (&old.sort, old.descending, old.group, old.show_hidden, old.folders_first) != (&new.sort, new.descending, new.group, new.show_hidden, new.folders_first) {
+            self.silent.set(false);
+        } else if crate::qt() && old.mode != new.mode {
+            self.silent.set(true);
+        }
         if self.is_listed() {
             self.arrange();
             if counts != old.counts(self.loc().server().is_some()) {
@@ -369,7 +406,12 @@ impl Tab {
         self.rows.replace(rows);
         let there: HashSet<String> = (0..self.count()).filter_map(|i| self.name_at(i)).collect();
         self.selected.borrow_mut().retain(|n| there.contains(n));
-        let at = name.and_then(|n| self.row_of(&n)).unwrap_or(self.current.get());
+        let found = name.as_ref().and_then(|n| self.row_of(n));
+        // In Qt nothing is chosen any more when that went out of the list.
+        if crate::qt() && (self.count() == 0 || name.is_some() && found.is_none()) {
+            self.picked.set(false);
+        }
+        let at = found.unwrap_or(self.current.get());
         self.current.set(at.min(self.count().saturating_sub(1)));
         self.anchor.set(self.current.get());
         if same {
@@ -409,15 +451,21 @@ impl Tab {
         }
     }
 
+    /// The desktop's lists have no empty kind.
+    fn parent_cells(&self, columns: &[String]) -> Vec<String> {
+        let kind = |c: &String| if c == "kind" { ENCLOSING.into() } else { String::new() };
+        if crate::qt() { columns.iter().map(kind).collect() } else { Vec::new() }
+    }
+
     fn row(&self, n: usize) -> Option<Entry> {
         let rows = self.rows.borrow();
-        let current = n == self.current.get();
+        let current = n == self.current.get() && (self.picked.get() || !crate::qt());
         let columns = self.columns.borrow();
         Some(match rows.get(n)? {
             Shown::Header(h) => Entry { name: h.text(), icon: if h.open { "down" } else { "right" }.into(), header: true, open: h.open, current, ..Entry::blank() },
-            Shown::Up => Entry { name: "..".into(), icon: "folder-up".into(), current, tip: "Enclosing Folder".into(), ..Entry::blank() },
+            Shown::Up => Entry { name: "..".into(), icon: if crate::qt() { "go-up" } else { "folder-up" }.into(), current, selected: crate::qt() && (current || self.picked.get() && n == self.anchor.get()), tip: ENCLOSING.into(), cells: self.parent_cells(&columns), ..Entry::blank() },
             Shown::Entry(i) => {
-                let entries = self.browser.entries();
+                let (entries, loc) = (self.browser.entries(), self.loc());
                 let e = entries.get(*i)?;
                 let mark = self.marks.borrow().get(&e.name).copied();
                 let long = e.name.chars().count() as f32 * app().screen().metrics().character + 44.0 > self.name_width.get();
@@ -428,8 +476,8 @@ impl Tab {
                 };
                 Entry {
                     name: e.name.clone(),
-                    icon: icon_of(e).into(),
-                    cells: columns.iter().map(|c| cell(e, c)).collect(),
+                    icon: icon_of(e, Some(&loc)),
+                    cells: columns.iter().map(|c| cell(e, c, Some(&loc))).collect(),
                     tags: e.tags.iter().map(|t| tag_colour(t)).collect(),
                     sign: mark.map_or("", Mark::sign).into(),
                     sign_colour: mark.and_then(mark_colour),
@@ -438,7 +486,7 @@ impl Tab {
                     open: false,
                     selected: self.selected.borrow().contains(&e.name),
                     current,
-                    dim: e.is_hidden(),
+                    dim: !crate::qt() && e.is_hidden(),
                 }
             }
         })
@@ -481,7 +529,13 @@ impl Tab {
         if let Some(row) = first.and_then(|n| self.row_of(&n)) {
             self.current.set(row);
             self.anchor.set(row);
+            self.picked.set(true);
         }
+        self.chosen_changed();
+    }
+
+    pub fn choose(&self, rows: &[usize]) {
+        self.selected.replace(rows.iter().filter_map(|r| self.name_at(*r)).collect());
         self.chosen_changed();
     }
 
@@ -503,6 +557,7 @@ impl Tab {
 
     fn go_to(&self, row: usize, extend: bool) {
         self.current.set(row);
+        self.picked.set(true);
         if extend {
             let a = self.anchor.get();
             let names = (a.min(row)..=a.max(row)).filter_map(|r| self.name_at(r)).collect();
@@ -530,10 +585,12 @@ impl Tab {
         let Some(row) = row.filter(|r| *r < self.count()) else {
             if !ctrl && !shift {
                 self.selected.borrow_mut().clear();
+                self.picked.set(false);
                 self.chosen_changed();
             }
             return;
         };
+        self.picked.set(true);
         let header = if let Some(Shown::Header(h)) = self.rows.borrow().get(row) { Some(h.place) } else { None };
         if let Some(place) = header {
             self.current.set(row);
@@ -614,6 +671,7 @@ impl Tab {
 
     pub fn filter(&self, text: &str) {
         self.narrow.borrow_mut().text = text.into();
+        self.silent.set(false);
         self.arrange();
         self.scroll.set(true);
         app().change(PANES);
@@ -621,6 +679,7 @@ impl Tab {
 
     pub fn set_tag(&self, tag: Option<String>) {
         self.narrow.borrow_mut().tag = tag;
+        self.silent.set(false);
         self.arrange();
         app().change(PANES);
     }
@@ -676,7 +735,12 @@ impl Tab {
                 if side.loc.borrow().as_ref() == Some(&wanted) {
                     let view = View { group: Group::None, ..t.view.borrow().clone() };
                     let rows = arrange(&wanted, &list, &view, &Narrow::default(), false);
-                    side.rows.replace(rows.into_iter().filter_map(|r| if let Shown::Entry(i) = r { Some(list[i].clone()) } else { None }).collect());
+                    let mut rows: Vec<FileEntry> = rows.into_iter().filter_map(|r| if let Shown::Entry(i) = r { Some(list[i].clone()) } else { None }).collect();
+                    // Qt's columns beside the folder are in the order of the names.
+                    if crate::qt() {
+                        rows.sort_by(|a, b| a.name.cmp(&b.name));
+                    }
+                    side.rows.replace(rows);
                     app().change(PANES);
                 }
             });
@@ -690,7 +754,10 @@ impl Tab {
         }
         let here = self.loc().name();
         let side = if after { &self.after } else { &self.before };
-        side.rows.borrow().iter().map(|e| Entry { name: e.name.clone(), icon: icon_of(e).into(), selected: !after && e.name == here, ..Entry::blank() }).collect()
+        let folder = side.loc.borrow();
+        // Qt's have one picture for all files.
+        let icon = |e: &FileEntry| if crate::qt() && !e.is_dir { "text-x-generic".into() } else { icon_of(e, folder.as_ref()) };
+        side.rows.borrow().iter().map(|e| Entry { name: e.name.clone(), icon: icon(e), selected: !after && e.name == here, ..Entry::blank() }).collect()
     }
 
     pub fn open_beside(&self, after: bool, n: usize) {
@@ -709,14 +776,16 @@ impl Tab {
     /// "12 items (3 hidden), 2 selected (4 KB) — 10 GB available".
     #[must_use]
     pub fn status(&self) -> String {
-        if !self.is_listed() {
+        // Qt counts what is in the list while the next folder loads, too.
+        if if crate::qt() { matches!(*self.state.borrow(), State::Message(_)) } else { !self.is_listed() } {
             return String::new();
         }
         let rows = self.rows.borrow();
         let closed: u32 = rows.iter().filter_map(|r| if let Shown::Header(h) = r { Some(h).filter(|h| !h.open).map(|h| h.count) } else { None }).sum();
         let shown = rows.iter().filter(|r| matches!(r, Shown::Entry(_))).count() + closed as usize;
         let mut text = format!("{shown} item{}", if shown == 1 { "" } else { "s" });
-        let hidden = self.hidden();
+        // Qt also counts what a filter leaves out.
+        let hidden = if crate::qt() { self.browser.entries().len().saturating_sub(shown) } else { self.hidden() };
         if hidden > 0 {
             text += &format!(" ({hidden} hidden)");
         }
@@ -741,13 +810,15 @@ impl Tab {
     /// What an empty list says.
     #[must_use]
     pub fn empty(&self) -> String {
-        if !self.is_listed() || self.rows.borrow().iter().any(|r| *r != Shown::Up) {
+        if self.silent.get() || !self.is_listed() || self.rows.borrow().iter().any(|r| *r != Shown::Up) {
             return String::new();
         }
-        if *self.narrow.borrow() != Narrow::default() {
+        // For Qt what a tag leaves out is hidden, too.
+        let (narrow, hidden) = if crate::qt() { (!self.narrow.borrow().text.is_empty(), self.browser.entries().len()) } else { (*self.narrow.borrow() != Narrow::default(), self.hidden()) };
+        if narrow {
             return "Nothing found\nEscape shows everything again.".into();
         }
-        match self.hidden() {
+        match hidden {
             0 => "Empty folder".into(),
             n => format!("Empty folder\n{}", crate::menu::keys(&shellship_model::actions::hidden_items(n as u32))),
         }
@@ -796,7 +867,7 @@ mod tests {
     #[test]
     fn kinds() {
         for (name, kind) in [("a.png", "PNG image"), ("notes.txt", "Text document"), ("x", "Document"), ("a.tar.gz", "GZ archive"), ("Makefile", "Source code")] {
-            assert_eq!(kind_of(&e(name, false, 0)), kind);
+            assert_eq!(kind_of(&e(name, false, 0), None), kind);
         }
     }
 }

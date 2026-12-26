@@ -9,6 +9,7 @@ pub use crate::rows::{Changed, Rows};
 
 /// Red, green, blue, and how much it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 #[non_exhaustive]
 pub struct Colour {
     pub r: u8,
@@ -44,6 +45,7 @@ macro_rules! drawn {
 // ---- buttons ---------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum BtnKind {
     Plain,
     /// Return presses it.
@@ -53,12 +55,18 @@ pub enum BtnKind {
 }
 
 drawn! {
-    Btn { id: String, label: String, icon: String, enabled: bool, kind: BtnKind, tip: String, on: bool }
+    Btn {
+        /// What is chosen in the menu that it opens: it looks like the field of a choice, with its label in front.
+        choice: String, id: String, label: String, icon: String, enabled: bool, kind: BtnKind, tip: String, on: bool,
+        /// A menu opens under it.
+        opens: bool,
+    }
 }
 
 // ---- panes -----------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum Sort {
     None,
     Up,
@@ -66,6 +74,7 @@ pub enum Sort {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum ViewMode {
     List,
     Icons,
@@ -83,6 +92,7 @@ impl ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum PaneState {
     List,
     Loading,
@@ -95,7 +105,10 @@ drawn! {
     Tab { title: String, icon: String, tip: String, pinned: bool, colour: Option<Colour>, on: bool, off: bool }
     Crumb { text: String, tip: String, last: bool }
     /// `width` 0: what the others leave.
-    Column { id: String, title: String, width: f32, right: bool, mono: bool, tags: bool, sort: Sort }
+    Column { id: String, title: String, width: f32, right: bool, mono: bool, tags: bool, sort: Sort,
+        /// The picture of a line stands here and not in the first column.
+        icon: bool,
+    }
     /// A file or a folder. A cell for each column.
     Entry {
         name: String, icon: String, cells: Vec<String>, tags: Vec<Colour>, sign: String, sign_colour: Option<Colour>, tip: String,
@@ -129,6 +142,7 @@ drawn! {
 // ---- windows ("sheets") inside the window -------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum RowKind {
     Heading,
     Line,
@@ -156,10 +170,17 @@ pub enum RowKind {
     Cells,
     /// Pictures to choose from.
     Signs,
+    /// A small table: `lines`, with `choices` as its heads, and the buttons for the chosen one. What is done with a line is
+    /// told with its number behind the id: "select", "open", "check".
+    List,
+    /// `lines` as items that wrap like words and are dragged among the rows with the same word; `on`: in an order. Told as
+    /// with a list: "open", "more".
+    Chips,
     Note,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum Mark {
     Usual,
     Dim,
@@ -168,6 +189,7 @@ pub enum Mark {
 
 /// In a tree: what is below a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum Fold {
     None,
     Closed,
@@ -185,6 +207,14 @@ drawn! {
         part: usize,
         /// It is moved among the rows with the same word.
         among: String,
+        /// The least and the most that a number can be, and the step.
+        range: (u32, u32, u32),
+        mono: bool,
+        /// Of the choices, when they are colours. One that covers nothing: it has none.
+        colours: Vec<Colour>,
+        /// The control needs the whole width: it is below the title.
+        wide: bool,
+        lines: Vec<Line>,
     }
     /// A line of a table or of the log.
     Line {
@@ -201,13 +231,26 @@ drawn! {
     /// A field for a search: what it says when it is empty, and its text.
     Find { hint: String, text: String }
     Sheet {
+        stand: Stand,
+        /// The main window stays in use beside it.
+        beside: bool,
         id: String, title: String, width: f32, height: f32, info: String,
-        side: Option<Vec<Side>>, side_width: f32, side_tree: bool, side_find: Option<Find>, side_buttons: Vec<Btn>,
-        heading: String, rows: Vec<Row>, halves: bool,
+        side: Option<Vec<Side>>, side_width: f32, side_tree: bool,
+        /// The list at the side is a row of tabs above the rest.
+        tabs: bool,
+        side_find: Option<Find>, side_buttons: Vec<Btn>,
+        heading: String, rows: Vec<Row>,
+        /// Under the lines of a table.
+        below: Vec<Row>,
+        form: Form, halves: bool,
         find: Option<Find>,
-        columns: Vec<Column>, lines: Rc<Rows<Line>>, line_height: f32, table: bool,
+        columns: Vec<Column>, lines: Rc<Rows<Line>>, line_height: f32, zebra: bool, table: bool,
+        /// The lines are one text that grows.
+        log: bool,
         /// Columns with titles
         heads: bool,
+        /// Said in place of the lines, or of a content that is not there yet; with `icon` its first line is a name.
+        empty: String,
         /// Rows with a default to go back to
         resets: bool,
         text: Option<String>, mono: bool, icon: String,
@@ -224,6 +267,7 @@ drawn! {
 // ---- the rest of the window -----------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum ToolKind {
     Button,
     Search,
@@ -233,8 +277,39 @@ pub enum ToolKind {
     Flexible,
 }
 
+/// What a window inside the window is for, where a toolkit has a form for that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum Stand {
+    /// Something to look at or to set: it is only closed.
+    Page,
+    /// The same, with its buttons in the title bar.
+    Reader,
+    /// Something is done with what is filled in.
+    Task,
+    /// A few words, and answers.
+    Question,
+    /// A field, and what it finds.
+    Palette,
+    /// The program about itself.
+    About,
+}
+
+/// How the rows of a form stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum Form {
+    /// A title at one side, what it is set to at the other.
+    Rows,
+    /// The titles in a column of their own, as wide as they need, and the fields beside it.
+    Fields,
+    /// The same, with a frame around what a heading names.
+    Groups,
+}
+
 /// Where the toolbar is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum ToolsAt {
     Top,
     Bottom,
@@ -255,6 +330,7 @@ impl ToolsAt {
 
 /// How the two panes stand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum Panes {
     Side,
     Stacked,
@@ -272,7 +348,14 @@ impl Panes {
 }
 
 drawn! {
-    Tool { id: String, label: String, icon: String, tip: String, shown: bool, on: bool, enabled: bool, kind: ToolKind, place: String }
+    Tool {
+        id: String, label: String, icon: String, tip: String, shown: bool, on: bool, enabled: bool,
+        /// It stays pressed while what it does is on.
+        switches: bool,
+        /// It opens a menu.
+        opens: bool,
+        kind: ToolKind, place: String,
+    }
     /// The menu bar and the toolbar.
     Bars {
         /// The bar is where the title of the window would be.
@@ -288,7 +371,7 @@ drawn! {
         narrowed: String,
     }
     /// A line of the sidebar. `tint`: of its picture, `colour`: of the spot in its place.
-    Place { title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, tint: Option<Colour>, on: bool, connected: bool }
+    Place { title: String, detail: String, icon: String, header: bool, colour: Option<Colour>, tint: Option<Colour>, on: bool, server: bool, connected: bool }
     /// A transfer. `bar`: `fraction` of it is done; `busy`: nobody knows how much.
     Job { title: String, icon: String, status: String, fraction: f32, busy: bool, bar: bool, bad: bool, buttons: Vec<Btn> }
     Panel { title: String, closes: bool }
@@ -301,6 +384,7 @@ drawn! {
     }
     /// The line at the bottom of the window.
     Summary {
+        shown: bool,
         summary: String, summary_part: Option<f32>, keeping: String, keeping_bad: bool,
     }
     Layout {
@@ -325,6 +409,8 @@ drawn! {
         list_text: f32,
         mono: String,
         wide_tabs: bool, tab_bar: bool, tab_tint: bool,
+        /// The pictures of the toolbar are the desktop's own.
+        desktop_icons: bool,
     }
 }
 
@@ -332,13 +418,13 @@ drawn! {
 
 impl Btn {
     pub(crate) fn blank() -> Btn {
-        Btn { id: String::new(), label: String::new(), icon: String::new(), enabled: true, kind: BtnKind::Plain, tip: String::new(), on: false }
+        Btn { choice: String::new(), id: String::new(), label: String::new(), icon: String::new(), enabled: true, kind: BtnKind::Plain, tip: String::new(), on: false, opens: false }
     }
 }
 
 impl Column {
     pub(crate) fn blank() -> Column {
-        Column { id: String::new(), title: String::new(), width: 0.0, right: false, mono: false, tags: false, sort: Sort::None }
+        Column { id: String::new(), title: String::new(), width: 0.0, right: false, mono: false, tags: false, sort: Sort::None, icon: false }
     }
 }
 
@@ -375,13 +461,13 @@ impl Side {
 
 impl Tool {
     pub(crate) fn blank() -> Tool {
-        Tool { id: String::new(), label: String::new(), icon: String::new(), tip: String::new(), shown: false, on: false, enabled: false, kind: ToolKind::Button, place: String::new() }
+        Tool { id: String::new(), label: String::new(), icon: String::new(), tip: String::new(), shown: false, on: false, enabled: false, switches: false, opens: false, kind: ToolKind::Button, place: String::new() }
     }
 }
 
 impl Place {
     pub(crate) fn blank() -> Place {
-        Place { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, tint: None, on: false, connected: false }
+        Place { title: String::new(), detail: String::new(), icon: String::new(), header: false, colour: None, tint: None, on: false, server: false, connected: false }
     }
 }
 

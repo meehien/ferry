@@ -15,7 +15,7 @@ use crate::menu::Item;
 use crate::system::system;
 use crate::draw::Fold;
 use crate::sheet::{At, Row, Sheet, Side, View, btn, sign};
-use crate::sheets::ask::sure;
+use crate::sheets::ask::{Ask, ask, sure};
 
 struct Window {
     editor: RefCell<Editor>,
@@ -77,8 +77,8 @@ impl Sheet for Quick {
             rows: Row::options(&self.editor.borrow_mut().draft().quick_rows()),
             status: self.wrong.borrow().clone(),
             bad: true,
-            left: vec![btn("more", "More Options…")],
-            right: vec![btn("close", "Cancel"), btn("connect", "Connect").primary()],
+            left: vec![btn("more", "More Options…").pictured("configure")],
+            right: vec![btn("close", "Cancel"), btn("connect", "Connect").primary().pictured("network-connect")],
             ..View::default()
         }
     }
@@ -123,9 +123,13 @@ impl Sheet for Quick {
 
 // ---- all connections -------------------------------------------------------------------------------
 
+fn putty_sessions() -> std::path::PathBuf {
+    shellship_model::places::home().join(".putty/sessions")
+}
+
 /// Before a connection is deleted, unless the settings say otherwise.
 pub async fn may_remove(name: &str, text: &str) -> bool {
-    !settings::peek(|s| s.confirm_remove) || sure(&format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
+    !settings::peek(|s| s.confirm_remove) || sure(("Delete Connection", "warning"), &format!("Delete “{name}”?"), text, btn("delete", "Delete").danger()).await
 }
 
 impl Window {
@@ -170,7 +174,9 @@ impl Window {
             && let Some(done) = self.keep(true)
         {
             self.said.take();
-            app().toast(&format!("Saved {}", sites::title(&done.server)));
+            if !crate::qt() {
+                app().toast(&format!("Saved {}", sites::title(&done.server)));
+            }
             app().change(SHEETS | SIDE);
         }
     }
@@ -193,9 +199,11 @@ impl Window {
 
     fn import(self: Rc<Self>, folder: bool) {
         spawn_local(async move {
-            let Some(file) = system().choose("Import Connections", folder, None).await else { return };
+            let sessions = putty_sessions();
+            let Some(file) = system().choose("Import Connections", folder, Some(&*sessions).filter(|d| folder && d.is_dir())).await else { return };
             self.said.replace(match siteimport::import(&file) {
-                Ok(text) => (text, false),
+                // Qt's version shows it as it shows what is wrong.
+                Ok(text) => (text, crate::qt()),
                 Err(text) => (text, true),
             });
             app().change(SHEETS | SIDE);
@@ -237,16 +245,16 @@ impl Sheet for Window {
             resets: true,
             title: "Connections".into(),
             side: Some(side),
-            side_width: 34.0,
+            side_width: if crate::qt() { 32.0 } else { 34.0 },
             side_tree: true,
             side_find: Some(("Search connections".into(), search)),
-            side_buttons: vec![btn("new", "New").icon("add"), btn("import", "Import…")],
+            side_buttons: vec![btn("new", "New").icon("add").pictured("list-add"), btn("import", if crate::qt() { "Import" } else { "Import…" }).pictured("document-import").opens()],
             heading: d.title(),
             rows: Row::options(&d.rows()),
             status,
             bad,
-            left: vec![sign("remove", "trash", "Delete").when(d.saved()), sign("copy", "copy", "Duplicate").when(d.can_be_copied())],
-            right: vec![btn("close", "Close"), btn("save", "Save").when(d.changed()), btn("connect", "Connect").primary()],
+            left: vec![sign("remove", "trash", "Delete").worded("edit-delete").when(d.saved()), sign("copy", "copy", "Duplicate").worded("edit-copy").when(d.can_be_copied())],
+            right: vec![btn("close", "Close"), btn("save", "Save").pictured("document-save").when(d.changed()), btn("connect", "Connect").primary().pictured("network-connect")],
             ..View::default()
         }
     }
@@ -289,16 +297,23 @@ impl Sheet for Window {
         let Some(site) = self.line_of(n).and_then(|l| l.site) else { return Vec::new() };
         self.clone().side(n);
         let saved = self.editor.borrow_mut().draft().saved();
-        let item = |id: &'static str, label: &str| {
+        let item = |id: &'static str, label: &str, icon: &str| {
             let me = self.clone();
-            Item::new(label, move || me.clone().button(id, (0.0, 0.0)))
+            Item::new(label, move || me.clone().button(id, (0.0, 0.0))).pictured(icon)
         };
         let me = self.clone();
         let pin = Item::new(if site.pinned { "Unpin From Menu" } else { "Pin to Menu" }, move || {
             me.editor.borrow_mut().pin(&site.server, !site.pinned);
             app().change(SHEETS | SIDE);
-        });
-        vec![item("connect", "Connect"), pin, Item::line(), item("copy", "Duplicate"), item("remove", "Delete…").when(saved)]
+        })
+        .pictured(if site.pinned { "window-unpin" } else { "window-pin" });
+        vec![
+            item("connect", "Connect", "network-connect"),
+            pin,
+            Item::line(),
+            item("copy", "Duplicate", "edit-copy"),
+            item("remove", "Delete…", "edit-delete").when(saved),
+        ]
     }
     fn side_find(self: Rc<Self>, text: &str) {
         self.search.replace(text.into());
@@ -311,7 +326,7 @@ impl Sheet for Window {
             "import" => {
                 let (a, b) = (self.clone(), self.clone());
                 let mut m = vec![Item::new("From a File of WinSCP, PuTTY or FileZilla…", move || a.clone().import(false))];
-                if shellship_model::places::home().join(".putty/sessions").is_dir() {
+                if crate::qt() || putty_sessions().is_dir() {
                     m.push(Item::new("From PuTTY’s Sessions Folder…", move || b.clone().import(true)));
                 }
                 crate::menu::open(m, at, 0.0, 0.0);
@@ -345,7 +360,9 @@ impl Sheet for Window {
             return true;
         }
         spawn_local(async move {
-            if sure("Discard changes?", "Changes to a connection are not saved.", btn("discard", "Discard").danger()).await {
+            let stay = btn("cancel", if crate::qt() { "Keep Editing" } else { "Cancel" });
+            let q = Ask::new("Discard changes?", "Changes to a connection are not saved.", vec![stay, btn("discard", "Discard").danger()]);
+            if ask(q.within("Discard Changes", "question").short().calm()).await.is_some_and(|a| a.button == "discard") {
                 self.may_go.set(true);
                 app().sheets.close_this(&self);
             }

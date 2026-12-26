@@ -18,18 +18,20 @@ use crate::front;
 use crate::menu::Item;
 use crate::system::system;
 use crate::sheet::{At, Btn, Row, RowKind, Sheet, Side, View, btn, sign};
-use crate::sheets::ask::{Ask, ask, sure};
+use crate::sheets::ask::{Ask, ask, failed, sure};
+use crate::sheets::lists::{self, Lists};
 
 struct Window {
     page: Cell<usize>,
     search: RefCell<String>,
     problem: RefCell<String>,
+    lists: Lists,
 }
 
 /// `page`: the id of the page to begin with ("": the first one).
 pub fn open(page: &str) {
     let page = options::PAGES.iter().position(|p| p.id == page).unwrap_or(0);
-    super::show(Rc::new(Window { page: Cell::new(page), search: RefCell::default(), problem: RefCell::default() }), "side");
+    super::show(Rc::new(Window { page: Cell::new(page), search: RefCell::default(), problem: RefCell::default(), lists: Lists::default() }), "side");
 }
 
 fn moves(first: bool, last: bool) -> [Btn; 2] {
@@ -58,6 +60,11 @@ fn colours() -> Vec<Row> {
     let preset = theme::active_preset(&s);
     let now = theme::colors_of(&s, preset);
     let edits = s.colors.get(preset.id);
+    let reset = Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All Colors").pictured("edit-undo").when(edits.is_some() || crate::qt())]);
+    // The colours themselves are among the options of Qt's version; those of the desktop are not ours to change.
+    if crate::qt() {
+        return if s.qt_theme == "desktop" { Vec::new() } else { vec![reset] };
+    }
     let mut out = Vec::new();
     let mut last = "";
     for (key, label, group) in theme::KEYS {
@@ -69,7 +76,7 @@ fn colours() -> Vec<Row> {
         r.changed = edits.is_some_and(|e| e.contains_key(*key));
         out.push(r);
     }
-    out.push(Row::new(RowKind::Buttons, "colours", "").buttons(vec![btn("reset", "Reset All Colors").when(edits.is_some())]));
+    out.push(reset);
     out
 }
 
@@ -98,7 +105,7 @@ fn shown_columns(c: &ColumnLayout, remote: bool) -> Vec<String> {
     c.full_order().into_iter().filter(|id| id != "name" && c.shows(id, remote)).collect()
 }
 
-fn change_columns(f: impl FnOnce(&mut ColumnLayout)) {
+pub(super) fn change_columns(f: impl FnOnce(&mut ColumnLayout)) {
     views::update(None, |v| f(&mut v.columns));
 }
 
@@ -125,8 +132,11 @@ fn tools() -> Vec<Row> {
     out
 }
 
-fn change_tools(f: impl FnOnce(&mut ToolbarLayout)) {
-    settings::update(Change::Toolbar, |s| f(&mut s.toolbar));
+/// The items of the toolbar are read from the settings too, so `f` runs before those change.
+pub(super) fn change_tools(f: impl FnOnce(&mut ToolbarLayout)) {
+    let mut tools = settings::peek(|s| s.toolbar.clone());
+    f(&mut tools);
+    settings::update(Change::Toolbar, |s| s.toolbar = tools);
 }
 
 /// To put something on the toolbar that is not there.
@@ -198,18 +208,25 @@ fn command_list(list: List) -> Vec<Row> {
 fn export() {
     crate::files::save_to("Export Settings", "shellship-settings.ini", |file| {
         settings::export(file)?;
-        app().toast(&format!("Saved to {}", file.display()));
+        if !crate::qt() {
+            app().toast(&format!("Saved to {}", file.display()));
+        }
         Ok(())
     });
 }
 
-fn import() {
+/// `me`: it begins again.
+fn import(me: Rc<Window>) {
     spawn_local(async move {
         let Some(file) = system().choose("Import Settings", false, None).await else { return };
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let text = "The file also sets the editor, the terminal and your own commands, which are programs that ShellShip starts. Import only a file you trust. The present settings are kept as settings.before-import.ini.";
-        if sure(&format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
-            app().toast(&settings::import(&file).err().unwrap_or_else(|| "The settings were imported".into()));
+        if sure(("Import Settings", "warning"), &format!("Replace all settings with those in “{name}”?"), text, btn("import", "Import").danger()).await {
+            match settings::import(&file) {
+                Err(e) => failed("Import Settings", &e),
+                Ok(()) if crate::qt() => me.page.set(0),
+                Ok(()) => app().toast("The settings were imported"),
+            }
             app().change(SHEETS);
         }
     });
@@ -217,16 +234,20 @@ fn import() {
 
 // ---- the window ---------------------------------------------------------------------------------------------
 
-fn page_rows(id: &str) -> Vec<Row> {
+fn page_rows(id: &str, lists: &Lists) -> Vec<Row> {
     let mut rows = Row::options(&options::rows(id, front()));
     match id {
         "general" => {
             rows.push(Row::heading("All Settings"));
-            rows.push(Row::new(RowKind::Buttons, "all", "").buttons(vec![btn("export", "Export…"), btn("import", "Import…")]).help("With favorites and connections, without passwords and keys"));
+            rows.push(Row::new(RowKind::Buttons, "all", "").buttons(vec![btn("export", "Export…").pictured("document-export"), btn("import", "Import…").pictured("document-import")]).help("With favorites and connections, without passwords and keys"));
         }
         "appearance" => rows.extend(colours()),
         // Below the heading.
         "keys" => drop(rows.splice(1..1, super::keys::store_rows())),
+        "columns" if crate::qt() => rows = lists.columns(),
+        "toolbar" if crate::qt() => drop(rows.splice(..0, lists::tools())),
+        "editing" if crate::qt() => rows.push(lists.commands(List::Editors)),
+        "commands" if crate::qt() => rows.push(lists.commands(List::Commands)),
         "columns" => rows.extend(columns()),
         "toolbar" => rows.extend(tools()),
         "editing" => rows.extend(command_list(List::Editors)),
@@ -250,7 +271,12 @@ fn found(text: &str) -> Vec<Row> {
     let pages = options::search_pages(text);
     if !pages.is_empty() {
         rows.push(Row::heading("Pages"));
-        rows.push(Row::new(RowKind::Buttons, "pages", "").buttons(pages.iter().map(|p| btn(p.id, p.title).icon(crate::look::of(p.icons.0))).collect()));
+        let mut all: Vec<_> = pages.iter().map(|p| btn(p.id, p.title).icon(&page_icon(p))).collect();
+        // Qt's version has them below each other.
+        let line = if crate::qt() { 1 } else { all.len() };
+        while !all.is_empty() {
+            rows.push(Row::new(RowKind::Buttons, "pages", "").buttons(all.drain(..line).collect()));
+        }
     }
     if rows.is_empty() {
         rows.push(Row::new(RowKind::Note, "", "").value(format!("Nothing found for “{}”", text.trim())));
@@ -268,7 +294,7 @@ impl Window {
     fn with_keys(self: Rc<Self>, id: String, keys: Option<String>) {
         spawn_local(async move {
             if let Some((title, text)) = options::takes_from(&id, keys.as_deref())
-                && ask(Ask::new(&title, &text, vec![btn("cancel", "Cancel"), btn("use", "Use Here").primary()])).await.is_none_or(|a| a.button != "use")
+                && ask(Ask::new(&title, &text, vec![btn("cancel", "Cancel"), btn("use", "Use Here").primary()]).within("Keyboard Shortcut", "question").short()).await.is_none_or(|a| a.button != "use")
             {
                 return;
             }
@@ -280,6 +306,10 @@ impl Window {
     }
 }
 
+fn page_icon(p: &options::Page) -> String {
+    crate::look::of(if crate::qt() { p.icons.1 } else { p.icons.0 }).into()
+}
+
 impl Sheet for Window {
     fn size(&self) -> &'static str {
         "settings"
@@ -289,15 +319,17 @@ impl Sheet for Window {
         let search = self.search.borrow().clone();
         let page = &options::PAGES[self.page.get()];
         let looking = !search.trim().is_empty();
-        let side = options::PAGES.iter().enumerate().map(|(i, p)| Side { title: p.title.into(), icon: crate::look::of(p.icons.0).into(), on: i == self.page.get() && !looking, ..Side::blank() });
+        let side = options::PAGES.iter().enumerate().map(|(i, p)| Side { title: p.title.into(), icon: page_icon(p), on: i == self.page.get() && !looking, ..Side::blank() });
         View {
             resets: true,
             title: "Settings".into(),
             side: Some(side.collect()),
-            side_width: 28.0,
+            side_width: if crate::qt() { 26.0 } else { 28.0 },
             side_find: Some(("Search settings".into(), search.clone())),
-            heading: if looking { "Search".into() } else { page.title.into() },
-            rows: if looking { found(&search) } else { page_rows(page.id) },
+            // Qt's version says it only at the side.
+            heading: if crate::qt() { String::new() } else if looking { "Search".into() } else { page.title.into() },
+            rows: if looking { found(&search) } else { page_rows(page.id, &self.lists) },
+            halves: crate::qt() && !looking && page.id == "columns",
             bad: true,
             status: self.problem.borrow().clone(),
             right: vec![btn("close", "Close")],
@@ -328,13 +360,16 @@ impl Sheet for Window {
     }
 
     fn press(self: Rc<Self>, id: &str, button: &str, at: At) {
+        if self.lists.press(id, button, at) {
+            return app().change(SHEETS);
+        }
         let menu = |m: Vec<Item>| crate::menu::open(m, at, 0.0, 0.0);
         let parts: Vec<&str> = id.splitn(3, ':').collect();
         let zone = || Zone::parse(parts.get(1).copied().unwrap_or_default()).unwrap_or(Zone::Start);
         let step = if button == "up" { -1 } else { 1 };
         match (parts[0], button) {
             ("all", "export") => export(),
-            ("all", _) => import(),
+            ("all", _) => import(self.clone()),
             ("pages", page) => {
                 self.search.borrow_mut().clear();
                 self.page.set(options::PAGES.iter().position(|p| p.id == page).unwrap_or(0));
@@ -379,6 +414,9 @@ impl Sheet for Window {
     }
 
     fn moved(self: Rc<Self>, row: &str, to: &str, behind: bool) {
+        if lists::moved(row, to) {
+            return app().change(SHEETS);
+        }
         // "begin:" and the others of the list are its ends.
         let (from, to): (Vec<&str>, Vec<&str>) = (row.splitn(3, ':').collect(), to.trim_start_matches("begin:").splitn(3, ':').collect());
         let [kind, place, id] = from[..] else { return };

@@ -19,7 +19,7 @@ use crate::app::{PANES, app};
 use crate::draw::{self, Panes};
 use crate::list::Tab;
 use crate::sheet::btn;
-use crate::sheets::ask::{Ask, Field, ask, sure};
+use crate::sheets::ask::{Ask, Field, ask};
 use crate::sheets::tool;
 use crate::system::{Offer, system};
 
@@ -76,7 +76,7 @@ fn started(start: Start) {
             buttons.push(btn("older", "Replace Older"));
         }
         buttons.push(btn("keep", "Keep Both").primary());
-        let answer = ask(Ask::new(&q.heading, &q.text, buttons)).await.map(|a| a.button);
+        let answer = ask(Ask::new(&q.heading, &q.text, buttons).within("Names Already Taken", "question")).await.map(|a| a.button);
         q.answer(match answer.as_deref() {
             Some("skip") => Resolve::Skip,
             Some("keep") => Resolve::KeepBoth,
@@ -107,7 +107,11 @@ pub fn delete(permanent: bool) {
         return;
     };
     spawn_local(async move {
-        if sure(&title, &text, btn("delete", button).danger()).await {
+        let yes = btn("delete", button).danger().pictured(if trash { "user-trash" } else { "edit-delete" });
+        // A question that needs no more words is the text itself.
+        let (title, text) = if text.is_empty() && !crate::qt() { (button.to_string(), title) } else { (title, text) };
+        let q = Ask::new(&title, &text, vec![btn("cancel", "Cancel"), yes]).within("Delete", "warning");
+        if ask(q).await.is_some_and(|a| a.button == "delete") {
             jobs::add(Op::Delete, items, None, trash);
         }
     });
@@ -403,7 +407,7 @@ pub fn copy_as(what: &str) {
         "url" => "URL",
         _ => "Path",
     };
-    toast(&format!("{word}{} copied", if texts.len() > 1 { "s" } else { "" }));
+    toast(&format!("{word}{} copied", if texts.len() > 1 && !crate::qt() { "s" } else { "" }));
 }
 
 // ---- dragging -------------------------------------------------------------------------------------
@@ -435,15 +439,28 @@ pub fn pane_at(x: f32, y: f32) -> Option<usize> {
     })
 }
 
+fn picked(from: usize, row: Option<usize>) -> Option<Drag> {
+    let t = app().panes()[from].tab();
+    t.entry(row?).filter(|e| !e.is_parent_row())?;
+    Some(Drag { from, items: t.items() })
+}
+
+/// The desktop drags the files itself, onto the panes as well: until this returns.
+pub fn lift(from: usize, row: usize) {
+    let Some(d) = picked(from, Some(row)) else { return };
+    let files = local(&d.items);
+    DRAG.set(Some(d));
+    if let Err(e) = system().drag(files) {
+        toast(&e);
+    }
+    end_drag();
+}
+
 /// The pointer moves with the button held.
 pub fn dragged(from: usize, row: Option<usize>, x: f32, y: f32, shift: bool) {
     let a = app();
     if DRAG.with_borrow(Option::is_none) {
-        let t = a.panes()[from].tab();
-        if row.and_then(|r| t.entry(r)).is_none_or(|e| e.is_parent_row()) {
-            return;
-        }
-        DRAG.set(Some(Drag { from, items: t.items() }));
+        DRAG.set(picked(from, row));
     }
     let Some(d) = DRAG.with_borrow(Clone::clone) else { return };
     let room = a.screen().room();
@@ -473,11 +490,19 @@ fn end_drag() {
     }
 }
 
+/// Qt's window goes on with the pane that got files.
+fn used(p: usize) {
+    if crate::qt() {
+        app().activate(p);
+    }
+}
+
 pub fn dropped(x: f32, y: f32, shift: bool) {
     let Some(d) = DRAG.with_borrow(Clone::clone) else { return };
     let to = pane_at(x, y).filter(|p| *p != d.from);
     end_drag();
     if let Some(p) = to {
+        used(p);
         let t = app().panes()[p].tab();
         transfer(d.items, &t.loc(), t.all_names(), shift, None);
     }
@@ -515,9 +540,11 @@ fn give_away(files: Vec<PathBuf>) {
 }
 
 /// Files of another program were dropped on the window.
-pub fn dropped_files(files: &[PathBuf], x: f32, y: f32) {
-    let t = app().panes()[pane_at(x, y).unwrap_or(app().active())].tab();
-    transfer(fileops::items_from_files(files), &t.loc(), t.all_names(), false, None);
+pub fn dropped_files(files: &[PathBuf], x: f32, y: f32, shift: bool) {
+    let p = pane_at(x, y).unwrap_or(app().active());
+    used(p);
+    let t = app().panes()[p].tab();
+    transfer(fileops::items_from_files(files), &t.loc(), t.all_names(), shift, None);
 }
 
 // ---- files of the settings ------------------------------------------------------------------------
@@ -533,7 +560,8 @@ pub fn save_to(title: &'static str, name: &str, write: impl FnOnce(&Path) -> Res
         if let Some(f) = file.await
             && let Err(e) = write(&f)
         {
-            toast(&format!("Can't save the file: {e}"));
+            // Qt's window has the title for that, and says only why.
+            crate::sheets::ask::failed(title, &if crate::qt() { e } else { format!("Can't save the file: {e}") });
         }
     });
 }

@@ -36,18 +36,10 @@ pub struct Store;
 
 impl SecretStore for Store {
     fn lookup(&self, owner: Owner) -> LocalFuture<Option<String>> {
-        Box::pin(async move { rt::blocking(move || system().secret(&account(&owner))).await })
+        Box::pin(async move { rt::blocking(move || system().secret(&owner)).await })
     }
     fn store(&self, owner: Owner, secret: String) -> LocalFuture<Result<(), String>> {
-        Box::pin(async move { rt::blocking(move || system().keep_secret(&account(&owner), &secret)).await })
-    }
-}
-
-/// The name of an entry. A server has one for each kind of question.
-fn account(owner: &Owner) -> String {
-    match owner {
-        Owner::Host { host, prompt } => format!("{host} | {}", prompt.trim().trim_end_matches(':')),
-        Owner::Key(path) => format!("key | {path}"),
+        Box::pin(async move { rt::blocking(move || system().keep_secret(&owner, &secret)).await })
     }
 }
 
@@ -58,18 +50,24 @@ impl Prompts for Questions {
     fn notice(&self, host: &str, text: &str) {
         let (host, text) = (host.to_string(), text.to_string());
         exec::spawn_local(async move {
-            ask(Ask::new(&host, &text, vec![btn("ok", "OK").primary()])).await;
+            ask(Ask::new(&host, &text, vec![btn("ok", "OK").primary()]).within(&host, "information").short().passing()).await;
         });
     }
 
     fn confirm(&self, host: String, text: String) -> LocalFuture<bool> {
-        Box::pin(async move { ask(Ask::new(&host, &text, vec![btn("deny", "Deny"), btn("allow", "Allow").primary()])).await.is_some_and(|a| a.button == "allow") })
+        Box::pin(async move { ask(Ask::new(&host, &text, vec![btn("deny", "Deny"), btn("allow", "Allow").primary()]).within(&host, "question").short().calm()).await.is_some_and(|a| a.button == "allow") })
     }
 
     fn host_key(&self, host: String, text: String) -> LocalFuture<bool> {
         Box::pin(async move {
             let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains("continue connecting")).collect();
-            let mut q = Ask::new(&format!("Trust {host}?"), "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator.", vec![btn("cancel", "Cancel"), btn("trust", "Trust and Connect").primary()]);
+            let mut words = "ShellShip has not connected to this server before. Compare the fingerprint of its key with the one from the server's administrator.".to_string();
+            if crate::qt() {
+                // The rest is behind a button there.
+                let finger = lines.iter().find(|l| l.contains("fingerprint is")).map_or("", |l| l.trim_end_matches('.'));
+                words = format!("ShellShip has not connected to this server before. Compare the key fingerprint with the one your server administrator gave you. Once trusted, it is saved in your known_hosts file.\n\n{finger}");
+            }
+            let mut q = Ask::new(&format!("Trust {host}?"), &words, vec![btn("cancel", "Cancel"), btn("trust", "Trust and Connect").primary()]).within("Unknown Server", "question").calm();
             q.code = lines.join("\n");
             ask(q).await.is_some_and(|a| a.button == "trust")
         })
@@ -85,11 +83,12 @@ impl Prompts for Questions {
                 () if lower.contains("password") => format!("Password for {host}"),
                 () => host.clone(),
             };
-            let mut q = Ask::new(&title, prompt.trim().trim_end_matches(':').trim(), vec![btn("cancel", "Cancel"), btn("ok", if store { "Unlock" } else { "Connect" }).primary()]);
+            let mut q = Ask::new(&title, prompt.trim().trim_end_matches(':').trim(), vec![btn("cancel", "Cancel"), btn("ok", if store { "Unlock" } else { "Connect" }).primary()]).within(&title, "");
             q.field = Some(Field { secret: true, ..Field::default() });
-            if can_remember {
-                let place = system().store();
-                q.tick = Some((if for_key { format!("Remember for this key in {place}") } else { format!("Remember in {place}") }, false));
+            let place = system().store();
+            if can_remember && !place.is_empty() {
+                let servers = if crate::qt() { " (all servers)" } else { "" };
+                q.tick = Some((if for_key { format!("Remember for this key in {place}{servers}") } else { format!("Remember in {place}") }, false));
             }
             ask(q).await.filter(|a| a.button == "ok").map(|a| (a.text, a.on))
         })
@@ -116,8 +115,13 @@ impl EditUi for Hands {
 
     fn ask_changed(&self, name: String, server: String) -> LocalFuture<Changed> {
         Box::pin(async move {
-            let text = "Someone changed the copy on the server after you opened it.";
-            let q = Ask::new(&format!("“{name}” Changed on {server}"), text, vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()]);
+            let text = if crate::qt() {
+                "Someone changed the server copy after you opened it. Overwrite it with your version, or replace your version with the server's?"
+            } else {
+                "Someone changed the copy on the server after you opened it."
+            };
+            let buttons = vec![btn("later", "Decide Later"), btn("server", "Use Server Version"), btn("mine", "Overwrite Server").danger()];
+            let q = Ask::new(&format!("“{name}” Changed on {server}"), text, buttons).within("File Changed on Server", "warning");
             match ask(q).await.map(|a| a.button).as_deref() {
                 Some("mine") => Changed::Overwrite,
                 Some("server") => Changed::UseServer,

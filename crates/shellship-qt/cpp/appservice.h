@@ -8,25 +8,29 @@
 #include <QStringList>
 #include <QVariantMap>
 
-class MainWindow;
-
 class AppService : public QDBusAbstractAdaptor {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Application")
 public:
     explicit AppService(QObject *parent);
-    void setWindow(MainWindow *window) { m_window = window; }
 
     // Own the name. False if another ShellShip has it: then `forward` hands it
     // the request (locations, or the connect action) and this process exits.
     static bool claim();
     static void forward(const QStringList &uris, bool connect);
 
+    // A notice of the desktop, in the place of the last one. A click on it shows the window.
+    void notify(const QString &text);
+
 public slots:
     void Activate(const QVariantMap &platformData);
     void Open(const QStringList &uris, const QVariantMap &platformData);
     void ActivateAction(const QString &name, const QVariantList &parameter, const QVariantMap &platformData);
 
+private slots:
+    // From the desktop.
+    void ActionInvoked(uint id, const QString &action);
+
 private:
-    MainWindow *m_window = nullptr;
+    uint m_shown = 0;
 };

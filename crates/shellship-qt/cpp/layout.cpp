@@ -4,15 +4,11 @@
 #include <QDialog>
 #include <QEvent>
 #include <QFontMetrics>
-#include <QFormLayout>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QLayout>
-#include <QPushButton>
 #include <QScreen>
 #include <QScrollBar>
-#include <QStyle>
 
 #include "bridge.h"
 
@@ -47,7 +43,7 @@ private:
         l->activate();
         const int wide = m_window->width();
         const int needed = l->hasHeightForWidth() ? l->totalHeightForWidth(wide) : l->totalSizeHint().height();
-        const int high = qMin(needed, shellship_window_highest(room(m_window).height()));
+        const int high = qMin(needed, bridge::layout_highest(room(m_window).height()));
         if (high == m_high)
             return;
         // A window that the user made higher stays so.
@@ -75,7 +71,7 @@ QLabel *label(const QString &text, QWidget *parent) {
 
 namespace ui {
 
-int unit() { return shellship_layout_unit(metrics().lineSpacing()); }
+int unit() { return bridge::layout_unit(metrics().lineSpacing()); }
 
 int chars(int count) { return metrics().horizontalAdvance(QLatin1Char('0')) * count; }
 
@@ -89,12 +85,8 @@ QRect atEnd(const QRect &line, int size, int before) {
     return QRect(line.right() + 1 - gap - size - before * (size + qMax(gap, 4)), line.top() + gap, size, size);
 }
 
-void size(QDialog *window, const char *name) {
-    const QFontMetrics m = metrics();
-    const QSize all = room(window);
-    int w = 0, h = 0;
-    shellship_window_size(name, m.horizontalAdvance(QLatin1Char('0')), m.lineSpacing(), all.width(), all.height(), &w, &h);
-    w = qMax(w, qMin(window->minimumSizeHint().width(), all.width()));
+void size(QDialog *window, int w, int h) {
+    w = qMax(w, qMin(window->minimumSizeHint().width(), room(window).width()));
     if (h == 0) {
         window->resize(w, 1);
         new Fitter(window);
@@ -136,8 +128,6 @@ QLabel *hint(const QString &text, QWidget *parent) {
     return l;
 }
 
-QLabel *intro(const QString &text, QWidget *parent) { return label(text, parent); }
-
 QLabel *problem(QWidget *parent) {
     QLabel *l = label(QString(), parent);
     QPalette p = l->palette();
@@ -157,12 +147,6 @@ QLabel *empty(const QString &text, QWidget *parent) {
     l->setAlignment(Qt::AlignCenter);
     l->setMargin(4 * unit());
     return l;
-}
-
-QPushButton *button(const char *icon, const QString &text, QWidget *parent) {
-    auto *b = new QPushButton(QIcon::fromTheme(QString::fromLatin1(icon)), text, parent);
-    b->setAutoDefault(false);
-    return b;
 }
 
 ScrollArea::ScrollArea(QWidget *parent) : QScrollArea(parent) {
@@ -212,43 +196,6 @@ ScrollArea *scrolled(QWidget *content, QWidget *parent) {
     auto *a = new ScrollArea(parent);
     a->setContent(content);
     return a;
-}
-
-QFormLayout *form() {
-    auto *f = new QFormLayout();
-    f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    return f;
-}
-
-QDialogButtonBox *answer(QDialog *window, const QString &action, QPushButton **ok, const char *icon) {
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Cancel, window);
-    QPushButton *b = box->addButton(action, QDialogButtonBox::AcceptRole);
-    if (icon)
-        b->setIcon(QIcon::fromTheme(QString::fromLatin1(icon)));
-    b->setDefault(true);
-    if (ok)
-        *ok = b;
-    QObject::connect(box, &QDialogButtonBox::accepted, window, &QDialog::accept);
-    QObject::connect(box, &QDialogButtonBox::rejected, window, &QDialog::reject);
-    return box;
-}
-
-QDialogButtonBox *closing(QDialog *window) {
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Close, window);
-    // Return in a field confirms the field; Escape closes.
-    box->button(QDialogButtonBox::Close)->setAutoDefault(false);
-    QObject::connect(box, &QDialogButtonBox::rejected, window, &QDialog::reject);
-    return box;
-}
-
-QHBoxLayout *bottom(std::initializer_list<QPushButton *> left, QWidget *end) {
-    auto *row = new QHBoxLayout();
-    for (QPushButton *b : left)
-        row->addWidget(b);
-    row->addStretch(1);
-    if (end)
-        row->addWidget(end);
-    return row;
 }
 
 } // namespace ui

@@ -139,5 +139,5 @@ fn take_dropped() {
         _ => POINTER.get(),
     };
     let scale = w.scale_factor();
-    user::drop_files(&files, (x as f32 / scale, y as f32 / scale));
+    user::drop_files(&files, (x as f32 / scale, y as f32 / scale), false);
 }

@@ -97,7 +97,7 @@ bool isLarge(const QWidget *w) { return w->windowState() & (Qt::WindowMaximized 
 QWidget *programIcon(QWidget *parent, bool besideTools) {
     auto *l = new QLabel(parent);
     l->setObjectName(QStringLiteral("program-icon"));
-    const int size = shellship_program_icon(besideTools, ui::icon(), ui::line());
+    const int size = bridge::program_icon(besideTools, ui::icon(), ui::line());
     l->setPixmap(parent->window()->windowIcon().pixmap(QSize(size, size), parent->devicePixelRatio()));
     l->setContentsMargins(ui::unit(), 0, ui::unit() / 2, 0);
     // The window is moved by it, as by the rest of the bar.
@@ -174,14 +174,14 @@ QWidget *WindowTop::buttons(bool left, QWidget *parent) {
         b->setFocusPolicy(Qt::NoFocus);
         if (c == QLatin1Char('I')) {
             b->setIcon(QIcon::fromTheme(QStringLiteral("window-minimize")));
-            b->setToolTip(tr("Minimize"));
+            b->setToolTip(word::MINIMIZE);
             connect(b, &QToolButton::clicked, m_window, &QWidget::showMinimized);
         } else if (c == QLatin1Char('A')) {
             m_zoom << b;
             connect(b, &QToolButton::clicked, this, [this] { isLarge(m_window) ? m_window->showNormal() : m_window->showMaximized(); });
         } else {
             b->setIcon(QIcon::fromTheme(QStringLiteral("window-close")));
-            b->setToolTip(tr("Close ShellShip"));
+            b->setToolTip(word::CLOSE_WINDOW);
             connect(b, &QToolButton::clicked, m_window, &QWidget::close);
         }
         b->setAccessibleName(b->toolTip());
@@ -247,7 +247,7 @@ void WindowTop::stateChanged() {
         if (!b)
             continue;
         b->setIcon(QIcon::fromTheme(large ? QStringLiteral("window-restore") : QStringLiteral("window-maximize")));
-        b->setToolTip(large ? tr("Restore") : tr("Maximize"));
+        b->setToolTip(large ? word::RESTORE : word::MAXIMIZE);
         b->setAccessibleName(b->toolTip());
     }
     for (QWidget *e : std::as_const(m_edges)) {

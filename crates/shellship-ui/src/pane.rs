@@ -38,13 +38,23 @@ fn text_size() -> f32 {
 const NAME: f32 = 16.0;
 
 fn usual_width(id: &str) -> f32 {
-    app().screen().metrics().character * match id {
+    app().screen().metrics().letter * match id {
         "octal" => 8.0,
         "extension" => 10.0,
         "size" | "owner" | "group" | "tags" => 11.0,
         "permissions" => 13.0,
         "owner-group" => 17.0,
         _ => 20.0,
+    }
+}
+
+/// The icons make the height of a row where the toolkit's own style draws the lists.
+fn icon_size(d: settings::Density) -> f32 {
+    match d {
+        _ if !crate::qt() => 16.0,
+        settings::Density::Compact => 16.0,
+        settings::Density::Regular => 22.0,
+        settings::Density::Large => 32.0,
     }
 }
 
@@ -67,10 +77,15 @@ impl Pane {
         self.open_as(Look::default(), loc)
     }
 
-    /// Beside the present one.
+    /// Where a new one comes: beside the present one, in Qt's bar the last.
+    fn next(&self) -> usize {
+        let count = self.tabs.borrow().len();
+        if crate::qt() { count } else { count.min(self.at.get() + 1) }
+    }
+
     pub fn open_as(&self, look: Look, loc: Location) -> Rc<Tab> {
         let tab = Tab::new(loc, look);
-        let at = if self.tabs.borrow().is_empty() { 0 } else { self.at.get() + 1 };
+        let at = self.next();
         self.tabs.borrow_mut().insert(at, tab.clone());
         self.select(at);
         tab
@@ -96,7 +111,7 @@ impl Pane {
         self.select(at);
     }
 
-    /// A tab goes to another pane, beside the one in front. The only one stays here as well.
+    /// A tab goes to another pane. The only one stays here as well.
     pub fn give(&self, n: usize, to: &Pane) {
         let Some(tab) = self.tabs.borrow().get(n).cloned() else { return };
         if self.tabs.borrow().len() == 1 {
@@ -105,7 +120,7 @@ impl Pane {
             self.tabs.borrow_mut().remove(n);
             let at = self.at.get();
             self.select(if at > n || at == self.tabs.borrow().len() { at - 1 } else { at });
-            let at = to.at.get() + 1;
+            let at = to.next();
             to.tabs.borrow_mut().insert(at, tab);
             to.select(at);
         }
@@ -226,7 +241,7 @@ impl Pane {
             let width = now.unwrap_or_else(|| widths.get(&id).map_or_else(|| usual_width(&id) * (text_size() / 13.0).max(1.0), |w| *w as f32)).max(arrange::COLUMN_LEAST as f32);
             // Those at the end give way first.
             if id != "name" {
-                if left - width < NAME * m.character {
+                if left - width < NAME * m.letter {
                     break;
                 }
                 left -= width;
@@ -239,6 +254,7 @@ impl Pane {
                 sort: if view.sort != id { Sort::None } else if view.descending { Sort::Down } else { Sort::Up },
                 width: if id == "name" { 0.0 } else { width },
                 id,
+                ..draw::Column::blank()
             });
         }
         tab.name_width.set(left.max(80.0));
@@ -267,7 +283,12 @@ impl Pane {
             let look = t.look().at(&loc);
             draw::Tab {
                 title: look.title(&loc),
-                icon: look.picture(&loc),
+                // Qt's desktop has a picture of a computer and of a server; a colour is only for the own ones.
+                icon: match loc.server() {
+                    _ if !crate::qt() || !look.icon.is_empty() || !look.colour.is_empty() => look.picture(&loc),
+                    Some(_) => "network-server".into(),
+                    None => "computer-symbolic".into(),
+                },
                 tip: loc.display(),
                 pinned: look.pinned,
                 colour: look.rgb().and_then(Colour::parse),
@@ -277,7 +298,12 @@ impl Pane {
         });
         let crumbs = loc.crumbs();
         let last = crumbs.len().saturating_sub(1);
-        let crumbs = crumbs.into_iter().enumerate().map(|(i, (text, to))| draw::Crumb { text, tip: to.display(), last: i == last });
+        let crumbs = crumbs.into_iter().enumerate().map(|(i, (text, to))| draw::Crumb {
+            // The login folder of a server has no path before it answers; the tab has the server's name.
+            text: if crate::qt() && to.path_string().is_empty() { "~".into() } else { text }, 
+            tip: to.display(),
+            last: i == last,
+        });
         let (state, message) = match &*t.state.borrow() {
             State::List => (PaneState::List, String::new()),
             State::Loading => (PaneState::Loading, String::new()),
@@ -291,7 +317,7 @@ impl Pane {
             active,
             mode: ViewMode::of(&view.mode),
             row_height: view.density.height_for(text_size()),
-            icon_size: 16.0,
+            icon_size: icon_size(view.density),
             zebra: settings::peek(|s| s.zebra),
             status_bar: settings::peek(|s| s.status_bar),
             name_width: t.name_width.get(),

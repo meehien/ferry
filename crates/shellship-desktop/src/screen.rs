@@ -228,7 +228,7 @@ impl Screen for Window {
         }
     }
 
-    fn attention(&self) {
+    fn attention(&self, _text: &str) {
         self.ui.window().with_winit_window(|w| {
             if !w.has_focus() {
                 w.request_user_attention(Some(UserAttentionType::Informational));
@@ -243,7 +243,7 @@ impl Screen for Window {
 
     fn metrics(&self) -> Metrics {
         // The bar of a list lies over its right side.
-        Metrics { character: 7.0, line: 18.0, unit: 6.0, bar: 14.0, head: 24.0, tile: 116.0, title: self.ui.get_title_height() }
+        Metrics { character: 7.0, line: 18.0, letter: 7.0, unit: 6.0, bar: 14.0, head: 24.0, tile: 116.0, title: self.ui.get_title_height() }
     }
     fn room(&self) -> (f32, f32) {
         let w = self.ui.window();
@@ -396,6 +396,8 @@ fn row(old: Option<&ui::Row>, r: &draw::Row) -> ui::Row {
         RowKind::Cells => "cells",
         RowKind::Signs => "signs",
         RowKind::Note => "note",
+        // Only Qt's version has these.
+        RowKind::List | RowKind::Chips => "",
     };
     // Another field has models of its own.
     let old = old.filter(|o| o.id == r.id.as_str() && o.kind == kind);

@@ -31,6 +31,7 @@ pub mod system;
 pub mod user;
 pub mod words;
 
+pub use act::all as actions;
 pub use screen::{Metrics, Screen};
 pub use shellship_model::exec::Executor;
 pub use shellship_model::options::FrontEnd as Front;
@@ -44,6 +45,10 @@ static FRONT: std::sync::OnceLock<Front> = std::sync::OnceLock::new();
 #[must_use]
 pub fn front() -> Front {
     FRONT.get().copied().unwrap_or(Front::Desktop)
+}
+
+pub(crate) fn qt() -> bool {
+    front() == Front::Qt
 }
 
 /// The program was started by ssh to ask for a password: answer, and end with this code. Call it before all others.
@@ -63,6 +68,9 @@ pub fn become_portable() {
 pub fn start(screen: Rc<dyn Screen>, system: &'static dyn System, front: Front, executor: impl Executor + 'static, open: impl IntoIterator<Item = OsString>) {
     // The second window of a test is of the same version.
     let _ = FRONT.set(front);
+    if qt() {
+        theme::for_qt();
+    }
     system::install(system);
     shellship_model::exec::install(executor);
     shellship_model::platform::install(host::Desk);
@@ -74,6 +82,11 @@ pub fn start(screen: Rc<dyn Screen>, system: &'static dyn System, front: Front, 
     });
     a.open(open.into_iter().filter_map(|o| place(&o)).collect());
     a.render();
+}
+
+/// What the program was called for while it runs already.
+pub fn open(open: impl IntoIterator<Item = OsString>) {
+    app().open(open.into_iter().filter_map(|o| place(&o)).collect());
 }
 
 fn place(text: &OsString) -> Option<Location> {

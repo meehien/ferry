@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use shellship_model::options::{self, Shape};
+use shellship_model::theme;
 
 use crate::app::{SHEETS, app};
-use crate::draw::{self, BtnKind, Colour, Column};
+use crate::draw::{self, BtnKind, Colour, Column, Form, Stand};
 use crate::menu::Item;
 use crate::rows::Rows;
 
@@ -39,6 +40,12 @@ pub struct Row {
     pub part: usize,
     /// The rows with the same word can be put into another order.
     pub among: String,
+    /// The least and the most that a number can be, and the step.
+    pub range: (u32, u32, u32),
+    /// Every letter is as wide as the others.
+    pub mono: bool,
+    /// Of a list.
+    pub lines: Vec<Line>,
 }
 
 impl Row {
@@ -64,6 +71,9 @@ impl Row {
             buttons: Vec::new(),
             part: 0,
             among: none(),
+            range: (0, 0, 0),
+            mono: false,
+            lines: Vec::new(),
         }
     }
     #[must_use]
@@ -124,7 +134,8 @@ impl Row {
         match &r.kind {
             Shape::Switch => row.on = r.value == "true",
             Shape::Choice(all) => row.choices = all.clone(),
-            Shape::Number { unit, zero, .. } => {
+            Shape::Number { unit, zero, min, max, step } => {
+                row.range = (*min, *max, *step);
                 row.unit = unit.clone();
                 if r.value == "0" && !zero.is_empty() {
                     (row.value, row.hint, row.unit) = (String::new(), zero.clone(), String::new());
@@ -137,7 +148,17 @@ impl Row {
                 }
             }
             Shape::File { hint, .. } => row.hint = hint.clone(),
-            Shape::Colour => row.hint = "#rrggbb".into(),
+            Shape::Colour => {
+                row.hint = "#rrggbb".into();
+                if crate::qt() {
+                    let own = r.id.strip_prefix("colour:");
+                    row.choices = theme::choices(own.unwrap_or("accent"));
+                    // Those of a theme always have a colour.
+                    if own.is_none() {
+                        row.choices.insert(0, (String::new(), "The desktop’s".into()));
+                    }
+                }
+            }
             Shape::Icon { usual } => {
                 let own = shellship_model::signs::label(&r.value);
                 row.hint = own.unwrap_or("Default").into();
@@ -197,6 +218,25 @@ impl Btn {
         self.icon = icon.into();
         self
     }
+    /// Qt's buttons have pictures beside their words, by the names that all desktops know.
+    #[must_use]
+    pub(crate) fn pictured(self, icon: &str) -> Btn {
+        if crate::qt() { self.icon(icon) } else { self }
+    }
+    /// The same for one that is only a picture elsewhere: Qt's says what the others have as a tip.
+    #[must_use]
+    pub(crate) fn worded(mut self, icon: &str) -> Btn {
+        if crate::qt() {
+            self.label = std::mem::take(&mut self.tip);
+        }
+        self.pictured(icon)
+    }
+    /// A menu opens under it.
+    #[must_use]
+    pub(crate) fn opens(mut self) -> Btn {
+        self.opens = true;
+        self
+    }
     #[must_use]
     pub(crate) fn primary(mut self) -> Btn {
         self.kind = BtnKind::Primary;
@@ -209,13 +249,15 @@ impl Btn {
     }
 }
 
-/// A column of a table: its part of the width.
+/// A column of a table: its part of the width; 0: what its texts need, where the toolkit can tell.
 #[derive(Clone, Debug, Default)]
 pub struct Col {
     pub title: String,
     pub part: f32,
     pub right: bool,
     pub mono: bool,
+    /// The picture of a line stands here and not in the first column.
+    pub icon: bool,
 }
 
 #[must_use]
@@ -237,20 +279,32 @@ pub struct View {
     pub side_width: f32,
     /// Low rows, with others below them.
     pub side_tree: bool,
+    /// They are a row of tabs above the rest.
+    pub tabs: bool,
     pub side_find: Find,
     pub side_buttons: Vec<Btn>,
     pub rows: Vec<Row>,
+    /// Under a table.
+    pub below: Vec<Row>,
+    /// None: as rows.
+    pub form: Option<Form>,
     pub halves: bool,
     /// The rows have a default to go back to.
     pub resets: bool,
     pub find: Find,
     pub columns: Vec<Col>,
     pub count: usize,
+    /// Said in place of the lines when there are none, or of all else; with `icon` its first line is a name.
+    pub empty: String,
+    /// The lines are one text that grows.
+    pub log: bool,
+    /// Every other line has another colour.
+    pub zebra: bool,
     /// The lines have details below them.
     pub tall: bool,
     pub text: Option<String>,
     pub mono: bool,
-    pub icon: &'static str,
+    pub icon: String,
     pub picture: Option<PathBuf>,
     pub status: String,
     pub bad: bool,
@@ -268,6 +322,10 @@ pub trait Sheet {
     fn view(&self) -> View;
     fn line(&self, _n: usize) -> Line {
         Line::blank()
+    }
+    /// The main window stays in use.
+    fn beside(&self) -> bool {
+        false
     }
     /// More than one line can be selected.
     fn many(&self) -> bool {
@@ -468,13 +526,17 @@ impl Open {
         let table = !v.columns.is_empty();
         let (all, there) = (v.columns.iter().map(|c| c.part).sum::<f32>().max(0.001), inner - 2.0 - m.bar);
         self.selected.borrow_mut().retain(|n| *n < v.count);
-        if table {
+        if table || v.log {
             self.lines.refresh(v.count);
         }
         self.count.set(v.count);
         let find = |f: Find| f.map(|(hint, text)| draw::Find { hint, text });
         let focus = self.focus.borrow();
         let s = Rc::new(draw::Sheet {
+            stand: stand(self.sheet.size(), &v),
+            beside: self.sheet.beside(),
+            log: v.log,
+            tabs: v.tabs,
             id: self.id.to_string(),
             title: v.title,
             width,
@@ -487,17 +549,21 @@ impl Open {
             side_buttons: v.side_buttons,
             heading: v.heading,
             rows: v.rows.into_iter().map(|r| row(r, recording.as_deref())).collect(),
+            below: v.below.into_iter().map(|r| row(r, None)).collect(),
+            form: v.form.unwrap_or(Form::Rows),
             halves: v.halves,
             find: find(v.find),
             heads: v.columns.iter().any(|c| !c.title.is_empty()),
-            columns: v.columns.into_iter().map(|c| Column { title: c.title, width: (there * c.part / all).floor(), right: c.right, mono: c.mono, ..Column::blank() }).collect(),
+            columns: v.columns.into_iter().map(|c| Column { title: c.title, width: (there * c.part / all).floor(), right: c.right, mono: c.mono, icon: c.icon, ..Column::blank() }).collect(),
+            empty: if v.count == 0 { v.empty } else { String::new() },
             lines: self.lines.clone(),
             line_height: if v.tall { 40.0 } else { 26.0 },
+            zebra: v.zebra,
             table,
             resets: v.resets,
             text: v.text,
             mono: v.mono,
-            icon: v.icon.into(),
+            icon: v.icon,
             picture: v.picture,
             status: v.status,
             bad: v.bad,
@@ -520,7 +586,14 @@ impl Open {
 }
 
 fn row(r: Row, recording: Option<&str>) -> draw::Row {
-    let choice = r.choices.iter().find(|(v, _)| *v == r.value).map_or(&r.value, |(_, l)| l).clone();
+    let colours = if r.kind == RowKind::Colour { r.choices.iter().map(|(v, _)| Colour::parse(v).unwrap_or(Colour { r: 0, g: 0, b: 0, a: 0 })).collect() } else { Vec::new() };
+    // Command lines are long.
+    let wide = r.kind == RowKind::Example || r.id.ends_with("command") || r.id == "editor" || r.id == "leave-out";
+    let choice = match r.choices.iter().find(|(v, _)| *v == r.value) {
+        Some((_, label)) => label.clone(),
+        None if r.kind == RowKind::Colour && crate::qt() => format!("Custom ({})", r.value),
+        None => r.value.clone(),
+    };
     draw::Row {
         choice,
         choices: r.choices.into_iter().map(|(_, l)| l).collect(),
@@ -540,8 +613,24 @@ fn row(r: Row, recording: Option<&str>) -> draw::Row {
         unit: r.unit,
         part: r.part,
         among: r.among,
+        range: r.range,
+        mono: r.mono,
+        colours,
+        wide,
         cells: r.cells,
         buttons: r.buttons,
+        lines: r.lines,
+    }
+}
+
+fn stand(size: &str, v: &View) -> Stand {
+    match size {
+        "quick-open" => Stand::Palette,
+        "answer" if v.icon == "shellship" => Stand::About,
+        "answer" => Stand::Question,
+        "form" | "command" | "tool-form" | "tool-list" | "sync" | "saved" => Stand::Task,
+        "preview" | "errors" | "checksums" | "checksums-two" | "info" | "shortcuts" | "server" => Stand::Reader,
+        _ => Stand::Page,
     }
 }
 
@@ -550,24 +639,41 @@ fn row(r: Row, recording: Option<&str>) -> draw::Row {
 pub struct Stack {
     open: RefCell<Vec<Rc<Open>>>,
     next: Cell<u64>,
+    /// The one that has the keyboard, where they are windows of their own.
+    front: Cell<u64>,
 }
 
 impl Stack {
     pub fn open(&self, sheet: Rc<dyn Sheet>) -> Rc<Open> {
         self.next.set(self.next.get() + 1);
         let o = Open::new(self.next.get(), sheet);
+        self.front.set(o.id);
         self.open.borrow_mut().push(o.clone());
         app().screen().close_menus();
         app().change(SHEETS);
         o
     }
 
+    /// The one in use: the last one that keeps the main window from being used, or one beside it that has the keyboard.
     pub fn top(&self) -> Option<Rc<Open>> {
-        self.open.borrow().last().cloned()
+        let open = self.open.borrow();
+        let beside = open.iter().find(|o| o.id == self.front.get() && o.sheet.beside());
+        beside.or_else(|| open.iter().rfind(|o| !o.sheet.beside())).cloned()
     }
 
+    /// The main window can be used.
     pub fn is_empty(&self) -> bool {
-        self.open.borrow().is_empty()
+        self.open.borrow().iter().all(|o| o.sheet.beside())
+    }
+
+    /// The window that has the keyboard now; "": the main one.
+    pub fn front(&self, id: &str) {
+        self.front.set(id.parse().unwrap_or(0));
+    }
+
+    /// The first one of this kind and size.
+    pub fn sized(&self, size: &str) -> Option<Rc<Open>> {
+        self.open.borrow().iter().find(|o| o.sheet.size() == size).cloned()
     }
 
     /// The one that shows `sheet`.

@@ -13,8 +13,11 @@ use crate::sheet::{At, Sheet, View, btn};
 
 pub fn done(ended: &Ended) {
     if !ended.text.is_empty() {
-        app().toast(&ended.text);
-        app().screen().attention();
+        // Qt says it only in a notice of the desktop.
+        if !crate::qt() {
+            app().toast(&ended.text);
+        }
+        app().screen().attention(&ended.text);
     }
     if ended.then == Then::Disconnect {
         conn::online().iter().for_each(|s| app().disconnect(s));
@@ -61,7 +64,12 @@ impl Sheet for Countdown {
     }
     fn view(&self) -> View {
         let (title, text, now) = self.then.question(self.left.get());
-        View { title, text: Some(text), right: vec![btn("cancel", "Cancel"), btn("now", now).danger()], ..View::default() }
+        let (cancel, now) = (btn("cancel", "Cancel"), btn("now", now));
+        if crate::qt() {
+            // As its other questions: in a window with a name, and Return changes nothing.
+            return View { title: shellship_model::about::NAME.into(), heading: title, text: Some(text), icon: "question".into(), right: vec![cancel.primary(), now], ..View::default() };
+        }
+        View { title, text: Some(text), right: vec![cancel, now.danger()], ..View::default() }
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         if id == "now" { self.go() } else { app().sheets.close_this(&self) }

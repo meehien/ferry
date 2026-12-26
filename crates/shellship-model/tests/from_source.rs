@@ -1,6 +1,6 @@
 //! What can be said about all front ends from their source alone, without starting one (docs/testing.md).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn crates() -> PathBuf {
@@ -112,61 +112,16 @@ fn texts_and_code_are_told_apart() {
     assert!(p.code.contains("&'a str") && !p.code.contains("three"));
 }
 
-/// How many arguments a function has, from the text between its brackets.
-fn arguments(list: &str) -> usize {
-    let list = list.trim().trim_end_matches(',');
-    if list.is_empty() || list == "void" {
-        return 0;
-    }
-    let mut depth = 0;
-    1 + list
-        .chars()
-        .filter(|c| {
-            depth += match c {
-                '(' | '<' | '[' => 1,
-                ')' | '>' | ']' => -1,
-                _ => 0,
-            };
-            *c == ',' && depth == 0
-        })
-        .count()
-}
-
-/// Name and number of arguments of every `shellship_…(…)` that begins with `before`.
-fn functions(code: &str, before: &str) -> BTreeMap<String, usize> {
-    let code = code.replace("->", "  ");
-    let mut out = BTreeMap::new();
-    for (i, _) in code.match_indices(before) {
-        let rest = &code[i + before.len() - "shellship_".len()..];
-        let Some(open) = rest.find('(').filter(|o| rest[..*o].chars().all(|c| c.is_alphanumeric() || c == '_')) else { continue };
-        let mut depth = 0;
-        let end = rest[open..].find(|c| {
-            depth += i32::from(c == '(') - i32::from(c == ')');
-            depth == 0
-        });
-        out.insert(rest[..open].into(), arguments(&rest[open + 1..open + end.unwrap()]));
-    }
-    out
-}
-
-/// The Qt front end is C++ and Rust, and no compiler sees both sides of what they call.
+/// The header that C++ reads is made from the Rust code, so that both sides are the same. A function of it that nobody
+/// calls is left over.
 #[test]
-fn both_sides_of_the_bridge_are_the_same() {
+fn all_of_the_bridge_is_used() {
     let rust: String = files("shellship-qt/src", &["rs"]).iter().map(|(_, t)| parts(t).code).collect();
-    let header = parts(&std::fs::read_to_string(crates().join("shellship-qt/cpp/bridge.h")).unwrap()).code;
-    let (rust, cpp) = (functions(&rust, "extern \"\" fn shellship_"), functions(&header, "shellship_"));
-    assert!(rust.len() > 250, "only {} functions", rust.len());
-    let used: String = files("shellship-qt/cpp", &["cpp", "h"]).iter().filter(|(n, _)| !n.ends_with("bridge.h")).map(|(_, t)| parts(t).code).collect();
-    let mut faults = Vec::new();
-    for name in rust.keys().chain(cpp.keys()).collect::<BTreeSet<_>>() {
-        match (rust.get(name), cpp.get(name)) {
-            (Some(_), None) => faults.push(format!("{name} is not in bridge.h")),
-            (None, Some(_)) => faults.push(format!("{name} is not in the Rust code")),
-            (Some(a), Some(b)) if a != b => faults.push(format!("{name} has {a} arguments in Rust and {b} in bridge.h")),
-            _ if !used.contains(name.as_str()) => faults.push(format!("{name} is never called")),
-            _ => {}
-        }
-    }
+    let cpp: String = files("shellship-qt/cpp", &["cpp", "h"]).iter().map(|(_, t)| parts(t).code).collect();
+    let names: Vec<&str> = rust.split("pub extern \"\" fn ").skip(1).map(|f| f.split('(').next().unwrap()).collect();
+    assert!(names.len() > 80, "only {} functions", names.len());
+    let called: BTreeSet<&str> = cpp.split("bridge::").skip(1).map(|c| c.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap()).collect();
+    let faults: Vec<String> = names.iter().filter(|n| !called.contains(**n)).map(|n| format!("{n} is never called")).collect();
     report("The bridge between C++ and Rust", &faults);
 }
 

@@ -21,6 +21,8 @@ else()
     set(SHELLSHIP_TARGET_DIR "${SHELLSHIP_WORKSPACE}/target")
 endif()
 set(SHELLSHIP_RUST_LIB "${SHELLSHIP_TARGET_DIR}/release/libshellship_qt.a")
+# What both halves know of each other, written by cbindgen from src/bridge.rs.
+set(SHELLSHIP_BRIDGE "${SHELLSHIP_TARGET_DIR}/release/include/bridge.h")
 
 # Always run cargo: it knows when nothing changed. Packagers pass e.g.
 # -DSHELLSHIP_CARGO_ARGS=--frozen.
@@ -29,10 +31,13 @@ separate_arguments(SHELLSHIP_CARGO_ARGS_LIST UNIX_COMMAND "${SHELLSHIP_CARGO_ARG
 add_custom_target(shellship_rust
     COMMAND cargo build --release ${SHELLSHIP_CARGO_ARGS_LIST} -p shellship-qt
     WORKING_DIRECTORY "${SHELLSHIP_WORKSPACE}"
-    BYPRODUCTS "${SHELLSHIP_RUST_LIB}"
+    BYPRODUCTS "${SHELLSHIP_RUST_LIB}" "${SHELLSHIP_BRIDGE}"
     USES_TERMINAL)
 
-add_executable(shellship-qt main.cpp appservice.cpp hub.cpp dialogs.cpp keyswindow.cpp mainwindow.cpp windowtop.cpp messagebox.cpp commands.cpp logwindow.cpp checksums.cpp toolwindow.cpp afterwards.cpp pane.cpp tabview.cpp filemodel.cpp prompts.cpp keyring.cpp transfers.cpp sidebar.cpp buttonmenu.cpp quickopen.cpp settingsdialog.cpp optionrow.cpp connectionwindow.cpp toolbar.cpp viewoptions.cpp style.cpp look.cpp layout.cpp)
+add_executable(shellship-qt main.cpp appservice.cpp desktop.cpp keyring.cpp window.cpp windowtop.cpp toolbar.cpp buttonmenu.cpp pane.cpp rows.cpp sidebar.cpp bottom.cpp sheet.cpp formrow.cpp chips.cpp style.cpp look.cpp layout.cpp)
+target_include_directories(shellship-qt PRIVATE "${SHELLSHIP_TARGET_DIR}/release/include")
+# A kind of row, button or place that is not drawn does not compile.
+target_compile_options(shellship-qt PRIVATE -Werror=switch -Werror=return-type)
 # Its own icon, for a program that is not installed.
 qt_add_resources(shellship-qt icon PREFIX "/" BASE "${SHELLSHIP_WORKSPACE}/packaging/icons" FILES "${SHELLSHIP_WORKSPACE}/packaging/icons/io.github.meehien.ShellShip.svg")
 add_dependencies(shellship-qt shellship_rust)

@@ -3,7 +3,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
+use shellship_model::exec::after;
 use tokio::sync::oneshot;
 
 use crate::app::{SHEETS, app};
@@ -28,6 +30,14 @@ pub struct Ask {
     /// To be read letter by letter and copied.
     pub code: String,
     pub icon: &'static str,
+    /// What its window is called where a question has one of its own; the title is said in it. None: the title is that name.
+    window: Option<String>,
+    /// There: the title is said like the rest.
+    short: bool,
+    /// There: Return gives the answer that changes nothing.
+    calm: bool,
+    /// There: it keeps nobody from what the text asks for, and goes by itself.
+    passes: bool,
     pub field: Option<Field>,
     pub tick: Option<(String, bool)>,
     /// The one that Enter presses is "primary" or "danger".
@@ -37,7 +47,32 @@ pub struct Ask {
 impl Ask {
     #[must_use]
     pub fn new(title: &str, text: &str, buttons: Vec<Btn>) -> Ask {
-        Ask { title: title.into(), text: text.into(), code: String::new(), icon: "", field: None, tick: None, buttons }
+        Ask { title: title.into(), text: text.into(), code: String::new(), icon: "", window: None, short: false, calm: false, passes: false, field: None, tick: None, buttons }
+    }
+
+    /// Qt has questions in windows of their own, with a name and a picture.
+    #[must_use]
+    pub fn within(mut self, window: &str, icon: &'static str) -> Ask {
+        if crate::qt() {
+            (self.window, self.icon) = (Some(window.into()), icon);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn short(mut self) -> Ask {
+        self.short = self.window.is_some();
+        self
+    }
+    #[must_use]
+    pub fn passing(mut self) -> Ask {
+        self.passes = self.window.is_some();
+        self
+    }
+    #[must_use]
+    pub fn calm(mut self) -> Ask {
+        self.calm = self.window.is_some();
+        self
     }
 }
 
@@ -56,6 +91,10 @@ struct Question {
 impl Sheet for Question {
     fn size(&self) -> &'static str {
         "answer"
+    }
+
+    fn beside(&self) -> bool {
+        self.ask.borrow().passes
     }
 
     fn view(&self) -> View {
@@ -78,14 +117,22 @@ impl Sheet for Question {
             rows.push(Row::new(RowKind::Tick, "tick", label).on(*on));
         }
         let strong = |b: &Btn| matches!(b.kind, BtnKind::Primary | BtnKind::Danger);
+        let (title, heading, text) = match &q.window {
+            None => (q.title.clone(), String::new(), q.text.clone()),
+            // The name of the window need not be said again.
+            Some(w) if q.short => (w.clone(), String::new(), if *w == q.title { q.text.clone() } else { format!("{}\n\n{}", q.title, q.text).trim().to_string() }),
+            Some(w) => (w.clone(), q.title.clone(), q.text.clone()),
+        };
+        let usual = |(n, b): (usize, &Btn)| if n == 0 && q.calm { b.clone().primary() } else { b.clone().when(b.enabled && (good || !strong(b))) };
         View {
-            title: q.title.clone(),
-            text: Some(q.text.clone()).filter(|t| !t.is_empty()),
-            icon: q.icon,
+            title,
+            heading,
+            text: Some(text).filter(|t| !t.is_empty()),
+            icon: q.icon.into(),
             rows,
             bad: problem.is_some(),
             status: problem.unwrap_or_default(),
-            right: q.buttons.iter().map(|b| b.clone().when(b.enabled && (good || !strong(b)))).collect(),
+            right: q.buttons.iter().enumerate().map(usual).collect(),
             ..View::default()
         }
     }
@@ -128,8 +175,12 @@ impl Sheet for Question {
 /// None: it was closed.
 pub async fn ask(q: Ask) -> Option<Answer> {
     let (tell, hear) = oneshot::channel();
-    let focus = q.field.is_some();
+    let (focus, passes) = (q.field.is_some(), q.passes);
     let sheet = Rc::new(Question { ask: RefCell::new(q), tell: RefCell::new(Some(tell)) });
+    if passes {
+        let gone = Rc::downgrade(&sheet);
+        after(Duration::from_secs(20), move || if let Some(s) = gone.upgrade() { app().sheets.close_this(&s) });
+    }
     let open = app().sheets.open(sheet);
     if focus {
         open.focus("text");
@@ -138,13 +189,34 @@ pub async fn ask(q: Ask) -> Option<Answer> {
     hear.await.ok()
 }
 
-/// Yes or no.
-pub async fn sure(title: &str, text: &str, yes: Btn) -> bool {
+/// Yes or no. `window` and `icon`: see [`Ask::within`].
+pub async fn sure((window, icon): (&str, &'static str), title: &str, text: &str, yes: Btn) -> bool {
     let id = yes.id.to_string();
     // A question that needs no more words is the text itself.
-    let (title, text) = if text.is_empty() { (yes.label.to_string(), title) } else { (title.to_string(), text) };
-    let title = title.as_str();
-    ask(Ask::new(title, text, vec![btn("cancel", "Cancel"), yes])).await.is_some_and(|a| a.button == id)
+    let (title, text) = if text.is_empty() && !crate::qt() { (yes.label.to_string(), title) } else { (title.to_string(), text) };
+    ask(Ask::new(&title, text, vec![btn("cancel", "Cancel"), yes]).within(window, icon).short().calm()).await.is_some_and(|a| a.button == id)
+}
+
+impl Btn {
+    /// Qt's version answers a short question with "Yes".
+    #[must_use]
+    pub(crate) fn or_yes(mut self) -> Btn {
+        if crate::qt() {
+            self.label = "Yes".into();
+        }
+        self
+    }
+}
+
+/// Something did not work: Qt's version says it in a window, the others in passing.
+pub fn failed(what: &str, why: &str) {
+    if !crate::qt() {
+        return app().toast(why);
+    }
+    let q = Ask::new(why, "", vec![btn("ok", "OK").primary()]).within(what, "warning").short();
+    shellship_model::exec::spawn_local(async move {
+        ask(q).await;
+    });
 }
 
 /// A text to be read, with the way out.

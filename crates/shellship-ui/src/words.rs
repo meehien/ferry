@@ -2,7 +2,11 @@
 //! values of [`draw`](crate::draw). A version has no words of its own (tests/architecture.rs).
 
 macro_rules! words {
-    ($($(#[$doc:meta])* $name:ident = $text:literal;)*) => {$($(#[$doc])* pub const $name: &str = $text;)*};
+    ($($(#[$doc:meta])* $name:ident = $text:literal;)*) => {
+        $($(#[$doc])* pub const $name: &str = $text;)*
+        /// With their names, for the header of a version that is not in Rust.
+        pub const ALL: &[(&str, &str)] = &[$((stringify!($name), $text)),*];
+    };
 }
 
 words! {
@@ -51,4 +55,28 @@ words! {
     WINDOW = "Window";
     ZOOM = "Zoom";
     FULL_SCREEN = "Enter Full Screen";
+
+    // ---- the Qt version
+    LOADING = "Loading…";
+    FILTER_HINT = "Text in the name, or a pattern like *.log";
+    SHOW_EVERYTHING = "Show everything again (Escape)";
+    EDIT_FAVORITE = "Edit Favorite";
+    REMOVE_FAVORITE = "Remove from Favorites";
+    PIN = "Pin";
+    UNPIN = "Unpin";
+    RESET = "Reset to the default";
+    CUSTOM_COLOR = "Custom…";
+    NO_SHORTCUT = "No shortcut";
+    PRESS_SHORTCUT = "Press shortcut";
+    /// Of a connection in the list of all.
+    CONNECTED = "Connected";
+    PINNED = "Pinned to the menu";
+    /// The device with the whole system
+    FILE_SYSTEM = "File System";
+    /// The kind of a file that the desktop does not know
+    DOCUMENT = "Document";
+    /// In a notice of the desktop
+    SHOW_WINDOW = "Show ShellShip";
+    /// Where passwords are kept, as in "Remember in the keyring".
+    PASSWORD_STORE = "the keyring";
 }

@@ -1,5 +1,5 @@
-//! shellship_model's executor on Qt's event loop: a small single-threaded task
-//! set polled from `shellship_poll`, and timers through the host's QTimer.
+//! The executor of shellship_ui on Qt's event loop: a small single-threaded task
+//! set polled from `poll_tasks`, and timers through the host's QTimer.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
-use shellship_model::exec::{Executor, LocalFuture};
+use shellship_ui::Executor;
+use shellship_ui::system::LocalFuture;
 
-use crate::ffi::host;
+use crate::host;
 
 thread_local! {
-    static TASKS: RefCell<HashMap<u64, LocalFuture>> = RefCell::new(HashMap::new());
+    static TASKS: RefCell<HashMap<u64, LocalFuture<()>>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(1) };
     static TIMERS: RefCell<HashMap<u64, Timer>> = RefCell::new(HashMap::new());
 }
@@ -52,7 +53,7 @@ fn ms(d: Duration) -> u32 {
 pub struct QtLoop;
 
 impl Executor for QtLoop {
-    fn spawn_local(&self, f: LocalFuture) {
+    fn spawn_local(&self, f: LocalFuture<()>) {
         let id = next_id();
         TASKS.with(|t| t.borrow_mut().insert(id, f));
         Arc::new(TaskWaker(id)).wake_by_ref();
@@ -72,7 +73,7 @@ impl Executor for QtLoop {
 /// Poll the tasks that were woken. One round per call: a task that wakes
 /// itself again is polled on the next call, so Qt keeps processing events.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_poll() {
+pub extern "C" fn poll_tasks() {
     let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(|e| e.into_inner()));
     for id in ready {
         // Not borrowed while polling: the task may spawn others.
@@ -86,7 +87,7 @@ pub extern "C" fn shellship_poll() {
 
 /// A timer the host started with `timer(id, ms)` is due.
 #[unsafe(no_mangle)]
-pub extern "C" fn shellship_timer_fired(id: u64) {
+pub extern "C" fn timer_fired(id: u64) {
     let Some(t) = TIMERS.with(|t| t.borrow_mut().remove(&id)) else { return };
     match t {
         Timer::Once(f) => f(),

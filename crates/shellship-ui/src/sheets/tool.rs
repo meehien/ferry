@@ -7,6 +7,7 @@ use std::rc::Rc;
 use shellship_model::edit::With;
 use shellship_model::exec::spawn_local;
 use shellship_model::options::Shape;
+use shellship_model::settings;
 use shellship_model::tool::{Mark, News, Tell, Tool};
 
 use crate::app::{JOBS, SHEETS, app};
@@ -127,6 +128,7 @@ impl Sheet for Window {
             halves: t.halves(),
             columns: t.columns().into_iter().map(|c| col(c, 1.0)).collect(),
             count: t.count(),
+            zebra: crate::qt() && settings::peek(|s| s.zebra),
             status: t.status(),
             left: t.buttons().into_iter().map(|(id, label, on)| btn(&format!("act:{id}"), label).when(on)).collect(),
             right,

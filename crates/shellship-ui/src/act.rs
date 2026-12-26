@@ -172,6 +172,9 @@ pub fn run(id: &str) {
         "show-toolbar" => {
             let on = !settings::peek(|s| s.toolbar.visible);
             settings::update(Change::Toolbar, |s| options::show_bars(s, Some(on), None));
+            if !on && crate::qt() {
+                a.toast("Toolbar hidden: Settings › Show Toolbar shows it again");
+            }
         }
         "show-status-bar" => settings::update(Change::Layout, |s| s.status_bar = !s.status_bar),
         "customize-toolbar" => sheets::settings::open("toolbar"),
@@ -235,8 +238,9 @@ pub fn item(id: &'static str) -> Item {
 
 fn named(id: &'static str, label: &str) -> Item {
     let (enabled, on) = state(id);
-    let mut i = Item::new(label, move || run(id)).when(enabled);
-    if let Some(k) = actions::keys(id).first().map(String::as_str).or(actions::fixed(id)) {
+    let mut i = Item::new(label, move || run(id)).id(id).when(enabled);
+    // Qt's menus do not say that Return opens.
+    if let Some(k) = actions::keys(id).first().map(String::as_str).or(actions::fixed(id)).filter(|k| *k != "Return" || !crate::qt()) {
         i = i.keys(k);
     }
     match on {
@@ -244,6 +248,28 @@ fn named(id: &'static str, label: &str) -> Item {
         Some(on) if id != "filter" => i.on(on),
         _ => i,
     }
+}
+
+/// An action as it is now.
+#[non_exhaustive]
+pub struct Now {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub enabled: bool,
+    pub on: Option<bool>,
+}
+
+/// All of them, for a toolkit that knows the actions of a window by their names.
+#[must_use]
+pub fn all() -> Vec<Now> {
+    actions::ACTIONS
+        .iter()
+        .filter(|a| is_here(a.id))
+        .map(|a| {
+            let (enabled, on) = state(a.id);
+            Now { id: a.id, label: a.label, enabled, on }
+        })
+        .collect()
 }
 
 /// macOS always shows the menus.
@@ -263,12 +289,12 @@ pub fn entries(menu: Vec<Entry>) -> Vec<Item> {
                 Entry::Sub(label, inside) => Item::sub(label, move || entries(inside.clone())),
                 Entry::Heading(title) => Item::heading(title),
                 Entry::Site(s) => site(*s),
-                Entry::Own(own @ "connections") => Item::sub("All Connections", move || in_groups(entries(actions::connections(own)), GroupStyle::now())),
-                Entry::Own("commands") => Item::sub("Commands", own_commands),
-                Entry::Own("tags") => Item::sub("Tags", tag_menu),
-                Entry::Own("sort-by") => Item::sub("Sort By", sort_menu),
-                Entry::Own("group-by") => Item::sub("Group By", group_menu),
-                Entry::Own("favorites") => Item::sub("Favorites", crate::bars::favorites),
+                Entry::Own(own @ "connections") => Item::sub("All Connections", move || in_groups(entries(actions::connections(own)), GroupStyle::now())).id("connections").pictured("network-server"),
+                Entry::Own("commands") => Item::sub("Commands", own_commands).id("commands"),
+                Entry::Own("tags") => Item::sub("Tags", tag_menu).id("tags"),
+                Entry::Own("sort-by") => Item::sub("Sort By", sort_menu).id("sort-by"),
+                Entry::Own("group-by") => Item::sub("Group By", group_menu).id("group-by"),
+                Entry::Own("favorites") => Item::sub("Favorites", crate::bars::favorites).id("favorites"),
                 Entry::Own(_) => return None,
             })
         })

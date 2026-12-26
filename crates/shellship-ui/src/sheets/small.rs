@@ -13,13 +13,14 @@ use shellship_model::preview as reader;
 use shellship_model::quickopen::{self, Cand, Target};
 use shellship_model::serverinfo;
 use shellship_model::settings::{self, Change, Workspace};
-use shellship_model::vfs::Server;
+use shellship_model::vfs::{FileEntry, Location, Server};
 use shellship_model::views;
 
 use crate::app::{PANES, SHEETS, SIDE, app};
+use crate::draw::Form;
 use crate::menu::Item;
 use crate::system::system;
-use crate::sheet::{At, Line, Row, RowKind, Sheet, View, btn, col, sign};
+use crate::sheet::{At, Btn, Line, Row, RowKind, Sheet, View, btn, col, sign};
 use crate::sheets::ask::{Ask, Field, ask, sure};
 
 fn redraw() {
@@ -43,7 +44,7 @@ pub fn quick_open(text: &str) {
     let a = app();
     // The active pane comes first.
     let panes: Vec<_> = [a.tab(), a.other().tab()].iter().map(|t| (t.loc(), t.browser.entries().to_vec())).collect();
-    let all = quickopen::candidates(&panes, |e| crate::list::icon_of(e).into());
+    let all = quickopen::candidates(&panes, |e| crate::list::icon_of(e, None));
     let q = Rc::new(QuickOpen { all, found: RefCell::default(), text: RefCell::default(), current: Cell::new(0) });
     q.fill(text);
     let o = super::show(q, "find");
@@ -66,11 +67,12 @@ impl Sheet for QuickOpen {
         let count = self.found.borrow().len();
         View {
             title: "Quick Open".into(),
-            find: Some(("Folder, file, favorite or server".into(), self.text.borrow().clone())),
+            find: Some((if crate::qt() { "Folder, file, favorite or server…" } else { "Folder, file, favorite or server" }.into(), self.text.borrow().clone())),
             columns: vec![col("", 1.0)],
             count,
             tall: true,
-            right: vec![btn("close", "Close"), btn("open", "Open").primary().when(count > 0)],
+            // Qt's is only the field and the list.
+            right: if crate::qt() { Vec::new() } else { vec![btn("close", "Close"), btn("open", "Open").primary().when(count > 0)] },
             ..View::default()
         }
     }
@@ -110,6 +112,7 @@ struct QuickSelect {
 }
 
 const HOW: [(&str, &str); 3] = [("only", "Select only these"), ("add", "Add to selection"), ("remove", "Remove from selection")];
+const HOW_QT: [(&str, &str); 3] = [HOW[0], ("add", "Add to the selection"), ("remove", "Remove from the selection")];
 
 pub fn quick_select() {
     super::show(Rc::new(QuickSelect { pattern: RefCell::default(), how: RefCell::new("only".into()) }), "pattern");
@@ -129,11 +132,26 @@ impl Sheet for QuickSelect {
     fn view(&self) -> View {
         let p = self.pattern.borrow().clone();
         let n = self.matching().len();
+        let how = self.how.borrow().clone();
+        if crate::qt() {
+            let row = |kind, id, title: &str| Row::new(kind, id, title);
+            return View {
+                title: "Select by Pattern".into(),
+                form: Some(Form::Fields),
+                rows: vec![
+                    row(RowKind::Text, "pattern", "Pattern").hint("e.g. *.php *.js, README*").value(p.as_str()),
+                    row(RowKind::Choice, "how", "Selection").choices(HOW_QT.map(|(v, l)| (v.into(), l.into())).to_vec()).value(how),
+                ],
+                status: if p.is_empty() { String::new() } else { format!("{n} item{}", if n == 1 { " matches" } else { "s match" }) },
+                right: vec![btn("close", "Cancel"), btn("select", "Select").primary()],
+                ..View::default()
+            };
+        }
         View {
             title: "Select by Pattern".into(),
             rows: vec![
                 Row::new(RowKind::Line, "pattern", "Pattern").hint("*.php *.js, README*").value(p.as_str()),
-                Row::new(RowKind::Choice, "how", "What happens").choices(HOW.map(|(v, l)| (v.into(), l.into())).to_vec()).value(self.how.borrow().as_str()),
+                Row::new(RowKind::Choice, "how", "What happens").choices(HOW.map(|(v, l)| (v.into(), l.into())).to_vec()).value(how),
             ],
             status: format!("{n} match{}", if n == 1 { "" } else { "es" }),
             right: vec![btn("close", "Cancel"), btn("select", "Select").primary().when(!p.trim().is_empty())],
@@ -178,7 +196,11 @@ impl Sheet for ViewOptions {
     }
     fn view(&self) -> View {
         let f = self.0.borrow();
-        View { title: "View Options".into(), rows: Row::options(&f.rows()), left: f.back().map(|t| btn("back", &t)).into_iter().collect(), right: vec![btn("all", "Apply to All Folders…"), btn("close", "Close")], ..View::default() }
+        let mut left: Vec<Btn> = f.back().map(|t| btn("back", &t).pictured("edit-undo")).into_iter().collect();
+        let mut right = vec![btn("close", "Close")];
+        // Qt's stands where nothing is that closes the window.
+        if crate::qt() { &mut left } else { &mut right }.insert(0, btn("all", "Apply to All Folders…").pictured("edit-select-all"));
+        View { title: "View Options".into(), rows: Row::options(&f.rows()), resets: crate::qt(), left, right, ..View::default() }
     }
     fn set(self: Rc<Self>, id: &str, value: &str) {
         self.0.borrow_mut().set(id, value);
@@ -196,7 +218,7 @@ impl Sheet for ViewOptions {
             }
             "all" => spawn_local(async move {
                 let (title, text) = self.0.borrow().question();
-                if sure(&title, &text, btn("apply", "Apply to All").danger()).await {
+                if sure(("View Options", "question"), &title, &text, btn("apply", "Apply to All").danger()).await {
                     self.0.borrow().apply_to_all();
                     redraw();
                 }
@@ -231,14 +253,18 @@ impl Sheet for Workspaces {
             columns: vec![col("", 1.0)],
             count,
             tall: true,
-            status: if count == 0 { "No workspaces yet".into() } else { String::new() },
-            left: vec![btn("save", "Save Current Tabs…"), btn("delete", "Delete…").when(one)],
-            right: vec![btn("close", "Close"), btn("open", "Open").primary().when(one)],
+            empty: "No workspaces yet".into(),
+            status: if count == 0 && !crate::qt() { "No workspaces yet".into() } else { String::new() },
+            left: vec![btn("save", "Save Current Tabs…").pictured("document-save"), btn("delete", if crate::qt() { "Delete" } else { "Delete…" }).when(one).pictured("edit-delete")],
+            right: vec![btn("close", "Close"), btn("open", "Open").primary().when(one).pictured("document-open")],
             ..View::default()
         }
     }
     fn line(&self, n: usize) -> Line {
         let Some(w) = all_workspaces().into_iter().nth(n) else { return Line::blank() };
+        if crate::qt() {
+            return Line { cells: vec![w.name], icon: "project-development".into(), ..Line::blank() };
+        }
         let tabs = w.panes.iter().flat_map(|(t, _)| t);
         let count = tabs.clone().count();
         let some: Vec<String> = tabs.filter_map(|t| shellship_model::tablook::location(t)).map(|l| l.display()).take(4).collect();
@@ -262,7 +288,8 @@ impl Sheet for Workspaces {
         match (id, self.0.get()) {
             ("open", Some(n)) => self.open(n),
             ("save", _) => spawn_local(async move {
-                let mut q = Ask::new("Save Current Tabs", "", vec![btn("cancel", "Cancel"), btn("save", "Save").primary()]);
+                let (title, text) = if crate::qt() { ("Save Workspace", "Name:") } else { ("Save Current Tabs", "") };
+                let mut q = Ask::new(title, text, vec![btn("cancel", "Cancel"), btn("save", "Save").primary()]);
                 q.field = Some(Field { check: Some(Box::new(|t| (None, !t.trim().is_empty()))), ..Field::default() });
                 let Some(answer) = ask(q).await.filter(|a| a.button == "save") else { return };
                 let name = answer.text.trim().to_string();
@@ -276,7 +303,9 @@ impl Sheet for Workspaces {
             }),
             ("delete", Some(n)) => spawn_local(async move {
                 let Some(name) = all_workspaces().into_iter().nth(n).map(|w| w.name) else { return };
-                if super::connection::may_remove(&name, "").await {
+                let question = format!("Delete the workspace “{name}”?");
+                let sure = if crate::qt() { !settings::peek(|s| s.confirm_remove) || sure(("Delete Workspace", "question"), &question, "", btn("delete", "Delete").danger().or_yes()).await } else { super::connection::may_remove(&name, "").await };
+                if sure {
                     settings::update(Change::Session, |s| s.workspaces.retain(|w| w.name != name));
                     redraw();
                 }
@@ -308,12 +337,42 @@ fn section(title: &str) -> Line {
     Line { cells: vec![title.into(), String::new()], header: true, ..Line::blank() }
 }
 
+impl Facts {
+    /// The shortcuts are a table with names above it, a server's facts are fields.
+    fn view_qt(&self, copy: bool) -> View {
+        let close = btn("close", "Close");
+        if let Some((label, _)) = self.button {
+            return View {
+                title: self.title.clone(),
+                columns: vec![col("Action", 1.0), col("Keys", 1.0)],
+                count: self.lines.borrow().len(),
+                left: vec![btn("more", label).pictured("configure")],
+                right: vec![close],
+                ..View::default()
+            };
+        }
+        let row = |l: &Line| if l.header { Row::heading(&l.cells[0]) } else { Row::new(RowKind::Value, "", &l.cells[0]).value(l.cells[1].as_str()) };
+        View {
+            title: self.title.clone(),
+            form: Some(Form::Fields),
+            rows: self.lines.borrow().iter().map(row).collect(),
+            empty: if self.busy.get() { "Asking the server…".into() } else { self.problem.borrow().clone() },
+            left: vec![btn("copy", "Copy All").pictured("edit-copy").when(copy)],
+            right: vec![close],
+            ..View::default()
+        }
+    }
+}
+
 impl Sheet for Facts {
     fn size(&self) -> &'static str {
         self.size
     }
     fn view(&self) -> View {
         let copy = !self.text.borrow().is_empty();
+        if crate::qt() {
+            return self.view_qt(copy);
+        }
         View {
             title: self.title.clone(),
             columns: vec![col("", 1.0), col("", if self.size == "shortcuts" { 0.6 } else { 2.0 })],
@@ -387,15 +446,31 @@ pub fn shortcuts() {
 
 // ---- texts and pictures --------------------------------------------------------------------------------
 
-struct Page {
+#[derive(Clone, Default)]
+struct Text {
     title: String,
-    size: &'static str,
+    heading: String,
     text: Option<String>,
     mono: bool,
-    icon: &'static str,
+    icon: String,
     picture: Option<PathBuf>,
+    empty: String,
     status: String,
-    copy: bool,
+    left: Vec<Btn>,
+    right: Vec<Btn>,
+}
+
+struct Page {
+    size: &'static str,
+    now: RefCell<Text>,
+}
+
+impl Page {
+    fn show(size: &'static str, text: Text) -> Rc<Page> {
+        let p = Rc::new(Page { size, now: RefCell::new(text) });
+        super::show(p.clone(), "");
+        p
+    }
 }
 
 impl Sheet for Page {
@@ -403,20 +478,11 @@ impl Sheet for Page {
         self.size
     }
     fn view(&self) -> View {
-        View {
-            title: self.title.clone(),
-            text: self.text.clone(),
-            mono: self.mono,
-            icon: self.icon,
-            picture: self.picture.clone(),
-            status: self.status.clone(),
-            left: if self.copy { vec![sign("copy", "copy", "Copy All")] } else { Vec::new() },
-            right: vec![btn("close", "Close").primary()],
-            ..View::default()
-        }
+        let Text { title, heading, text, mono, icon, picture, empty, status, left, right } = self.now.borrow().clone();
+        View { title, heading, text, mono, icon, picture, empty, status, left, right, ..View::default() }
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
-        match (id, &self.text) {
+        match (id, &self.now.borrow().text) {
             ("copy", Some(t)) => crate::files::copy_text(t),
             _ => close(&self),
         }
@@ -433,34 +499,65 @@ impl Sheet for Page {
 
 pub fn errors(all: &[String]) {
     let title = if all.len() == 1 { "1 Error".into() } else { format!("{} Errors", all.len()) };
-    super::show(Rc::new(Page { title, size: "errors", text: Some(all.join("\n")), mono: true, icon: "", picture: None, status: String::new(), copy: true }), "");
+    let left = if crate::qt() { Vec::new() } else { vec![sign("copy", "copy", "Copy All")] };
+    Page::show("errors", Text { title, text: Some(all.join("\n")), mono: !crate::qt(), left, right: vec![btn("close", "Close").primary()], ..Text::default() });
+}
+
+/// What there is to see of a file.
+fn read(name: &str, file: &Path, t: &mut Text) -> bool {
+    if reader::is_image(name) {
+        t.picture = Some(file.to_path_buf()).filter(|f| app().screen().can_draw(f));
+    }
+    if t.picture.is_none()
+        && let Some((mut text, cut)) = reader::text_of(file)
+    {
+        if cut {
+            text.push_str("\n… (showing the first 512 KB)");
+        }
+        (t.text, t.mono) = (Some(text), true);
+    }
+    t.picture.is_some() || t.text.is_some()
+}
+
+/// Qt's window is there at once, with the name above the content, and no button: Space and Escape close it.
+fn preview_at_once(dir: &Location, e: FileEntry) {
+    let size = fmt::human_size(e.size);
+    let first = Text { title: e.name.clone(), heading: e.name.clone(), status: format!("{} · {size}", dir.display()), empty: "Loading…".into(), ..Text::default() };
+    let p = Page::show("preview", first);
+    let from = dir.join(&e.name);
+    spawn_local(async move {
+        let found = reader::fetch(&from, e.size).await;
+        {
+            let mut t = p.now.borrow_mut();
+            t.empty.clear();
+            match found {
+                Err(why) => t.empty = why,
+                Ok(f) if read(&e.name, &f, &mut t) => {}
+                Ok(_) => (t.icon, t.empty) = (crate::list::icon_of(&e, None), format!("{}\n{size} · no preview for this kind of file", e.name)),
+            }
+        }
+        redraw();
+    });
 }
 
 pub fn preview() {
     let t = app().tab();
     let Some(e) = t.chosen().into_iter().find(|e| !e.is_dir) else { return app().toast("Select a file to preview") };
     let dir = t.loc();
+    if crate::qt() {
+        return preview_at_once(&dir, e);
+    }
     spawn_local(async move {
         let file = match reader::fetch(&dir.join(&e.name), e.size).await {
             Ok(f) => f,
             Err(why) => return app().toast(&format!("Can't preview: {why}")),
         };
-        let mut p = Page { title: e.name.clone(), size: "preview", text: None, mono: true, icon: "", picture: None, status: format!("{} · {}", dir.display(), fmt::human_size(e.size)), copy: false };
-        if reader::is_image(&e.name) {
-            p.picture = Some(file.clone()).filter(|f| app().screen().can_draw(f));
+        let mut t = Text { title: e.name.clone(), status: format!("{} · {}", dir.display(), fmt::human_size(e.size)), right: vec![btn("close", "Close").primary()], ..Text::default() };
+        let size = if read(&e.name, &file, &mut t) { "preview" } else { "answer" };
+        if size == "answer" {
+            (t.icon, t.text) = (crate::list::own_icon(&e).into(), Some("There is no preview for this kind of file.".into()));
         }
-        if p.picture.is_none()
-            && let Some((mut text, cut)) = reader::text_of(&file)
-        {
-            if cut {
-                text.push_str("\n… (showing the first 512 KB)");
-            }
-            p.text = Some(text);
-        } else if p.picture.is_none() {
-            (p.size, p.mono, p.icon) = ("answer", false, crate::list::icon_of(&e));
-            p.text = Some("There is no preview for this kind of file.".into());
-        }
-        super::show(Rc::new(p), "");
+        Page::show(size, t);
     });
 }
 
@@ -472,8 +569,14 @@ impl Sheet for About {
     }
     fn view(&self) -> View {
         use shellship_model::about;
+        if crate::qt() {
+            let text = format!("{}\n\n{}\n{}\n\n{}", about::WHAT, about::COPYRIGHT, about::home(), about::LICENSE);
+            // A button whose words stand in the text is a link there.
+            let home = Btn { tip: about::HOME.into(), ..btn("home", about::home()) };
+            return View { title: format!("About {}", about::NAME), heading: format!("{} {}", about::NAME, about::VERSION), text: Some(text), icon: "shellship".into(), left: vec![home], right: vec![btn("close", "OK").primary()], ..View::default() };
+        }
         let text = format!("Version {}\n{}\n\n{}\n{}\n{}", about::VERSION, about::WHAT, about::COPYRIGHT, about::home(), about::LICENSE);
-        View { title: about::NAME.into(), text: Some(text), icon: "shellship", left: vec![btn("home", "GitHub")], right: vec![btn("close", "Close").primary()], ..View::default() }
+        View { title: about::NAME.into(), text: Some(text), icon: "shellship".into(), left: vec![btn("home", "GitHub")], right: vec![btn("close", "Close").primary()], ..View::default() }
     }
     fn button(self: Rc<Self>, id: &str, _at: At) {
         if id == "home"
@@ -534,7 +637,7 @@ pub fn quit() {
     let question = jobs::quit_question().filter(|_| settings::peek(|s| s.confirm_quit));
     spawn_local(async move {
         if let Some((title, text)) = question
-            && !ask(Ask::new(&title, &text, vec![btn("cancel", "Keep Running"), btn("quit", "Quit").primary()])).await.is_some_and(|a| a.button == "quit")
+            && !ask(Ask::new(&title, &text, vec![btn("cancel", "Keep Running"), btn("quit", "Quit").primary()]).within(shellship_model::about::NAME, "question").calm()).await.is_some_and(|a| a.button == "quit")
         {
             return;
         }

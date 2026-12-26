@@ -96,13 +96,10 @@ void runPrompt(const QString &prompt, std::function<void(bool)> next) {
     call(prompt, QStringLiteral("org.freedesktop.Secret.Prompt"), QStringLiteral("Prompt"), {QString()}, [](const QDBusMessage &) {});
 }
 
-StringMap parseAttributes(const QString &attributes) {
+StringMap mapOf(bridge::List<bridge::Pair> attributes) {
     StringMap map;
-    for (const QString &pair : attributes.split(QChar(0x1e), Qt::SkipEmptyParts)) {
-        const qsizetype i = pair.indexOf(QChar(0x1f));
-        if (i > 0)
-            map.insert(pair.left(i), pair.mid(i + 1));
-    }
+    for (const bridge::Pair &p : attributes)
+        map.insert(p.name, p.value);
     return map;
 }
 
@@ -116,18 +113,21 @@ void openSession(std::function<void(const QString &session, const QString &error
     });
 }
 
-void reply(quint64 req, bool ok, const QString &text) { shellship_secret_reply(req, ok, text.toUtf8().constData()); }
+// What was found: nothing, or the secret.
+void found(uint64_t req, const QString &secret = QString()) { bridge::answered(req, secret.isNull() ? bridge::Text() : bridge::Text(secret.toUtf8())); }
+// It is kept, or what was in the way.
+void kept(uint64_t req, const QString &problem = QString()) { found(req, problem); }
 
 QList<QDBusObjectPath> paths(const QVariant &v) { return qdbus_cast<QList<QDBusObjectPath>>(v); }
 
-void getSecret(quint64 req, const QString &session, const QList<QDBusObjectPath> &items) {
+void getSecret(uint64_t req, const QString &session, const QList<QDBusObjectPath> &items) {
     call(SERVICE, SERVICE_IFACE, QStringLiteral("GetSecrets"), {QVariant::fromValue(items), QVariant::fromValue(QDBusObjectPath(session))}, [req](const QDBusMessage &m) {
         if (failed(m) || m.arguments().isEmpty())
-            return reply(req, false, QString());
+            return found(req);
         const SecretMap secrets = qdbus_cast<SecretMap>(m.arguments().at(0));
         if (secrets.isEmpty())
-            return reply(req, false, QString());
-        reply(req, true, QString::fromUtf8(secrets.first().value));
+            return found(req);
+        found(req, QString::fromUtf8(secrets.first().value));
     });
 }
 
@@ -142,29 +142,29 @@ bool available() {
     return bus->isServiceRegistered(BUS) || bus->activatableServiceNames().value().contains(BUS);
 }
 
-void lookup(quint64 req, const QString &attributes) {
+void lookup(uint64_t req, bridge::List<bridge::Pair> attributes) {
     registerTypes();
-    const StringMap attrs = parseAttributes(attributes);
+    const StringMap attrs = mapOf(attributes);
     openSession([req, attrs](const QString &session, const QString &error) {
         if (!error.isEmpty())
-            return reply(req, false, QString());
+            return found(req);
         call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(attrs)}, [req, session](const QDBusMessage &m) {
             if (failed(m) || m.arguments().size() < 2)
-                return reply(req, false, QString());
+                return found(req);
             const QList<QDBusObjectPath> unlocked = paths(m.arguments().at(0));
             const QList<QDBusObjectPath> locked = paths(m.arguments().at(1));
             if (!unlocked.isEmpty())
                 return getSecret(req, session, {unlocked.first()});
             if (locked.isEmpty())
-                return reply(req, false, QString());
+                return found(req);
             // Locked (the wallet is closed): unlock, which may ask the user.
             const QList<QDBusObjectPath> item{locked.first()};
             call(SERVICE, SERVICE_IFACE, QStringLiteral("Unlock"), {QVariant::fromValue(item)}, [req, session, item](const QDBusMessage &u) {
                 if (failed(u) || u.arguments().size() < 2)
-                    return reply(req, false, QString());
+                    return found(req);
                 runPrompt(qdbus_cast<QDBusObjectPath>(u.arguments().at(1)).path(), [req, session, item](bool dismissed) {
                     if (dismissed)
-                        return reply(req, false, QString());
+                        return found(req);
                     getSecret(req, session, item);
                 });
             });
@@ -172,12 +172,12 @@ void lookup(quint64 req, const QString &attributes) {
     });
 }
 
-void store(quint64 req, const QString &label, const QString &attributes, const QString &secret) {
+void store(uint64_t req, const QString &label, bridge::List<bridge::Pair> attributes, const QString &secret) {
     registerTypes();
-    const StringMap attrs = parseAttributes(attributes);
+    const StringMap attrs = mapOf(attributes);
     openSession([=](const QString &session, const QString &error) {
         if (!error.isEmpty())
-            return reply(req, false, error);
+            return kept(req, error);
         QVariantMap props;
         props.insert(QStringLiteral("org.freedesktop.Secret.Item.Label"), label);
         props.insert(QStringLiteral("org.freedesktop.Secret.Item.Attributes"), QVariant::fromValue(attrs));
@@ -185,9 +185,9 @@ void store(quint64 req, const QString &label, const QString &attributes, const Q
         auto create = [=] {
             call(DEFAULT, QStringLiteral("org.freedesktop.Secret.Collection"), QStringLiteral("CreateItem"), {props, QVariant::fromValue(s), true}, [req](const QDBusMessage &m) {
                 if (failed(m) || m.arguments().size() < 2)
-                    return reply(req, false, m.errorMessage());
+                    return kept(req, m.errorMessage());
                 runPrompt(qdbus_cast<QDBusObjectPath>(m.arguments().at(1)).path(), [req](bool dismissed) {
-                    reply(req, !dismissed, dismissed ? QStringLiteral("cancelled") : QString());
+                    kept(req, dismissed ? QStringLiteral("cancelled") : QString());
                 });
             });
         };
@@ -198,52 +198,10 @@ void store(quint64 req, const QString &label, const QString &attributes, const Q
                 return create();
             runPrompt(qdbus_cast<QDBusObjectPath>(u.arguments().at(1)).path(), [req, create](bool dismissed) {
                 if (dismissed)
-                    return reply(req, false, QStringLiteral("the keyring stayed locked"));
+                    return kept(req, QStringLiteral("the keyring stayed locked"));
                 create();
             });
         });
-    });
-}
-
-} // namespace keyring
-
-namespace keyring {
-
-QString keyAttributes(const QString &path) {
-    return QStringLiteral("application") + QChar(0x1f) + QStringLiteral("shellship") + QChar(0x1e) + QStringLiteral("ssh-key") + QChar(0x1f) + path;
-}
-
-void has(const QString &attributes, std::function<void(bool)> done) {
-    registerTypes();
-    if (!available())
-        return done(false);
-    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
-        if (failed(m) || m.arguments().size() < 2)
-            return done(false);
-        done(!paths(m.arguments().at(0)).isEmpty() || !paths(m.arguments().at(1)).isEmpty());
-    });
-}
-
-void forget(const QString &attributes, std::function<void(int)> done) {
-    registerTypes();
-    call(SERVICE, SERVICE_IFACE, QStringLiteral("SearchItems"), {QVariant::fromValue(parseAttributes(attributes))}, [done](const QDBusMessage &m) {
-        if (failed(m) || m.arguments().size() < 2)
-            return done(0);
-        const QList<QDBusObjectPath> items = paths(m.arguments().at(0)) + paths(m.arguments().at(1));
-        if (items.isEmpty())
-            return done(0);
-        auto remaining = std::make_shared<int>(items.size());
-        for (const QDBusObjectPath &item : items) {
-            call(item.path(), QStringLiteral("org.freedesktop.Secret.Item"), QStringLiteral("Delete"), {}, [done, remaining, n = int(items.size())](const QDBusMessage &d) {
-                auto finish = [done, remaining, n] {
-                    if (--*remaining == 0)
-                        done(n);
-                };
-                if (failed(d) || d.arguments().isEmpty())
-                    return finish();
-                runPrompt(qdbus_cast<QDBusObjectPath>(d.arguments().at(0)).path(), [finish](bool) { finish(); });
-            });
-        }
     });
 }
 

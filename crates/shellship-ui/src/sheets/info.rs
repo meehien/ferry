@@ -11,7 +11,7 @@ use shellship_model::vfs::{FileEntry, Location};
 
 use crate::app::{SHEETS, app};
 use crate::sheet::{At, Row, RowKind, Sheet, View, btn};
-use crate::draw::Cell as Tick;
+use crate::draw::{Cell as Tick, Form as Layout};
 
 struct Window {
     title: String,
@@ -37,7 +37,7 @@ pub fn open() {
     };
     let mut facts = vec![("Where", if own { dir.parent().map(|p| p.display()).unwrap_or_default() } else { dir.display() })];
     if let [one] = entries.as_slice() {
-        facts.push(("Kind", crate::list::kind_of(one)));
+        facts.push(("Kind", crate::list::kind_of(one, Some(&dir))));
         facts.extend([("Modified", one.mtime), ("Created", one.created), ("Accessed", one.accessed)].into_iter().filter(|(_, t)| t.is_some()).map(|(n, t)| (n, fmt::time(t))));
     }
     let w = Rc::new(Window { title, facts, size: RefCell::new("Counting…".into()), found: RefCell::default(), form: RefCell::default(), applying: Cell::new(false), rights: Cell::new(false) });
@@ -131,9 +131,14 @@ impl Sheet for Window {
         let mut rows: Vec<Row> = self.facts.iter().map(|(title, v)| Row::new(RowKind::Value, "", title).value(v.as_str())).collect();
         rows.push(Row::new(RowKind::Value, "", "Size").value(self.size.borrow().as_str()));
         let mut right = vec![btn("close", "Close")];
+        let mut apply = btn("apply", "Apply").primary().when(false);
         let (mut status, mut bad) = (String::new(), false);
         match &*self.found.borrow() {
-            None => {}
+            None => {
+                if crate::qt() && self.rights.get() {
+                    status = "Reading the permissions…".into();
+                }
+            }
             Some(Err(e)) => (status, bad) = (e.clone(), true),
             Some(Ok(p)) => {
                 let f = self.form.borrow();
@@ -146,7 +151,13 @@ impl Sheet for Window {
                 }
                 rows.push(Row::heading("Permissions"));
                 rows.extend(grid(&v));
-                rows.push(Row::new(RowKind::Example, "", "Result").value(v.preview.as_str()));
+                let (kind, title) = match crate::qt() {
+                    false => (RowKind::Example, "Result"),
+                    // The same letters as in a terminal, if it is what one shows.
+                    true if v.preview.starts_with('0') => (RowKind::Example, ""),
+                    true => (RowKind::Value, ""),
+                };
+                rows.push(Row::new(kind, "result", title).value(v.preview.as_str()));
                 rows.push(Row::new(RowKind::Text, "mode", "Change").value(f.mode.as_str()).hint("No change").help(MODE_HELP));
                 if p.has_folder() {
                     rows.push(Row::new(RowKind::Switch, "enclosed", "Apply to enclosed items").on(f.enclosed));
@@ -161,10 +172,17 @@ impl Sheet for Window {
                     (None, Some(w)) => (w.into(), false),
                     _ => Default::default(),
                 };
-                right.push(btn("apply", "Apply").primary().when(v.changes && v.problem.is_none() && !self.applying.get()));
+                apply = apply.when(v.changes && v.problem.is_none() && !self.applying.get());
+                if !crate::qt() {
+                    right.push(apply.clone());
+                }
             }
         }
-        View { title: self.title.clone(), rows, status, bad, busy: self.rights.get() && self.found.borrow().is_none() || self.applying.get(), right, ..View::default() }
+        // It has its place there from the start.
+        if crate::qt() {
+            right.push(apply);
+        }
+        View { title: self.title.clone(), form: crate::qt().then_some(Layout::Groups), rows, status, bad, busy: !crate::qt() && self.rights.get() && self.found.borrow().is_none() || !crate::qt() && self.applying.get(), right, ..View::default() }
     }
 
     fn set(self: Rc<Self>, id: &str, value: &str) {

@@ -13,6 +13,8 @@ pub struct Metrics {
     /// Of a usual letter and a line of the font.
     pub character: f32,
     pub line: f32,
+    /// Of the average letter: the widths of columns are counted in it.
+    pub letter: f32,
     /// The usual distance between two things.
     pub unit: f32,
     /// The bar beside a list that is longer than its place, where it takes room from the list.
@@ -56,14 +58,19 @@ pub trait Screen {
 
     /// Something has changed: call [`render`](crate::render) once when the event is over.
     fn redraw(&self);
-    /// Something has ended while the user is in another program: the taskbar or the Dock says so.
-    fn attention(&self);
+    /// `text` has ended while the user is in another program: the taskbar, the Dock or a notice of the desktop says so.
+    fn attention(&self, text: &str);
     /// End the loop. Everything is stored.
     fn quit(&self);
 
     fn metrics(&self) -> Metrics;
     /// The width and height of the window.
     fn room(&self) -> (f32, f32);
+    /// The width and height that a sheet can have.
+    fn sheet_room(&self) -> (f32, f32) {
+        let (w, h) = self.room();
+        (w, h - self.metrics().title)
+    }
     /// Where the two panes are in it: x, y, width and height.
     fn area(&self) -> (f32, f32, f32, f32);
     fn is_maximized(&self) -> bool;

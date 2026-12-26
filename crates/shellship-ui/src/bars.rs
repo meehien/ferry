@@ -42,13 +42,17 @@ fn zone(z: Zone, all: &[toolbar::Item]) -> Vec<Tool> {
         let text = l.shows_label(&p.id, p.main);
         let from = out.len();
         match p.kind {
-            Shape::Action | Shape::Toggle => out.push(Tool { shown: text, ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
-            Shape::Favorites => out.push(Tool { shown: text, ..tool("favorites", &p.label, p.icon, &p.tip) }),
-            Shape::Connections => out.push(Tool { shown: text, ..tool("connections", &p.label, p.icon, &p.tip) }),
-            Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| tool(id, label, id, &with_keys(label, id)))),
+            Shape::Action | Shape::Toggle => out.push(Tool { shown: text, switches: matches!(p.kind, Shape::Toggle), ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
+            Shape::Favorites => out.push(Tool { shown: text, opens: true, ..tool("favorites", &p.label, p.icon, &p.tip) }),
+            Shape::Connections => out.push(Tool { shown: text, opens: true, ..tool("connections", &p.label, p.icon, &p.tip) }),
+            Shape::BackForward => out.extend([("back", "Back"), ("forward", "Forward")].map(|(id, label)| {
+                let t = tool(id, label, id, &with_keys(label, id));
+                // The Qt version never shows them as unavailable.
+                Tool { enabled: t.enabled || crate::qt(), ..t }
+            })),
             Shape::Views => out.extend([("list", "List"), ("icons", "Icons"), ("columns", "Columns")].map(|(id, label)| {
                 let action = format!("view-mode::{id}");
-                tool(&action, label, &format!("view-{id}"), &with_keys(label, &action))
+                Tool { switches: true, ..tool(&action, label, &format!("view-{id}"), &with_keys(label, &action)) }
             })),
             Shape::Search => out.push(Tool { kind: ToolKind::Search, ..tool(&p.action, &p.label, p.icon, &keys(&p.tip)) }),
             Shape::Separator => out.push(Tool { kind: ToolKind::Separator, ..Tool::blank() }),
@@ -151,7 +155,8 @@ pub(crate) fn tint(sign: &Sign) -> Option<Colour> {
 
 /// The icon of a favorite, and its colour.
 fn picture(p: &places::Place) -> (String, Option<Colour>) {
-    (if p.sign.icon.is_empty() { look::of(p.icon).into() } else { p.sign.icon.clone() }, tint(&p.sign))
+    let usual = if crate::qt() && p.right.is_some() { "view-split-left-right".into() } else { look::of(p.icon) };
+    (if p.sign.icon.is_empty() { usual.into() } else { p.sign.icon.clone() }, tint(&p.sign))
 }
 
 pub(crate) fn home_of(s: &Server) -> Location {
@@ -216,18 +221,22 @@ impl Bars {
         for s in servers {
             let sign = signs::of_server(&s);
             let tint = tint(&sign);
-            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, connected: conn::status(&s) == Status::Online, ..Place::blank() });
+            rows.push(Place { title: shellship_model::sites::title(&s), detail: s.label(), icon: sign.icon, tint, server: true, connected: !crate::qt() && conn::status(&s) == Status::Online, ..Place::blank() });
             spots.push(Spot::Server(s));
         }
         title(&mut spots, &mut rows, "Devices");
         for (path, name) in system().devices() {
-            rows.push(Place { title: name, detail: path.display().to_string(), icon: "drive".into(), ..Place::blank() });
+            let whole = path.parent().is_none();
+            // Qt has the pictures of the desktop for them.
+            let icon = if !crate::qt() { "drive" } else if whole { "drive-harddisk-root" } else { "drive-harddisk" };
+            let title = if name.is_empty() { crate::words::FILE_SYSTEM.into() } else { name };
+            rows.push(Place { title, detail: path.display().to_string(), icon: icon.into(), ..Place::blank() });
             spots.push(Spot::Place(Location::Local(path).encode(), false));
         }
         title(&mut spots, &mut rows, "Tags");
         let now = here.narrow.borrow().tag.clone();
         for (id, label) in tags::COLOURS {
-            rows.push(Place { title: (*label).into(), colour: Some(crate::list::tag_colour(id)), on: now.as_deref() == Some(id), ..Place::blank() });
+            rows.push(Place { title: (*label).into(), colour: Some(crate::list::tag_colour(id)), on: !crate::qt() && now.as_deref() == Some(id), ..Place::blank() });
             spots.push(Spot::Tag(id));
         }
         self.spots.replace(spots);
@@ -252,28 +261,35 @@ impl Bars {
 
     pub fn place_menu(&self, n: usize, at: (f32, f32)) {
         let spot = self.spots.borrow().get(n).cloned();
-        let open = move || Item::new("Open in New Tab", move || app().bars.place(n, true));
-        let menu = match spot {
+        let mut menu = match spot {
             Some(Spot::Place(id, true)) => {
                 let (a, b) = (id.clone(), id);
                 vec![
-                    open(),
-                    Item::line(),
-                    Item::new("Edit Favorite…", move || edit_favorite(&a)),
-                    Item::new("Remove from Favorites", move || places::remove(&b)),
+                    Item::new("Edit Favorite…", move || edit_favorite(&a)).pictured("document-edit"),
+                    Item::new("Remove from Favorites", move || places::remove(&b)).pictured("list-remove"),
                 ]
             }
-            Some(Spot::Place(..)) => vec![open()],
+            Some(Spot::Place(..)) => vec![],
             Some(Spot::Server(s)) => {
                 let (label, off) = (s.label(), s.clone());
-                let mut m = vec![open(), Item::line(), Item::new("Edit Connection…", move || crate::sheets::connection::open(Some(&label)))];
-                if conn::status(&s) == Status::Online {
+                let mut m = vec![Item::new("Edit Connection…", move || crate::sheets::connection::open(Some(&label))).pictured("document-edit")];
+                if !crate::qt() && conn::status(&s) == Status::Online {
                     m.push(Item::new("Disconnect", move || app().disconnect(&off)));
                 }
                 m
             }
             _ => return,
         };
+        // Qt's has only what a click with a key can't do.
+        if !crate::qt() {
+            if !menu.is_empty() {
+                menu.insert(0, Item::line());
+            }
+            menu.insert(0, Item::new("Open in New Tab", move || app().bars.place(n, true)));
+        }
+        if menu.is_empty() {
+            return;
+        }
         menu::open(menu, at, 0.0, 0.0);
     }
 }
@@ -304,6 +320,9 @@ impl Bottom {
 
     /// Show or hide one of its parts.
     pub fn toggle(&self, n: usize) {
+        if n == 1 && crate::qt() {
+            return crate::sheets::log::open();
+        }
         let there = self.shown.get() && self.at.get() == n;
         self.shown.set(!there);
         self.select(n);
@@ -325,6 +344,9 @@ impl Bottom {
     }
 
     pub fn add_output(&self, p: &Rc<Printed>) {
+        if crate::qt() {
+            return crate::sheets::log::output(p);
+        }
         self.outputs.borrow_mut().push(p.clone());
         self.open(1 + self.outputs.borrow().len());
     }
@@ -377,6 +399,7 @@ impl Bottom {
 
     /// There is something new in a log.
     pub fn more_log(&self, kind: Kind) {
+        crate::sheets::log::more();
         if self.at.get() != 1 || kind != self.kind.get() {
             return;
         }
@@ -408,6 +431,7 @@ impl Bottom {
                 if jobs::jobs().iter().any(|j| *j.state.borrow() == State::Running) { jobs::pause_all() } else { jobs::resume_all() }
             }
             "clear" => jobs::clear_finished(),
+            "log" => crate::sheets::log::open(),
             "kind0" | "kind1" => {
                 self.kind.set(Kind::ALL[usize::from(id == "kind1")].0);
                 self.read_again();
@@ -473,7 +497,10 @@ impl Bottom {
         if !self.shown.get() {
             return (summary, None);
         }
-        let mut panels = vec![panel("Transfers", false), panel("Log", false)];
+        let mut panels = vec![panel("Transfers", false)];
+        if !crate::qt() {
+            panels.push(panel("Log", false));
+        }
         panels.extend(self.outputs.borrow().iter().map(|o| panel(&o.title, true)));
         let none = match self.at.get() {
             0 if all.is_empty() => "No transfers",
@@ -500,11 +527,16 @@ impl Bottom {
                 let is = |s: State| all.iter().any(|j| *j.state.borrow() == s);
                 let resume = !is(State::Running) && is(State::Paused);
                 let then = afterwards::next();
-                vec![
-                    btn("then", &format!("When all are done: {}", then.label())),
-                    text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(is(State::Running) || is(State::Paused) || is(State::Queued)),
-                    text("clear", "Clear Finished", "check").when(all.iter().any(|j| j.state.borrow().finished())),
-                ]
+                let (when, own) = ("When all are done:", crate::qt());
+                let mut b = vec![if own { Btn { choice: then.label().into(), ..btn("then", when) } } else { btn("then", &format!("{when} {}", then.label())) }];
+                if own {
+                    b.push(Btn { tip: keys(&actions::tip("Log", "show-log")), icon: "list".into(), ..btn("log", "Log") });
+                }
+                b.extend([
+                    text("pause", if resume { "Resume All" } else { "Pause All" }, if resume { "play" } else { "pause" }).when(own || is(State::Running) || is(State::Paused) || is(State::Queued)),
+                    text("clear", "Clear Finished", if own { "clear-history" } else { "check" }).when(own || all.iter().any(|j| j.state.borrow().finished())),
+                ]);
+                b
             }
             1 => {
                 let kinds = Kind::ALL.iter().enumerate().map(|(i, (k, label))| Btn { on: *k == self.kind.get(), ..btn(&format!("kind{i}"), label) });
@@ -532,7 +564,28 @@ fn summary(all: &[Rc<Job>]) -> draw::Summary {
     let part = all.iter().find(|j| *j.state.borrow() == State::Running).and_then(|j| jobs::fraction(j));
     let words = [(busy, if busy == 1 { "transfer" } else { "transfers" }), (paused, "paused"), (failed, "failed")];
     let text: Vec<String> = words.iter().filter(|w| w.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
-    draw::Summary { summary: text.join(", "), summary_part: part.map(|p| p as f32), keeping, keeping_bad }
+    let text = if crate::qt() { summary_qt(all, paused) } else { text.join(", ") };
+    // Hidden by the user it still says what runs and what went wrong.
+    let shown = settings::peek(|s| s.status_bar) || !text.is_empty() || !keeping.is_empty();
+    // The button that opens the panel is always there.
+    let text = if crate::qt() && text.is_empty() { "No transfers".into() } else { text };
+    draw::Summary { shown, summary: text, summary_part: part.map(|p| p as f32), keeping, keeping_bad }
+}
+
+/// Qt's version counts what is not finished, and says how much of all of it is done.
+fn summary_qt(all: &[Rc<Job>], paused: usize) -> String {
+    let left: Vec<_> = all.iter().filter(|j| matches!(*j.state.borrow(), State::Running | State::Queued) || (*j.state.borrow() == State::Paused && !j.waits())).collect();
+    let parts: Vec<f64> = left.iter().filter_map(|j| jobs::fraction(j)).collect();
+    let mut text = match left.len() {
+        0 if paused > 0 => format!("{paused} paused"),
+        0 => String::new(),
+        1 => "1 transfer".into(),
+        n => format!("{n} transfers"),
+    };
+    if !left.is_empty() && !parts.is_empty() {
+        text += &format!(" · {}%", (parts.iter().sum::<f64>() / parts.len() as f64 * 100.0) as i32);
+    }
+    text
 }
 
 fn panel(title: &str, closes: bool) -> draw::Panel {
@@ -572,21 +625,20 @@ fn job(j: &Rc<Job>) -> draw::Job {
         State::Done => b.push(sign("remove", "close", "Remove from List")),
         State::Failed(_) | State::Stopped => b.extend([sign("retry", "reload", "Retry"), sign("remove", "close", "Remove from List")]),
     }
-    let part = jobs::fraction(j);
-    let route = j.route();
+    let part = if crate::qt() && state == State::Done { Some(1.0) } else { jobs::fraction(j) };
+    let route = if crate::qt() { String::new() } else { j.route() };
     draw::Job {
         title: format!("{}{}{}{route}", j.verb(), j.title(), if route.is_empty() { "" } else { "  " }),
         icon: match &state {
-            State::Done => "check",
-            State::Failed(_) => "warning",
-            State::Stopped => "stop",
-            _ => look::of(j.icon()),
-        }
-        .into(),
+            State::Done if !crate::qt() => "check".into(),
+            State::Failed(_) if !crate::qt() => "warning".into(),
+            State::Stopped if !crate::qt() => "stop".into(),
+            _ => look::of(j.icon()).into(),
+        },
         status: jobs::status(j),
         fraction: part.unwrap_or(0.0) as f32,
         busy: part.is_none() && state == State::Running,
-        bar: matches!(state, State::Running | State::Paused) && !waits,
+        bar: (crate::qt() || matches!(state, State::Running | State::Paused)) && !waits,
         bad: matches!(state, State::Failed(_)),
         buttons: b,
     }

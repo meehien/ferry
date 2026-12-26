@@ -1,97 +1,106 @@
-// One half of the window: a tab bar ("+" and double-click on empty space open
-// the favorites), the tabs' views, and a status line.
+// A side of the window: its tabs, the path, the files and what they say below.
 #pragma once
 
+#include <QSet>
 #include <QWidget>
 
-#include "tabview.h"
+#include "bridge.h"
 
+class QAbstractItemView;
+class QHBoxLayout;
 class QLabel;
+class QLineEdit;
+class QListView;
+class QPushButton;
 class QRubberBand;
-class QMenu;
 class QStackedWidget;
 class QTabBar;
 class QToolButton;
-
+class QTreeView;
+class RowDelegate;
+class RowsModel;
 
 class Pane : public QWidget {
     Q_OBJECT
 public:
-    explicit Pane(QWidget *parent = nullptr);
-
-    TabView *current() const;
-    TabView *openTab(const QString &encoded);
-    void closeTab(int index);
-    void closeCurrent();
-    // All but the one in front and those that are pinned.
-    void closeOthers();
-    void setActive(bool active);
-    void showStatus(bool on);
-    // Its menu has the actions of the widget.
-    QWidget *statusLine() const;
-    bool isActive() const { return m_active; }
-    // Open `encoded` here: in the current tab when it is on the same device,
-    // otherwise in a new tab (so open connections stay).
-    void openLocation(const QString &encoded);
-    // Another theme.
-    void applyLook();
-    QWidget *closeButton(int tab) const;
-    void updateCloseButtons();
-    // For the check of the layout
+    Pane(int side, QWidget *parent);
+    void show(const bridge::Pane &p, const bridge::Spot &s);
+    // The theme is another.
+    void redraw(const bridge::Theme &t);
+    void focusList();
+    int headHeight() const;
+    // Files of the pane whose row is being dragged; empty when they are not on this computer.
+    static void drag(bridge::List<bridge::Text> files);
+    // For the check of the layout: what is drawn of a tab.
     Q_INVOKABLE QRect tabShape(int tab) const;
-    // For the session and workspaces.
-    QStringList storedTabs() const;
-    int currentIndex() const;
-    void setCurrentTab(int index);
-    // Replace all tabs (opening a workspace).
-    void replaceTabs(const QStringList &encoded, int selected);
-    QList<TabView *> tabs() const;
-
-signals:
-    void activated(Pane *pane);
-    void fileOpened(const QString &encoded);
-    void allOpened();
-    // The menu of the "+", which the window fills.
-    void newTabMenuOpens(QMenu *menu);
-    // Another tab is in front.
-    void tabShown();
-    // A new tab: the window connects to its signals.
-    void tabCreated(TabView *view);
-    // Right-click on a tab, which is in front now.
-    void tabMenuRequested(const QPoint &globalPos);
-    void message(const QString &text);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    // A tab of the other pane.
+    void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
     void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
-    void showEvent(QShowEvent *event) override;
-
-public:
-    // 0: the left or upper one. Its columns have widths of their own.
-    void setSide(int side);
-    int side() const { return m_side; }
 
 private:
-    int m_side = 0;
-    void updateTab(TabView *view);
-    // The tab bar has it at `index` from now on.
-    void adopt(TabView *view, int index);
-    void dragTab(int index);
-    void showDrop(bool on);
-    void updateStatus();
-
-    // "+" goes beside the last tab.
+    void makeTabs();
+    void makePath();
+    void makeViews();
+    void setUp(QAbstractItemView *view, RowsModel *model);
+    QListView *beside(bool after, QWidget *parent);
+    void showTabs(const bridge::List<bridge::Tab> &tabs);
+    QWidget *closeButton(int tab) const;
     void placeAdd();
+    void showCrumbs(const bridge::List<bridge::Crumb> &crumbs);
+    void drawPath();
+    void fitHead();
+    void showColumns(const bridge::Pane &p);
+    void tellSize();
+    // The left edge of a column that is under the pointer; 0: none.
+    int edgeAt(int x) const;
+    bool headerEvent(QEvent *event);
+    bool tabsEvent(QEvent *event);
+    void dragTab(int tab);
+    QPixmap pictureOfSelection(QPoint *corner) const;
+    bool listEvent(QAbstractItemView *view, QEvent *event);
+    bool sideButton(QMouseEvent *event);
+    void menuAt(QAbstractItemView *view);
+    QAbstractItemView *view() const;
 
+    const int m_side;
     QTabBar *m_tabs;
     QToolButton *m_add = nullptr;
-    QStackedWidget *m_stack;
-    QLabel *m_status;
-    bool m_active = false;
-    // The tab that is pressed.
-    int m_pressed = -1;
-    QRubberBand *m_drop = nullptr;
+    QWidget *m_path;
+    QHBoxLayout *m_crumbs;
+    QStringList m_shownCrumbs;
+    QWidget *m_filterBar;
+    QLineEdit *m_filter;
+    QStackedWidget *m_pages, *m_views;
+    QTreeView *m_list;
+    QListView *m_icons, *m_middle;
+    RowsModel *m_rows, *m_before, *m_after;
+    RowDelegate *m_delegate;
+    QLabel *m_empty, *m_message, *m_status;
+    QPushButton *m_retry;
+    QRubberBand *m_drop;
+    // The place in each list that was shown.
+    QHash<quint64, int> m_places;
+    int m_scrollTick = 0, m_topTick = 0, m_current = 0;
+    float m_rowHeight = 0;
+    // What is being done with the pointer: a row, a tab, and the edge of a column.
+    struct Press {
+        QPoint from;
+        int row;
+        // From an empty place among the icons, and the rows that were selected before.
+        std::shared_ptr<QRubberBand> band;
+        QSet<int> kept;
+    };
+    std::optional<Press> m_press;
+    int m_tab = -1;
+    int m_edge = 0;
+    // From the pointer to the edge.
+    int m_grip = 0;
+    bool m_setting = false;
 };

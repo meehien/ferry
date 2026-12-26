@@ -4,16 +4,12 @@
 // window sets none of its own.
 #pragma once
 
-#include <QDialogButtonBox>
 #include <QRect>
 #include <QScrollArea>
 #include <QString>
 
 class QDialog;
-class QFormLayout;
-class QHBoxLayout;
 class QLabel;
-class QPushButton;
 class QWidget;
 
 namespace ui {
@@ -31,9 +27,9 @@ int line();
 // the top and the bottom. `before`: how many of them come after it.
 QRect atEnd(const QRect &line, int size, int before = 0);
 
-// The size of a window by its name in layout.rs. One that is as high as its
-// content stays so when the content changes, up to the height of the screen.
-void size(QDialog *window, const char *name);
+// The size of a window. One without a height is as high as its content, also when that changes, up to the height of the
+// screen.
+void size(QDialog *window, int width, int height);
 
 // The name of a group. `first`: nothing is above it.
 QLabel *heading(const QString &text, QWidget *parent, bool first = false);
@@ -44,15 +40,11 @@ QLabel *note(const QString &text, QWidget *parent);
 // The rare thing to know that nobody can guess: a small sign, the text appears
 // when the pointer is on it. No window explains what its names already say.
 QLabel *hint(const QString &text, QWidget *parent);
-// A question, a warning or a result, in the normal colour.
-QLabel *intro(const QString &text, QWidget *parent);
 // Why something did not work; hidden until showProblem().
 QLabel *problem(QWidget *parent);
 void showProblem(QLabel *label, const QString &text);
 // In place of a list that is empty.
 QLabel *empty(const QString &text, QWidget *parent);
-
-QPushButton *button(const char *icon, const QString &text, QWidget *parent);
 
 // The content of a window, scrolled when the screen is too low for it.
 class ScrollArea : public QScrollArea {
@@ -68,15 +60,5 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 };
 ScrollArea *scrolled(QWidget *content, QWidget *parent);
-
-// Names at the left, fields at the right, each as wide as there is room.
-QFormLayout *form();
-
-// The buttons at the bottom right in the order of the desktop: the action and
-// Cancel, or Close. Return presses `ok`.
-QDialogButtonBox *answer(QDialog *window, const QString &action, QPushButton **ok = nullptr, const char *icon = nullptr);
-QDialogButtonBox *closing(QDialog *window);
-// The buttons for what is in the window at the left, `end` at the right.
-QHBoxLayout *bottom(std::initializer_list<QPushButton *> left, QWidget *end);
 
 } // namespace ui

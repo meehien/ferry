@@ -16,9 +16,12 @@ use shellship_model::vfs::Server;
 use crate::app::{SHEETS, app};
 use crate::menu::Item;
 use crate::sheet::{At, Col, Line, Row, RowKind, Sheet, Side, View, btn, col, sign};
-use crate::sheets::ask::sure;
+use crate::sheets::ask::{failed, sure};
 use crate::sheets::form::{Check, Fields, Values, fill, get};
-use crate::system::{system, who};
+use crate::system::{Owner, system, who};
+
+const IMPORT: &str = "Import a Private Key";
+const FORGET_HOST: &str = "Forget Host Key";
 
 #[derive(Default)]
 struct Window {
@@ -42,7 +45,7 @@ pub fn open(what: &'static str) {
     let o = super::show(w.clone(), "");
     let me = w.clone();
     w.read(move || {
-        o.select([0]);
+        o.select(first());
         match what {
             "new-key" => me.new_key(),
             "import-key" => me.choose_import(),
@@ -52,12 +55,17 @@ pub fn open(what: &'static str) {
     });
 }
 
-fn account(key: &Path) -> String {
-    format!("key | {}", key.display())
+fn owner(key: &Path) -> Owner {
+    Owner::Key(key.display().to_string())
 }
 
 fn toast(text: &str) {
     app().toast(text);
+}
+
+/// What is chosen in a fresh list: Qt's begins with nothing.
+fn first() -> std::ops::Range<usize> {
+    0..usize::from(!crate::qt())
 }
 
 impl Window {
@@ -67,30 +75,38 @@ impl Window {
         self.busy.set(true);
         app().change(SHEETS);
         spawn_local(async move {
-            let (all, agent, saved, hosts) = rt::blocking(|| {
-                let all = keys::all_keys();
-                let saved: HashSet<PathBuf> = all.iter().filter(|k| k.encrypted == Some(true) && system().secret(&account(&k.private)).is_some()).map(|k| k.private.clone()).collect();
+            let (all, agent, hosts) = rt::blocking(|| {
                 let hosts = std::fs::read_to_string(keys::known_hosts_file()).unwrap_or_default();
-                (all, keys::agent_fingerprints(), saved, keys::parse_known_hosts(&hosts))
+                (keys::all_keys(), keys::agent_fingerprints(), keys::parse_known_hosts(&hosts))
             })
             .await;
             me.used.replace(all.iter().map(offer::offered_to).collect());
+            let locked: Vec<PathBuf> = all.iter().filter(|k| k.encrypted == Some(true)).map(|k| k.private.clone()).collect();
             me.keys.replace(all);
             me.agent.replace(agent);
-            me.saved.replace(saved);
             me.hosts.replace(hosts);
             me.busy.set(false);
             then();
+            app().change(SHEETS);
+            // The keyring can ask for its password first: the keys are there already.
+            let saved = rt::blocking(move || locked.into_iter().filter(|k| system().secret(&owner(k)).is_some()).collect()).await;
+            me.saved.replace(saved);
             app().change(SHEETS);
         });
     }
 
     /// Do something, say what happened and look again.
     fn work(self: &Rc<Self>, what: impl Future<Output = Result<String, String>> + 'static) {
+        self.work_on("", what);
+    }
+
+    /// `title`: of the window that says what went wrong.
+    fn work_on(self: &Rc<Self>, title: &'static str, what: impl Future<Output = Result<String, String>> + 'static) {
         let me = self.clone();
         spawn_local(async move {
             match what.await {
                 Ok(t) if t.is_empty() => {}
+                Err(e) if !title.is_empty() => failed(title, &e),
                 Ok(t) | Err(t) => toast(&t),
             }
             me.read(|| {});
@@ -117,25 +133,36 @@ impl Window {
             Item::new(label, move || f(&me, k.clone()))
         };
         let mut m = Vec::new();
-        if let Some(locked) = k.encrypted {
-            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(self.agent.borrow().is_some()));
-            m.push(item(if locked { "Change Passphrase…" } else { "Set Passphrase…" }, Window::passphrase));
-            if self.saved.borrow().contains(&k.private) {
-                m.push(item("Forget Saved Passphrase", Window::forget));
-            } else if locked {
-                m.push(item("Save Passphrase…", Window::save_passphrase));
+        let private = k.encrypted.is_some();
+        // Qt's menu has these for every key: grey when there is no private key for them.
+        if private || crate::qt() {
+            let locked = k.encrypted == Some(true);
+            m.push(item(if self.is_loaded(&k) { "Remove from Agent" } else { "Add to Agent" }, Window::agent).when(private && self.agent.borrow().is_some()).pictured("dialog-password"));
+            if !k.in_store {
+                m.push(item(if locked { "Change Passphrase…" } else { "Set Passphrase…" }, Window::passphrase).when(private).pictured("document-encrypt"));
             }
-            m.push(Item::line());
+            if self.saved.borrow().contains(&k.private) {
+                m.push(item("Forget Saved Passphrase", Window::forget).pictured("edit-clear"));
+            } else if locked {
+                m.push(item("Save Passphrase…", Window::save_passphrase).pictured("document-save"));
+            }
         }
-        if k.in_store {
-            m.push(item("Export…", Window::export));
-            m.push(item("Delete…", Window::remove));
+        let last = if k.in_store {
+            m.push(item("Export…", Window::export).pictured("document-encrypt"));
+            item("Delete…", Window::remove)
         } else {
             if k.is_usable() && !k.own {
-                m.push(item("Import…", |w, k| w.import(k.private)));
+                m.push(item("Import…", |w, k| w.import(k.private)).pictured("document-import"));
             }
-            m.push(item(&format!("{MOVE_TO_TRASH}…"), Window::trash));
+            item(&format!("{MOVE_TO_TRASH}…"), Window::trash)
+        };
+        // What removes it stands alone in Qt's menu.
+        match (crate::qt(), k.encrypted) {
+            (true, _) => m.push(Item::line()),
+            (false, Some(_)) => m.insert(m.len() - usize::from(k.in_store || k.is_usable() && !k.own), Item::line()),
+            (false, None) => {}
         }
+        m.push(last.pictured("user-trash"));
         m
     }
 
@@ -149,7 +176,7 @@ impl Window {
 
     fn forget(self: &Rc<Self>, k: Key) {
         self.work(async move {
-            rt::blocking(move || system().keep_secret(&account(&k.private), "")).await?;
+            rt::blocking(move || system().keep_secret(&owner(&k.private), "")).await?;
             Ok("Saved passphrase forgotten".into())
         });
     }
@@ -160,6 +187,7 @@ impl Window {
             let mut wrong = String::new();
             loop {
                 let mut f = Fields::new(&format!("Save the Passphrase of {}", k.name()), "Save", |_| vec![Row::new(RowKind::Password, "pass", "Passphrase")]);
+                f.button = f.button.pictured("document-save");
                 f.check = not_again("pass", wrong.clone(), "Wrong passphrase");
                 let Some(v) = fill(f, Values::from([("pass", wrong)]), "pass").await else { return };
                 let (path, pass) = (k.private.clone(), get(&v, "pass").to_string());
@@ -169,7 +197,7 @@ impl Window {
                     break;
                 }
             }
-            me.work(async move { rt::blocking(move || system().keep_secret(&account(&k.private), &wrong)).await.map(|()| "Passphrase saved".into()) });
+            me.work(async move { rt::blocking(move || system().keep_secret(&owner(&k.private), &wrong)).await.map(|()| "Passphrase saved".into()) });
         });
     }
 
@@ -177,14 +205,14 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let old = k.encrypted == Some(true);
-            let title = format!("Passphrase of {}", k.name());
+            let title = if crate::qt() { "Passphrase".into() } else { format!("Passphrase of {}", k.name()) };
             let Some((old, new)) = new_password(&title, "", "Change", old.then_some("Current passphrase"), true).await else { return };
             me.work(async move {
                 rt::blocking(move || {
                     keys::change_passphrase(&k.private, &old, &new).map_err(|e| format!("Not changed: {e}"))?;
                     // A saved copy of the old one would be wrong now.
-                    let had = system().secret(&account(&k.private)).is_some();
-                    system().keep_secret(&account(&k.private), "")?;
+                    let had = system().secret(&owner(&k.private)).is_some();
+                    system().keep_secret(&owner(&k.private), "")?;
                     Ok(if had { "Passphrase changed; the saved one was forgotten" } else { "Passphrase changed" }.into())
                 })
                 .await
@@ -196,9 +224,9 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let text = "Servers that only accept this key will refuse you.";
-            if sure(&format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger()).await {
+            if sure((MOVE_TO_TRASH, "question"), &format!("Move {} to the {TRASH}?", k.name()), text, btn("trash", MOVE_TO_TRASH).danger().or_yes()).await {
                 let files = k.files();
-                me.work(async move { rt::blocking(move || files.iter().try_for_each(|p| system().trash(p).map_err(|e| format!("{}: {e}", p.display())))).await.map(|()| String::new()) });
+                me.work_on(MOVE_TO_TRASH, async move { rt::blocking(move || files.iter().try_for_each(|p| system().trash(p).map_err(|e| format!("{}: {e}", p.display())))).await.map(|()| String::new()) });
             }
         });
     }
@@ -207,7 +235,7 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let text = "The key can't be restored unless you exported it. Servers that only accept this key will refuse you.";
-            if sure(&format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger()).await {
+            if sure(("Delete Key", "question"), &format!("Delete {}?", k.name()), text, btn("delete", "Delete").danger().or_yes()).await {
                 me.work(async move { keystore::remove(k.id()).await.map(|()| "Deleted from the key store".into()) });
             }
         });
@@ -216,7 +244,8 @@ impl Window {
     fn export(self: &Rc<Self>, k: Key) {
         let me = self.clone();
         spawn_local(async move {
-            let Some((_, pass)) = new_password(&format!("Export {}", k.name()), "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
+            let title = if crate::qt() { "Export Private Key".into() } else { format!("Export {}", k.name()) };
+            let Some((_, pass)) = new_password(&title, "The file gets its own passphrase.", "Choose File…", None, true).await else { return };
             let Some(path) = system().save("Export Private Key", "exported_key").await else { return };
             let text = format!("Exported to {}", path.display());
             me.work(async move { keystore::export(k.id(), path, pass).await.map(|()| text) });
@@ -226,7 +255,7 @@ impl Window {
     fn choose_import(self: &Rc<Self>) {
         let me = self.clone();
         spawn_local(async move {
-            if let Some(f) = system().choose("Import a Private Key", false, Some(&keys::ssh_dir())).await {
+            if let Some(f) = system().choose(IMPORT, false, Some(&keys::ssh_dir())).await {
                 me.import(f);
             }
         });
@@ -239,7 +268,7 @@ impl Window {
                 let path = path.clone();
                 match rt::blocking(move || keystore::look_at(&path)).await {
                     Ok(l) => l,
-                    Err(e) => return toast(&e),
+                    Err(e) => return failed(IMPORT, &e),
                 }
             };
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -255,6 +284,7 @@ impl Window {
                     }
                     rows
                 });
+                f.button = f.button.pictured("document-import");
                 f.check = not_again("pass", if problem.is_empty() { String::new() } else { get(&v, "pass").into() }, &problem);
                 if locked {
                     let Some(now) = fill(f, v, "pass").await else { return };
@@ -263,7 +293,7 @@ impl Window {
                 match keystore::import(path.clone(), get(&v, "pass").into(), get(&v, "save") == "true").await {
                     Ok(new) => break new,
                     Err(e) if locked => problem = e,
-                    Err(e) => return toast(&e),
+                    Err(e) => return failed(IMPORT, &e),
                 }
             };
             toast(&format!("Imported {name}"));
@@ -298,7 +328,11 @@ impl Window {
             let names: Vec<(String, String)> = servers.iter().map(|s| (s.label(), s.label())).collect();
             let first = names.first().map(|n| n.0.clone()).unwrap_or_default();
             let kind = if names.is_empty() { RowKind::Text } else { RowKind::Combo };
-            let mut f = Fields::new(&format!("Install {} on a Server", k.name()), "Install", move |_| vec![Row::new(kind, "server", "Server").hint("alias, host or user@host[:port]").choices(names.clone())]);
+            let title = if crate::qt() { "Install on a Server".into() } else { format!("Install {} on a Server", k.name()) };
+            // The name of Qt's window says what the field is.
+            let field = if crate::qt() { "" } else { "Server" };
+            let mut f = Fields::new(&title, "Install", move |_| vec![Row::new(kind, "server", field).hint("alias, host or user@host[:port]").choices(names.clone())]);
+            f.wide = true;
             f.check = Box::new(|v| Server::parse(get(v, "server")).is_none().then(String::new));
             let Some(server) = fill(f, Values::from([("server", first)]), "server").await.and_then(|v| Server::parse(get(&v, "server"))) else { return };
             toast(&format!("Installing on {}…", server.label()));
@@ -326,10 +360,11 @@ impl Window {
                 rows.push(Row::new(RowKind::Text, "comment", "Comment"));
                 if own {
                     rows.push(Row::new(RowKind::Password, "first", "Passphrase").hint("recommended"));
-                    rows.push(Row::new(RowKind::Password, "again", "Again"));
+                    rows.push(if crate::qt() { Row::new(RowKind::Password, "again", "").hint("again") } else { Row::new(RowKind::Password, "again", "Again") });
                 }
                 rows
             });
+            f.wide = true;
             f.changed = Box::new(|id, v| {
                 if id == "kind" {
                     let name = free_name(get(v, "kind"));
@@ -370,8 +405,9 @@ impl Window {
         let me = self.clone();
         spawn_local(async move {
             let name = host_name(&h);
-            if sure(&format!("Forget the key of {name}?"), "The next connection will show its key again and ask whether to trust it.", btn("forget", "Forget").danger()).await {
-                me.work(async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| format!("Forgot {name}")) });
+            let text = "The next connection will show its key again and ask whether to trust it.";
+            if sure((FORGET_HOST, "question"), &format!("Forget the key of {name}?"), text, btn("forget", "Forget").danger().or_yes()).await {
+                me.work_on(FORGET_HOST, async move { keys::remove_known_host_lines(&keys::known_hosts_file(), &[h.line]).map(|()| if crate::qt() { String::new() } else { format!("Forgot {name}") }) });
             }
         });
     }
@@ -399,9 +435,21 @@ fn not_again(id: &'static str, wrong: String, text: &str) -> Check {
 
 /// Ask for a new password twice, and maybe for the present one: (present, new).
 async fn new_password(title: &str, text: &str, button: &str, old: Option<&'static str>, may_be_empty: bool) -> Option<(String, String)> {
+    // The titles of Qt's fields are short, beside them.
+    let (old, now) = match (crate::qt(), old.is_some(), may_be_empty) {
+        (true, true, _) => (Some("Current"), "New"),
+        (true, false, true) => (None, "Passphrase"),
+        (_, _, true) => (old, "New passphrase"),
+        (_, _, false) => (old, "Master password"),
+    };
+    let hint = match () {
+        () if !may_be_empty => "",
+        () if now == "Passphrase" => "recommended",
+        () => "empty for none",
+    };
     let mut f = Fields::new(title, button, move |_| {
         let mut rows: Vec<Row> = old.map(|t| Row::new(RowKind::Password, "old", t)).into_iter().collect();
-        rows.push(Row::new(RowKind::Password, "new", if may_be_empty { "New passphrase" } else { "Master password" }).hint(if may_be_empty { "empty for none" } else { "" }));
+        rows.push(Row::new(RowKind::Password, "new", now).hint(hint));
         rows.push(Row::new(RowKind::Password, "again", "Again"));
         rows
     });
@@ -421,9 +469,12 @@ async fn new_password(title: &str, text: &str, button: &str, old: Option<&'stati
 
 /// Its state, and the buttons to change it.
 #[must_use]
-pub fn store_rows() -> [Row; 2] {
+pub fn store_rows() -> Vec<Row> {
     let buttons = keystore::controls().into_iter().map(|(id, label)| btn(id, label)).collect();
-    [Row::new(RowKind::Value, "", "Encrypted key store").value(keystore::describe()).help(keystore::HINT), Row::new(RowKind::Buttons, "store", "").buttons(buttons)]
+    if crate::qt() {
+        return vec![Row { detail: keystore::describe(), ..Row::new(RowKind::Buttons, "store", "Encrypted key store").help(keystore::HINT).buttons(buttons) }];
+    }
+    vec![Row::new(RowKind::Value, "", "Encrypted key store").value(keystore::describe()).help(keystore::HINT), Row::new(RowKind::Buttons, "store", "").buttons(buttons)]
 }
 
 /// One of them was pressed.
@@ -465,7 +516,8 @@ impl Sheet for Window {
         let page = |title: &str, icon: &str, on: bool| Side { title: title.into(), icon: icon.into(), on, ..Side::blank() };
         let v = View {
             title: "SSH Keys".into(),
-            side: Some(vec![page("Keys", "key", !hosts), page("Known Hosts", "server", hosts)]),
+            side: Some(vec![page("Keys", if crate::qt() { "dialog-password" } else { "key" }, !hosts), page("Known Hosts", if crate::qt() { "network-server" } else { "server" }, hosts)]),
+            tabs: crate::qt(),
             side_width: 20.0,
             busy: self.busy.get(),
             right: vec![btn("close", "Close")],
@@ -474,12 +526,15 @@ impl Sheet for Window {
         let one = self.chosen.get().is_some();
         if hosts {
             let (all, found) = (self.hosts.borrow().len(), self.found().len());
+            let parts = if crate::qt() { [1.0, 0.0, 1.0] } else { [1.3, 0.7, 2.0] };
+            let none = if all == 0 { "No known hosts yet" } else if found == 0 { "No matches" } else { "" };
             return View {
                 find: Some(("Filter by host or fingerprint".into(), self.filter.borrow().clone())),
-                columns: vec![col("Host", 1.3), col("Type", 0.7), Col { mono: true, ..col("Fingerprint", 2.0) }],
+                columns: vec![col("Host", parts[0]), col("Type", parts[1]), Col { mono: !crate::qt(), ..col("Fingerprint", parts[2]) }],
                 count: found,
-                status: if all == 0 { "No known hosts yet" } else if found == 0 { "No matches" } else { "" }.into(),
-                left: vec![btn("forget", "Forget This Key…").when(one && found > 0)],
+                empty: if all == 0 { none } else { "" }.into(),
+                status: if crate::qt() { "" } else { none }.into(),
+                left: vec![btn("forget", "Forget This Key…").when(one && found > 0).pictured("edit-delete")],
                 ..v
             };
         }
@@ -489,6 +544,11 @@ impl Sheet for Window {
             Some(1) => "ssh-agent has 1 key".into(),
             Some(n) => format!("ssh-agent has {n} keys"),
         };
+        let tools = vec![btn("import", "Import…").pictured("document-import"), btn("new", "New Key…").pictured("list-add"), sign("more", "more", "More").opens().when(one).worded("overflow-menu")];
+        if crate::qt() {
+            // Who gets it is among the details of the key.
+            return View { columns: vec![col("Key", 1.0), col("Status", 0.0)], count, tall: true, empty: if self.busy.get() { String::new() } else { "No keys yet".into() }, status: agent, left: tools, ..v };
+        }
         View {
             columns: vec![col("Key", 1.6), col("Status", 0.9), col("Offered To", 0.9)],
             count,
@@ -498,7 +558,7 @@ impl Sheet for Window {
                 () if count == 0 => format!("No keys yet · {agent}"),
                 () => agent,
             },
-            left: vec![btn("import", "Import…"), btn("new", "New Key…"), sign("more", "more", "More").when(one)],
+            left: tools,
             ..v
         }
     }
@@ -507,7 +567,8 @@ impl Sheet for Window {
         if self.hosts_page.get() {
             let Some(h) = self.found().into_iter().nth(n) else { return Line::blank() };
             let kind = h.marker.iter().map(String::as_str).chain([keys::type_label(&h.kind)]).collect::<Vec<_>>().join(" · ");
-            return Line { tip: h.fingerprint.clone(), cells: vec![host_name(&h), kind, h.fingerprint], ..Line::blank() };
+            let icon = if crate::qt() { "network-server" } else { "" };
+            return Line { tip: h.fingerprint.clone(), cells: vec![host_name(&h), kind, h.fingerprint], icon: icon.into(), ..Line::blank() };
         }
         let all = self.keys.borrow();
         let Some(k) = all.get(n) else { return Line::blank() };
@@ -521,6 +582,14 @@ impl Sheet for Window {
         }
         let about: Vec<&str> = [keys::type_label(&k.kind), &k.comment, &k.fingerprint].into_iter().filter(|t| !t.is_empty()).collect();
         let used = self.used.borrow().get(n).cloned().unwrap_or_default();
+        if crate::qt() {
+            let (first, last) = about.split_at(about.len() - usize::from(!k.fingerprint.is_empty()));
+            let mut detail: Vec<String> = [first.join(" · "), last.concat()].into_iter().filter(|t| !t.is_empty()).collect();
+            if !used.is_empty() {
+                detail.push(format!("Offered to: {used}"));
+            }
+            return Line { cells: vec![k.name(), status.join(" · ")], detail: detail.join("\n"), icon: "dialog-password".into(), tip: k.private.display().to_string(), ..Line::blank() };
+        }
         Line { cells: vec![k.name(), status.join(" · "), used], detail: about.join(" · "), icon: "key".into(), tip: k.fingerprint.clone(), ..Line::blank() }
     }
 
@@ -528,7 +597,7 @@ impl Sheet for Window {
         self.hosts_page.set(n == 1);
         self.chosen.set(None);
         if let Some(o) = app().sheets.of(&self) {
-            o.select([0]);
+            o.select(first());
         }
     }
     fn find(self: Rc<Self>, text: &str) {
@@ -550,7 +619,7 @@ impl Sheet for Window {
             return vec![item("forget", "Forget This Key…")];
         }
         let usable = self.key_now().is_some_and(|k| k.is_usable());
-        let mut m = vec![item("all", "Offer to All Connections").when(usable).on(self.key_now().is_some_and(|k| offer::for_all(&k.private))), Item::line(), item("copy", "Copy Public Key"), item("install", "Install on Server…"), Item::line()];
+        let mut m = vec![item("all", "Offer to All Connections").when(usable).on(self.key_now().is_some_and(|k| offer::for_all(&k.private))), Item::line(), item("copy", "Copy Public Key").pictured("edit-copy"), item("install", "Install on Server…").pictured("network-server"), Item::line()];
         m.extend(self.key_menu());
         m
     }

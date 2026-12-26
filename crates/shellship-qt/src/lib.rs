@@ -1,40 +1,20 @@
-//! The Rust half of ShellShip's Qt front end: shellship-model behind a small C
-//! interface, declared in `cpp/bridge.h`, for the Qt Widgets application in
-//! `cpp/`. Plain C types and owned strings (freed with `shellship_free`), no
-//! binding generator.
-//!
-//! Model tasks and timers run on Qt's event loop: Rust asks the host to call
-//! `shellship_poll` (from any thread) when a task can make progress, and to call
-//! `shellship_timer_fired` when a timer is due. Everything else is called on the
-//! UI thread.
+//! ShellShip for Qt: what `shellship_ui` shows, drawn with Qt Widgets by the C++ in `cpp/`. This half is the C interface
+//! between them. `build.rs` makes the C++ header of it, so that both halves have one definition.
 
-#![allow(clippy::missing_safety_doc)]
-
-mod actions;
-mod commands;
+mod bridge;
 mod exec;
-mod keys;
-mod layout;
-mod log;
-mod more;
-mod ops;
-mod options;
-mod sums;
-mod tabs;
-mod toolbar;
-mod tools;
-mod views;
-mod watch;
-mod ffi;
+mod lists;
+mod menus;
+mod screen;
+mod start;
+mod system;
+mod user;
 
-pub use commands::*;
-pub use ffi::*;
-pub use keys::*;
-pub use layout::*;
-pub use log::*;
-pub use more::*;
-pub use ops::*;
-pub use sums::*;
-pub use toolbar::*;
-pub use tools::*;
-pub use views::*;
+use std::sync::OnceLock;
+
+static HOST: OnceLock<bridge::Host> = OnceLock::new();
+
+/// What C++ does for us.
+fn host() -> &'static bridge::Host {
+    HOST.get().expect("start() was not called")
+}
