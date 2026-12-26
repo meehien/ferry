@@ -337,6 +337,8 @@ mod tests {
 
     #[test]
     fn forms() {
+        // Other tests have a home folder of their own for a while.
+        let _alone = settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let home = home();
         assert_eq!(read(" ~/p "), Ok(Location::Local(home.join("p"))));
         let full = if cfg!(windows) { "D:/srv/x" } else { "/srv/x" };

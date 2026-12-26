@@ -155,6 +155,8 @@ mod tests {
 
     #[test]
     fn server_copies_stay_in_the_cache() {
+        // Other tests have a home folder of their own for a while.
+        let _alone = crate::settings::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let base = cache_dir().join("shellship").join("edit");
         assert_eq!(server_copy("edit", "host:2222", "/etc/a b"), base.join(if cfg!(windows) { "host%3A2222/etc/a b" } else { "host:2222/etc/a b" }));
         assert!(server_copy("edit", "h", r"/x/..\..\c:\y").starts_with(base.join("h").join("x")));
