@@ -2,7 +2,7 @@
 //! the layout (`tests/layout.rs`). It has a home folder of its own with some
 //! files, servers and keys, and [`scenes`] goes through everything it can show.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -43,6 +43,8 @@ type Due = (Instant, Box<dyn FnOnce()>);
 struct Turning {
     tasks: RefCell<Vec<Pin<Box<dyn Future<Output = ()>>>>>,
     timers: RefCell<Vec<Due>>,
+    /// The time does not go on by itself: see `rest`.
+    still: Cell<bool>,
     bell: Arc<Bell>,
 }
 
@@ -60,9 +62,12 @@ impl Executor for ByHand {
         });
     }
     fn after(&self, d: Duration, f: Box<dyn FnOnce()>) {
+        // What takes long is not waited for in a test that has to see the same each time.
+        let d = if d > SHORT && LOOP.with(|l| l.still.get()) { Duration::from_secs(86400) } else { d };
         LOOP.with(|l| l.timers.borrow_mut().push((Instant::now() + d, f)));
     }
     fn every(&self, d: Duration, mut f: Box<dyn FnMut() -> bool>) {
+        let d = if LOOP.with(|l| l.still.get()) { SHORT * 2 } else { d };
         self.after(d, Box::new(move || {
             if f() {
                 ByHand.every(d, f);
@@ -113,6 +118,29 @@ pub fn settle() {
             let bell = LOOP.with(|l| l.bell.clone());
             let rung = bell.rung.lock().unwrap();
             let _ = bell.heard.wait_timeout_while(rung, Duration::from_millis(10), |r| !*r).unwrap();
+        }
+    }
+}
+
+/// The pauses of the program itself, e.g. before a folder that has changed is read again.
+const SHORT: Duration = Duration::from_millis(300);
+
+/// From now on what is seen does not depend on how fast the computer is: only `rest` ends the pauses.
+pub fn hold_time() {
+    LOOP.with(|l| l.still.set(true));
+}
+
+/// Turn until nothing is left to do, and after each pause of the program again. What another thread has noticed is there too.
+pub fn rest() {
+    const QUIET: Duration = Duration::from_millis(40);
+    loop {
+        settle();
+        let bell = LOOP.with(|l| l.bell.clone());
+        let heard = *bell.heard.wait_timeout_while(bell.rung.lock().unwrap(), QUIET, |r| !*r).unwrap().0;
+        let now = Instant::now();
+        let ended = LOOP.with(|l| l.timers.borrow_mut().iter_mut().filter(|t| t.0 < now + SHORT).map(|t| t.0 = now).count());
+        if !heard && ended == 0 && shellship_model::rt::waited() == 0 {
+            break;
         }
     }
 }
@@ -654,6 +682,9 @@ pub fn scenes() -> Vec<Scene> {
                 }
             }
             let Location::Local(here) = a.tab().loc() else { return };
+            let _ = std::fs::write(here.join("script.sh"), "");
+            a.tab().browser.reload();
+            settle();
             select(&["script.sh"]);
             let _ = std::fs::remove_file(here.join("script.sh"));
             act::run("copy-to-other");

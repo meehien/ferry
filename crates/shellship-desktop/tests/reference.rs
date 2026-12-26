@@ -13,12 +13,17 @@ use shellship_desktop::stage;
 mod common;
 use common::{Area, below, layers};
 
-/// Times, and the folder of the test.
+/// Times, the user and the folder of the test.
 fn plain(text: &str) -> String {
+    // The home folder has the name of whoever runs the test.
+    let user = shellship_core::os::user_name();
+    if text == user {
+        return "user".into();
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut out = String::new();
     // The fingerprint of a key that the test has made.
-    let text = text.replace(&home, "~").replace('\n', "\\n");
+    let text = text.replace(&format!("“{user}”"), "“user”").replace(&home, "~").replace('\n', "\\n");
     let text = text.split_once("SHA256:").map_or(text.clone(), |(a, b)| format!("{a}SHA:{}", b.split_once(' ').map_or("", |b| b.1)));
     for c in text.chars() {
         if c.is_ascii_digit() { if !out.ends_with('0') { out.push('0') } } else { out.push(c) }
@@ -73,11 +78,16 @@ fn missing<'a>(some: &'a [String], others: &[String]) -> impl Iterator<Item = &'
 
 #[test]
 fn every_window_is_as_it_was() {
-    // The width of its name is in the path. SAFETY: no other thread runs yet.
-    unsafe { std::env::set_var("SHELLSHIP_STAGE", "reference") };
+    // The folder and the user are in the texts, and with them their widths.
+    for (name, value) in [("SHELLSHIP_STAGE", "reference"), ("TMPDIR", "/tmp"), ("USER", "dev")] {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var(name, value) };
+    }
+    stage::hold_time();
     let s = stage::open(1280.0, 800.0, 1.0);
     let (mut now, mut main) = (String::new(), HashSet::new());
     stage::walk(&s, |s, name| {
+        stage::rest();
         let _ = s.draw();
         writeln!(now, "\n== {name}").unwrap();
         let first = main.is_empty();

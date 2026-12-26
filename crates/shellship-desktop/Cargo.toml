@@ -75,6 +75,7 @@ slint-build = "=1.19.1"
 embed-resource = "3"
 
 [dev-dependencies]
+shellship-core = { path = "../shellship-core" }
 shellship-model = { path = "../shellship-model" }
 i-slint-backend-testing = "=1.19.1"
 # Reads ui/ in tests/interface.rs; the build has it anyway.

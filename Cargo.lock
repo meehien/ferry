@@ -6441,6 +6441,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png 0.17.16",
  "rfd",
+ "shellship-core",
  "shellship-model",
  "shellship-ui",
  "slint",

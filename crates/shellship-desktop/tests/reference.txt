@@ -231,9 +231,9 @@
 == 02-main-with-everything
    6   74  204  519 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -1071,9 +1071,9 @@
 == 20-log
    6   74  204  519 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -1298,9 +1298,9 @@
 == 21-path
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -1504,9 +1504,9 @@
 == 22-icons
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -1674,9 +1674,9 @@
 == 23-columns
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -1866,9 +1866,9 @@
 == 24-groups
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -2122,9 +2122,9 @@
 == 25-stacked
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -2342,9 +2342,9 @@
 == 26-one-pane
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -2495,9 +2495,9 @@
 == 27-differences
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -2728,9 +2728,9 @@
 == 28-transfers
    6   74  204  519 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -2943,15 +2943,32 @@
  747  200  533   23 ListItem images
  778  200   45   23 text images
  756  204   16   16 Image 
- 747  223  533   23 ListItem index.html
- 778  223   64   23 text index.html
+ 747  223  533   23 ListItem budget-0.ods
+ 778  223  107   23 text budget-0.ods
+ 918  223   59   23 text 0 KB
+1135  223  122   23 text ODS spreadsheet
  756  226   16   16 Image 
- 747  246  533   23 ListItem readme.txt
- 778  246   67   23 text readme.txt
+ 747  246  533   23 ListItem index.html
+ 778  246   64   23 text index.html
+1135  246  122   23 text HTML source code
  756  250   16   16 Image 
- 747  269  533   23 ListItem server.conf
- 778  269   70   23 text server.conf
+ 747  269  533   23 ListItem photo.jpg
+ 778  269   59   23 text photo.jpg
+ 918  269   59   23 text 0.0 MB
+1135  269  122   23 text JPG image
  756  272   16   16 Image 
+ 747  292  533   23 ListItem readme.txt
+ 778  292   67   23 text readme.txt
+ 918  292   59   23 text 0 B
+ 995  292  122   23 text Today 0:0
+1135  292  122   23 text Text document
+ 756  296   16   16 Image 
+ 747  315  533   23 ListItem server.conf
+ 778  315   70   23 text server.conf
+ 918  315   59   23 text 0 B
+ 995  315  122   23 text Today 0:0
+1135  315  122   23 text Configuration
+ 756  318   16   16 Image 
  756  580  515   15 text 0 items — 0 GB available
 
 == 29-text-under-icons
@@ -3001,9 +3018,9 @@
  993   59   37   14 text Sync
    6   88  204  706 List 
   12   88  186   28 text Places
-   6  116  198   26 Button dev
-   6  116  198   26 ListItem dev
-  34  116  164   26 text dev
+   6  116  198   26 Button user
+   6  116  198   26 ListItem user
+  34  116  164   26 text user
   12  121   16   16 Image 
    6  142  198   26 Button Website
    6  142  198   26 ListItem Website
@@ -3222,32 +3239,44 @@
  995  214  122   23 text Today 0:0
 1135  214  122   23 text Folder
  756  218   16   16 Image 
- 747  237  533   23 ListItem index.html
- 778  237   64   23 text index.html
- 918  237   59   23 text 0 B
+ 747  237  533   23 ListItem budget-0.ods
+ 778  237  107   23 text budget-0.ods
+ 918  237   59   23 text 0 KB
  995  237  122   23 text Today 0:0
-1135  237  122   23 text HTML source code
+1135  237  122   23 text ODS spreadsheet
  756  240   16   16 Image 
- 747  260  533   23 ListItem readme.txt
- 778  260   67   23 text readme.txt
+ 747  260  533   23 ListItem index.html
+ 778  260   64   23 text index.html
  918  260   59   23 text 0 B
  995  260  122   23 text Today 0:0
-1135  260  122   23 text Text document
+1135  260  122   23 text HTML source code
  756  264   16   16 Image 
- 747  283  533   23 ListItem server.conf
- 778  283   70   23 text server.conf
- 918  283   59   23 text 0 B
+ 747  283  533   23 ListItem photo.jpg
+ 778  283   59   23 text photo.jpg
+ 918  283   59   23 text 0.0 MB
  995  283  122   23 text Today 0:0
-1135  283  122   23 text Configuration
+1135  283  122   23 text JPG image
  756  286   16   16 Image 
+ 747  306  533   23 ListItem readme.txt
+ 778  306   67   23 text readme.txt
+ 918  306   59   23 text 0 B
+ 995  306  122   23 text Today 0:0
+1135  306  122   23 text Text document
+ 756  310   16   16 Image 
+ 747  329  533   23 ListItem server.conf
+ 778  329   70   23 text server.conf
+ 918  329   59   23 text 0 B
+ 995  329  122   23 text Today 0:0
+1135  329  122   23 text Configuration
+ 756  332   16   16 Image 
  756  782  515   15 text 0 items — 0 GB available
 
 == 30-toast
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -3448,15 +3477,32 @@
  747  200  533   23 ListItem images
  778  200   45   23 text images
  756  204   16   16 Image 
- 747  223  533   23 ListItem index.html
- 778  223   64   23 text index.html
+ 747  223  533   23 ListItem budget-0.ods
+ 778  223  107   23 text budget-0.ods
+ 918  223   59   23 text 0 KB
+1135  223  122   23 text ODS spreadsheet
  756  226   16   16 Image 
- 747  246  533   23 ListItem readme.txt
- 778  246   67   23 text readme.txt
+ 747  246  533   23 ListItem index.html
+ 778  246   64   23 text index.html
+1135  246  122   23 text HTML source code
  756  250   16   16 Image 
- 747  269  533   23 ListItem server.conf
- 778  269   70   23 text server.conf
+ 747  269  533   23 ListItem photo.jpg
+ 778  269   59   23 text photo.jpg
+ 918  269   59   23 text 0.0 MB
+1135  269  122   23 text JPG image
  756  272   16   16 Image 
+ 747  292  533   23 ListItem readme.txt
+ 778  292   67   23 text readme.txt
+ 918  292   59   23 text 0 B
+ 995  292  122   23 text Today 0:0
+1135  292  122   23 text Text document
+ 756  296   16   16 Image 
+ 747  315  533   23 ListItem server.conf
+ 778  315   70   23 text server.conf
+ 918  315   59   23 text 0 B
+ 995  315  122   23 text Today 0:0
+1135  315  122   23 text Configuration
+ 756  318   16   16 Image 
  756  782  515   15 text 0 items — 0 GB available
 
 == 31-new-folder
@@ -3738,13 +3784,13 @@
  392  368  226   28 text User
  630  368  224   28 TextInput User = 
  860  368   28   28 Button Choices
- 639  374  206   16 text dev
+ 639  374  206   16 text user
  866  374   16   16 Image 
  392  399  496   34 Groupbox Group
  392  402  226   28 text Group
  630  402  224   28 TextInput Group = 
  860  402   28   28 Button Choices
- 639  408  206   16 text dev
+ 639  408  206   16 text user
  866  408   16   16 Image 
  392  433  496   33 Groupbox Permissions
  392  445  496   15 text Permissions
@@ -3808,13 +3854,13 @@
  392  298  226   28 text User
  630  298  224   28 TextInput User = 
  860  298   28   28 Button Choices
- 639  304  206   16 text dev
+ 639  304  206   16 text user
  866  304   16   16 Image 
  392  329  496   34 Groupbox Group
  392  332  226   28 text Group
  630  332  224   28 TextInput Group = 
  860  332   28   28 Button Choices
- 639  338  206   16 text dev
+ 639  338  206   16 text user
  866  338   16   16 Image 
  392  363  496   33 Groupbox Permissions
  392  375  496   15 text Permissions
@@ -4233,10 +4279,10 @@
  228  733   16   16 Image 
 
 == 52-menu-of-favorites
- 426   66  147   24 Button dev
- 452   66  115   24 text dev
- 573   66   24   24 Button Edit “dev”
- 597   66   24   24 Button Remove “dev”
+ 426   66  147   24 Button user
+ 452   66  115   24 text user
+ 573   66   24   24 Button Edit “user”
+ 597   66   24   24 Button Remove “user”
  432   71   14   14 Image 
  578   71   14   14 Image 
  602   71   14   14 Image 
@@ -6256,9 +6302,9 @@
 == 86-flat
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -6532,9 +6578,9 @@
  926   11  163   16 text Search
    6   44  204  750 List 
   12   44  186   28 text Places
-   6   72  198   26 Button dev
-   6   72  198   26 ListItem dev
-  34   72  164   26 text dev
+   6   72  198   26 Button user
+   6   72  198   26 ListItem user
+  34   72  164   26 text user
   12   77   16   16 Image 
    6   98  198   26 Button Website
    6   98  198   26 ListItem Website
@@ -6866,9 +6912,9 @@
  926   11  163   16 text Search
    6   44  204  750 List 
   12   44  186   28 text Places
-   6   72  198   26 Button dev
-   6   72  198   26 ListItem dev
-  34   72  164   26 text dev
+   6   72  198   26 Button user
+   6   72  198   26 ListItem user
+  34   72  164   26 text user
   12   77   16   16 Image 
    6   98  198   26 Button Website
    6   98  198   26 ListItem Website
@@ -7164,9 +7210,9 @@
  926   11  163   16 text Search
    6   44  204  750 List 
   12   44  186   28 text Places
-   6   72  198   26 Button dev
-   6   72  198   26 ListItem dev
-  34   72  164   26 text dev
+   6   72  198   26 Button user
+   6   72  198   26 ListItem user
+  34   72  164   26 text user
   12   77   16   16 Image 
    6   98  198   26 Button Website
    6   98  198   26 ListItem Website
@@ -7472,9 +7518,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -7778,9 +7824,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -8085,9 +8131,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -8392,9 +8438,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -8699,9 +8745,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -9000,9 +9046,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -9307,9 +9353,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -9607,9 +9653,9 @@
 1247   17   18   18 Image 
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -9921,9 +9967,9 @@
  993   29   37   14 text Sync
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -10222,9 +10268,9 @@
 1064   18  163   16 text Search
    6   58  204  736 List 
   12   58  186   28 text Places
-   6   86  198   26 Button dev
-   6   86  198   26 ListItem dev
-  34   86  164   26 text dev
+   6   86  198   26 Button user
+   6   86  198   26 ListItem user
+  34   86  164   26 text user
   12   91   16   16 Image 
    6  112  198   26 Button Website
    6  112  198   26 ListItem Website
@@ -10618,9 +10664,9 @@
 == 105-no-toolbar-on-macos
    6   34  204  760 List 
   12   34  186   28 text Places
-   6   62  198   26 Button dev
-   6   62  198   26 ListItem dev
-  34   62  164   26 text dev
+   6   62  198   26 Button user
+   6   62  198   26 ListItem user
+  34   62  164   26 text user
   12   67   16   16 Image 
    6   88  198   26 Button Website
    6   88  198   26 ListItem Website
@@ -10942,9 +10988,9 @@
 1064   37  163   16 text Search
    6   70  204  724 List 
   12   70  186   28 text Places
-   6   98  198   26 Button dev
-   6   98  198   26 ListItem dev
-  34   98  164   26 text dev
+   6   98  198   26 Button user
+   6   98  198   26 ListItem user
+  34   98  164   26 text user
   12  103   16   16 Image 
    6  124  198   26 Button Website
    6  124  198   26 ListItem Website
@@ -11215,9 +11261,9 @@
 == 107-toolbar-at-the-left
   54   36  204  758 List 
   60   36  186   28 text Places
-  54   64  198   26 Button dev
-  54   64  198   26 ListItem dev
-  82   64  164   26 text dev
+  54   64  198   26 Button user
+  54   64  198   26 ListItem user
+  82   64  164   26 text user
   60   69   16   16 Image 
   54   90  198   26 Button Website
   54   90  198   26 ListItem Website
@@ -11488,9 +11534,9 @@
 == 108-toolbar-at-the-right
    6   36  204  758 List 
   12   36  186   28 text Places
-   6   64  198   26 Button dev
-   6   64  198   26 ListItem dev
-  34   64  164   26 text dev
+   6   64  198   26 Button user
+   6   64  198   26 ListItem user
+  34   64  164   26 text user
   12   69   16   16 Image 
    6   90  198   26 Button Website
    6   90  198   26 ListItem Website
@@ -11798,9 +11844,9 @@
 1064  773  163   16 text Search
    6   36  204  720 List 
   12   36  186   28 text Places
-   6   64  198   26 Button dev
-   6   64  198   26 ListItem dev
-  34   64  164   26 text dev
+   6   64  198   26 Button user
+   6   64  198   26 ListItem user
+  34   64  164   26 text user
   12   69   16   16 Image 
    6   90  198   26 Button Website
    6   90  198   26 ListItem Website
@@ -12071,9 +12117,9 @@
 == 110-large-text
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -12316,9 +12362,9 @@
 == 111-light
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -12564,9 +12610,9 @@
   44   35   36   28 Button Back
    6   74  204  720 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -12748,9 +12794,9 @@
   44   35   36   28 Button Back
    6   74  204  519 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -13004,9 +13050,9 @@
   44   35   36   28 Button Back
    6   74  204  696 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -13166,12 +13212,7 @@
  416  504   98   35 text 0.0 KB
  531  504  192   35 text Today 0:0
  220  514   16   16 Image 
- 211  539  535   35 ListItem script.sh
- 242  539   77   35 text script.sh
- 416  539   98   35 text 0 B
- 531  539  192   35 text Today 0:0
- 220  548   16   16 Image 
- 220  758  517   15 text 0 items, 0 selected (0 B) — 0 GB available
+ 220  758  517   15 text 0 items — 0 GB available
  750   71   89   28 Tab Local
  777   71   34   28 text Local
  842   71  102   28 Tab Staging
@@ -13252,9 +13293,9 @@
   44   35   36   28 Button Back
    6   74  204  495 List 
   12   74  186   28 text Places
-   6  102  198   26 Button dev
-   6  102  198   26 ListItem dev
-  34  102  164   26 text dev
+   6  102  198   26 Button user
+   6  102  198   26 ListItem user
+  34  102  164   26 text user
   12  107   16   16 Image 
    6  128  198   26 Button Website
    6  128  198   26 ListItem Website
@@ -13441,12 +13482,7 @@
  416  504   98   35 text 0.0 KB
  531  504  192   35 text Today 0:0
  220  514   16   16 Image 
- 211  539  535   35 ListItem script.sh
- 242  539   77   35 text script.sh
- 416  539   98   35 text 0 B
- 531  539  192   35 text Today 0:0
- 220  548   16   16 Image 
- 220  556  517   15 text 0 items, 0 selected (0 B) — 0 GB available
+ 220  556  517   15 text 0 items — 0 GB available
  750   71   89   28 Tab Local
  777   71   34   28 text Local
  842   71  102   28 Tab Staging
